@@ -47,6 +47,9 @@ rm -rf package/observatory
 mkdir -p package/observatory
 cp -a "${SRC_DIR}/luci-app-observatory" package/observatory/luci-app-observatory
 cp -a "${SRC_DIR}/observatory-daemon" package/observatory/observatory-daemon
+if [ -d "${SRC_DIR}/truba-proxy" ]; then
+	cp -a "${SRC_DIR}/truba-proxy" package/observatory/truba-proxy
+fi
 rm -rf package/observatory/luci-app-observatory/daemon/build
 
 echo "==> Updating OpenWrt feeds (base, luci)..."
@@ -61,8 +64,8 @@ done
 echo "==> Running make defconfig..."
 make defconfig >/dev/null
 
-# Ensure both packages are enabled (=m) in .config so dependencies and packaging rules resolve cleanly
-for pkg in CONFIG_PACKAGE_observatory-daemon CONFIG_PACKAGE_luci-app-observatory; do
+# Ensure packages are enabled (=m) in .config so dependencies and packaging rules resolve cleanly
+for pkg in CONFIG_PACKAGE_observatory-daemon CONFIG_PACKAGE_luci-app-observatory CONFIG_PACKAGE_truba-proxy; do
 	if grep -q "^# ${pkg} is not set" .config 2>/dev/null; then
 		sed -i "s/^# ${pkg} is not set/${pkg}=m/" .config
 	elif ! grep -q "^${pkg}=" .config 2>/dev/null; then
@@ -82,6 +85,14 @@ if [ "${BUILD_LUCI}" = "1" ]; then
 	if ! make package/observatory/luci-app-observatory/compile -j"${JOBS}"; then
 		echo "WARN: parallel luci compile failed; retrying single-threaded with V=sc..."
 		make package/observatory/luci-app-observatory/compile -j1 V=sc
+	fi
+
+	if [ -d package/observatory/truba-proxy ]; then
+		echo "==> Compiling truba-proxy (-j${JOBS})..."
+		if ! make package/observatory/truba-proxy/compile -j"${JOBS}"; then
+			echo "WARN: parallel truba-proxy compile failed; retrying single-threaded with V=sc..."
+			make package/observatory/truba-proxy/compile -j1 V=sc
+		fi
 	fi
 fi
 
@@ -126,6 +137,18 @@ if [ "${BUILD_LUCI}" = "1" ]; then
 		cp -f "${f}" "${OUT_DIR}/all/"
 		echo "    BUILT [all]: $(basename "${f}") ($(wc -c < "${f}" | awk '{print $1}') bytes)"
 	done
+
+	if [ -d package/observatory/truba-proxy ]; then
+		TRUBA_PKGS=()
+		while IFS= read -r -d '' f; do
+			TRUBA_PKGS+=("$f")
+		done < <(find bin/packages -type f \( -name 'truba-proxy*.apk' -o -name 'truba-proxy*.ipk' \) -print0 2>/dev/null)
+
+		for f in "${TRUBA_PKGS[@]}"; do
+			cp -f "${f}" "${OUT_DIR}/all/"
+			echo "    BUILT [all]: $(basename "${f}") ($(wc -c < "${f}" | awk '{print $1}') bytes)"
+		done
+	fi
 fi
 
 echo "==> SDK build complete for ${RESOLVED_ARCH}."

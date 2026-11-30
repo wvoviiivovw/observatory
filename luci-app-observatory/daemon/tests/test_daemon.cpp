@@ -9,6 +9,7 @@
 #include "../src/http_ws.hpp"
 #include "../src/proc_net.hpp"
 #include "../src/proxy_api.hpp"
+#include "../src/proxy_geo.hpp"
 #include "../src/ubus_client.hpp"
 
 #include <arpa/inet.h>
@@ -27,6 +28,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -2458,6 +2460,160 @@ void test_p0_security_and_bugfixes() {
     std::printf("[PASS] test_p0_security_and_bugfixes\n");
 }
 
+
+// ---- protobuf geo decoder tests ------------------------------------------
+namespace geo_pb {
+using Buf = std::string;
+Buf varint(uint64_t v) {
+    Buf o;
+    while (v >= 0x80) { o.push_back(static_cast<char>((v & 0x7f) | 0x80)); v >>= 7; }
+    o.push_back(static_cast<char>(v));
+    return o;
+}
+Buf fld_varint(uint32_t f, uint64_t v) { return varint(f << 3) + varint(v); }
+Buf fld_bytes(uint32_t f, const Buf& b) { return varint((f << 3) | 2) + varint(b.size()) + b; }
+Buf domain(uint32_t type, const std::string& val, const std::vector<std::string>& attrs = {}) {
+    Buf d = fld_varint(1, type) + fld_bytes(2, val);
+    for (const auto& a : attrs) d += fld_bytes(3, fld_bytes(1, a) + fld_varint(2, 1));
+    d += fld_varint(9, 7);  // unknown varint
+    return d;
+}
+Buf geosite(const std::string& cc, const std::vector<Buf>& doms) {
+    Buf g = fld_bytes(1, cc);
+    for (const auto& d : doms) g += fld_bytes(2, d);
+    g += fld_bytes(15, "junk");  // unknown len-delimited
+    return g;
+}
+Buf cidr(const std::string& ip, uint32_t prefix) { return fld_bytes(1, ip) + fld_varint(2, prefix); }
+Buf geoip(const std::string& cc, const std::vector<Buf>& cidrs) {
+    Buf g = fld_bytes(1, cc);
+    for (const auto& c : cidrs) g += fld_bytes(2, c);
+    return g;
+}
+Buf list(const std::vector<Buf>& entries) {
+    Buf o;
+    for (const auto& e : entries) o += fld_bytes(1, e);
+    o += varint((20u << 3) | 5) + std::string(4, 'x');   // unknown fixed32
+    o += varint((21u << 3) | 1) + std::string(8, 'y');   // unknown fixed64
+    return o;
+}
+std::string write_tmp(const std::string& name, const Buf& b) {
+    std::string p = "/tmp/sm_geo_test_" + std::to_string(::getpid()) + "_" + name;
+    FILE* f = std::fopen(p.c_str(), "wb");
+    assert(f);
+    std::fwrite(b.data(), 1, b.size(), f);
+    std::fclose(f);
+    return p;
+}
+std::string slurp(const std::string& p) {
+    FILE* f = std::fopen(p.c_str(), "rb");
+    if (!f) return "";
+    std::string s; char buf[4096]; size_t n;
+    while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) s.append(buf, n);
+    std::fclose(f);
+    return s;
+}
+bool has(const std::string& s, const std::string& sub) { return s.find(sub) != std::string::npos; }
+}  // namespace geo_pb
+
+void test_proxy_geo() {
+    using namespace geo_pb;
+    using sm::proxy_geo::GeoKind;
+    const Buf site = list({
+        geosite("GOOGLE", {domain(2, "google.com"), domain(3, "www.google.cn", {"cn"}),
+                           domain(0, "gstatic"), domain(1, "^g[0-9]\\.example$"),
+                           domain(2, "google.com")}),
+        geosite("cn", {domain(2, "baidu.com", {"ads", "cn"})}),
+        geosite("Apple", {domain(3, "apple.com")}),
+    });
+    const std::string site_p = write_tmp("geosite.dat", site);
+    const std::string noname_p = write_tmp("blob.bin", site);
+
+    std::string r = sm::proxy_geo::inspect_geo_file(site_p);
+    assert(r == "{\"ok\":true,\"kind\":\"geosite\",\"file_size\":" + std::to_string(site.size()) +
+                    ",\"tag_count\":3,\"tags\":[{\"tag\":\"Apple\",\"count\":1},{\"tag\":\"cn\",\"count\":1},"
+                    "{\"tag\":\"GOOGLE\",\"count\":5}]}");
+    assert(has(sm::proxy_geo::inspect_geo_file(noname_p), "\"kind\":\"geosite\""));
+    assert(has(sm::proxy_geo::inspect_geo_file(site_p, GeoKind::GeoSite), "\"ok\":true"));
+    assert(has(sm::proxy_geo::inspect_geo_file(site_p, GeoKind::GeoIP), "\"ok\":false"));
+
+    const std::string v4("\x01\x02\x03\x00", 4);
+    std::string v6(16, '\0'); v6[0] = 0x20; v6[1] = 0x01; v6[2] = 0x0d; v6[3] = static_cast<char>(0xb8);
+    const Buf ip = list({
+        geoip("CN", {cidr(v4, 24), cidr(v6, 32), cidr(v4, 24)}),
+        geoip("private", {cidr(std::string("\x0a\x00\x00\x00", 4), 8)}),
+    });
+    const std::string ip_p = write_tmp("geoip.dat", ip);
+    const std::string ip_noname = write_tmp("data2.bin", ip);
+    r = sm::proxy_geo::inspect_geo_file(ip_p);
+    assert(has(r, "\"kind\":\"geoip\"") && has(r, "\"tag_count\":2"));
+    assert(r.find("\"CN\"") < r.find("\"private\""));
+    assert(has(r, "{\"tag\":\"CN\",\"count\":3}"));
+    assert(has(sm::proxy_geo::inspect_geo_file(ip_noname), "\"kind\":\"geoip\""));
+
+    // export geosite
+    const std::string out = "/tmp/sm_geo_test_" + std::to_string(::getpid()) + "_out.json";
+    r = sm::proxy_geo::export_geo_to_singbox_json(site_p, GeoKind::Auto, "google,nothere", out);
+    assert(r == "{\"ok\":true,\"kind\":\"geosite\",\"exported_tags\":[\"google\"],\"missing_tags\":[\"nothere\"],"
+                "\"counts\":{\"domain\":1,\"domain_suffix\":1,\"domain_keyword\":1,\"domain_regex\":1,\"ip_cidr\":0},"
+                "\"out_path\":\"" + out + "\"}");
+    assert(slurp(out) == "{\"version\":3,\"rules\":[{\"domain\":[\"www.google.cn\"],\"domain_suffix\":[\"google.com\"],"
+                         "\"domain_keyword\":[\"gstatic\"],\"domain_regex\":[\"^g[0-9]\\\\.example$\"]}]}\n");
+    assert(::access((out + ".tmp").c_str(), F_OK) != 0);
+
+    r = sm::proxy_geo::export_geo_to_singbox_json(site_p, GeoKind::GeoSite, "google@cn,cn@ads,apple@zzz", out);
+    assert(has(r, "\"exported_tags\":[\"google@cn\",\"cn@ads\"]") && has(r, "\"missing_tags\":[\"apple@zzz\"]"));
+    assert(has(r, "\"domain\":1,\"domain_suffix\":1,\"domain_keyword\":0,\"domain_regex\":0"));
+    assert(slurp(out) == "{\"version\":3,\"rules\":[{\"domain\":[\"www.google.cn\"],\"domain_suffix\":[\"baidu.com\"]}]}\n");
+
+    // export geoip
+    r = sm::proxy_geo::export_geo_to_singbox_json(ip_p, GeoKind::Auto, "cn", out);
+    assert(has(r, "\"kind\":\"geoip\"") && has(r, "\"ip_cidr\":2"));
+    assert(slurp(out) == "{\"version\":3,\"rules\":[{\"ip_cidr\":[\"1.2.3.0/24\",\"2001:db8::/32\"]}]}\n");
+
+    // all missing -> error
+    assert(has(sm::proxy_geo::export_geo_to_singbox_json(site_p, GeoKind::Auto, "zzz", out), "\"ok\":false"));
+    assert(has(sm::proxy_geo::export_geo_to_singbox_json(site_p, GeoKind::Auto, "", out), "\"ok\":false"));
+
+    // negative cases
+    auto bad = [&](const std::string& nm, const Buf& b, GeoKind k) {
+        std::string p = write_tmp(nm, b);
+        std::string res = sm::proxy_geo::inspect_geo_file(p, k);
+        ::unlink(p.c_str());
+        return res;
+    };
+    assert(has(bad("geosite_a.dat", std::string("\x0a\x80", 2), GeoKind::GeoSite), "\"ok\":false"));          // truncated varint
+    assert(has(bad("geosite_b.dat", std::string("\x0a\xff\xff\xff\xff\x0f", 6), GeoKind::GeoSite), "\"ok\":false")); // oversized len
+    assert(has(bad("geosite_c.dat", std::string(11, '\xff'), GeoKind::GeoSite), "\"ok\":false"));              // varint overflow
+    assert(has(bad("geosite_d.dat", std::string("\x0b", 1), GeoKind::GeoSite), "\"ok\":false"));                // wire type 3
+    assert(has(bad("geosite_e.dat", std::string("\x0f", 1), GeoKind::GeoSite), "\"ok\":false"));                // wire type 7
+    assert(has(bad("geosite_f.dat", std::string("\x0d\x01\x02", 3), GeoKind::GeoSite), "\"ok\":false"));        // truncated fixed32
+    assert(has(bad("geoip_g.dat", list({geoip("XX", {cidr("abc", 8)})}), GeoKind::GeoIP), "invalid CIDR ip length"));
+    assert(has(bad("geoip_h.dat", list({geoip("XX", {cidr(v4, 33)})}), GeoKind::GeoIP), "prefix > 32"));
+    assert(has(bad("geoip_i.dat", list({geoip("XX", {cidr(v6, 129)})}), GeoKind::GeoIP), "prefix > 128"));
+    assert(has(bad("blob_j.bin", std::string("\x01\x02\x03", 3), GeoKind::Auto), "\"ok\":false"));
+    // truncation fuzz: every prefix of a valid file must not crash (ASan/UBSan) 
+    for (size_t n = 1; n < site.size(); ++n) {
+        std::string p = write_tmp("geosite_fz.dat", site.substr(0, n));
+        (void)sm::proxy_geo::inspect_geo_file(p, GeoKind::GeoSite);
+        ::unlink(p.c_str());
+    }
+    // byte-flip fuzz
+    for (size_t i = 0; i < ip.size(); ++i) {
+        Buf m = ip; m[i] = static_cast<char>(m[i] ^ 0xa5);
+        std::string p = write_tmp("geoip_fz.dat", m);
+        (void)sm::proxy_geo::inspect_geo_file(p);
+        ::unlink(p.c_str());
+    }
+    // empty and missing file
+    assert(has(bad("geosite_empty.dat", "", GeoKind::Auto), "\"ok\":false"));
+    assert(has(sm::proxy_geo::inspect_geo_file("/nonexistent/geosite.dat"), "\"ok\":false"));
+    assert(has(sm::proxy_geo::export_geo_to_singbox_json("/nonexistent/geoip.dat", GeoKind::Auto, "cn", out), "\"ok\":false"));
+
+    for (const auto& p : {site_p, noname_p, ip_p, ip_noname, out}) ::unlink(p.c_str());
+    std::printf("[PASS] test_proxy_geo\n");
+}
+
 }  // namespace
 
 int main() {
@@ -2478,6 +2634,7 @@ int main() {
     test_five_bug_fixes_regression();
     test_static_fonts_serving();
     test_p0_security_and_bugfixes();
+    test_proxy_geo();
     std::printf("ALL C++ DAEMON TESTS PASSED!\n");
     return 0;
 }

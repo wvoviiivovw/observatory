@@ -1,0 +1,74 @@
+#!/bin/sh /etc/rc.common
+
+USE_PROCD=1
+START=96
+STOP=10
+
+CONF_FILE="/tmp/truba_proxy/config.json"
+ORCH_UC="/usr/libexec/truba_proxy.uc"
+
+find_singbox_bin() {
+	for b in /usr/bin/sing-box-extended /usr/bin/podkop-engine /usr/bin/sing-box /usr/sbin/sing-box /opt/bin/sing-box /opt/sing-box/sing-box; do
+		if [ -x "$b" ]; then
+			echo "$b"
+			return 0
+		fi
+	done
+	return 1
+}
+
+start_service() {
+	local mode enabled low_ram_mode gomemlimit mem_total is_low_ram=0
+	mode="$(uci -q get truba_proxy.settings.mode || echo "external")"
+	enabled="$(uci -q get truba_proxy.settings.enabled || echo "0")"
+
+	[ "$mode" = "managed" ] || exit 0
+	[ "$enabled" = "1" ] || exit 0
+
+	if [ ! -f "$CONF_FILE" ] && [ -x "$ORCH_UC" ]; then
+		ucode "$ORCH_UC" compile 2>/dev/null || ucode "$ORCH_UC" prepare 2>/dev/null || true
+	fi
+
+	local singbox_bin
+	singbox_bin="$(find_singbox_bin)"
+	if [ -z "$singbox_bin" ]; then
+		logger -t truba_proxy "sing-box binary not found"
+		return 1
+	fi
+
+	low_ram_mode="$(uci -q get truba_proxy.settings.low_ram_mode || uci -q get truba_proxy.global.low_ram_mode || echo "auto")"
+	gomemlimit="$(uci -q get truba_proxy.settings.gomemlimit || echo "32MiB")"
+	mem_total="$(awk '/MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null || echo 0)"
+
+	if [ "$low_ram_mode" = "1" ]; then
+		is_low_ram=1
+	elif [ "$low_ram_mode" = "auto" ] && [ "$mem_total" -le 131072 ] 2>/dev/null; then
+		is_low_ram=1
+	fi
+
+	mkdir -p /tmp/truba_proxy
+
+	procd_open_instance "main"
+	procd_set_param command "$singbox_bin" run -c "$CONF_FILE"
+	procd_set_param pidfile "/tmp/truba_proxy/sing-box.pid"
+	procd_set_param respawn
+	procd_set_param limits nofile="65536 65536"
+
+	if [ "$is_low_ram" -eq 1 ]; then
+		procd_set_param env GOGC=20 GOMEMLIMIT="$gomemlimit"
+	fi
+
+	procd_close_instance
+}
+
+stop_service() {
+	if [ -x "$ORCH_UC" ]; then
+		ucode "$ORCH_UC" stop-net >/dev/null 2>&1 || true
+	fi
+}
+
+reload_service() {
+	if [ -x "$ORCH_UC" ]; then
+		ucode "$ORCH_UC" reload >/dev/null 2>&1 || true
+	fi
+}

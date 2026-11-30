@@ -17,6 +17,10 @@ const PKG_GROUPS = [
 	{
 		id: 'dns_full',
 		title: 'Расширенный DNS'
+	},
+	{
+		id: 'proxy_core',
+		title: 'Прокси-оркестратор (truba-proxy / sing-box)'
 	}
 ];
 
@@ -101,6 +105,78 @@ const PKG_CATALOG = [
 		check_kind: 'dnsmasq_nftset',
 		manual_cmd_opkg: 'opkg update && opkg remove dnsmasq && opkg install dnsmasq-full',
 		manual_cmd_apk: 'apk update && apk del dnsmasq && apk add dnsmasq-full'
+	},
+	{
+		pkg: 'sing-box',
+		alt_pkgs: ['podkop-engine', 'sing-box-extended'],
+		group: 'proxy_core',
+		title: 'Прокси-ядро sing-box',
+		desc: 'Ядро маршрутизации трафика (TUN/TPROXY, Clash API, Shadowsocks/VLESS/Hysteria/WARP)',
+		one_click_safe: true,
+		check_kind: 'bin',
+		bins: ['/usr/bin/sing-box-extended', '/usr/bin/podkop-engine', '/usr/bin/sing-box', '/usr/sbin/sing-box', '/opt/bin/sing-box', '/opt/sing-box/sing-box']
+	},
+	{
+		pkg: 'kmod-tun',
+		alt_pkgs: [],
+		group: 'proxy_core',
+		title: 'Модуль ядра TUN',
+		desc: 'Виртуальный сетевой интерфейс для перехвата сетевого трафика',
+		one_click_safe: true,
+		check_kind: 'kmod_all',
+		kmods: ['tun']
+	},
+	{
+		pkg: 'kmod-nft-tproxy',
+		alt_pkgs: [],
+		group: 'proxy_core',
+		title: 'Модуль nftables TPROXY',
+		desc: 'Прозрачный прокси-перехват TCP/UDP без накладных расходов TUN/userspace',
+		one_click_safe: true,
+		check_kind: 'kmod_all',
+		kmods: ['nft_tproxy']
+	},
+	{
+		pkg: 'kmod-nft-socket',
+		alt_pkgs: [],
+		group: 'proxy_core',
+		title: 'Модуль nftables socket',
+		desc: 'Быстрое сопоставление существующих сокетов для TPROXY',
+		one_click_safe: true,
+		check_kind: 'kmod_all',
+		kmods: ['nft_socket']
+	},
+	{
+		pkg: 'ca-bundle',
+		alt_pkgs: ['ca-certificates'],
+		group: 'proxy_core',
+		title: 'Системные SSL/TLS сертификаты',
+		desc: 'Необходимы для защищённых соединений DoH, подписок и прокси узлов',
+		one_click_safe: true,
+		check_kind: 'file',
+		path: '/etc/ssl/certs/ca-certificates.crt'
+	},
+	{
+		pkg: 'curl',
+		alt_pkgs: [],
+		group: 'proxy_core',
+		title: 'Утилита curl',
+		desc: 'Загрузка подписок, правил гео-баз и проверка узлов',
+		one_click_safe: true,
+		check_kind: 'bin',
+		bins: ['/usr/bin/curl', '/bin/curl', '/opt/bin/curl']
+	},
+	{
+		pkg: 'truba-proxy',
+		alt_pkgs: [],
+		group: 'proxy_core',
+		title: 'Оркестратор truba-proxy',
+		desc: 'Управляющий сервис маршрутизации, правил, портов и DNS',
+		one_click_safe: false,
+		check_kind: 'file',
+		path: '/usr/libexec/truba_proxy.uc',
+		manual_cmd_opkg: 'opkg update && opkg install truba-proxy',
+		manual_cmd_apk: 'apk update && apk add --allow-untrusted truba-proxy'
 	}
 ];
 
@@ -333,6 +409,13 @@ function get_system_packages() {
 				runtime_detail = 'Текущий dnsmasq собран без поддержки nftset';
 			else
 				runtime_detail = 'dnsmasq не найден';
+		} else if (spec.check_kind == 'file') {
+			let f_ok = (spec.path && (fs.stat(spec.path) != null || fs.access(spec.path, 'r')));
+			runtime_ok = f_ok ? true : false;
+			if (runtime_ok)
+				runtime_detail = 'Файл найден: ' + spec.path;
+			else
+				runtime_detail = 'Файл не найден: ' + spec.path;
 		}
 
 		let installed = (pm.type != 'none') ? ((matched_pkg != null) || runtime_ok) : runtime_ok;
@@ -529,7 +612,7 @@ function install_system_packages(packages_arg, group_arg, update_index) {
 
 	let modprobe_bin = find_bin(['/sbin/modprobe', '/usr/sbin/modprobe', '/bin/modprobe', '/usr/bin/modprobe']);
 	if (modprobe_bin) {
-		let mods = ['sch_htb', 'cls_fw', 'sch_fq_codel', 'ifb', 'sch_cake'];
+		let mods = ['sch_htb', 'cls_fw', 'sch_fq_codel', 'ifb', 'sch_cake', 'tun', 'nft_tproxy', 'nft_socket'];
 		for (let i = 0; i < length(mods); i++)
 			system([modprobe_bin, '-q', mods[i]]);
 	}

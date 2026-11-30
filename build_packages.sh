@@ -53,6 +53,7 @@ Usage: ./build_packages.sh [options]
 Builds OpenWrt packages for Observatory using official openwrt/sdk container images:
   - luci-app-observatory (all-arch frontend, ucode, rpcd, QoS, ACL)
   - observatory-daemon   (arch-specific native C++20 HTTP/WS telemetry daemon)
+  - truba-proxy          (optional all-arch router proxy orchestrator & sing-box manager)
 
 OpenWrt 25.12+ and 'main' produce native .apk packages; 'openwrt-24.10' produces .ipk.
 
@@ -290,6 +291,12 @@ has_existing_luci_pkg() {
 	find "${dir}" -maxdepth 1 -type f \( -name 'luci-app-observatory*.apk' -o -name 'luci-app-observatory*.ipk' \) -print -quit 2>/dev/null | grep -q .
 }
 
+has_existing_truba_pkg() {
+	local dir="${OUT_DIR_ABS}/all"
+	[ -d "${dir}" ] || return 1
+	find "${dir}" -maxdepth 1 -type f \( -name 'truba-proxy*.apk' -o -name 'truba-proxy*.ipk' \) -print -quit 2>/dev/null | grep -q .
+}
+
 run_single_target() {
 	local entry="$1"
 	local build_luci="$2"
@@ -380,7 +387,7 @@ if [ "${PARALLEL}" -le 1 ]; then
 		IFS='|' read -r arch target tier desc <<< "${entry}"
 		image="openwrt/sdk:${target}-${TAG}"
 		build_luci=0
-		if ! has_existing_luci_pkg; then
+		if ! has_existing_luci_pkg || { [ -d "${SCRIPT_DIR}/truba-proxy" ] && ! has_existing_truba_pkg; }; then
 			build_luci=1
 		fi
 		log_file="${OUT_DIR_ABS}/logs/${arch}.log"
@@ -450,7 +457,7 @@ else
 		IFS='|' read -r arch target tier desc <<< "${entry}"
 		image="openwrt/sdk:${target}-${TAG}"
 		build_luci=0
-		if [ "${idx}" -eq 0 ] && ! has_existing_luci_pkg; then
+		if [ "${idx}" -eq 0 ] && { ! has_existing_luci_pkg || { [ -d "${SCRIPT_DIR}/truba-proxy" ] && ! has_existing_truba_pkg; }; }; then
 			build_luci=1
 		fi
 		log_file="${OUT_DIR_ABS}/logs/${arch}.log"
@@ -468,14 +475,14 @@ else
 		wait_one_slot
 	done
 
-	# Ensure all-arch luci-app-observatory is built even if idx=0 failed under --continue-on-error
-	if ! has_existing_luci_pkg && [ "${#BUILT_ARCHES[@]}" -gt 0 ]; then
+	# Ensure all-arch luci-app-observatory and truba-proxy are built even if idx=0 failed under --continue-on-error
+	if { ! has_existing_luci_pkg || { [ -d "${SCRIPT_DIR}/truba-proxy" ] && ! has_existing_truba_pkg; }; } && [ "${#BUILT_ARCHES[@]}" -gt 0 ]; then
 		fallback_arch="${BUILT_ARCHES[0]}"
 		for entry in "${QUEUE[@]}"; do
 			IFS='|' read -r arch _ _ _ <<< "${entry}"
 			if [ "${arch}" = "${fallback_arch}" ]; then
 				echo ""
-				echo "==> Building all-arch luci-app-observatory via fallback target ${fallback_arch}..."
+				echo "==> Building all-arch packages via fallback target ${fallback_arch}..."
 				run_single_target "${entry}" "1" "${OUT_DIR_ABS}/logs/${fallback_arch}_luci.log" || FAILED_ARCHES+=("${fallback_arch}:luci")
 				break
 			fi
@@ -500,25 +507,30 @@ Observatory — OpenWrt Installation Guide
 
 OpenWrt 25.12+ / snapshots (.apk):
 ----------------------------------
-1. Copy both packages to /tmp on the router:
+1. Copy packages to /tmp on the router:
      - all/luci-app-observatory-*.apk
      - <your_arch>/observatory-daemon-*.apk
+     - all/truba-proxy-*.apk (optional router proxy orchestrator)
 
 2. Install on the router:
      apk add --allow-untrusted /tmp/luci-app-observatory-*.apk /tmp/observatory-daemon-*.apk
+     # Or including truba-proxy orchestrator:
+     apk add --allow-untrusted /tmp/luci-app-observatory-*.apk /tmp/observatory-daemon-*.apk /tmp/truba-proxy-*.apk
 
    Note: Check your router architecture first with:
      apk --print-arch   (or: uname -m / ubus call system board)
 
 3. Uninstall cleanly from the router:
-     apk del luci-app-observatory observatory-daemon
+     apk del luci-app-observatory observatory-daemon truba-proxy
 
 OpenWrt 24.10 (.ipk fallback):
 ------------------------------
   opkg update
   opkg install /tmp/luci-app-observatory_*.ipk /tmp/observatory-daemon_*.ipk
+  # Optional truba-proxy orchestrator:
+  opkg install /tmp/truba-proxy_*.ipk
   # Remove:
-  opkg remove luci-app-observatory observatory-daemon
+  opkg remove luci-app-observatory observatory-daemon truba-proxy
 EOF
 
 echo ""

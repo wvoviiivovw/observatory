@@ -1,6 +1,7 @@
 #include "cgi_bridge.hpp"
 #include "collector.hpp"
 #include "http_ws.hpp"
+#include "proxy_geo.hpp"
 
 #include <atomic>
 #include <csignal>
@@ -48,6 +49,9 @@ void print_usage(const char* prog) {
                  "  --pidfile <path>  Write PID file\n"
                  "  --poll-ms <ms>    Fast collector interval ms (250..10000)\n"
                  "  --no-auth         Disable OpenWrt session auth check\n"
+                 "  --geo-inspect <file.dat>                     Print tags of geoip/geosite .dat as JSON\n"
+                 "  --geo-export <file.dat> <tags_csv> <out.json> Export tags as sing-box rule-set v3\n"
+                 "  --geo-kind auto|geosite|geoip                 Kind hint for --geo-* (default auto)\n"
                  "  --help            Show this help\n",
                  prog);
 }
@@ -77,6 +81,37 @@ int main(int argc, char** argv) {
     }
     if (is_cgi) {
         return sm::run_cgi_bridge();
+    }
+    {
+        std::string geo_inspect, geo_file, geo_tags, geo_out, geo_kind_s = "auto";
+        bool do_inspect = false, do_export = false;
+        for (int i = 1; i < argc; ++i) {
+            std::string_view a(argv[i]);
+            if (a == "--geo-inspect" && i + 1 < argc) {
+                geo_inspect = argv[++i];
+                do_inspect = true;
+            } else if (a == "--geo-export" && i + 3 < argc) {
+                geo_file = argv[++i];
+                geo_tags = argv[++i];
+                geo_out = argv[++i];
+                do_export = true;
+            } else if (a == "--geo-kind" && i + 1 < argc) {
+                geo_kind_s = argv[++i];
+            }
+        }
+        if (do_inspect || do_export) {
+            sm::proxy_geo::GeoKind gk = sm::proxy_geo::GeoKind::Auto;
+            std::string res;
+            if (!sm::proxy_geo::parse_geo_kind(geo_kind_s, gk)) {
+                res = "{\"ok\":false,\"error\":\"invalid --geo-kind\"}";
+            } else if (do_inspect) {
+                res = sm::proxy_geo::inspect_geo_file(geo_inspect, gk);
+            } else {
+                res = sm::proxy_geo::export_geo_to_singbox_json(geo_file, gk, geo_tags, geo_out);
+            }
+            std::printf("%s\n", res.c_str());
+            return res.rfind("{\"ok\":true", 0) == 0 ? 0 : 1;
+        }
     }
     std::string bind_ip = "0.0.0.0";
     uint16_t port = 9095;

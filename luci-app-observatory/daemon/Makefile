@@ -26,7 +26,7 @@ CXXFLAGS_TARGET := $(CXXFLAGS_COMMON) -O2 -static -ffunction-sections -fdata-sec
 LDFLAGS_TARGET := -static -Wl,--gc-sections $(TARGET_LDFLAGS) $(LIBUBUS_LIBS)
 endif
 
-SRCS := src/common.cpp src/ubus_client.cpp src/http_ws.cpp src/proc_net.cpp src/dns_log.cpp src/ctnetlink.cpp src/ebpf_reader.cpp src/history_store.cpp src/alerts.cpp src/conntrack.cpp src/proxy_api.cpp src/collector.cpp src/cgi_bridge.cpp
+SRCS := src/common.cpp src/ubus_client.cpp src/http_ws.cpp src/proc_net.cpp src/dns_log.cpp src/ctnetlink.cpp src/ebpf_reader.cpp src/history_store.cpp src/alerts.cpp src/conntrack.cpp src/proxy_api.cpp src/proxy_geo.cpp src/collector.cpp src/cgi_bridge.cpp
 HDRS := $(wildcard src/*.hpp)
 LIB_OBJS_HOST := $(SRCS:src/%.cpp=build/host/%.o)
 LIB_OBJS_ARM := $(SRCS:src/%.cpp=build/aarch64/%.o)

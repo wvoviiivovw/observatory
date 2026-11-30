@@ -1,0 +1,23 @@
+{
+	"luci-app-truba-proxy": {
+		"description": "Grant access to LuCI Truba Proxy orchestrator",
+		"read": {
+			"ubus": {
+				"luci.truba_proxy": [
+					"getStatus",
+					"checkConflicts",
+					"parseUri",
+					"getRulesetCatalog"
+				]
+			}
+		},
+		"write": {
+			"ubus": {
+				"luci.truba_proxy": [
+					"restoreNativeInternet",
+					"stopConflictingService"
+				]
+			}
+		}
+	}
+}

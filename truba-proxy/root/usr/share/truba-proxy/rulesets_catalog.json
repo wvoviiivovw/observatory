@@ -1,0 +1,458 @@
+{
+  "schema_version": 1,
+  "categories": [
+    {
+      "id": "base_ru",
+      "title": "Базовые и РФ",
+      "desc": "Локальные сети, прямые зоны РФ, списки блокировок и обхода"
+    },
+    {
+      "id": "video",
+      "title": "Видео и стриминг",
+      "desc": "Популярные видеохостинги, стриминг и музыкальные сервисы"
+    },
+    {
+      "id": "social",
+      "title": "Соцсети и мессенджеры",
+      "desc": "Мессенджеры, голосовая связь и социальные сети"
+    },
+    {
+      "id": "ai_dev",
+      "title": "AI и Разработка",
+      "desc": "Нейросети, LLM, среды разработки и облачные репозитории"
+    },
+    {
+      "id": "gaming",
+      "title": "Игровые платформы",
+      "desc": "Магазины игр, игровые лаунчеры и онлайн-сервисы"
+    },
+    {
+      "id": "filter",
+      "title": "Фильтрация и торренты",
+      "desc": "Блокировка рекламы и прямой пропуск торрент-трафика"
+    }
+  ],
+  "items": [
+    {
+      "id": "private",
+      "category": "base_ru",
+      "title": "Локальные и частные сети (RFC1918)",
+      "desc": "LAN, loopback, multicast и служебные приватные диапазоны",
+      "format": "binary",
+      "default_action": "direct",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geoip-private.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geoip-private.srs"
+    },
+    {
+      "id": "ru_direct",
+      "category": "base_ru",
+      "title": "Российские сервисы (Direct)",
+      "desc": "Зона .ru, .рф и инфраструктура российских сервисов напрямую",
+      "format": "binary",
+      "default_action": "direct",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-ru.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-ru.srs"
+    },
+    {
+      "id": "ru_blocked",
+      "category": "base_ru",
+      "title": "Заблокированные в РФ ресурсы (itdoginfo)",
+      "desc": "Список заблокированных сайтов от itdoginfo (allow-domains)",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/itdoginfo/allow-domains/release/sing-box-ruleset/allow-domains.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/itdoginfo/allow-domains@release/sing-box-ruleset/allow-domains.srs"
+    },
+    {
+      "id": "refilter",
+      "category": "base_ru",
+      "title": "Re:filter",
+      "desc": "Списки доменов и IP проектов цифровой свободы Re:filter",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-refilter.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-refilter.srs"
+    },
+    {
+      "id": "antifilter_ip",
+      "category": "base_ru",
+      "title": "Antifilter Community IP",
+      "desc": "Актуальные IP-адреса заблокированных подсетей от Antifilter",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geoip-antifilter.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geoip-antifilter.srs"
+    },
+    {
+      "id": "youtube",
+      "category": "video",
+      "title": "YouTube / Google Video",
+      "desc": "Видеохостинг YouTube и связанные CDN сервисы Googlevideo",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-youtube.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-youtube.srs"
+    },
+    {
+      "id": "twitch",
+      "category": "video",
+      "title": "Twitch",
+      "desc": "Стриминговая платформа Twitch и видеопотоки",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-twitch.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-twitch.srs"
+    },
+    {
+      "id": "netflix",
+      "category": "video",
+      "title": "Netflix",
+      "desc": "Фильмы и сериалы Netflix",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-netflix.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-netflix.srs"
+    },
+    {
+      "id": "tiktok",
+      "category": "video",
+      "title": "TikTok",
+      "desc": "Видеоплатформа TikTok и ByteDance сервисы",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-tiktok.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-tiktok.srs"
+    },
+    {
+      "id": "spotify",
+      "category": "video",
+      "title": "Spotify",
+      "desc": "Музыкальный стриминговый сервис Spotify",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-spotify.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-spotify.srs"
+    },
+    {
+      "id": "soundcloud",
+      "category": "video",
+      "title": "SoundCloud",
+      "desc": "Музыкальная платформа SoundCloud",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-soundcloud.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-soundcloud.srs"
+    },
+    {
+      "id": "discord",
+      "category": "social",
+      "title": "Discord",
+      "desc": "Текстовые каналы, голосовые серверы и медиапотоки Discord",
+      "format": "binary",
+      "default_action": "route",
+      "suggested_ports": ["50000-50100"],
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-discord.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-discord.srs"
+    },
+    {
+      "id": "telegram",
+      "category": "social",
+      "title": "Telegram",
+      "desc": "Мессенджер Telegram, датацентры и медиасерверы",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-telegram.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-telegram.srs"
+    },
+    {
+      "id": "instagram",
+      "category": "social",
+      "title": "Instagram",
+      "desc": "Социальная сеть Instagram и CDN медиаданных",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-instagram.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-instagram.srs"
+    },
+    {
+      "id": "facebook_meta",
+      "category": "social",
+      "title": "Facebook / Meta",
+      "desc": "Сервисы Meta, Facebook и связанные CDN",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-facebook.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-facebook.srs"
+    },
+    {
+      "id": "twitter_x",
+      "category": "social",
+      "title": "Twitter (X)",
+      "desc": "Социальная сеть X / Twitter, t.co и медиа-хостинги",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-twitter.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-twitter.srs"
+    },
+    {
+      "id": "whatsapp",
+      "category": "social",
+      "title": "WhatsApp",
+      "desc": "Мессенджер WhatsApp, голосовая связь и передача файлов",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-whatsapp.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-whatsapp.srs"
+    },
+    {
+      "id": "signal",
+      "category": "social",
+      "title": "Signal",
+      "desc": "Защищённый мессенджер Signal",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-signal.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-signal.srs"
+    },
+    {
+      "id": "reddit",
+      "category": "social",
+      "title": "Reddit",
+      "desc": "Платформа обсуждений Reddit и медиа-серверы",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-reddit.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-reddit.srs"
+    },
+    {
+      "id": "linkedin",
+      "category": "social",
+      "title": "LinkedIn",
+      "desc": "Профессиональная социальная сеть LinkedIn",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-linkedin.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-linkedin.srs"
+    },
+    {
+      "id": "openai",
+      "category": "ai_dev",
+      "title": "OpenAI / ChatGPT",
+      "desc": "ChatGPT, OpenAI API и платформа разработчиков",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-openai.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-openai.srs"
+    },
+    {
+      "id": "anthropic_claude",
+      "category": "ai_dev",
+      "title": "Anthropic / Claude",
+      "desc": "Веб-интерфейс claude.ai и API Anthropic",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-anthropic.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-anthropic.srs"
+    },
+    {
+      "id": "gemini_ai",
+      "category": "ai_dev",
+      "title": "Google Gemini AI",
+      "desc": "Google Gemini, AI Studio и сопутствующие сервисы",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-google-gemini.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-google-gemini.srs"
+    },
+    {
+      "id": "github_copilot",
+      "category": "ai_dev",
+      "title": "GitHub Copilot",
+      "desc": "Кодогенерация, дополнение кода и чат GitHub Copilot",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-github-copilot.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-github-copilot.srs"
+    },
+    {
+      "id": "cursor_ai",
+      "category": "ai_dev",
+      "title": "Cursor AI",
+      "desc": "Редактор кода Cursor AI и сервисы индексации",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-cursor.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-cursor.srs"
+    },
+    {
+      "id": "jetbrains",
+      "category": "ai_dev",
+      "title": "JetBrains & AI",
+      "desc": "Экосистема IDE JetBrains, AI Assistant и репозитории плагинов",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-jetbrains.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-jetbrains.srs"
+    },
+    {
+      "id": "docker",
+      "category": "ai_dev",
+      "title": "Docker Hub",
+      "desc": "Docker Hub, реестры образов и загрузка контейнеров",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-docker.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-docker.srs"
+    },
+    {
+      "id": "huggingface",
+      "category": "ai_dev",
+      "title": "Hugging Face",
+      "desc": "Репозитории моделей машинного обучения, датасетов и Spaces",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-huggingface.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-huggingface.srs"
+    },
+    {
+      "id": "notion",
+      "category": "ai_dev",
+      "title": "Notion",
+      "desc": "Рабочее пространство Notion и Notion AI",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-notion.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-notion.srs"
+    },
+    {
+      "id": "figma",
+      "category": "ai_dev",
+      "title": "Figma",
+      "desc": "Инструмент совместного дизайна Figma и FigJam",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-figma.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-figma.srs"
+    },
+    {
+      "id": "canva",
+      "category": "ai_dev",
+      "title": "Canva",
+      "desc": "Платформа графического дизайна Canva",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-canva.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-canva.srs"
+    },
+    {
+      "id": "steam",
+      "category": "gaming",
+      "title": "Steam",
+      "desc": "Магазин игр Steam, сообщество и серверы загрузки",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-steam.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-steam.srs"
+    },
+    {
+      "id": "playstation",
+      "category": "gaming",
+      "title": "PlayStation Network",
+      "desc": "Сервисы PlayStation Network (PSN) и PS Store",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-playstation.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-playstation.srs"
+    },
+    {
+      "id": "xbox",
+      "category": "gaming",
+      "title": "Xbox Live",
+      "desc": "Игровая сеть Xbox Live и Microsoft Store Gaming",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-xbox.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-xbox.srs"
+    },
+    {
+      "id": "nintendo",
+      "category": "gaming",
+      "title": "Nintendo Switch Online",
+      "desc": "Nintendo eShop и онлайн-сервисы Nintendo",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-nintendo.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-nintendo.srs"
+    },
+    {
+      "id": "roblox",
+      "category": "gaming",
+      "title": "Roblox",
+      "desc": "Игровая метаверс платформа Roblox",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-roblox.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-roblox.srs"
+    },
+    {
+      "id": "epicgames",
+      "category": "gaming",
+      "title": "Epic Games",
+      "desc": "Epic Games Store, Fortnite и сервисы авторизации Epic Online",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-epicgames.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-epicgames.srs"
+    },
+    {
+      "id": "battlenet",
+      "category": "gaming",
+      "title": "Blizzard Battle.net",
+      "desc": "Игры и сервисы Blizzard Battle.net",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-battlenet.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-battlenet.srs"
+    },
+    {
+      "id": "riot",
+      "category": "gaming",
+      "title": "Riot Games",
+      "desc": "Riot Games (League of Legends, Valorant, Riot Client)",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-riot.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-riot.srs"
+    },
+    {
+      "id": "supercell",
+      "category": "gaming",
+      "title": "Supercell",
+      "desc": "Мобильные игры Supercell (Brawl Stars, Clash of Clans)",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-supercell.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-supercell.srs"
+    },
+    {
+      "id": "ads_block",
+      "category": "filter",
+      "title": "Блокировка рекламы (AdBlock)",
+      "desc": "Баннерные сети, рекламные трекеры и телеметрия (category-ads-all)",
+      "format": "binary",
+      "default_action": "reject",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-category-ads-all.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-category-ads-all.srs"
+    },
+    {
+      "id": "torrent_direct",
+      "category": "filter",
+      "title": "BitTorrent напрямую (Direct)",
+      "desc": "P2P и BitTorrent трекеры напрямую в обход прокси (category-bittorrent)",
+      "format": "binary",
+      "default_action": "direct",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-category-bittorrent.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-category-bittorrent.srs"
+    }
+  ]
+}
