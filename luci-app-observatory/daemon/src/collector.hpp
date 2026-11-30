@@ -10,6 +10,7 @@
 #include "http_ws.hpp"
 #include "proc_net.hpp"
 #include "proxy_api.hpp"
+#include "proxy_geo.hpp"
 #include "ubus_client.hpp"
 
 #include <atomic>
@@ -59,6 +60,34 @@ struct DnsProbeResult {
     double upstream_icmp_rtt_ms{-1.0};
 };
 
+struct TrubaWatchdogDecision {
+    bool trigger_restart{false};
+    int consecutive_failures{0};
+    int64_t next_backoff_ms{30000};
+};
+
+class TrubaWatchdog {
+public:
+    static constexpr int64_t kBackoffStepsMs[4] = {30000, 60000, 120000, 300000};
+
+    static bool parse_uci_watchdog_active(std::string_view uci_text) noexcept;
+    static bool is_pid_alive(pid_t pid) noexcept;
+    static pid_t read_pid_file(std::string_view path) noexcept;
+
+    TrubaWatchdogDecision evaluate(int64_t now_steady_ms, bool active, bool pid_alive) noexcept;
+
+    int consecutive_failures() const noexcept { return consecutive_failures_; }
+    size_t backoff_index() const noexcept { return backoff_idx_; }
+    int64_t last_restart_ms() const noexcept { return last_restart_ms_; }
+    void reset() noexcept;
+
+private:
+    int consecutive_failures_{0};
+    int alive_streak_{0};
+    size_t backoff_idx_{0};
+    int64_t last_restart_ms_{0};
+};
+
 class CollectorEngine {
 public:
     explicit CollectorEngine(HttpWsServer& server);
@@ -101,6 +130,8 @@ private:
                                     const FastSnapshot& fast,
                                     const ConntrackSnapshot& ct,
                                     double wan_rtt_ms);
+    void run_truba_watchdog_tick(int64_t now_s_ms);
+    void broadcast_alert_item(const AlertItem& item);
     void compute_wan_byte_deltas(const FastSnapshot& fast, uint64_t& rx_delta_out, uint64_t& tx_delta_out);
 
     // Auth helpers
@@ -139,6 +170,8 @@ private:
     HttpResponse handle_proxy_select(const HttpRequest& req);
     HttpResponse handle_proxy_delay(const HttpRequest& req);
     HttpResponse handle_proxy_close(const HttpRequest& req);
+    HttpResponse handle_proxy_geo_upload(const HttpRequest& req);
+    HttpResponse handle_proxy_geo_inspect(const HttpRequest& req);
 
     // Native DNS + ICMP helpers (for 3-metric DNS RTT separation)
     DnsProbeResult run_dns_and_icmp_probe(const std::string& active_upstream);
@@ -228,6 +261,12 @@ private:
     std::jthread ct_dns_thread_;
     std::jthread slow_thread_;
     std::jthread proxy_live_thread_;
+
+    // truba-proxy watchdog state (accessed from slow_thread_ and joined on stop())
+    TrubaWatchdog truba_watchdog_;
+    int64_t last_watchdog_check_ms_{0};
+    std::atomic<bool> watchdog_restart_inflight_{false};
+    std::jthread watchdog_restart_thread_;
 };
 
 }  // namespace sm

@@ -278,6 +278,30 @@ int run_cgi_bridge() {
 	} else if (ep == "proxy_close") {
 		method = "POST";
 		path = "/api/proxy/close";
+	} else if (ep == "proxy_geo_upload") {
+		method = "POST";
+		path = "/api/proxy/geo/upload";
+		auto is_safe_tok = [](std::string_view sv) {
+			if (sv.empty() || sv.size() > 96) return false;
+			for (unsigned char c : sv) {
+				if (!(std::isalnum(c) || c == '.' || c == '_' || c == '-')) return false;
+			}
+			return true;
+		};
+		std::string gname = qs_param(qs, "name");
+		std::string gkind = qs_param(qs, "kind");
+		std::string gstor = qs_param(qs, "storage");
+		std::string q;
+		if (is_safe_tok(gname)) q += "name=" + gname;
+		if (is_safe_tok(gkind)) {
+			if (!q.empty()) q.push_back('&');
+			q += "kind=" + gkind;
+		}
+		if (is_safe_tok(gstor)) {
+			if (!q.empty()) q.push_back('&');
+			q += "storage=" + gstor;
+		}
+		if (!q.empty()) path += "?" + q;
 	} else {
 		write_cgi_error(400, "invalid_endpoint");
 		return 0;
@@ -293,7 +317,8 @@ int run_cgi_bridge() {
 		const char* cl_env = std::getenv("CONTENT_LENGTH");
 		if (cl_env && !trim_sv(cl_env).empty()) {
 			auto cl = parse_u64(cl_env);
-			if (!cl || *cl > 65536) {
+			uint64_t max_body = (ep == "proxy_geo_upload") ? (32ull * 1024ull * 1024ull) : 65536ull;
+			if (!cl || *cl > max_body) {
 				write_cgi_error(400, "invalid_content_length");
 				return 0;
 			}
@@ -323,7 +348,9 @@ int run_cgi_bridge() {
 	}
 
 	int timeout_ms = 4000;
-	if (ep == "proxy_maintenance" || ep == "proxy_provider_update" ||
+	if (ep == "proxy_geo_upload") {
+		timeout_ms = 30000;
+	} else if (ep == "proxy_maintenance" || ep == "proxy_provider_update" ||
 	    ep == "proxy_delay" || ep == "proxy_close_batch" || ep == "rpc") {
 		timeout_ms = 15000;
 	}
@@ -352,7 +379,8 @@ int run_cgi_bridge() {
 	if (!sid.empty()) req += "X-Session-Id: " + sid + "\r\n";
 	if (!cookie.empty()) req += "Cookie: " + cookie + "\r\n";
 	if (!body.empty()) {
-		req += "Content-Type: application/json\r\nContent-Length: " + std::to_string(body.size()) + "\r\n";
+		const char* ctype = (ep == "proxy_geo_upload") ? "application/octet-stream" : "application/json";
+		req += std::string("Content-Type: ") + ctype + "\r\nContent-Length: " + std::to_string(body.size()) + "\r\n";
 	} else if (method == "POST") {
 		req += "Content-Length: 0\r\n";
 	}

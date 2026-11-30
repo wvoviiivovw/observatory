@@ -5,17 +5,41 @@
 			"ubus": {
 				"luci.truba_proxy": [
 					"getStatus",
-					"checkConflicts",
+					"getConfig",
+					"previewConfig",
 					"parseUri",
-					"getRulesetCatalog"
+					"checkConflicts",
+					"getRulesetCatalog",
+					"inspectGeoAsset",
+					"exportBackup"
 				]
 			}
 		},
 		"write": {
 			"ubus": {
 				"luci.truba_proxy": [
+					"saveGlobal",
+					"saveSubscription",
+					"deleteSubscription",
+					"refreshSubscription",
+					"saveOutbound",
+					"deleteOutbound",
+					"saveSection",
+					"deleteSection",
+					"savePortRule",
+					"deletePortRule",
+					"saveClientPolicy",
+					"deleteClientPolicy",
+					"saveCustomRuleset",
+					"deleteCustomRuleset",
+					"saveGeoAsset",
+					"deleteGeoAsset",
+					"quickAddDomain",
+					"importBackup",
+					"applyConfig",
 					"restoreNativeInternet",
-					"stopConflictingService"
+					"stopConflictingService",
+					"generateWarp"
 				]
 			}
 		}

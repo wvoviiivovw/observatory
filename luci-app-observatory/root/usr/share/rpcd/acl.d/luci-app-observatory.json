@@ -20,6 +20,16 @@
 					"getSystemPackages",
 					"getFirewallData"
 				],
+				"luci.truba_proxy": [
+					"getStatus",
+					"getConfig",
+					"previewConfig",
+					"parseUri",
+					"checkConflicts",
+					"getRulesetCatalog",
+					"inspectGeoAsset",
+					"exportBackup"
+				],
 				"iwinfo": [
 					"devices",
 					"assoclist",
@@ -60,6 +70,30 @@
 					"toggleFirewallRule",
 					"saveFirewallZone",
 					"toggleFirewallForwarding"
+				],
+				"luci.truba_proxy": [
+					"saveGlobal",
+					"saveSubscription",
+					"deleteSubscription",
+					"refreshSubscription",
+					"saveOutbound",
+					"deleteOutbound",
+					"saveSection",
+					"deleteSection",
+					"savePortRule",
+					"deletePortRule",
+					"saveClientPolicy",
+					"deleteClientPolicy",
+					"saveCustomRuleset",
+					"deleteCustomRuleset",
+					"saveGeoAsset",
+					"deleteGeoAsset",
+					"quickAddDomain",
+					"importBackup",
+					"applyConfig",
+					"restoreNativeInternet",
+					"stopConflictingService",
+					"generateWarp"
 				]
 			}
 		}

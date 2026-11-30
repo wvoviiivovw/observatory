@@ -126,11 +126,13 @@ const char* status_phrase(int code) {
 		case 403: return "Forbidden";
 		case 404: return "Not Found";
 		case 405: return "Method Not Allowed";
+		case 413: return "Payload Too Large";
 		case 429: return "Too Many Requests";
 		case 500: return "Internal Server Error";
 		case 502: return "Bad Gateway";
 		case 503: return "Service Unavailable";
 		case 504: return "Gateway Timeout";
+		case 507: return "Insufficient Storage";
 		default: return (code >= 200 && code < 300) ? "OK" : "Error";
 	}
 }
@@ -1100,7 +1102,16 @@ void HttpWsServer::handle_io(int fd, uint32_t events) {
 				Conn& c = it->second;
 				c.last_activity_ms = now_steady_ms();
 				c.in_buf.append(buf, static_cast<size_t>(n));
-				if (c.in_buf.size() - c.in_offset > 2 * 1024 * 1024) {
+				size_t max_in_buf = 2u * 1024u * 1024u;
+				if (!c.is_ws) {
+					std::string_view unread_hdr(c.in_buf.data() + c.in_offset,
+						std::min<size_t>(c.in_buf.size() - c.in_offset, 64));
+					if (unread_hdr.rfind("POST /api/proxy/geo/upload?", 0) == 0 ||
+					    unread_hdr.rfind("POST /api/proxy/geo/upload ", 0) == 0) {
+						max_in_buf = 32u * 1024u * 1024u + 65536u;
+					}
+				}
+				if (c.in_buf.size() - c.in_offset > max_in_buf) {
 					close_conn(fd);
 					return;
 				}
@@ -1205,7 +1216,10 @@ bool HttpWsServer::process_http_conn(Conn& c) {
 		size_t content_len = 0;
 		if (auto cl_str = req.header("content-length"); !cl_str.empty()) {
 			auto cl_opt = parse_u64(cl_str);
-			if (!cl_opt || *cl_opt > 1024 * 1024) return false;
+			const size_t max_body = (req.method == "POST" && req.path == "/api/proxy/geo/upload")
+				? (32u * 1024u * 1024u)
+				: (1024u * 1024u);
+			if (!cl_opt || *cl_opt > max_body) return false;
 			content_len = static_cast<size_t>(*cl_opt);
 		}
 		if (unread.size() < hdr_end + 4 + content_len) return true; // wait for body

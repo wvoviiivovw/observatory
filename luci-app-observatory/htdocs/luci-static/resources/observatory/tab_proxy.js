@@ -5,6 +5,11 @@
 'require observatory.utils as utils';
 'require observatory.icons as icons';
 'require observatory.proxy_panels as proxy_panels';
+'require observatory.truba_api as truba_api';
+'require observatory.proxy_sections_ui as proxy_sections_ui';
+'require observatory.proxy_nodes_ui as proxy_nodes_ui';
+'require observatory.proxy_geo_ui as proxy_geo_ui';
+'require observatory.proxy_settings_ui as proxy_settings_ui';
 
 return baseclass.extend({
 	create: function(ctx) {
@@ -160,9 +165,220 @@ return baseclass.extend({
 			fetchProxyRules: fetchProxyRules,
 			fetchProxyProviders: fetchProxyProviders,
 			fetchProxyLogs: fetchProxyLogs,
+			fetchProxyData: fetchProxyData,
 			runTestDomain: runTestDomain,
-			renderSubTabPanel: renderSubTabPanel
+			runProxyDelayTest: function(targetName) { return runProxyDelayTest(targetName); },
+			renderSubTabPanel: renderSubTabPanel,
+			fetchTrubaStatus: fetchTrubaStatus,
+			fetchTrubaConfig: fetchTrubaConfig,
+			fetchTrubaCatalog: fetchTrubaCatalog,
+			switchProxySubTab: function(id) { switchProxySubTab(id); }
 		};
+
+		function getSubTabDefs() {
+			if (ctx.state.trubaAvailable) {
+				return [
+					{ id: 'overview', label: 'Обзор и сессии' },
+					{ id: 'sections', label: 'Секции и порты' },
+					{ id: 'nodes', label: 'Узлы и подписки' },
+					{ id: 'geo', label: 'Списки и Geo' },
+					{ id: 'devices', label: 'Устройства' },
+					{ id: 'core', label: 'Ядро и DNS' },
+					{ id: 'rules', label: 'Правила и тест' },
+					{ id: 'providers', label: 'Провайдеры' },
+					{ id: 'logs', label: 'Логи' }
+				];
+			}
+			return [
+				{ id: 'overview', label: 'Обзор и сессии' },
+				{ id: 'rules', label: 'Правила и тест' },
+				{ id: 'providers', label: 'Провайдеры' },
+				{ id: 'logs', label: 'Логи' }
+			];
+		}
+
+		function rebuildSubTabsBar(scopeNode) {
+			var rootNode = (scopeNode && scopeNode.querySelector) ? scopeNode : ctx.contentEl;
+			var proxyRoot = (rootNode && rootNode.id === 'sm-proxy-root') ? rootNode : (rootNode ? rootNode.querySelector('#sm-proxy-root') : null);
+			if (!proxyRoot) return;
+			var barHost = proxyRoot.querySelector('#sm-proxy-subtabs');
+			if (!barHost) return;
+			barHost.innerHTML = '';
+			var defs = getSubTabDefs();
+			barHost.appendChild(E('div', { 'role': 'tablist', 'aria-label': 'Разделы Proxy', 'style': 'display:flex;gap:6px;flex-wrap:wrap;' }, defs.map(function(st) {
+				var active = getProxySubTab() === st.id;
+				return E('button', {
+					'type': 'button',
+					'role': 'tab',
+					'data-proxy-subtab': st.id,
+					'class': 'obs-chip',
+					'aria-pressed': active ? 'true' : 'false',
+					'click': function() { switchProxySubTab(st.id, proxyRoot); }
+				}, st.label);
+			})));
+		}
+
+		function probeTrubaAvailable() {
+			if (ctx.trubaProbeInFlight) return;
+			ctx.trubaProbeInFlight = true;
+			truba_api.detectAvailable(false).then(function(avail) {
+				ctx.trubaProbeInFlight = false;
+				if (!ctx.root.isConnected) return;
+				var changed = (ctx.state.trubaAvailable !== avail);
+				ctx.state.trubaAvailable = !!avail;
+				if (avail) {
+					ctx.state.trubaStatus = truba_api.getLastStatus();
+					if (!ctx.state.trubaConfig && !ctx.state.trubaConfigLoading)
+						fetchTrubaConfig(false);
+					if (!ctx.state.trubaCatalog && !ctx.state.trubaCatalogLoading)
+						fetchTrubaCatalog(false);
+				}
+				if (changed && ctx.state.activeTab === 'proxy') {
+					rebuildSubTabsBar(ctx.contentEl);
+					updateProxyInPlace(ctx.contentEl, ctx.state.proxyData);
+				}
+			}).catch(function() {
+				ctx.trubaProbeInFlight = false;
+			});
+		}
+
+		function fetchTrubaStatus(force) {
+			if (ctx.state.trubaStatusLoading && !force) return;
+			ctx.state.trubaStatusLoading = true;
+			truba_api.getStatus().then(function(res) {
+				ctx.state.trubaStatusLoading = false;
+				if (!ctx.root.isConnected) return;
+				if (res && res.ok === true) {
+					ctx.state.trubaAvailable = true;
+					ctx.state.trubaStatus = res;
+				}
+				if (ctx.state.activeTab === 'proxy') {
+					updateProxyTopbarInPlace(ctx.contentEl, ctx.state.proxyData);
+					if (getProxySubTab() === 'core')
+						renderSubTabPanel();
+				}
+			}).catch(function() {
+				ctx.state.trubaStatusLoading = false;
+			});
+		}
+
+		function fetchTrubaConfig(force) {
+			if (ctx.state.trubaConfigLoading && !force) return;
+			ctx.state.trubaConfigLoading = true;
+			truba_api.getConfig().then(function(res) {
+				ctx.state.trubaConfigLoading = false;
+				if (!ctx.root.isConnected) return;
+				if (res && typeof res === 'object' && res.ok !== false) {
+					ctx.state.trubaConfig = res;
+					ctx.state.trubaConfigSeq = (Number(ctx.state.trubaConfigSeq) || 0) + 1;
+				}
+				if (ctx.state.activeTab === 'proxy') {
+					updateProxyTopbarInPlace(ctx.contentEl, ctx.state.proxyData);
+					if (getProxySubTab() !== 'overview')
+						renderSubTabPanel();
+				}
+			}).catch(function() {
+				ctx.state.trubaConfigLoading = false;
+			});
+		}
+
+		function fetchTrubaCatalog(force) {
+			if (ctx.state.trubaCatalogLoading && !force) return;
+			ctx.state.trubaCatalogLoading = true;
+			truba_api.getRulesetCatalog().then(function(res) {
+				ctx.state.trubaCatalogLoading = false;
+				if (!ctx.root.isConnected) return;
+				if (res && typeof res === 'object') {
+					ctx.state.trubaCatalog = res;
+				}
+				if (ctx.state.activeTab === 'proxy' && (getProxySubTab() === 'sections' || getProxySubTab() === 'geo'))
+					renderSubTabPanel();
+			}).catch(function() {
+				ctx.state.trubaCatalogLoading = false;
+			});
+		}
+
+		function injectTrubaTestActions(rulesPanelNode) {
+			if (!ctx.state.trubaAvailable || !rulesPanelNode) return;
+			var res = ctx.state.proxyTestResult;
+			if (!res || ctx.state.proxyTestLoading || !res.target) return;
+			var host = rulesPanelNode.querySelector('#sm-proxy-test-result-host');
+			if (!host) return;
+			var targetStr = String(res.target || '').trim();
+			if (!targetStr) return;
+
+			var cfg = ctx.state.trubaConfig || {};
+			var sections = Array.isArray(cfg.sections) ? cfg.sections : [];
+			var curSecId = ctx.state.trubaQuickAddSecId || (sections.length ? (sections[0].id || sections[0]['.name']) : '');
+
+			var secSel = sections.length ? E('select', {
+				'class': 'obs-inp',
+				'style': 'font-size:11.5px;padding:3px 8px;'
+			}, sections.map(function(s) {
+				var sid = s.id || s['.name'];
+				return E('option', {
+					'value': sid,
+					'selected': sid === curSecId ? 'selected' : null
+				}, 'Секция: ' + (s.name || sid));
+			})) : null;
+
+			if (secSel) {
+				secSel.addEventListener('change', function() {
+					ctx.state.trubaQuickAddSecId = secSel.value;
+				});
+			}
+
+			var addToSecBtn = E('button', {
+				'type': 'button',
+				'class': 'obs-chip',
+				'disabled': !sections.length ? 'disabled' : null,
+				'title': sections.length ? ('Добавить ' + targetStr + ' в выбранную секцию truba-proxy') : 'Сначала создайте секцию во вкладке «Секции и порты»',
+				'click': function() {
+					var sid = (secSel && secSel.value) || curSecId;
+					if (!sid) return;
+					truba_api.quickAddDomain(targetStr, 'section', sid).then(function(r) {
+						if (r && r.ok === false) {
+							ui.addNotification(null, E('p', 'Ошибка добавления в секцию: ' + (r.error || '')), 'danger');
+							return;
+						}
+						ui.addNotification(null, E('p', 'Домен/IP «' + targetStr + '» добавлен в секцию'), 'info');
+						fetchTrubaConfig(true);
+					}).catch(function(err) {
+						ui.addNotification(null, E('p', 'Ошибка quickAddDomain: ' + (err ? err.message : '')), 'danger');
+					});
+				}
+			}, [icons.svg('plus', { class: 'obs-inline-icon' }), 'В секцию']);
+
+			var addToDirectBtn = E('button', {
+				'type': 'button',
+				'class': 'obs-chip',
+				'title': 'Добавить ' + targetStr + ' в исключения (Direct)',
+				'click': function() {
+					var sid = (secSel && secSel.value) || curSecId || '';
+					truba_api.quickAddDomain(targetStr, 'direct', sid).then(function(r) {
+						if (r && r.ok === false) {
+							ui.addNotification(null, E('p', 'Ошибка добавления в Direct: ' + (r.error || '')), 'danger');
+							return;
+						}
+						ui.addNotification(null, E('p', 'Домен/IP «' + targetStr + '» добавлен в Direct (исключения)'), 'info');
+						fetchTrubaConfig(true);
+					}).catch(function(err) {
+						ui.addNotification(null, E('p', 'Ошибка quickAddDomain: ' + (err ? err.message : '')), 'danger');
+					});
+				}
+			}, [icons.svg('plus', { class: 'obs-inline-icon' }), 'В Direct']);
+
+			host.appendChild(E('div', {
+				'style': 'margin-top:8px;padding:8px 10px;border:1px dashed var(--obs-line2);border-radius:6px;background:var(--obs-bg1);display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;font-size:11.5px;'
+			}, [
+				E('span', { 'style': 'color:var(--obs-text2);font-weight:600;' }, 'Быстрое правило truba-proxy для ' + targetStr + ':'),
+				E('div', { 'style': 'display:flex;flex-wrap:wrap;align-items:center;gap:6px;' }, utils.notNull([
+					secSel,
+					addToSecBtn,
+					addToDirectBtn
+				]))
+			]));
+		}
 
 		function renderSubTabPanel(scopeNode) {
 			var rootNode = (scopeNode && scopeNode.querySelector) ? scopeNode : ctx.contentEl;
@@ -178,8 +394,20 @@ return baseclass.extend({
 
 			var subTab = getProxySubTab();
 			subHost.innerHTML = '';
-			if (subTab === 'rules') {
-				subHost.appendChild(proxy_panels.buildProxyRulesPanel(ctx, panelHelpers));
+			if (subTab === 'sections' && ctx.state.trubaAvailable) {
+				subHost.appendChild(proxy_sections_ui.buildProxySectionsPanel(ctx, panelHelpers));
+			} else if (subTab === 'nodes' && ctx.state.trubaAvailable) {
+				subHost.appendChild(proxy_nodes_ui.buildProxyNodesPanel(ctx, panelHelpers));
+			} else if (subTab === 'geo' && ctx.state.trubaAvailable) {
+				subHost.appendChild(proxy_geo_ui.buildProxyGeoPanel(ctx, panelHelpers));
+			} else if (subTab === 'devices' && ctx.state.trubaAvailable) {
+				subHost.appendChild(proxy_settings_ui.buildProxyDevicesPanel(ctx, panelHelpers));
+			} else if (subTab === 'core' && ctx.state.trubaAvailable) {
+				subHost.appendChild(proxy_settings_ui.buildProxyCoreSettingsPanel(ctx, panelHelpers));
+			} else if (subTab === 'rules') {
+				var rPanel = proxy_panels.buildProxyRulesPanel(ctx, panelHelpers);
+				injectTrubaTestActions(rPanel);
+				subHost.appendChild(rPanel);
 			} else if (subTab === 'providers') {
 				subHost.appendChild(proxy_panels.buildProxyProvidersPanel(ctx, panelHelpers));
 			} else if (subTab === 'logs') {
@@ -243,6 +471,8 @@ return baseclass.extend({
 				fetchProxyProviders(false);
 			else if (ctx.state.proxySubTab === 'logs' && !ctx.state.proxyLogsData && !ctx.state.proxyLogsLoading)
 				fetchProxyLogs(false);
+			else if ((ctx.state.proxySubTab === 'sections' || ctx.state.proxySubTab === 'nodes' || ctx.state.proxySubTab === 'geo' || ctx.state.proxySubTab === 'devices' || ctx.state.proxySubTab === 'core') && !ctx.state.trubaConfig && !ctx.state.trubaConfigLoading)
+				fetchTrubaConfig(false);
 			renderSubTabPanel(rootNode);
 		}
 
@@ -528,15 +758,90 @@ function buildProxyTopbarEl(data) {
 			'click': function() { ctx.switchTab('settings'); }
 		}, 'Настроить API');
 
+		var trubaModePill = null;
+		var trubaApplyTopBtn = null;
+		var trubaDirectTopBtn = null;
+		if (ctx.state.trubaAvailable) {
+			var tCfgG = (ctx.state.trubaConfig && ctx.state.trubaConfig.global) || {};
+			var tStat = ctx.state.trubaStatus || truba_api.getLastStatus() || {};
+			var isManaged = (tCfgG.mode === 'managed');
+			var iModeTxt = String(tCfgG.intercept_mode || (tStat.low_ram_effective ? 'tproxy' : 'tun')).toUpperCase();
+			if (isManaged) {
+				trubaModePill = E('span', {
+					'class': 'obs-pill ' + (tStat.running ? 'ok' : 'warn'),
+					'style': 'cursor:pointer;',
+					'title': 'Оркестратор truba-proxy в режиме Managed (' + iModeTxt + ') — нажмите для настройки Ядра и DNS',
+					'click': function() { switchProxySubTab('core'); }
+				}, 'Managed ' + iModeTxt + (tStat.low_ram_effective ? ' · Low-RAM' : ''));
+			} else {
+				trubaModePill = E('span', {
+					'class': 'obs-pill info',
+					'style': 'cursor:pointer;',
+					'title': 'Оркестратор truba-proxy в режиме External — нажмите для перехода в Ядро и DNS',
+					'click': function() { switchProxySubTab('core'); }
+				}, 'External');
+			}
+
+			trubaApplyTopBtn = E('button', {
+				'type': 'button',
+				'class': 'obs-btn',
+				'disabled': ctx.state.trubaApplying ? 'disabled' : null,
+				'title': 'Скомпилировать, проверить и применить конфигурацию truba-proxy (с 15с авто-откатом)',
+				'click': function() {
+					ctx.state.trubaApplying = true;
+					updateProxyTopbarInPlace(ctx.contentEl, ctx.state.proxyData);
+					truba_api.applyConfig().then(function(res) {
+						ctx.state.trubaApplying = false;
+						if (!ctx.root.isConnected) return;
+						if (!res || res.ok === false) {
+							ui.addNotification(null, E('p', 'Ошибка применения truba-proxy: ' + ((res && (res.error || res.message)) || 'авто-откат')), 'danger');
+						} else {
+							ui.addNotification(null, E('p', 'Конфигурация truba-proxy успешно применена!'), 'info');
+						}
+						fetchTrubaStatus(true);
+						fetchProxyData(true);
+					}).catch(function(err) {
+						ctx.state.trubaApplying = false;
+						if (!ctx.root.isConnected) return;
+						ui.addNotification(null, E('p', 'Ошибка applyConfig: ' + (err ? err.message : '')), 'danger');
+						updateProxyTopbarInPlace(ctx.contentEl, ctx.state.proxyData);
+					});
+				}
+			}, ctx.state.trubaApplying
+				? [icons.svg('spinner', { class: 'obs-inline-icon obs-icon-spin' }), 'Применение...']
+				: [icons.svg('play', { class: 'obs-inline-icon' }), 'Применить']);
+
+			trubaDirectTopBtn = ctx.renderConfirmBtn ? ctx.renderConfirmBtn({
+				key: 'truba_top_restore',
+				label: 'Прямой WAN',
+				promptText: 'Сбросить прокси?',
+				btnClass: 'obs-chip danger',
+				title: 'Аварийный сброс перехвата truba-proxy и возврат прямого доступа в интернет (< 2 сек)',
+				onConfirm: function() {
+					truba_api.restoreNativeInternet().then(function(res) {
+						ui.addNotification(null, E('p', 'Прямой доступ в WAN восстановлен'), 'warning');
+						fetchTrubaStatus(true);
+						fetchProxyData(true);
+					}).catch(function(err) {
+						ui.addNotification(null, E('p', 'Ошибка Прямой WAN: ' + (err ? err.message : '')), 'danger');
+					});
+				}
+			}) : null;
+		}
+
 		return E('div', { 'class': 'obs-panel', 'style': 'margin-bottom:14px;' }, [
 			E('div', { 'class': 'obs-panel-body', 'style': 'display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;' }, [
 				E('div', { 'style': 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' }, utils.notNull([
 					obsTintPill(engineLbl, 'violet'),
+					trubaModePill,
 					cs.api_url ? E('span', { 'class': 'obs-pill dim' }, cs.api_url) : null,
 					stBadge,
 					cs.error ? E('span', { 'class': 'obs-mono', 'style': 'font-size:11px;color:var(--obs-text3);' }, String(cs.error)) : null
 				])),
 				E('div', { 'style': 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;' }, utils.notNull([
+					trubaApplyTopBtn,
+					trubaDirectTopBtn,
+					trubaApplyTopBtn ? E('span', { 'style': 'width:1px;height:16px;background:var(--obs-line2);margin:0 2px;', 'aria-hidden': 'true' }) : null,
 					E('div', { 'style': 'display:inline-flex;gap:4px;flex-wrap:wrap;' }, modeBtns),
 					zBtn,
 					settingsBtn,
@@ -1365,13 +1670,14 @@ function updateProxyTopbarInPlace(containerEl, data) {
 		var now = Date.now();
 		if ((pc['proxy_close_all'] && pc['proxy_close_all'].expiresAt > now) ||
 			(pc['proxy_maint_reload'] && pc['proxy_maint_reload'].expiresAt > now) ||
-			(pc['proxy_maint_restart'] && pc['proxy_maint_restart'].expiresAt > now))
+			(pc['proxy_maint_restart'] && pc['proxy_maint_restart'].expiresAt > now) ||
+			(pc['truba_top_restore'] && pc['truba_top_restore'].expiresAt > now))
 			return;
 		var rootNode = (containerEl && containerEl.querySelector) ? containerEl : ctx.contentEl;
 		var host = rootNode ? rootNode.querySelector('#sm-proxy-topbar') : null;
 		if (!host) return;
 		host.innerHTML = '';
-		if (data) host.appendChild(buildProxyTopbarEl(data));
+		if (data || ctx.state.trubaAvailable) host.appendChild(buildProxyTopbarEl(data));
 	}
 
 function updateProxyGroupsInPlace(containerEl, data) {
@@ -1499,13 +1805,27 @@ function updateProxyInPlace(contentNode, data) {
 		if (!data) {
 			if (ctx.state.proxyError) {
 				if (loadingEl) loadingEl.style.display = 'none';
-				if (topbarEl) topbarEl.style.display = 'none';
+				if (topbarEl) {
+					if (ctx.state.trubaAvailable) {
+						topbarEl.style.display = '';
+						updateProxyTopbarInPlace(proxyRoot, null);
+					} else {
+						topbarEl.style.display = 'none';
+					}
+				}
 				if (diagEl) {
 					diagEl.style.display = '';
 					diagEl.innerHTML = '';
 					diagEl.appendChild(buildProxyDiagCardEl(null, ctx.state.proxyError));
 				}
-				if (activeWrap) activeWrap.style.display = 'none';
+				if (activeWrap) {
+					if (ctx.state.trubaAvailable) {
+						activeWrap.style.display = '';
+						syncSubTabsVisibility(proxyRoot);
+					} else {
+						activeWrap.style.display = 'none';
+					}
+				}
 			} else {
 				if (loadingEl) loadingEl.style.display = '';
 				if (topbarEl) topbarEl.style.display = 'none';
@@ -1529,7 +1849,12 @@ function updateProxyInPlace(contentNode, data) {
 				diagEl.innerHTML = '';
 				diagEl.appendChild(buildProxyDiagCardEl(data, null));
 			}
-			if (activeWrap) activeWrap.style.display = 'none';
+			if (ctx.state.trubaAvailable) {
+				if (activeWrap) activeWrap.style.display = '';
+				syncSubTabsVisibility(proxyRoot);
+			} else {
+				if (activeWrap) activeWrap.style.display = 'none';
+			}
 			return;
 		}
 
@@ -1719,12 +2044,7 @@ function buildProxyTab(data) {
 		var ulChartBadge = liveChartPanel.querySelector('.obs-panel-head span[style*="var(--obs-magenta)"]');
 		if (ulChartBadge) ulChartBadge.id = 'sm-proxy-chart-ul-badge';
 
-		var subTabDefs = [
-			{ id: 'overview', label: 'Обзор и сессии' },
-			{ id: 'rules', label: 'Правила и тест' },
-			{ id: 'providers', label: 'Провайдеры' },
-			{ id: 'logs', label: 'Логи' }
-		];
+		var subTabDefs = getSubTabDefs();
 		var subTabsBar = E('div', { 'id': 'sm-proxy-subtabs', 'style': 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:14px;' }, [
 			E('div', { 'role': 'tablist', 'aria-label': 'Разделы Proxy', 'style': 'display:flex;gap:6px;flex-wrap:wrap;' }, subTabDefs.map(function(st) {
 				var active = getProxySubTab() === st.id;
@@ -1815,6 +2135,7 @@ function buildProxyTab(data) {
 		}
 		if (!curData && !ctx.proxyInFlight)
 			setTimeout(function() { fetchProxyData(false); }, 0);
+		setTimeout(function() { probeTrubaAvailable(); }, 0);
 		return proxyRoot;
 	}
 

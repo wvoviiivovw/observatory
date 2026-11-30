@@ -68,6 +68,14 @@ public:
                                     const ConntrackSnapshot& ct,
                                     double wan_rtt_ms);
 
+    std::optional<AlertItem> emit_external(int64_t now_ms,
+                                           std::string rule,
+                                           std::string severity,
+                                           std::string title,
+                                           std::string detail,
+                                           std::string entity_key,
+                                           bool bypass_cooldown = false);
+
     bool ack(uint64_t id);
     void clear();
 

@@ -2614,6 +2614,182 @@ void test_proxy_geo() {
     std::printf("[PASS] test_proxy_geo\n");
 }
 
+void test_proxy_geo_http_and_watchdog() {
+    using namespace geo_pb;
+
+    // 1) HTTP endpoints: /api/proxy/geo/upload & /api/proxy/geo/inspect
+    {
+        const std::string write_sid = "f1b2c3d4e5f60718293a4b5c6d7e8f95";
+        const std::string ro_sid    = "a2b2c3d4e5f60718293a4b5c6d7e8f96";
+        MockUbusPathGuard ubus_guard(write_sid, ro_sid);
+
+        sm::HttpWsServer srv("127.0.0.1", 0, "/tmp");
+        sm::CollectorEngine eng(srv);
+        eng.set_require_auth(true);
+        eng.set_poll_ms(250);
+        assert(srv.start());
+        const uint16_t port = srv.bound_port();
+        assert(port != 0);
+        eng.start();
+        std::thread srv_thread([&]() { srv.run_loop(); });
+
+        const Buf site_dat = list({
+            geosite("youtube", {domain(2, "youtube.com"), domain(2, "googlevideo.com")}),
+            geosite("discord", {domain(2, "discord.gg")}),
+        });
+        const std::string fname = "test_upload_" + std::to_string(::getpid()) + ".dat";
+        const std::string expected_path = "/tmp/truba_proxy/geo/" + fname;
+        ::unlink(expected_path.c_str());
+
+        // 401 when unauthenticated
+        std::string r_unauth = http_exchange_close(port,
+            "POST /api/proxy/geo/upload?name=" + fname + "&kind=geosite&storage=tmp HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\nContent-Length: " + std::to_string(site_dat.size()) + "\r\nConnection: close\r\n\r\n" + site_dat);
+        assert(r_unauth.find("401 Unauthorized") != std::string::npos);
+
+        // 403 when authenticated read-only without write ACL
+        std::string r_ro = http_exchange_close(port,
+            "POST /api/proxy/geo/upload?name=" + fname + "&kind=geosite&storage=tmp HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\nX-Session-Id: " + ro_sid + "\r\nContent-Length: " + std::to_string(site_dat.size()) + "\r\nConnection: close\r\n\r\n" + site_dat);
+        assert(r_ro.find("403 Forbidden") != std::string::npos);
+
+        // 400 on invalid filename / path traversal / disallowed extension / bad storage
+        std::string r_trav = http_exchange_close(port,
+            "POST /api/proxy/geo/upload?name=..%2Fevil.dat&storage=tmp HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\nX-Session-Id: " + write_sid + "\r\nContent-Length: " + std::to_string(site_dat.size()) + "\r\nConnection: close\r\n\r\n" + site_dat);
+        assert(r_trav.find("400 Bad Request") != std::string::npos);
+
+        std::string r_ext = http_exchange_close(port,
+            "POST /api/proxy/geo/upload?name=evil.sh&storage=tmp HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\nX-Session-Id: " + write_sid + "\r\nContent-Length: 4\r\nConnection: close\r\n\r\ntest");
+        assert(r_ext.find("400 Bad Request") != std::string::npos);
+
+        std::string r_stor = http_exchange_close(port,
+            "POST /api/proxy/geo/upload?name=" + fname + "&storage=etc HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\nX-Session-Id: " + write_sid + "\r\nContent-Length: " + std::to_string(site_dat.size()) + "\r\nConnection: close\r\n\r\n" + site_dat);
+        assert(r_stor.find("400 Bad Request") != std::string::npos);
+
+        // 200 valid .dat upload to /tmp/truba_proxy/geo/<fname> with embedded inspect counts
+        std::string r_ok = http_exchange_close(port,
+            "POST /api/proxy/geo/upload?name=" + fname + "&kind=geosite&storage=tmp HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\nX-Session-Id: " + write_sid + "\r\nContent-Length: " + std::to_string(site_dat.size()) + "\r\nConnection: close\r\n\r\n" + site_dat);
+        assert(r_ok.find("200 OK") != std::string::npos);
+        assert(r_ok.find("\"ok\":true") != std::string::npos);
+        assert(r_ok.find("\"path\":\"" + expected_path + "\"") != std::string::npos);
+        assert(r_ok.find("\"inspect\":{\"ok\":true,\"kind\":\"geosite\"") != std::string::npos);
+        assert(r_ok.find("\"tag_count\":2") != std::string::npos);
+        assert(r_ok.find("{\"tag\":\"youtube\",\"count\":2}") != std::string::npos);
+        assert(::access((expected_path + ".tmp").c_str(), F_OK) != 0);
+
+        // GET /api/proxy/geo/inspect: 401 unauth
+        std::string i_unauth = http_exchange_close(port,
+            "GET /api/proxy/geo/inspect?path=%2Ftmp%2Ftruba_proxy%2Fgeo%2F" + fname + "&kind=auto HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\nConnection: close\r\n\r\n");
+        assert(i_unauth.find("401 Unauthorized") != std::string::npos);
+
+        // GET /api/proxy/geo/inspect: 200 with read-only session on allowlisted path
+        std::string i_ok = http_exchange_close(port,
+            "GET /api/proxy/geo/inspect?path=%2Ftmp%2Ftruba_proxy%2Fgeo%2F" + fname + "&kind=geosite HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\nX-Session-Id: " + ro_sid + "\r\nConnection: close\r\n\r\n");
+        assert(i_ok.find("200 OK") != std::string::npos);
+        assert(i_ok.find("\"ok\":true") != std::string::npos);
+        assert(i_ok.find("\"tag_count\":2") != std::string::npos);
+        assert(i_ok.find("{\"tag\":\"discord\",\"count\":1}") != std::string::npos);
+
+        // GET /api/proxy/geo/inspect: 400 on traversal or non-allowlisted path
+        std::string i_trav = http_exchange_close(port,
+            "GET /api/proxy/geo/inspect?path=%2Ftmp%2Ftruba_proxy%2Fgeo%2F..%2F..%2Fetc%2Fpasswd HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\nX-Session-Id: " + ro_sid + "\r\nConnection: close\r\n\r\n");
+        assert(i_trav.find("400 Bad Request") != std::string::npos);
+
+        std::string i_etc = http_exchange_close(port,
+            "GET /api/proxy/geo/inspect?path=%2Fetc%2Fpasswd HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\nX-Session-Id: " + ro_sid + "\r\nConnection: close\r\n\r\n");
+        assert(i_etc.find("400 Bad Request") != std::string::npos);
+
+        eng.stop();
+        srv.stop();
+        srv_thread.join();
+        ::unlink(expected_path.c_str());
+    }
+
+    // 2) TrubaWatchdog UCI parser + state machine + exponential backoff + AlertEngine::emit_external
+    {
+        const std::string uci_active =
+            "config main 'settings'\n"
+            "\toption mode 'managed'\n"
+            "\toption enabled '1'\n"
+            "\toption watchdog_enabled '1'\n";
+        const std::string uci_ext =
+            "config main 'settings'\n"
+            "\toption mode 'external'\n"
+            "\toption enabled '1'\n"
+            "\toption watchdog_enabled '1'\n";
+        const std::string uci_off =
+            "config main 'settings'\n"
+            "\toption mode 'managed'\n"
+            "\toption enabled '1'\n"
+            "\toption watchdog_enabled '0'\n";
+        assert(sm::TrubaWatchdog::parse_uci_watchdog_active(uci_active));
+        assert(!sm::TrubaWatchdog::parse_uci_watchdog_active(uci_ext));
+        assert(!sm::TrubaWatchdog::parse_uci_watchdog_active(uci_off));
+        assert(!sm::TrubaWatchdog::parse_uci_watchdog_active(""));
+
+        // Self PID is alive; invalid PID is not
+        assert(sm::TrubaWatchdog::is_pid_alive(::getpid()));
+        assert(!sm::TrubaWatchdog::is_pid_alive(-1));
+
+        sm::TrubaWatchdog wd;
+        // 1st dead check: no restart yet
+        auto d = wd.evaluate(10000, true, false);
+        assert(!d.trigger_restart && d.consecutive_failures == 1);
+        // 2nd consecutive dead check: restart #1, cooldown becomes 30s
+        d = wd.evaluate(30000, true, false);
+        assert(d.trigger_restart && d.consecutive_failures == 2 && d.next_backoff_ms == 30000);
+        // 20s later: still within 30s cooldown -> no restart
+        d = wd.evaluate(50000, true, false);
+        assert(!d.trigger_restart);
+        // 30s after restart #1: restart #2, cooldown advances to 60s
+        d = wd.evaluate(60000, true, false);
+        assert(d.trigger_restart && d.next_backoff_ms == 60000);
+        // 50s later: within 60s cooldown -> no restart
+        d = wd.evaluate(110000, true, false);
+        assert(!d.trigger_restart);
+        // 60s after restart #2: restart #3, cooldown advances to 120s
+        d = wd.evaluate(120000, true, false);
+        assert(d.trigger_restart && d.next_backoff_ms == 120000);
+        // 120s after restart #3: restart #4, cooldown advances to 300s
+        d = wd.evaluate(240000, true, false);
+        assert(d.trigger_restart && d.next_backoff_ms == 300000);
+        // 299s later: still in 300s cooldown
+        d = wd.evaluate(539000, true, false);
+        assert(!d.trigger_restart);
+        // 300s after restart #4: restart #5, stays capped at 300s
+        d = wd.evaluate(540000, true, false);
+        assert(d.trigger_restart && d.next_backoff_ms == 300000);
+
+        // Stays alive across 2 checks -> resets consecutive failures and backoff to 30s
+        d = wd.evaluate(560000, true, true);
+        assert(!d.trigger_restart && wd.consecutive_failures() == 0);
+        d = wd.evaluate(580000, true, true);
+        assert(!d.trigger_restart && wd.backoff_index() == 0 && wd.last_restart_ms() == 0);
+
+        // AlertEngine::emit_external records alert
+        sm::AlertEngine ae;
+        sm::AlertConfig ac;
+        ac.enabled = true;
+        ac.syslog_enabled = false;
+        ae.configure(ac);
+        auto item = ae.emit_external(sm::now_wall_ms(), "truba_proxy_crash", "error",
+                                     "truba-proxy crashed", "test detail", "truba_proxy", true);
+        assert(item.has_value());
+        assert(ae.active_unacked_count() == 1);
+        assert(ae.build_alerts_json().find("truba_proxy_crash") != std::string::npos);
+    }
+
+    std::printf("[PASS] test_proxy_geo_http_and_watchdog\n");
+}
+
 }  // namespace
 
 int main() {
@@ -2635,6 +2811,7 @@ int main() {
     test_static_fonts_serving();
     test_p0_security_and_bugfixes();
     test_proxy_geo();
+    test_proxy_geo_http_and_watchdog();
     std::printf("ALL C++ DAEMON TESTS PASSED!\n");
     return 0;
 }

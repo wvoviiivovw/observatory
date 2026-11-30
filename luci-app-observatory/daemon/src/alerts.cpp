@@ -514,6 +514,72 @@ std::vector<AlertItem> AlertEngine::evaluate(int64_t now_ms,
     return emitted;
 }
 
+std::optional<AlertItem> AlertEngine::emit_external(int64_t now_ms,
+                                                    std::string rule,
+                                                    std::string severity,
+                                                    std::string title,
+                                                    std::string detail,
+                                                    std::string entity_key,
+                                                    bool bypass_cooldown) {
+    if (now_ms <= 0) now_ms = now_wall_ms();
+
+    AlertItem item;
+    bool syslog_on = false;
+    std::string webhook_url;
+
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (!cfg_.enabled) return std::nullopt;
+
+        const int64_t cooldown_ms = static_cast<int64_t>(cfg_.cooldown_sec) * 1000;
+        const std::string ck = rule + "|" + entity_key;
+        if (!bypass_cooldown) {
+            auto lit = last_fired_ms_.find(ck);
+            if (lit != last_fired_ms_.end() && now_ms >= lit->second && (now_ms - lit->second) < cooldown_ms) {
+                return std::nullopt;
+            }
+        }
+        last_fired_ms_[ck] = now_ms;
+        while (last_fired_ms_.size() >= 2048) {
+            last_fired_ms_.erase(last_fired_ms_.begin());
+        }
+
+        item.id = next_id_++;
+        item.ts_ms = now_ms;
+        item.rule = std::move(rule);
+        item.severity = std::move(severity);
+        item.title = std::move(title);
+        item.detail = std::move(detail);
+        item.entity_key = std::move(entity_key);
+        item.acked = false;
+
+        alerts_.push_back(item);
+        while (alerts_.size() > kMaxAlertHistory) {
+            alerts_.pop_front();
+        }
+        syslog_on = cfg_.syslog_enabled;
+        webhook_url = cfg_.webhook_url;
+    }
+
+    if (syslog_on) {
+        int prio = LOG_NOTICE;
+        if (item.severity == "error") prio = LOG_ERR;
+        else if (item.severity == "warning") prio = LOG_WARNING;
+        ::syslog(LOG_DAEMON | prio, "observatory[%s]: %s - %s",
+                 item.rule.c_str(), item.title.c_str(), item.detail.c_str());
+    }
+    if (!webhook_url.empty() && running_.load(std::memory_order_acquire)) {
+        std::lock_guard<std::mutex> wlk(wh_mu_);
+        if (wh_queue_.size() >= kMaxWebhookQueue) {
+            wh_queue_.pop_front();
+        }
+        wh_queue_.push_back(WebhookTask{webhook_url, build_webhook_payload(item)});
+        wh_cv_.notify_one();
+    }
+
+    return item;
+}
+
 bool AlertEngine::ack(uint64_t id) {
     std::lock_guard<std::mutex> lk(mu_);
     for (auto& a : alerts_) {
