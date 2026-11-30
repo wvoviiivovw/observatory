@@ -42,10 +42,11 @@
 
 ## Установка и удаление через пакеты `.apk` / `.ipk`
 
-Проект разделён на два независимых пакета без конфликта файлов:
+Проект разделён на три независимых пакета без конфликта файлов:
 
 1. **`luci-app-observatory`** ([luci-app-observatory/Makefile](luci-app-observatory/Makefile), `LUCI_PKGARCH:=all`): фронтенд LuCI, `ucode`, `rpcd`, QoS (`tc`/`nftables`), ACL и базовый `/etc/config/observatory` (`conffiles`).
-2. **`observatory-daemon`** ([observatory-daemon/Makefile](observatory-daemon/Makefile)): нативный C++20 демон `/usr/sbin/observatory_d`, init-скрипт `/etc/init.d/observatory_d` и CGI-мост `/www/cgi-bin/observatory_api`.
+2. **`observatory-daemon`** ([observatory-daemon/Makefile](observatory-daemon/Makefile)): нативный C++20 демон `/usr/sbin/observatory_d`, init-скрипт `/etc/init.d/observatory_d`, CGI-мост `/www/cgi-bin/observatory_api` и Protobuf geo-декодер.
+3. **`truba-proxy`** ([truba-proxy/Makefile](truba-proxy/Makefile), `PKGARCH:=all`): опциональный прокси-оркестратор (управление sing-box, TUN/TPROXY, Split-DNS, портовые правила, каталог ruleset-ов).
 
 ### OpenWrt 25.12+ (`.apk`)
 
@@ -53,22 +54,34 @@
 # Узнать архитектуру роутера (например aarch64_cortex-a53 или x86_64):
 apk --print-arch
 
-# Установить оба пакета на роутере:
-apk add --allow-untrusted /tmp/luci-app-observatory-*.apk /tmp/observatory-daemon-*.apk
+# Установить пакеты на роутере (с опциональным truba-proxy):
+apk add --allow-untrusted /tmp/luci-app-observatory-*.apk /tmp/observatory-daemon-*.apk /tmp/truba-proxy-*.apk
 
-# Полностью удалить через менеджер пакетов (с автоматической очисткой QoS/cron/dnsmasq):
-apk del luci-app-observatory observatory-daemon
+# Полностью удалить через менеджер пакетов (с автоматической очисткой правил/cron/dnsmasq):
+apk del luci-app-observatory observatory-daemon truba-proxy
 ```
 
 ### OpenWrt 24.10 (`.ipk`)
 
 ```sh
 opkg update
-opkg install /tmp/luci-app-observatory_*.ipk /tmp/observatory-daemon_*.ipk
+opkg install /tmp/luci-app-observatory_*.ipk /tmp/observatory-daemon_*.ipk /tmp/truba-proxy_*.ipk
 
 # Удаление:
-opkg remove luci-app-observatory observatory-daemon
+opkg remove luci-app-observatory observatory-daemon truba-proxy
 ```
+
+## Прокси-оркестратор `truba-proxy` (TUN + TPROXY)
+
+Пакет **`truba-proxy`** интегрирует в Observatory управление роутерным проксированием уровня Forkozz:
+- **Перехват трафика**: одновременная поддержка **TUN (`singtun0`)** и **TPROXY (`:10805`)** с чистой изоляцией в таблице `inet truba_proxy` (битовая маска `0x000000ff`, не пересекается с QoS маской `0x0fff0000`);
+- **Поддерживаемые движки**: семейство `sing-box` (`sing-box-extended`, `podkop-engine`, стоковый `sing-box`);
+- **Low-RAM профиль (64–128 МБ RAM)**: автоматически активируется при `MemTotal <= 128 МБ` (или настраивается в UI), переключает на эффективный TPROXY без userspace gVisor стека, ограничивает память (`GOGC=20`, `GOMEMLIMIT=32MiB`), отключает тяжёлые буферы;
+- **Port-Based Routing и `bypass_kernel`**: глобальные и секционные правила портов и диапазонов (например UDP `50000-50100` для Discord Voice), плюс аппаратный `bypass_kernel` в `nftables` для торрентов и прямого трафика в обход userspace прокси;
+- **Каталог готовых правил (Community Rule-Sets, `.srs`)**: 42 встроенных набора правил по 6 категориям (РФ/обход блокировок, видео/стриминг, соцсети и мессенджеры, AI/Dev, игры, фильтрация рекламы);
+- **Кастомные `geoip.dat` и `geosite.dat`**: zero-dependency Protobuf декодер в `observatory_d` (`--geo-inspect`, `--geo-export`) извлекает только нужные теги в компактный `.srs` через `sing-box rule-set compile` — flash и RAM роутера защищены от 15+ МБ баз;
+- **Защита NAND Flash и отказоустойчивость**: все сгенерированные файлы (`config.json`, `truba_proxy.nft`, DNS drop-in) пишутся в `tmpfs` (`/tmp/truba_proxy/`); pre-flight валидация перед перезапуском; автоматический откат `last_good`;
+- **Кнопка экстренного сброса (Panic Button)**: `/usr/libexec/truba_proxy.uc restore` моментально сносит таблицу `inet truba_proxy`, чистит `ip rule 100..119`, восстанавливает стандартный DNS и останавливает ядро (< 2 сек).
 
 ## Сборка `.apk` для всех популярных платформ через Docker / Podman
 

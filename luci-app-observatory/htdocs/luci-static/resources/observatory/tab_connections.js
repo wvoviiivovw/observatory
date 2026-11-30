@@ -4,11 +4,93 @@
 'require observatory.api as api';
 'require observatory.utils as utils';
 'require observatory.icons as icons';
+'require observatory.truba_api as truba_api';
 
 return baseclass.extend({
 	create: function(ctx) {
 		var _dohBannerCache = null;
 		var _acctBannerCache = null;
+
+		function ensureConnTrubaLoaded() {
+			if (ctx._trubaConnProbed) return;
+			ctx._trubaConnProbed = true;
+			truba_api.detectAvailable(false).then(function(avail) {
+				ctx.state.trubaAvailable = !!avail;
+				if (!avail) return;
+				if (!ctx.state.trubaConfig && !ctx.state.trubaConfigLoading) {
+					ctx.state.trubaConfigLoading = true;
+					truba_api.getConfig().then(function(cfg) {
+						ctx.state.trubaConfigLoading = false;
+						if (cfg && typeof cfg === 'object' && cfg.ok !== false) {
+							ctx.state.trubaConfig = cfg;
+							ctx.state.trubaConfigSeq = (Number(ctx.state.trubaConfigSeq) || 0) + 1;
+							if (!isConnPaused()) refreshConnectionsBodyInPlace();
+						}
+					}).catch(function() {
+						ctx.state.trubaConfigLoading = false;
+					});
+				} else if (!isConnPaused()) {
+					refreshConnectionsBodyInPlace();
+				}
+			}).catch(function() {});
+		}
+
+		function isValidRoutableDomain(dom) {
+			if (!dom) return false;
+			var d = String(dom).trim().toLowerCase().replace(/\.$/, '');
+			if (!d || d === '—' || d.indexOf('.') <= 0 || d.indexOf(':') >= 0) return false;
+			if (/^\d+\.\d+\.\d+\.\d+$/.test(d)) return false;
+			if (/\.(lan|local|home|arpa|internal)$/i.test(d)) return false;
+			return true;
+		}
+
+		function getDefaultTrubaSection() {
+			var cfg = ctx.state.trubaConfig || {};
+			var sections = Array.isArray(cfg.sections) ? cfg.sections : [];
+			if (!sections.length) return null;
+			if (ctx.state.trubaQuickAddSecId) {
+				for (var i = 0; i < sections.length; i++) {
+					var sid = sections[i].id || sections[i]['.name'];
+					if (sid === ctx.state.trubaQuickAddSecId) return sections[i];
+				}
+			}
+			for (var j = 0; j < sections.length; j++) {
+				if (sections[j].enabled !== '0' && sections[j].enabled !== false) return sections[j];
+			}
+			return sections[0];
+		}
+
+		function runTrubaQuickAdd(domain, targetType) {
+			var cleanDom = String(domain || '').trim().replace(/\.$/, '');
+			if (!cleanDom) return;
+			var sec = getDefaultTrubaSection();
+			var secId = sec ? (sec.id || sec['.name'] || '') : '';
+			var secName = sec ? (sec.name || secId) : '';
+			if (targetType === 'section' && !secId) {
+				ui.addNotification(null, E('p', 'Сначала создайте секцию маршрутизации во вкладке Proxy → Секции и порты'), 'warning');
+				ctx.state.proxySubTab = 'sections';
+				if (ctx.switchTab) ctx.switchTab('proxy');
+				return;
+			}
+			truba_api.quickAddDomain(cleanDom, targetType, secId).then(function(res) {
+				if (res && res.ok === false) {
+					ui.addNotification(null, E('p', 'Ошибка truba-proxy: ' + (res.error || '')), 'danger');
+					return;
+				}
+				var msg = targetType === 'direct'
+					? ('Домен «' + cleanDom + '» добавлен в Direct (нажмите «Применить» во вкладке Proxy)')
+					: ('Домен «' + cleanDom + '» добавлен в секцию «' + secName + '» (нажмите «Применить» во вкладке Proxy)');
+				ui.addNotification(null, E('p', msg), 'info');
+				truba_api.getConfig().then(function(nc) {
+					if (nc && typeof nc === 'object' && nc.ok !== false) {
+						ctx.state.trubaConfig = nc;
+						ctx.state.trubaConfigSeq = (Number(ctx.state.trubaConfigSeq) || 0) + 1;
+					}
+				}).catch(function() {});
+			}).catch(function(err) {
+				ui.addNotification(null, E('p', 'Ошибка quickAddDomain: ' + (err ? err.message : '')), 'danger');
+			});
+		}
 
 		function obsTintPill(text, tone, title) {
 			var style = '';
@@ -499,7 +581,19 @@ return baseclass.extend({
 										'class': 'obs-chip danger',
 										'aria-pressed': 'true',
 										'click': function() { ctx.prefillBlockDomain(g.domain, 'all'); }
-									}, 'Блок') : null
+									}, 'Блок') : null,
+									(ctx.state.ssMode === 'by_domain' && truba_api.isAvailableCached() && isValidRoutableDomain(g.domain)) ? E('button', {
+										'type': 'button',
+										'class': 'obs-chip',
+										'title': 'Добавить ' + g.domain + ' в секцию проксирования truba-proxy',
+										'click': function() { runTrubaQuickAdd(g.domain, 'section'); }
+									}, '+ Прокси') : null,
+									(ctx.state.ssMode === 'by_domain' && truba_api.isAvailableCached() && isValidRoutableDomain(g.domain)) ? E('button', {
+										'type': 'button',
+										'class': 'obs-chip',
+										'title': 'Добавить ' + g.domain + ' в исключения (Direct) truba-proxy',
+										'click': function() { runTrubaQuickAdd(g.domain, 'direct'); }
+									}, '+ Direct') : null
 								])))
 							]);
 						}) : [E('tr', {}, E('td', { 'colspan': '5', 'style': 'padding:20px;text-align:center;color:var(--obs-text3);' }, 'Активных соединений по текущему фильтру не найдено'))])
@@ -692,7 +786,21 @@ return baseclass.extend({
 								'type': 'button',
 								'class': 'obs-chip',
 								'click': function() { ctx.state.filterDomain = c.domain; ctx.switchTab('dns'); }
-							}, 'DNS') : null
+							}, 'DNS') : null,
+							(truba_api.isAvailableCached() && isValidRoutableDomain(c.domain)) ? E('button', {
+								'type': 'button',
+								'class': 'obs-chip',
+								'style': 'padding:2px 6px;font-size:10.5px;',
+								'title': 'Добавить ' + c.domain + ' в секцию проксирования truba-proxy',
+								'click': function() { runTrubaQuickAdd(c.domain, 'section'); }
+							}, '+ Прокси') : null,
+							(truba_api.isAvailableCached() && isValidRoutableDomain(c.domain)) ? E('button', {
+								'type': 'button',
+								'class': 'obs-chip',
+								'style': 'padding:2px 6px;font-size:10.5px;',
+								'title': 'Добавить ' + c.domain + ' в исключения (Direct) truba-proxy',
+								'click': function() { runTrubaQuickAdd(c.domain, 'direct'); }
+							}, '+ Direct') : null
 						])))
 					]));
 
@@ -743,7 +851,17 @@ return baseclass.extend({
 												'type': 'button',
 												'class': 'obs-chip',
 												'click': function() { ctx.state.filterDomain = c.domain; ctx.switchTab('dns'); }
-											}, 'DNS') : null
+											}, 'DNS') : null,
+											(truba_api.isAvailableCached() && isValidRoutableDomain(c.domain)) ? E('button', {
+												'type': 'button',
+												'class': 'obs-chip',
+												'click': function() { runTrubaQuickAdd(c.domain, 'section'); }
+											}, '+ Прокси') : null,
+											(truba_api.isAvailableCached() && isValidRoutableDomain(c.domain)) ? E('button', {
+												'type': 'button',
+												'class': 'obs-chip',
+												'click': function() { runTrubaQuickAdd(c.domain, 'direct'); }
+											}, '+ Direct') : null
 										]))
 									])
 								])
@@ -805,6 +923,7 @@ return baseclass.extend({
 		}
 
 		function buildConnectionsTab() {
+			setTimeout(ensureConnTrubaLoaded, 0);
 			if (!ctx.state.snapshot) {
 				return E('div', { 'class': 'obs-panel' }, [
 					E('div', { 'class': 'obs-alert info' }, [

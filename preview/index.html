@@ -2665,11 +2665,631 @@
 			};
 		})();
 
+(function() {
+			var origFetch = window.fetch;
+			window.fetch = function(url, opts) {
+				var urlStr = (typeof url === 'string') ? url : (url && url.url ? url.url : '');
+				if (urlStr.indexOf('/api/proxy/geo/upload') !== -1 ||
+				    urlStr.indexOf('ep=proxy_geo_upload') !== -1 ||
+				    urlStr.indexOf('/api/proxy/geo/inspect') !== -1) {
+					var fileName = 'geosite.dat';
+					var m = urlStr.match(/[?&]name=([^&]+)/);
+					if (m) {
+						try { fileName = decodeURIComponent(m[1]); } catch (_) { fileName = m[1]; }
+					}
+					var isGeoIp = fileName.toLowerCase().indexOf('geoip') >= 0;
+					var kind = isGeoIp ? 'geoip' : 'geosite';
+					var tags = isGeoIp ? [
+						{ tag: 'ru', count: 4210 },
+						{ tag: 'telegram', count: 32 },
+						{ tag: 'cloudflare', count: 54 },
+						{ tag: 'private', count: 18 }
+					] : [
+						{ tag: 'youtube', count: 1240 },
+						{ tag: 'openai', count: 48 },
+						{ tag: 'discord', count: 112 },
+						{ tag: 'telegram', count: 86 },
+						{ tag: 'google', count: 3500 },
+						{ tag: 'category-ads-all', count: 28400 }
+					];
+					var resObj = {
+						ok: true,
+						path: '/tmp/truba_proxy/geo/' + fileName,
+						size: 1450200,
+						inspect: {
+							ok: true,
+							kind: kind,
+							file_size: 1450200,
+							tag_count: tags.length,
+							tags: tags
+						},
+						message: 'Файл ' + fileName + ' успешно загружен и обработан (preview)'
+					};
+					return Promise.resolve(new Response(JSON.stringify(resObj), {
+						status: 200,
+						headers: { 'Content-Type': 'application/json' }
+					}));
+				}
+				return origFetch.apply(this, arguments);
+			};
+		})();
+
+		var mockTrubaProxyState = (function() {
+			var globalCfg = {
+				mode: 'managed',
+				enabled: '1',
+				engine: 'sing-box-extended',
+				low_ram_mode: 'auto',
+				gomemlimit: '32MiB',
+				intercept_mode: 'tun',
+				tun_iface: 'singtun0',
+				tun_stack: 'mixed',
+				tproxy_port: '10805',
+				clash_api_listen: '127.0.0.1:9090',
+				clash_api_secret: '',
+				dns_mode: 'fakeip',
+				fakeip_range: '198.18.0.0/15',
+				dns_hijack: '1',
+				block_doh: '1',
+				block_quic_on_proxy: '0',
+				ipv6_mode: 'prefer_v4',
+				remote_dns: 'https://1.1.1.1/dns-query',
+				local_dns: 'udp://192.168.1.1',
+				bootstrap_dns: '1.1.1.1',
+				exclude_ru_default: '1',
+				geo_storage: 'tmp',
+				geo_custom_dir: '',
+				auto_update_cron: '0 4 * * *',
+				watchdog_enabled: '1',
+				log_level: 'warn'
+			};
+
+			var subscriptions = [
+				{
+					id: 'sub_main',
+					name: 'Main Sub (NL/DE/FI)',
+					enabled: '1',
+					url: 'https://sub.example.com/api/v1/client/subscribe?token=preview_token',
+					format: 'auto',
+					update_interval_h: '12',
+					filter_include: '',
+					filter_exclude: 'Traffic|Expire',
+					detour: '',
+					last_updated: '2026-11-30 14:00',
+					node_count: '12',
+					sub_info: 'upload=12GB; download=88GB; total=500GB; expire=1798761600'
+				}
+			];
+
+			var outbounds = [
+				{
+					id: 'node_reality',
+					name: 'VLESS-REALITY (NL)',
+					enabled: '1',
+					type: 'vless',
+					server: 'nl.proxy.example.com',
+					port: '443',
+					raw_uri: 'vless://uuid-1234@nl.proxy.example.com:443?security=reality&sni=gateway.icloud.com&fp=chrome&pbk=preview_public_key#VLESS-REALITY',
+					detour: '',
+					group_mode: 'urltest',
+					members: []
+				},
+				{
+					id: 'node_warp',
+					name: 'Cloudflare WARP-Base',
+					enabled: '1',
+					type: 'wireguard',
+					server: '162.159.192.1',
+					port: '2408',
+					raw_uri: '',
+					detour: '',
+					group_mode: 'urltest',
+					members: []
+				}
+			];
+
+			var sections = [
+				{
+					id: 'sec_ai_media',
+					name: 'AI и Медиа',
+					enabled: '1',
+					priority: '10',
+					outbound_ref: 'node_reality',
+					rulesets: ['youtube', 'openai', 'anthropic_claude', 'discord'],
+					custom_rulesets: ['cr_my_geosite'],
+					domains: ['chatgpt.com', 'claude.ai'],
+					subnets: [],
+					ports: [],
+					port_proto: 'both',
+					exclude_domains: [],
+					exclude_subnets: [],
+					full_route_clients: [],
+					exclude_clients: []
+				},
+				{
+					id: 'sec_ru_blocked',
+					name: 'Блокировки РФ (itdoginfo)',
+					enabled: '1',
+					priority: '20',
+					outbound_ref: 'sub_main',
+					rulesets: ['ru_blocked', 'antifilter_ip'],
+					custom_rulesets: [],
+					domains: [],
+					subnets: [],
+					ports: [],
+					port_proto: 'both',
+					exclude_domains: [],
+					exclude_subnets: [],
+					full_route_clients: [],
+					exclude_clients: []
+				}
+			];
+
+			var portRules = [
+				{
+					id: 'pr_discord_voice',
+					name: 'Discord Voice UDP',
+					enabled: '1',
+					priority: '5',
+					proto: 'udp',
+					direction: 'dst',
+					ports: ['50000-50100'],
+					clients: [],
+					dst_cidrs: [],
+					action: 'route',
+					outbound_ref: 'node_reality',
+					bypass_kernel: '0'
+				},
+				{
+					id: 'pr_torrent_direct',
+					name: 'BitTorrent Direct PBR',
+					enabled: '1',
+					priority: '90',
+					proto: 'both',
+					direction: 'dst',
+					ports: ['6881-6889'],
+					clients: [],
+					dst_cidrs: [],
+					action: 'direct',
+					outbound_ref: '',
+					bypass_kernel: '1'
+				}
+			];
+
+			var clientPolicies = [
+				{
+					id: 'cp_tv',
+					target: '192.168.1.50',
+					mode: 'section',
+					section_id: 'sec_ai_media',
+					comment: 'Apple TV (Весь трафик в AI & Медиа)'
+				},
+				{
+					id: 'cp_guest',
+					target: '192.168.1.180',
+					mode: 'direct',
+					section_id: '',
+					comment: 'Рабочий ноутбук (Direct bypass)'
+				}
+			];
+
+			var customRulesets = [
+				{
+					id: 'cr_my_geosite',
+					name: 'Custom GeoSite Categories',
+					enabled: '1',
+					type: 'geo_dat',
+					geo_asset_ref: 'geo_custom_site',
+					geo_tags: ['youtube', 'openai'],
+					url: '',
+					local_path: '',
+					format: 'auto'
+				}
+			];
+
+			var geoAssets = [
+				{
+					id: 'geo_custom_site',
+					name: 'Custom GeoSite Dat',
+					kind: 'geosite',
+					source_type: 'url',
+					url: 'https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/latest/download/geosite.dat',
+					local_path: '/tmp/truba_proxy/geo/geosite_custom.dat',
+					update_interval_h: '24',
+					last_updated: '2026-11-30 04:00'
+				}
+			];
+
+			var catalog = {"schema_version": 1, "categories": [{"id": "base_ru", "title": "Базовые и РФ", "desc": "Локальные сети, прямые зоны РФ, списки блокировок и обхода"}, {"id": "video", "title": "Видео и стриминг", "desc": "Популярные видеохостинги, стриминг и музыкальные сервисы"}, {"id": "social", "title": "Соцсети и мессенджеры", "desc": "Мессенджеры, голосовая связь и социальные сети"}, {"id": "ai_dev", "title": "AI и Разработка", "desc": "Нейросети, LLM, среды разработки и облачные репозитории"}, {"id": "gaming", "title": "Игровые платформы", "desc": "Магазины игр, игровые лаунчеры и онлайн-сервисы"}, {"id": "filter", "title": "Фильтрация и торренты", "desc": "Блокировка рекламы и прямой пропуск торрент-трафика"}], "items": [{"id": "private", "category": "base_ru", "title": "Локальные и частные сети (RFC1918)", "desc": "LAN, loopback, multicast и служебные приватные диапазоны", "format": "binary", "default_action": "direct", "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geoip-private.srs", "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geoip-private.srs"}, {"id": "ru_direct", "category": "base_ru", "title": "Российские сервисы (Direct)", "desc": "Зона .ru, .рф и инфраструктура российских сервисов напрямую", "format": "binary", "default_action": "direct", "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-ru.srs", "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-ru.srs"}, {"id": "ru_blocked", "category": "base_ru", "title": "Заблокированные в РФ ресурсы (itdoginfo)", "desc": "Список заблокированных сайтов от itdoginfo (allow-domains)", "format": "binary", "default_action": "route", "url": "https://raw.githubusercontent.com/itdoginfo/allow-domains/release/sing-box-ruleset/allow-domains.srs", "mirror_url": "https://fastly.jsdelivr.net/gh/itdoginfo/allow-domains@release/sing-box-ruleset/allow-domains.srs"}, {"id": "refilter", "category": "base_ru", "title": "Re:filter", "desc": "Списки доменов и IP проектов цифровой свободы Re:filter", "format": "binary", "default_action": "route", "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-refilter.srs", "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-refilter.srs"}, {"id": "antifilter_ip", "category": "base_ru", "title": "Antifilter Community IP", "desc": "Актуальные IP-адреса заблокированных подсетей от Antifilter", "format": "binary", "default_action": "route", "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geoip-antifilter.srs", "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geoip-antifilter.srs"}, {"id": "youtube", "category": "video", "title": "YouTube / Google Video", "desc": "Видеохостинг YouTube и связанные CDN сервисы Googlevideo", "format": "binary", "default_action": "route", "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-youtube.srs", "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-youtube.srs"}, {"id": "twitch", "category": "video", "title": "Twitch", "desc": "Стриминговая платформа Twitch и видеопотоки", "format": "binary", "default_action": "route", "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-twitch.srs", "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-twitch.srs"}, {"id": "netflix", "category": "video", "title": "Netflix", "desc": "Фильмы и сериалы Netflix", "format": "binary", "default_action": "route", "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-netflix.srs", "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-netflix.srs"}, {"id": "tiktok", "category": "video", "title": "TikTok", "desc": "Видеоплатформа TikTok и ByteDance сервисы", "format": "binary", "default_action": "route", "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-tiktok.srs", "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-tiktok.srs"}, {"id": "spotify", "category": "video", "title": "Spotify", "desc": "Музыкальный стриминговый сервис Spotify", "format": "binary", "default_action": "route", "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-spotify.srs", "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-spotify.srs"}, {"id": "soundcloud", "category": "video", "title": "SoundCloud", "desc": "Музыкальная платформа SoundCloud", "format": "binary", "default_action": "route", "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-soundcloud.srs", "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-soundcloud.srs"}, {"id": "discord", "category": "social", "title": "Discord", "desc": "Текстовые каналы, голосовые серверы и медиапотоки Discord", "format": "binary", "default_action": "route", "suggested_ports": ["50000-50100"], "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-discord.srs", "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-discord.srs"}, {"id": "telegram", "category": "social", "title": "Telegram", "desc": "Мессенджер Telegram, датацентры и медиасерверы", "format": "binary", "default_action": "route", "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-telegram.srs", "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-telegram.srs"}, {"id": "instagram", "category": "social", "title": "Instagram", "desc": "Социальная сеть Instagram и CDN медиаданных", "format": "binary", "default_action": "route", "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-instagram.srs", "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-instagram.srs"}, {"id": "facebook_meta", "category": "social", "title": "Facebook / Meta", "desc": "Сервисы Meta, Facebook и связанные CDN", "format": "binary", "default_action": "route", "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-facebook.srs", "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-facebook.srs"}, {"id": "twitter_x", "category": "social", "title": "Twitter (X)", "desc": "Социальная сеть X / Twitter, t.co и медиа-хостинги", "format": "binary", "default_action": "route", "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-twitter.srs", "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-twitter.srs"}, {"id": "whatsapp", "category": "social", "title": "WhatsApp", "desc": "Мессенджер WhatsApp, голосовая связь и передача файлов", "format": "binary", "default_action": "route", "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-whatsapp.srs", "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-whatsapp.srs"}, {"id": "signal", "category": "social", "title": "Signal", "desc": "Защищённый мессенджер Signal", "format": "binary", "default_action": "route", "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-signal.srs", "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-signal.srs"}, {"id": "reddit", "category": "social", "title": "Reddit", "desc": "Платформа обсуждений Reddit и медиа-серверы", "format": "binary", "default_action": "route", "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-reddit.srs", "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-reddit.srs"}, {"id": "linkedin", "category": "social", "title": "LinkedIn", "desc": "Профессиональная социальная сеть LinkedIn", "format": "binary", "default_action": "route", "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-linkedin.srs", "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-linkedin.srs"}, {"id": "openai", "category": "ai_dev", "title": "OpenAI / ChatGPT", "desc": "ChatGPT, OpenAI API и платформа разработчиков", "format": "binary", "default_action": "route", "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-openai.srs", "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-openai.srs"}, {"id": "anthropic_claude", "category": "ai_dev", "title": "Anthropic / Claude", "desc": "Веб-интерфейс claude.ai и API Anthropic", "format": "binary", "default_action": "route", "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-anthropic.srs", "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-anthropic.srs"}, {"id": "gemini_ai", "category": "ai_dev", "title": "Google Gemini AI", "desc": "Google Gemini, AI Studio и сопутствующие сервисы", "format": "binary", "default_action": "route", "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-google-gemini.srs", "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-google-gemini.srs"}, {"id": "github_copilot", "category": "ai_dev", "title": "GitHub Copilot", "desc": "Кодогенерация, дополнение кода и чат GitHub Copilot", "format": "binary", "default_action": "route", "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-github-copilot.srs", "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-github-copilot.srs"}, {"id": "cursor_ai", "category": "ai_dev", "title": "Cursor AI", "desc": "Редактор кода Cursor AI и сервисы индексации", "format": "binary", "default_action": "route", "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-cursor.srs", "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-cursor.srs"}, {"id": "jetbrains", "category": "ai_dev", "title": "JetBrains & AI", "desc": "Экосистема IDE JetBrains, AI Assistant и репозитории плагинов", "format": "binary", "default_action": "route", "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-jetbrains.srs", "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-jetbrains.srs"}, {"id": "docker", "category": "ai_dev", "title": "Docker Hub", "desc": "Docker Hub, реестры образов и загрузка контейнеров", "format": "binary", "default_action": "route", "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-docker.srs", "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-docker.srs"}, {"id": "huggingface", "category": "ai_dev", "title": "Hugging Face", "desc": "Репозитории моделей машинного обучения, датасетов и Spaces", "format": "binary", "default_action": "route", "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-huggingface.srs", "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-huggingface.srs"}, {"id": "notion", "category": "ai_dev", "title": "Notion", "desc": "Рабочее пространство Notion и Notion AI", "format": "binary", "default_action": "route", "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-notion.srs", "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-notion.srs"}, {"id": "figma", "category": "ai_dev", "title": "Figma", "desc": "Инструмент совместного дизайна Figma и FigJam", "format": "binary", "default_action": "route", "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-figma.srs", "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-figma.srs"}, {"id": "canva", "category": "ai_dev", "title": "Canva", "desc": "Платформа графического дизайна Canva", "format": "binary", "default_action": "route", "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-canva.srs", "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-canva.srs"}, {"id": "steam", "category": "gaming", "title": "Steam", "desc": "Магазин игр Steam, сообщество и серверы загрузки", "format": "binary", "default_action": "route", "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-steam.srs", "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-steam.srs"}, {"id": "playstation", "category": "gaming", "title": "PlayStation Network", "desc": "Сервисы PlayStation Network (PSN) и PS Store", "format": "binary", "default_action": "route", "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-playstation.srs", "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-playstation.srs"}, {"id": "xbox", "category": "gaming", "title": "Xbox Live", "desc": "Игровая сеть Xbox Live и Microsoft Store Gaming", "format": "binary", "default_action": "route", "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-xbox.srs", "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-xbox.srs"}, {"id": "nintendo", "category": "gaming", "title": "Nintendo Switch Online", "desc": "Nintendo eShop и онлайн-сервисы Nintendo", "format": "binary", "default_action": "route", "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-nintendo.srs", "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-nintendo.srs"}, {"id": "roblox", "category": "gaming", "title": "Roblox", "desc": "Игровая метаверс платформа Roblox", "format": "binary", "default_action": "route", "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-roblox.srs", "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-roblox.srs"}, {"id": "epicgames", "category": "gaming", "title": "Epic Games", "desc": "Epic Games Store, Fortnite и сервисы авторизации Epic Online", "format": "binary", "default_action": "route", "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-epicgames.srs", "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-epicgames.srs"}, {"id": "battlenet", "category": "gaming", "title": "Blizzard Battle.net", "desc": "Игры и сервисы Blizzard Battle.net", "format": "binary", "default_action": "route", "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-battlenet.srs", "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-battlenet.srs"}, {"id": "riot", "category": "gaming", "title": "Riot Games", "desc": "Riot Games (League of Legends, Valorant, Riot Client)", "format": "binary", "default_action": "route", "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-riot.srs", "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-riot.srs"}, {"id": "supercell", "category": "gaming", "title": "Supercell", "desc": "Мобильные игры Supercell (Brawl Stars, Clash of Clans)", "format": "binary", "default_action": "route", "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-supercell.srs", "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-supercell.srs"}, {"id": "ads_block", "category": "filter", "title": "Блокировка рекламы (AdBlock)", "desc": "Баннерные сети, рекламные трекеры и телеметрия (category-ads-all)", "format": "binary", "default_action": "reject", "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-category-ads-all.srs", "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-category-ads-all.srs"}, {"id": "torrent_direct", "category": "filter", "title": "BitTorrent напрямую (Direct)", "desc": "P2P и BitTorrent трекеры напрямую в обход прокси (category-bittorrent)", "format": "binary", "default_action": "direct", "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-category-bittorrent.srs", "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-category-bittorrent.srs"}]};
+
+			var methods = {
+				getStatus: function() {
+					var isEnabled = globalCfg.enabled !== '0' && globalCfg.enabled !== 0 && globalCfg.enabled !== false;
+					return {
+						ok: true,
+						installed: true,
+						enabled: isEnabled,
+						running: isEnabled,
+						mode: globalCfg.mode || 'managed',
+						engine: globalCfg.engine || 'sing-box-extended',
+						engine_variant: 'sing-box-extended',
+						version: '1.12.0',
+						pid: isEnabled ? 14205 : 0,
+						low_ram_mode: globalCfg.low_ram_mode || 'auto',
+						is_low_ram: false,
+						mem_total_kb: 524288,
+						gomemlimit: globalCfg.gomemlimit || '32MiB',
+						intercept_mode: globalCfg.intercept_mode || 'tun',
+						tun_iface: globalCfg.tun_iface || 'singtun0',
+						tproxy_port: parseInt(globalCfg.tproxy_port, 10) || 10805,
+						clash_api_listen: globalCfg.clash_api_listen || '127.0.0.1:9090',
+						dns_mode: globalCfg.dns_mode || 'fakeip',
+						nft_active: isEnabled && (globalCfg.mode === 'managed'),
+						last_good_available: true,
+						conflicts: []
+					};
+				},
+				getConfig: function() {
+					return {
+						ok: true,
+						global: JSON.parse(JSON.stringify(globalCfg)),
+						subscriptions: JSON.parse(JSON.stringify(subscriptions)),
+						outbounds: JSON.parse(JSON.stringify(outbounds)),
+						sections: JSON.parse(JSON.stringify(sections)),
+						port_rules: JSON.parse(JSON.stringify(portRules)),
+						client_policies: JSON.parse(JSON.stringify(clientPolicies)),
+						custom_rulesets: JSON.parse(JSON.stringify(customRulesets)),
+						geo_assets: JSON.parse(JSON.stringify(geoAssets))
+					};
+				},
+				previewConfig: function() {
+					return {
+						ok: true,
+						config_json: JSON.stringify({
+							log: { level: globalCfg.log_level || 'warn' },
+							inbounds: [
+								{
+									type: globalCfg.intercept_mode === 'tproxy' ? 'tproxy' : 'tun',
+									interface_name: globalCfg.tun_iface || 'singtun0',
+									inet4_address: '172.19.0.1/30',
+									listen_port: parseInt(globalCfg.tproxy_port, 10) || 10805,
+									sniff: true,
+									sniff_override_destination: true
+								}
+							],
+							outbounds: outbounds.map(function(o) {
+								return { type: o.type, tag: o.id || o.name, server: o.server, server_port: parseInt(o.port, 10) || 443 };
+							}).concat([{ type: 'direct', tag: 'direct' }, { type: 'block', tag: 'block' }]),
+							route: {
+								rules: [
+									{ outbound: 'direct', ip_is_private: true },
+									{ outbound: 'node_reality', rule_set: ['youtube', 'openai', 'anthropic_claude', 'discord'] },
+									{ outbound: 'sub_main', rule_set: ['ru_blocked', 'antifilter_ip'] },
+									{ outbound: 'direct' }
+								]
+							}
+						}, null, 2),
+						nft_script: [
+							'#!/usr/sbin/nft -f',
+							'table inet truba_proxy {',
+							'  chain prerouting {',
+							'    type filter hook prerouting priority mangle; policy accept;',
+							'    meta mark 0x000000ff return',
+							'    ip daddr { 127.0.0.0/8, 192.168.1.1 } return',
+							'    tcp dport { 22, 80, 443, 9090, 9095 } return',
+							'    tproxy to :10805 meta mark set 0x00000001 accept',
+							'  }',
+							'}'
+						].join('\n'),
+						dns_conf: [
+							'# /tmp/truba_proxy/truba_proxy_dns.conf',
+							'server=/chatgpt.com/127.0.0.1#10805',
+							'server=/claude.ai/127.0.0.1#10805',
+							'server=/youtube.com/127.0.0.1#10805'
+						].join('\n')
+					};
+				},
+				parseUri: function(args) {
+					var raw = String(args[0] || '').trim();
+					var proto = 'vless';
+					if (raw.indexOf('://') !== -1) proto = raw.split('://')[0].toLowerCase();
+					var name = 'Preview Node ' + (outbounds.length + 1);
+					if (raw.indexOf('#') !== -1) {
+						try { name = decodeURIComponent(raw.split('#')[1]); } catch (_) { name = raw.split('#')[1]; }
+					}
+					return {
+						ok: true,
+						type: proto,
+						name: name,
+						outbound: {
+							id: 'node_' + Date.now().toString(36),
+							name: name,
+							enabled: '1',
+							type: proto,
+							server: 'proxy.example.com',
+							port: '443',
+							raw_uri: raw,
+							detour: '',
+							group_mode: 'urltest',
+							members: []
+						},
+						meta: {
+							network: 'tcp',
+							security: 'reality',
+							sni: 'gateway.icloud.com'
+						}
+					};
+				},
+				checkConflicts: function() {
+					return { ok: true, has_conflicts: false, conflicts: [] };
+				},
+				getRulesetCatalog: function() {
+					return JSON.parse(JSON.stringify(catalog));
+				},
+				inspectGeoAsset: function(args) {
+					var p = String(args[0] || '');
+					var k = String(args[1] || 'auto');
+					var isIp = (k === 'geoip') || (p.toLowerCase().indexOf('geoip') >= 0);
+					return {
+						ok: true,
+						kind: isIp ? 'geoip' : 'geosite',
+						file_size: 2451200,
+						tag_count: 5,
+						tags: isIp ? [
+							{ tag: 'ru', count: 4210 },
+							{ tag: 'telegram', count: 32 },
+							{ tag: 'cloudflare', count: 54 },
+							{ tag: 'private', count: 18 }
+						] : [
+							{ tag: 'youtube', count: 1240 },
+							{ tag: 'openai', count: 48 },
+							{ tag: 'discord', count: 112 },
+							{ tag: 'telegram', count: 86 },
+							{ tag: 'google', count: 3500 },
+							{ tag: 'category-ads-all', count: 28400 }
+						]
+					};
+				},
+				exportBackup: function() {
+					return {
+						schema_version: 1,
+						exported_at: new Date().toISOString(),
+						global: JSON.parse(JSON.stringify(globalCfg)),
+						subscriptions: JSON.parse(JSON.stringify(subscriptions)),
+						outbounds: JSON.parse(JSON.stringify(outbounds)),
+						sections: JSON.parse(JSON.stringify(sections)),
+						port_rules: JSON.parse(JSON.stringify(portRules)),
+						client_policies: JSON.parse(JSON.stringify(clientPolicies)),
+						custom_rulesets: JSON.parse(JSON.stringify(customRulesets)),
+						geo_assets: JSON.parse(JSON.stringify(geoAssets))
+					};
+				},
+				saveGlobal: function(args) {
+					var settings = args[0] || {};
+					Object.keys(settings).forEach(function(k) {
+						if (settings[k] != null) globalCfg[k] = String(settings[k]);
+					});
+					return { ok: true, message: 'Основные настройки сохранены (preview)' };
+				},
+				saveSubscription: function(args) {
+					var s = args[0] || {};
+					var id = s.id || ('sub_' + Date.now().toString(36));
+					var idx = -1;
+					for (var i = 0; i < subscriptions.length; i++) {
+						if (subscriptions[i].id === id) { idx = i; break; }
+					}
+					s.id = id;
+					if (idx >= 0) subscriptions[idx] = s;
+					else subscriptions.push(s);
+					return { ok: true, id: id, message: 'Подписка сохранена (preview)' };
+				},
+				deleteSubscription: function(args) {
+					var id = args[0];
+					subscriptions = subscriptions.filter(function(x) { return x.id !== id; });
+					return { ok: true, message: 'Подписка удалена (preview)' };
+				},
+				refreshSubscription: function(args) {
+					var id = args[0];
+					for (var i = 0; i < subscriptions.length; i++) {
+						if (subscriptions[i].id === id) {
+							subscriptions[i].last_updated = new Date().toISOString().slice(0, 16).replace('T', ' ');
+							subscriptions[i].node_count = '12';
+							subscriptions[i].sub_info = 'upload=16GB; download=104GB; total=500GB; expire=1798761600';
+							break;
+						}
+					}
+					return {
+						ok: true,
+						id: id,
+						node_count: 12,
+						sub_info: 'upload=16GB; download=104GB; total=500GB; expire=1798761600',
+						message: 'Подписка обновлена (preview)'
+					};
+				},
+				saveOutbound: function(args) {
+					var o = args[0] || {};
+					var id = o.id || ('node_' + Date.now().toString(36));
+					var idx = -1;
+					for (var i = 0; i < outbounds.length; i++) {
+						if (outbounds[i].id === id) { idx = i; break; }
+					}
+					o.id = id;
+					if (idx >= 0) outbounds[idx] = o;
+					else outbounds.push(o);
+					return { ok: true, id: id, message: 'Узел сохранён (preview)' };
+				},
+				deleteOutbound: function(args) {
+					var id = args[0];
+					outbounds = outbounds.filter(function(x) { return x.id !== id; });
+					return { ok: true, message: 'Узел удалён (preview)' };
+				},
+				saveSection: function(args) {
+					var s = args[0] || {};
+					var id = s.id || ('sec_' + Date.now().toString(36));
+					var idx = -1;
+					for (var i = 0; i < sections.length; i++) {
+						if (sections[i].id === id) { idx = i; break; }
+					}
+					s.id = id;
+					if (idx >= 0) sections[idx] = s;
+					else sections.push(s);
+					return { ok: true, id: id, message: 'Секция маршрутизации сохранена (preview)' };
+				},
+				deleteSection: function(args) {
+					var id = args[0];
+					sections = sections.filter(function(x) { return x.id !== id; });
+					return { ok: true, message: 'Секция удалена (preview)' };
+				},
+				savePortRule: function(args) {
+					var r = args[0] || {};
+					var id = r.id || ('pr_' + Date.now().toString(36));
+					var idx = -1;
+					for (var i = 0; i < portRules.length; i++) {
+						if (portRules[i].id === id) { idx = i; break; }
+					}
+					r.id = id;
+					if (idx >= 0) portRules[idx] = r;
+					else portRules.push(r);
+					return { ok: true, id: id, message: 'Правило порта сохранено (preview)' };
+				},
+				deletePortRule: function(args) {
+					var id = args[0];
+					portRules = portRules.filter(function(x) { return x.id !== id; });
+					return { ok: true, message: 'Правило порта удалено (preview)' };
+				},
+				saveClientPolicy: function(args) {
+					var p = args[0] || {};
+					var id = p.id || ('cp_' + Date.now().toString(36));
+					var idx = -1;
+					for (var i = 0; i < clientPolicies.length; i++) {
+						if (clientPolicies[i].id === id) { idx = i; break; }
+					}
+					p.id = id;
+					if (idx >= 0) clientPolicies[idx] = p;
+					else clientPolicies.push(p);
+					return { ok: true, id: id, message: 'Политика клиента сохранена (preview)' };
+				},
+				deleteClientPolicy: function(args) {
+					var id = args[0];
+					clientPolicies = clientPolicies.filter(function(x) { return x.id !== id; });
+					return { ok: true, message: 'Политика клиента удалена (preview)' };
+				},
+				saveCustomRuleset: function(args) {
+					var c = args[0] || {};
+					var id = c.id || ('cr_' + Date.now().toString(36));
+					var idx = -1;
+					for (var i = 0; i < customRulesets.length; i++) {
+						if (customRulesets[i].id === id) { idx = i; break; }
+					}
+					c.id = id;
+					if (idx >= 0) customRulesets[idx] = c;
+					else customRulesets.push(c);
+					return { ok: true, id: id, message: 'Пользовательский набор правил сохранён (preview)' };
+				},
+				deleteCustomRuleset: function(args) {
+					var id = args[0];
+					customRulesets = customRulesets.filter(function(x) { return x.id !== id; });
+					return { ok: true, message: 'Пользовательский набор правил удалён (preview)' };
+				},
+				saveGeoAsset: function(args) {
+					var a = args[0] || {};
+					var id = a.id || ('geo_' + Date.now().toString(36));
+					var idx = -1;
+					for (var i = 0; i < geoAssets.length; i++) {
+						if (geoAssets[i].id === id) { idx = i; break; }
+					}
+					a.id = id;
+					if (idx >= 0) geoAssets[idx] = a;
+					else geoAssets.push(a);
+					return { ok: true, id: id, message: 'Geo-база сохранена (preview)' };
+				},
+				deleteGeoAsset: function(args) {
+					var id = args[0];
+					geoAssets = geoAssets.filter(function(x) { return x.id !== id; });
+					return { ok: true, message: 'Geo-база удалена (preview)' };
+				},
+				quickAddDomain: function(args) {
+					var domain = String(args[0] || '').trim();
+					var targetType = String(args[1] || 'section');
+					var sectionId = String(args[2] || '');
+					if (targetType === 'section' && sectionId) {
+						for (var i = 0; i < sections.length; i++) {
+							if (sections[i].id === sectionId) {
+								if (!Array.isArray(sections[i].domains)) sections[i].domains = [];
+								if (sections[i].domains.indexOf(domain) === -1) sections[i].domains.push(domain);
+								break;
+							}
+						}
+					} else {
+						if (!Array.isArray(globalCfg.exclude_domains)) globalCfg.exclude_domains = [];
+						if (globalCfg.exclude_domains.indexOf(domain) === -1) globalCfg.exclude_domains.push(domain);
+					}
+					return { ok: true, message: 'Домен «' + domain + '» добавлен (preview)' };
+				},
+				importBackup: function(args) {
+					var payload = args[0];
+					if (typeof payload === 'string') {
+						try { payload = JSON.parse(payload); } catch (e) { return { ok: false, error: 'Неверный JSON' }; }
+					}
+					if (!payload || typeof payload !== 'object') return { ok: false, error: 'Пустой payload' };
+					if (payload.global) globalCfg = payload.global;
+					if (Array.isArray(payload.subscriptions)) subscriptions = payload.subscriptions;
+					if (Array.isArray(payload.outbounds)) outbounds = payload.outbounds;
+					if (Array.isArray(payload.sections)) sections = payload.sections;
+					if (Array.isArray(payload.port_rules)) portRules = payload.port_rules;
+					if (Array.isArray(payload.client_policies)) clientPolicies = payload.client_policies;
+					if (Array.isArray(payload.custom_rulesets)) customRulesets = payload.custom_rulesets;
+					if (Array.isArray(payload.geo_assets)) geoAssets = payload.geo_assets;
+					return { ok: true, message: 'Конфигурация успешно импортирована (preview)' };
+				},
+				applyConfig: function() {
+					return { ok: true, message: 'Конфигурация скомпилирована и успешно применена (preview)', reload_needed: false };
+				},
+				restoreNativeInternet: function() {
+					globalCfg.enabled = '0';
+					return { ok: true, message: 'Таблица inet truba_proxy удалена, нативный интернет восстановлен (preview)' };
+				},
+				stopConflictingService: function(args) {
+					var s = String(args[0] || 'service');
+					return { ok: true, message: 'Сервис ' + s + ' остановлен (preview)' };
+				},
+				generateWarp: function() {
+					return {
+						ok: true,
+						private_key: '2N...preview_warp_private_key...',
+						public_key: 'bm...preview_warp_public_key...',
+						reserved: [0, 0, 0],
+						address: '172.16.0.2/32',
+						endpoint: '162.159.192.1:2408',
+						message: 'Учётные данные Cloudflare WARP успешно сгенерированы (preview)'
+					};
+				}
+			};
+
+			return {
+				hasMethod: function(m) { return typeof methods[m] === 'function'; },
+				call: function(method, args) {
+					if (typeof methods[method] === 'function') {
+						try {
+							return Promise.resolve(methods[method](args || []));
+						} catch (e) {
+							return Promise.reject(e);
+						}
+					}
+					return Promise.reject(new Error('Unknown truba_proxy method: ' + method));
+				}
+			};
+		})();
+
 		var LuciRpcShim = {
 			declare: function(opts) {
+				var obj = opts && opts.object ? opts.object : '';
 				var method = opts && opts.method ? opts.method : '';
 				return function() {
 					var args = Array.prototype.slice.call(arguments);
+					if (obj === 'luci.truba_proxy' || (obj !== 'luci.observatory' && mockTrubaProxyState.hasMethod(method))) {
+						return mockTrubaProxyState.call(method, args);
+					}
 					return shimState.call(method, args);
 				};
 			}

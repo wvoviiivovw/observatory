@@ -465,7 +465,7 @@ function detect_proxy_dns_upstream(listen_map) {
 
 function inspect_proxy_uci_fallbacks() {
 	let res = { clash_ctrl: null, clash_secret: null };
-	let pkgs = ['podkop', 'sing-box', 'homeproxy', 'nikki', 'openclash'];
+	let pkgs = ['truba_proxy', 'podkop', 'sing-box', 'homeproxy', 'nikki', 'openclash'];
 	let cur = uci.cursor();
 	if (!cur)
 		return res;
@@ -473,7 +473,7 @@ function inspect_proxy_uci_fallbacks() {
 	let inspect_sec = function(s) {
 		if (type(s) != 'object')
 			return;
-		let url_keys = ['external_controller', 'external-controller', 'clash_api_url', 'api_listen', 'clash_ctrl', 'controller'];
+		let url_keys = ['clash_api_listen', 'external_controller', 'external-controller', 'clash_api_url', 'api_listen', 'clash_ctrl', 'controller'];
 		for (let i = 0; i < length(url_keys); i++) {
 			let k = url_keys[i];
 			if (res.clash_ctrl == null && exists(s, k) && s[k] != null && trim('' + s[k]) != '' && trim('' + s[k]) != '0')
@@ -611,14 +611,17 @@ function detect_proxy_meta_cached(now_ts, listen_res) {
 		}
 	}
 
-	if (index(cmdline_str, 'podkop') >= 0) pkg = 'podkop';
+	if (index(cmdline_str, 'truba_proxy') >= 0) pkg = 'truba-proxy';
+	else if (index(cmdline_str, 'podkop') >= 0) pkg = 'podkop';
 	else if (index(cmdline_str, 'homeproxy') >= 0) pkg = 'homeproxy';
 	else if (index(cmdline_str, 'openclash') >= 0) pkg = 'openclash';
 	else if (index(cmdline_str, 'nikki') >= 0) pkg = 'nikki';
 	else if (index(cmdline_str, 'passwall') >= 0) pkg = 'passwall';
 
 	if (!pkg) {
-		if (fs.stat('/etc/config/podkop') != null || fs.stat('/etc/init.d/podkop') != null || fs.stat('/etc/podkop') != null) {
+		if (fs.stat('/etc/config/truba_proxy') != null && (fs.stat('/tmp/truba_proxy/config.json') != null || fs.stat('/var/run/truba_proxy.pid') != null || fs.stat('/tmp/truba_proxy/sing-box.pid') != null)) {
+			pkg = 'truba-proxy';
+		} else if (fs.stat('/etc/config/podkop') != null || fs.stat('/etc/init.d/podkop') != null || fs.stat('/etc/podkop') != null) {
 			if (engine == 'sing-box' || fs.stat('/tmp/podkop') != null || fs.stat('/var/run/podkop') != null)
 				pkg = 'podkop';
 		} else if (fs.stat('/etc/config/homeproxy') != null && (engine == 'sing-box' || fs.stat('/var/run/homeproxy') != null)) {
@@ -633,6 +636,7 @@ function detect_proxy_meta_cached(now_ts, listen_res) {
 	}
 
 	let std_cfgs = [
+		'/tmp/truba_proxy/config.json',
 		'/etc/sing-box/config.json',
 		'/var/etc/sing-box/config.json',
 		'/tmp/sing-box/config.json',
@@ -650,6 +654,7 @@ function detect_proxy_meta_cached(now_ts, listen_res) {
 		add_cfg_file(std_cfgs[i]);
 
 	let std_dirs = [
+		'/tmp/truba_proxy',
 		'/etc/sing-box',
 		'/etc/sing-box/conf.d',
 		'/var/etc/sing-box',

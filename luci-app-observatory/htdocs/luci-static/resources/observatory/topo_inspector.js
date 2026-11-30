@@ -1,11 +1,37 @@
 'use strict';
 'require baseclass';
+'require ui';
 'require observatory.utils as utils';
+'require observatory.truba_api as truba_api';
 
 return baseclass.extend({
 	create: function(ctx, env) {
 		env = env || (ctx && ctx._topoEnv) || {};
 		var graphCtrl = env.graphCtrl || (ctx && ctx.graphCtrl) || { customPos: {}, nodes: [], edges: [], nodeMap: {} };
+
+		function ensureTopoTrubaLoaded() {
+			if (ctx._trubaTopoProbed) return;
+			ctx._trubaTopoProbed = true;
+			truba_api.detectAvailable(false).then(function(avail) {
+				ctx.state.trubaAvailable = !!avail;
+				if (!avail) return;
+				if (!ctx.state.trubaConfig && !ctx.state.trubaConfigLoading) {
+					ctx.state.trubaConfigLoading = true;
+					truba_api.getConfig().then(function(cfg) {
+						ctx.state.trubaConfigLoading = false;
+						if (cfg && typeof cfg === 'object' && cfg.ok !== false) {
+							ctx.state.trubaConfig = cfg;
+							ctx.state.trubaConfigSeq = (Number(ctx.state.trubaConfigSeq) || 0) + 1;
+							updateInspectorInPlace();
+						}
+					}).catch(function() {
+						ctx.state.trubaConfigLoading = false;
+					});
+				} else {
+					updateInspectorInPlace();
+				}
+			}).catch(function() {});
+		}
 
 		function rebuildGraphData(opts) { if (env.rebuildGraphData) return env.rebuildGraphData(opts); }
 		function fitGraphToContent() { if (env.fitGraphToContent) return env.fitGraphToContent(); }
@@ -373,6 +399,90 @@ function buildInspectorContent() {
 		if (meta.client) {
 			var c = meta.client;
 			els.push(kv('IP / MAC', (c.ip || '—') + ' / ' + (c.mac || '—')));
+			ensureTopoTrubaLoaded();
+			if (truba_api.isAvailableCached() && ctx.state.trubaConfig) {
+				var tCfg = ctx.state.trubaConfig;
+				var tSecs = Array.isArray(tCfg.sections) ? tCfg.sections : [];
+				var tPols = Array.isArray(tCfg.client_policies) ? tCfg.client_policies : [];
+				var cipLow = c.ip ? String(c.ip).trim().toLowerCase() : '';
+				var cmacLow = c.mac ? String(c.mac).trim().toLowerCase() : '';
+				var mPol = null;
+				for (var pi = 0; pi < tPols.length; pi++) {
+					var candP = tPols[pi];
+					if (!candP || !candP.target) continue;
+					var ptLow = String(candP.target).trim().toLowerCase();
+					if ((cipLow && ptLow === cipLow) || (cmacLow && ptLow === cmacLow)) {
+						mPol = candP;
+						break;
+					}
+				}
+				var curPolVal = 'default';
+				if (mPol && mPol.mode && mPol.mode !== 'default') {
+					curPolVal = (mPol.mode === 'section' && mPol.section_id) ? ('section:' + mPol.section_id) : mPol.mode;
+				}
+				var polOpts = [
+					E('option', { 'value': 'default', 'selected': curPolVal === 'default' ? 'selected' : null }, 'По секциям (default)')
+				];
+				tSecs.forEach(function(s) {
+					var sid = s.id || s['.name'];
+					if (!sid) return;
+					var sv = 'section:' + sid;
+					polOpts.push(E('option', {
+						'value': sv,
+						'selected': curPolVal === sv ? 'selected' : null
+					}, 'Весь трафик → ' + (s.name || sid)));
+				});
+				polOpts.push(E('option', { 'value': 'direct', 'selected': curPolVal === 'direct' ? 'selected' : null }, 'Напрямую (Direct)'));
+				polOpts.push(E('option', { 'value': 'block', 'selected': curPolVal === 'block' ? 'selected' : null }, 'Блокировать'));
+
+				var polSelEl = E('select', {
+					'class': 'obs-inp',
+					'style': 'font-size:11px;padding:2px 6px;max-width:175px;'
+				}, polOpts);
+				polSelEl.addEventListener('change', function() {
+					var v = polSelEl.value || 'default';
+					var tgt = c.ip || c.mac;
+					if (!tgt) return;
+					var exId = mPol && (mPol.id || mPol['.name']);
+					var reloadCfg = function() {
+						truba_api.getConfig().then(function(nc) {
+							if (nc && typeof nc === 'object' && nc.ok !== false) {
+								ctx.state.trubaConfig = nc;
+								ctx.state.trubaConfigSeq = (Number(ctx.state.trubaConfigSeq) || 0) + 1;
+								updateInspectorInPlace();
+							}
+						});
+					};
+					if (v === 'default') {
+						if (!exId) return;
+						truba_api.deleteClientPolicy(exId).then(function() {
+							ui.addNotification(null, E('p', 'Политика прокси для ' + (c.hostname || tgt) + ' сброшена'), 'info');
+							reloadCfg();
+						});
+						return;
+					}
+					var mode = v.indexOf('section:') === 0 ? 'section' : v;
+					var secId = v.indexOf('section:') === 0 ? v.slice(8) : '';
+					truba_api.saveClientPolicy({
+						id: exId || undefined,
+						target: tgt,
+						mode: mode,
+						section_id: secId,
+						comment: c.hostname || tgt
+					}).then(function(res) {
+						if (res && res.ok === false) {
+							ui.addNotification(null, E('p', 'Ошибка: ' + (res.error || '')), 'danger');
+							return;
+						}
+						ui.addNotification(null, E('p', 'Политика прокси для ' + (c.hostname || tgt) + ' сохранена'), 'info');
+						reloadCfg();
+					});
+				});
+				els.push(E('div', { 'class': 'sm-insp-kv', 'style': 'align-items:center;' }, [
+					E('span', { 'class': 'sm-insp-k' }, 'Политика прокси'),
+					polSelEl
+				]));
+			}
 			var fdbLabel = (c.entity_type === 'vpn_peer')
 				? 'VPN peer'
 				: (c.fdb_verified === true ? 'FDB подтверждён' : (c.fdb_verified === false ? 'FDB miss (ARP/SVI)' : 'auto'));

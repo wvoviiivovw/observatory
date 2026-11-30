@@ -4,6 +4,7 @@ set -euo pipefail
 TARGET="root@192.168.1.1"
 PURGE_CONFIG=0
 NO_BUILD=0
+WITH_TRUBA_PROXY=""
 
 usage() {
 	cat <<'EOF'
@@ -13,10 +14,12 @@ Completely uninstalls any previous Observatory / super_monitor installation on
 the router first, then cleanly installs and verifies the new build in one SSH session.
 
 Options:
-  --purge-config   Also remove existing /etc/config/observatory and history files
-                   before reinstalling (by default config is preserved)
-  --no-build       Skip local static aarch64 C++ daemon rebuild even if toolchain is installed
-  -h, --help       Show this help message
+  --purge-config     Also remove existing /etc/config/observatory, /etc/config/truba_proxy,
+                     and history files before reinstalling (by default config is preserved)
+  --with-truba-proxy Explicitly include truba-proxy orchestrator (default: auto if truba-proxy/ exists)
+  --no-truba-proxy   Exclude truba-proxy orchestrator from deployment
+  --no-build         Skip local static aarch64 C++ daemon rebuild even if toolchain is installed
+  -h, --help         Show this help message
 
 Examples:
   ./install_to_router.sh root@192.168.1.1
@@ -28,6 +31,12 @@ while [ $# -gt 0 ]; do
 	case "$1" in
 		--purge-config)
 			PURGE_CONFIG=1
+			;;
+		--with-truba-proxy)
+			WITH_TRUBA_PROXY=1
+			;;
+		--no-truba-proxy)
+			WITH_TRUBA_PROXY=0
 			;;
 		--no-build)
 			NO_BUILD=1
@@ -52,6 +61,15 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_DIR="${SCRIPT_DIR}/luci-app-observatory"
 DAEMON_PKG_DIR="${SCRIPT_DIR}/observatory-daemon"
 DAEMON_ARM_BIN="${APP_DIR}/daemon/build/aarch64/observatory_d"
+TRUBA_DIR="${SCRIPT_DIR}/truba-proxy"
+
+if [ -z "${WITH_TRUBA_PROXY}" ]; then
+	if [ -d "${TRUBA_DIR}" ]; then
+		WITH_TRUBA_PROXY=1
+	else
+		WITH_TRUBA_PROXY=0
+	fi
+fi
 
 if [ "${NO_BUILD}" -ne 1 ] && command -v aarch64-linux-gnu-g++ >/dev/null 2>&1 && [ -f "${APP_DIR}/daemon/Makefile" ]; then
 	echo "==> Building static aarch64 C++ daemon (observatory_d)..."
@@ -103,6 +121,21 @@ cp "${APP_DIR}"/htdocs/luci-static/resources/observatory/fonts/* \
    "${PAYLOAD_DIR}/www/luci-static/resources/observatory/fonts/"
 cp "${APP_DIR}/htdocs/luci-static/resources/view/observatory/overview.js" \
    "${PAYLOAD_DIR}/www/luci-static/resources/view/observatory/overview.js"
+
+if [ "${WITH_TRUBA_PROXY}" -eq 1 ] && [ -d "${TRUBA_DIR}/root" ]; then
+	echo "==> Staging truba-proxy orchestrator into payload..."
+	mkdir -p \
+		"${PAYLOAD_DIR}/etc/config" \
+		"${PAYLOAD_DIR}/etc/init.d" \
+		"${PAYLOAD_DIR}/usr/libexec" \
+		"${PAYLOAD_DIR}/usr/share/rpcd/acl.d" \
+		"${PAYLOAD_DIR}/usr/share/rpcd/ucode" \
+		"${PAYLOAD_DIR}/usr/share/ucode/truba_proxy" \
+		"${PAYLOAD_DIR}/usr/share/truba-proxy"
+	cp -a "${TRUBA_DIR}/root/"* "${PAYLOAD_DIR}/"
+	[ -f "${PAYLOAD_DIR}/etc/init.d/truba_proxy" ] && chmod 755 "${PAYLOAD_DIR}/etc/init.d/truba_proxy"
+	[ -f "${PAYLOAD_DIR}/usr/libexec/truba_proxy.uc" ] && chmod 755 "${PAYLOAD_DIR}/usr/libexec/truba_proxy.uc"
+fi
 
 chmod 755 \
 	"${PAYLOAD_DIR}/etc" \
@@ -226,25 +259,42 @@ if command -v nft >/dev/null 2>&1; then
 	nft delete table inet super_monitor_qos 2>/dev/null || true
 fi
 
+# Stop and restore truba-proxy if present
+if [ -x /usr/libexec/truba_proxy.uc ] && command -v ucode >/dev/null 2>&1; then
+	ucode /usr/libexec/truba_proxy.uc restore </dev/null >/dev/null 2>&1 || true
+fi
+if [ -x /etc/init.d/truba_proxy ]; then
+	/etc/init.d/truba_proxy stop </dev/null >/dev/null 2>&1 || true
+	/etc/init.d/truba_proxy disable </dev/null >/dev/null 2>&1 || true
+fi
+if command -v nft >/dev/null 2>&1; then
+	nft delete table inet truba_proxy 2>/dev/null || true
+fi
+if [ -f /etc/crontabs/root ] && grep -qs 'truba_proxy\.uc' /etc/crontabs/root; then
+	sed -i '/truba_proxy\.uc/d' /etc/crontabs/root
+	/etc/init.d/cron reload </dev/null >/dev/null 2>&1 || true
+fi
+
 # Remove installed apk/opkg packages first so package DB doesn't conflict with direct deploy
 if command -v apk >/dev/null 2>&1; then
-	apk del luci-app-observatory observatory-daemon luci-app-super-monitor super-monitor-daemon </dev/null >/dev/null 2>&1 || true
+	apk del luci-app-observatory observatory-daemon truba-proxy luci-app-super-monitor super-monitor-daemon </dev/null >/dev/null 2>&1 || true
 fi
 if command -v opkg >/dev/null 2>&1; then
-	opkg remove luci-app-observatory observatory-daemon luci-app-super-monitor super-monitor-daemon </dev/null >/dev/null 2>&1 || true
+	opkg remove luci-app-observatory observatory-daemon truba-proxy luci-app-super-monitor super-monitor-daemon </dev/null >/dev/null 2>&1 || true
 fi
 
 # Migrate legacy UCI config & QoS cron if upgrading from super_monitor (unless --purge-config)
 if [ "${PURGE_CONFIG:-0}" = "1" ]; then
-	echo "==> Purging old Observatory config & history (--purge-config)..."
+	echo "==> Purging old Observatory and truba-proxy config & history (--purge-config)..."
 	HIST_PATH="$(uci -q get observatory.settings.history_path 2>/dev/null || true)"
-	rm -f /etc/config/observatory /etc/config/observatory.bak.* /etc/config/super_monitor /etc/config/super_monitor.bak.* 2>/dev/null || true
+	rm -f /etc/config/observatory /etc/config/observatory.bak.* /etc/config/super_monitor /etc/config/super_monitor.bak.* /etc/config/truba_proxy /etc/config/truba_proxy.bak.* 2>/dev/null || true
 	case "${HIST_PATH}" in
 		/tmp/*|/etc/*|/mnt/*|/overlay/*)
 			rm -f "${HIST_PATH}" "${HIST_PATH%.json}.bin" 2>/dev/null || true
 			;;
 	esac
 	rm -f /tmp/observatory_history.json /tmp/observatory_history.bin /tmp/super_monitor_history* 2>/dev/null || true
+	rm -rf /tmp/truba_proxy* 2>/dev/null || true
 	if [ -f /etc/crontabs/root ] && grep -qE 'observatory_qos\.uc|super_monitor_qos\.uc' /etc/crontabs/root; then
 		sed -i -E '/observatory_qos\.uc|super_monitor_qos\.uc/d' /etc/crontabs/root
 		/etc/init.d/cron reload </dev/null >/dev/null 2>&1 || true
@@ -255,6 +305,10 @@ else
 		cp /etc/config/super_monitor /etc/config/observatory
 		sed -i 's|/tmp/super_monitor_history|/tmp/observatory_history|g' /etc/config/observatory 2>/dev/null || true
 		chmod 644 /etc/config/observatory 2>/dev/null || true
+	fi
+	if [ -s /etc/config/truba_proxy ]; then
+		echo "==> Preserving existing /etc/config/truba_proxy..."
+		cp /etc/config/truba_proxy /tmp/truba_proxy_saved.conf 2>/dev/null || true
 	fi
 	if [ -f /etc/crontabs/root ] && grep -qs 'super_monitor_qos\.uc' /etc/crontabs/root; then
 		sed -i 's|/usr/libexec/super_monitor_qos\.uc|/usr/libexec/observatory_qos.uc|g' /etc/crontabs/root
@@ -279,6 +333,9 @@ rm -rf /www/luci-static/resources/view/observatory \
 	/tmp/observatory_qos* /tmp/observatory_tc* /tmp/observatory_dom_* \
 	/tmp/dnsmasq*.d/observatory_dns.conf /tmp/dnsmasq*.d/observatory_block.conf \
 	/etc/dnsmasq.d/observatory_dns.conf /etc/dnsmasq.d/observatory_block.conf \
+	/tmp/truba_proxy* \
+	/tmp/dnsmasq*.d/truba_proxy_dns.conf \
+	/etc/dnsmasq.d/truba_proxy_dns.conf \
 	/www/luci-static/resources/view/super_monitor \
 	/www/luci-static/resources/super_monitor \
 	/www/super_monitor \
@@ -300,8 +357,15 @@ rm -rf /www/luci-static/resources/view/observatory \
 
 echo "==> [2/2] Installing verified files to /..."
 (cd /tmp/obs_inst/payload && tar -cf - etc usr www) | tar -C / -xf -
+if [ "${PURGE_CONFIG:-0}" != "1" ] && [ -s /tmp/truba_proxy_saved.conf ]; then
+	echo "==> Restoring preserved /etc/config/truba_proxy..."
+	cp /tmp/truba_proxy_saved.conf /etc/config/truba_proxy
+	rm -f /tmp/truba_proxy_saved.conf 2>/dev/null || true
+fi
 touch /www/luci-static/resources/view/observatory/overview.js /www/luci-static/resources/observatory/*.js 2>/dev/null || true
 chmod 755 /usr/libexec/observatory_qos.uc /etc/init.d/observatory_d 2>/dev/null || true
+[ -f /etc/init.d/truba_proxy ] && chmod 755 /etc/init.d/truba_proxy 2>/dev/null || true
+[ -f /usr/libexec/truba_proxy.uc ] && chmod 755 /usr/libexec/truba_proxy.uc 2>/dev/null || true
 if [ -f /usr/sbin/observatory_d ]; then
 	chmod 755 /usr/sbin/observatory_d 2>/dev/null || true
 	mkdir -p /www/cgi-bin
@@ -372,6 +436,19 @@ if command -v ucode >/dev/null 2>&1; then
 		echo "ERROR: ucode syntax check failed for observatory_qos.uc" >&2
 		exit 1
 	}
+	if [ -f /usr/share/rpcd/ucode/truba_proxy.uc ]; then
+		echo "==> Checking truba_proxy.uc syntax..."
+		ucode -c -o /dev/null /usr/share/rpcd/ucode/truba_proxy.uc </dev/null || {
+			echo "ERROR: ucode syntax check failed for truba_proxy.uc" >&2
+			exit 1
+		}
+	fi
+	if [ -f /usr/libexec/truba_proxy.uc ]; then
+		ucode -c -o /dev/null /usr/libexec/truba_proxy.uc </dev/null || {
+			echo "ERROR: ucode syntax check failed for /usr/libexec/truba_proxy.uc" >&2
+			exit 1
+		}
+	fi
 fi
 
 # Optional telemetry CLI checks (non-fatal)
@@ -445,6 +522,11 @@ fi
 sleep 1
 echo "==> Registered ubus methods:"
 ubus -v list luci.observatory </dev/null || echo "WARNING: luci.observatory not listed; check logread -e rpcd"
+if [ -f /usr/share/rpcd/ucode/truba_proxy.uc ]; then
+	ubus -v list luci.truba_proxy </dev/null || echo "WARNING: luci.truba_proxy not listed; check logread -e rpcd"
+	echo "==> Testing luci.truba_proxy RPC call:"
+	ubus -t 5 call luci.truba_proxy getStatus </dev/null || true
+fi
 echo "==> Testing luci.observatory RPC calls:"
 ubus -t 5 call luci.observatory getStatus </dev/null || true
 ubus -t 5 call luci.observatory getLimits </dev/null >/dev/null && echo "OK: getLimits responded" || echo "WARN: getLimits failed"

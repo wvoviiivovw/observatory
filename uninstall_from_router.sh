@@ -3,6 +3,7 @@ set -euo pipefail
 
 TARGET="root@192.168.1.1"
 KEEP_CONFIG=0
+PURGE_CONFIG=0
 DISABLE_DNS_LOG=0
 PURGE_LEGACY=0
 ASSUME_YES=0
@@ -11,10 +12,11 @@ usage() {
 	cat <<'EOF'
 Usage: ./uninstall_from_router.sh [root@<ROUTER_IP>] [options]
 
-Completely removes luci-app-observatory and observatory_d from an OpenWrt router.
+Completely removes luci-app-observatory, observatory_d, and truba-proxy from an OpenWrt router.
 
 Options:
-  --keep-config       Preserve /etc/config/observatory and history files
+  --keep-config       Preserve /etc/config/observatory, /etc/config/truba_proxy and history files
+  --purge-config      Purge /etc/config/truba_proxy (by default truba_proxy config is preserved unless purged)
   --disable-dns-log   Also remove dhcp.@dnsmasq[0].logqueries from UCI
   --purge-legacy      Also clean up any legacy super_monitor files/packages/config
   -y, --yes           Skip interactive confirmation prompt
@@ -22,7 +24,7 @@ Options:
 
 Examples:
   ./uninstall_from_router.sh root@192.168.1.1
-  ./uninstall_from_router.sh root@192.168.1.1 --disable-dns-log --purge-legacy -y
+  ./uninstall_from_router.sh root@192.168.1.1 --purge-config --disable-dns-log -y
 EOF
 }
 
@@ -30,6 +32,11 @@ while [ $# -gt 0 ]; do
 	case "$1" in
 		--keep-config)
 			KEEP_CONFIG=1
+			PURGE_CONFIG=0
+			;;
+		--purge-config)
+			PURGE_CONFIG=1
+			KEEP_CONFIG=0
 			;;
 		--disable-dns-log)
 			DISABLE_DNS_LOG=1
@@ -74,10 +81,10 @@ fi
 
 echo "==> Removing Observatory from ${TARGET} (single SSH session)..."
 
-ssh "${TARGET}" "KEEP_CONFIG=${KEEP_CONFIG} DISABLE_DNS_LOG=${DISABLE_DNS_LOG} PURGE_LEGACY=${PURGE_LEGACY} sh -s" <<'REMOTE_EOF'
+ssh "${TARGET}" "KEEP_CONFIG=${KEEP_CONFIG} PURGE_CONFIG=${PURGE_CONFIG} DISABLE_DNS_LOG=${DISABLE_DNS_LOG} PURGE_LEGACY=${PURGE_LEGACY} sh -s" <<'REMOTE_EOF'
 set -e
 
-echo "==> 1/6 Stopping daemon and clearing active QoS (nftables / tc)..."
+echo "==> 1/6 Stopping daemons, proxy orchestrator, and clearing active rules..."
 if [ -x /etc/init.d/observatory_d ]; then
 	/etc/init.d/observatory_d stop </dev/null >/dev/null 2>&1 || true
 	/etc/init.d/observatory_d disable </dev/null >/dev/null 2>&1 || true
@@ -89,6 +96,18 @@ if [ -x /usr/libexec/observatory_qos.uc ] && command -v ucode >/dev/null 2>&1; t
 fi
 if command -v nft >/dev/null 2>&1; then
 	nft delete table inet observatory_qos 2>/dev/null || true
+fi
+
+# Cleanly run truba_proxy restore and stop service
+if [ -x /usr/libexec/truba_proxy.uc ] && command -v ucode >/dev/null 2>&1; then
+	ucode /usr/libexec/truba_proxy.uc restore </dev/null >/dev/null 2>&1 || true
+fi
+if [ -x /etc/init.d/truba_proxy ]; then
+	/etc/init.d/truba_proxy stop </dev/null >/dev/null 2>&1 || true
+	/etc/init.d/truba_proxy disable </dev/null >/dev/null 2>&1 || true
+fi
+if command -v nft >/dev/null 2>&1; then
+	nft delete table inet truba_proxy 2>/dev/null || true
 fi
 
 if [ "${PURGE_LEGACY}" = "1" ]; then
@@ -103,9 +122,13 @@ if [ "${PURGE_LEGACY}" = "1" ]; then
 	command -v nft >/dev/null 2>&1 && nft delete table inet super_monitor_qos 2>/dev/null || true
 fi
 
-echo "==> 2/6 Removing cron schedule entry..."
+echo "==> 2/6 Removing cron schedule entries..."
 if [ -f /etc/crontabs/root ] && grep -qs 'observatory_qos\.uc' /etc/crontabs/root; then
 	sed -i '/observatory_qos\.uc/d' /etc/crontabs/root
+	/etc/init.d/cron reload </dev/null >/dev/null 2>&1 || true
+fi
+if [ -f /etc/crontabs/root ] && grep -qs 'truba_proxy\.uc' /etc/crontabs/root; then
+	sed -i '/truba_proxy\.uc/d' /etc/crontabs/root
 	/etc/init.d/cron reload </dev/null >/dev/null 2>&1 || true
 fi
 if [ "${PURGE_LEGACY}" = "1" ] && [ -f /etc/crontabs/root ] && grep -qs 'super_monitor_qos\.uc' /etc/crontabs/root; then
@@ -113,7 +136,7 @@ if [ "${PURGE_LEGACY}" = "1" ] && [ -f /etc/crontabs/root ] && grep -qs 'super_m
 	/etc/init.d/cron reload </dev/null >/dev/null 2>&1 || true
 fi
 
-echo "==> 3/6 Removing Observatory binaries, LuCI views, ucode modules, ACL, and sysctl..."
+echo "==> 3/6 Removing Observatory and truba-proxy binaries, views, ucode, ACL, and configs..."
 rm -rf \
 	/etc/init.d/observatory_d \
 	/usr/sbin/observatory_d \
@@ -126,7 +149,13 @@ rm -rf \
 	/www/luci-static/resources/observatory \
 	/www/observatory \
 	/www/cgi-bin/observatory_api \
-	/etc/sysctl.d/99-observatory.conf
+	/etc/sysctl.d/99-observatory.conf \
+	/etc/init.d/truba_proxy \
+	/usr/libexec/truba_proxy.uc \
+	/usr/share/ucode/truba_proxy \
+	/usr/share/rpcd/ucode/truba_proxy.uc \
+	/usr/share/rpcd/acl.d/truba-proxy.json \
+	/usr/share/truba-proxy
 
 if [ "${KEEP_CONFIG}" != "1" ]; then
 	HIST_PATH="$(uci -q get observatory.settings.history_path 2>/dev/null || true)"
@@ -139,6 +168,13 @@ if [ "${KEEP_CONFIG}" != "1" ]; then
 	rm -f /tmp/observatory_history.json /tmp/observatory_history.bin 2>/dev/null || true
 else
 	echo "    Preserved /etc/config/observatory and history files (--keep-config)."
+fi
+
+if [ "${PURGE_CONFIG:-0}" = "1" ]; then
+	rm -f /etc/config/truba_proxy /etc/config/truba_proxy.bak.* 2>/dev/null || true
+	echo "    Purged /etc/config/truba_proxy (--purge-config)."
+else
+	echo "    Preserved /etc/config/truba_proxy (use --purge-config to remove)."
 fi
 
 if [ "${PURGE_LEGACY}" = "1" ]; then
@@ -164,7 +200,7 @@ if [ "${PURGE_LEGACY}" = "1" ]; then
 fi
 
 echo "==> 4/6 Cleaning runtime caches and dnsmasq drop-in files..."
-rm -f \
+rm -rf \
 	/tmp/observatory_state.json \
 	/tmp/observatory_proxy_meta.json \
 	/tmp/observatory_ping_cache.json \
@@ -175,6 +211,9 @@ rm -f \
 	/tmp/dnsmasq*.d/observatory_block.conf \
 	/etc/dnsmasq.d/observatory_dns.conf \
 	/etc/dnsmasq.d/observatory_block.conf \
+	/tmp/truba_proxy* \
+	/tmp/dnsmasq*.d/truba_proxy_dns.conf \
+	/etc/dnsmasq.d/truba_proxy_dns.conf \
 	/tmp/luci-indexcache* \
 	/tmp/luci-modulecache/* 2>/dev/null || true
 
@@ -186,11 +225,11 @@ fi
 
 echo "==> 5/6 Removing apk/opkg packages if installed..."
 if command -v apk >/dev/null 2>&1; then
-	apk del luci-app-observatory observatory-daemon </dev/null >/dev/null 2>&1 || true
+	apk del luci-app-observatory observatory-daemon truba-proxy </dev/null >/dev/null 2>&1 || true
 	[ "${PURGE_LEGACY}" = "1" ] && apk del luci-app-super-monitor super-monitor-daemon </dev/null >/dev/null 2>&1 || true
 fi
 if command -v opkg >/dev/null 2>&1; then
-	opkg remove luci-app-observatory observatory-daemon </dev/null >/dev/null 2>&1 || true
+	opkg remove luci-app-observatory observatory-daemon truba-proxy </dev/null >/dev/null 2>&1 || true
 	[ "${PURGE_LEGACY}" = "1" ] && opkg remove luci-app-super-monitor super-monitor-daemon </dev/null >/dev/null 2>&1 || true
 fi
 
@@ -204,6 +243,11 @@ if ubus list 2>/dev/null | grep -qx 'luci.observatory'; then
 	echo "WARN: luci.observatory is still listed in ubus" >&2
 else
 	echo "OK: luci.observatory removed from ubus"
+fi
+if ubus list 2>/dev/null | grep -qx 'luci.truba_proxy'; then
+	echo "WARN: luci.truba_proxy is still listed in ubus" >&2
+else
+	echo "OK: luci.truba_proxy removed from ubus"
 fi
 if pidof observatory_d >/dev/null 2>&1 || pgrep observatory_d >/dev/null 2>&1; then
 	echo "WARN: observatory_d process is still running" >&2

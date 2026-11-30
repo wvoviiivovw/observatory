@@ -1308,6 +1308,25 @@ function probe_mtu_df(ping_bin, target_ip, size_bytes, dev) {
 	return { ok: ok, supported: true, size: size_bytes };
 }
 
+function read_truba_managed_status() {
+	if (!fs.access('/usr/libexec/truba_proxy.uc', 'x') || fs.stat('/etc/config/truba_proxy') == null)
+		return null;
+	let mode = null;
+	try {
+		let cur = uci.cursor();
+		if (cur)
+			mode = cur.get('truba_proxy', 'settings', 'mode');
+	} catch (e) { mode = null; }
+	if (mode != 'managed')
+		return null;
+	let out = run_cmd('/usr/libexec/truba_proxy.uc status 2>/dev/null');
+	if (!out || trim(out) == '')
+		return null;
+	let j = null;
+	try { j = json(trim(out)); } catch (e) { j = null; }
+	return (type(j) == 'object' && j.ok) ? j : null;
+}
+
 function run_outage_triage(force) {
 	let now_s = time();
 	if (!force && S.outage_triage_cache.data != null && (now_s - S.outage_triage_cache.ts) < 5)
@@ -1436,6 +1455,29 @@ function run_outage_triage(force) {
 		tunnel_summary = wg_uplink_dev + (wg_ok ? (' OK · ' + (wg_ext.rtt_ms != null ? (wg_ext.rtt_ms + 'ms') : '')) : ' нет ответа');
 	}
 
+	let truba_st = read_truba_managed_status();
+	if (truba_st != null) {
+		let eng = (type(truba_st.engine) == 'object') ? truba_st.engine : {};
+		let eng_name = eng.engine_variant || 'sing-box';
+		let imode = uc(truba_st.intercept_mode || 'tun');
+		let badge = 'truba-proxy (' + eng_name + ' · ' + imode + (truba_st.low_ram_effective ? ' · Low-RAM' : '') + ')';
+		if (!eng.found) {
+			tunnel_status = 'err';
+			tunnel_summary = 'truba-proxy: бинарник sing-box не найден — установите sing-box / sing-box-extended';
+		} else if (!truba_st.running) {
+			tunnel_status = 'err';
+			tunnel_summary = badge + ': процесс sing-box не запущен' + (truba_st.last_good ? ' (доступен last_good откат)' : '');
+		} else if (!truba_st.nft_table) {
+			if (tunnel_status != 'err')
+				tunnel_status = 'warn';
+			tunnel_summary = badge + ': таблица nft inet truba_proxy отсутствует' + (tunnel_summary != 'Туннель не настроен' ? (' · ' + tunnel_summary) : '');
+		} else {
+			if (tunnel_status == 'info')
+				tunnel_status = 'ok';
+			tunnel_summary = badge + ' · nft OK' + (tunnel_summary != 'Туннель не настроен' ? (' · ' + tunnel_summary) : '');
+		}
+	}
+
 	// Step 5: MTU / PMTUD
 	let mtu_res = { supported: false, ok_1472: null, ok_1280: null };
 	let mtu_status = 'info';
@@ -1512,6 +1554,8 @@ function run_outage_triage(force) {
 			{ id: 'tunnel', title: 'Proxy / VPN', status: tunnel_status, summary: tunnel_summary }
 		]
 	};
+	if (truba_st != null)
+		out.truba_proxy = truba_st;
 	S.outage_triage_cache = { ts: now_s, data: out };
 	return out;
 }

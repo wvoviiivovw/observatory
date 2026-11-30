@@ -1,7 +1,9 @@
 'use strict';
 'require baseclass';
+'require ui';
 'require observatory.utils as utils';
 'require observatory.icons as icons';
+'require observatory.truba_api as truba_api';
 
 var SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -39,6 +41,7 @@ return baseclass.extend({
 				ctx.limitsSoftFetched = true;
 				ctx.fetchLimits();
 			}
+			ensureDrawerTrubaLoaded();
 			renderEntityDrawer();
 			var closeBtn = document.getElementById('obs-cd-close');
 			if (closeBtn && typeof closeBtn.focus === 'function')
@@ -752,6 +755,137 @@ return baseclass.extend({
 			return '0';
 		}
 
+		function refreshDrawerTrubaConfig() {
+			truba_api.getConfig().then(function(cfg) {
+				if (cfg && typeof cfg === 'object' && cfg.ok !== false) {
+					ctx.state.trubaConfig = cfg;
+					ctx.state.trubaConfigSeq = (Number(ctx.state.trubaConfigSeq) || 0) + 1;
+					if (ctx.state.drawerEntity)
+						renderEntityDrawer();
+				}
+			}).catch(function() {});
+		}
+
+		function ensureDrawerTrubaLoaded() {
+			truba_api.detectAvailable(false).then(function(avail) {
+				ctx.state.trubaAvailable = !!avail;
+				if (!avail) return;
+				if (!ctx.state.trubaConfig && !ctx.state.trubaConfigLoading) {
+					ctx.state.trubaConfigLoading = true;
+					truba_api.getConfig().then(function(cfg) {
+						ctx.state.trubaConfigLoading = false;
+						if (cfg && typeof cfg === 'object' && cfg.ok !== false) {
+							ctx.state.trubaConfig = cfg;
+							ctx.state.trubaConfigSeq = (Number(ctx.state.trubaConfigSeq) || 0) + 1;
+							if (ctx.state.drawerEntity)
+								renderEntityDrawer();
+						}
+					}).catch(function() {
+						ctx.state.trubaConfigLoading = false;
+					});
+				}
+			}).catch(function() {});
+		}
+
+		function buildDrawerClientTrubaSection(ip, mac, hostTitle) {
+			if (!truba_api.isAvailableCached() || !ctx.state.trubaConfig) return null;
+			var cfg = ctx.state.trubaConfig;
+			var sections = Array.isArray(cfg.sections) ? cfg.sections : [];
+			var policies = Array.isArray(cfg.client_policies) ? cfg.client_policies : [];
+			var cip = (ip && ip !== '—') ? String(ip).trim().toLowerCase() : '';
+			var cmac = (mac && mac !== '—') ? String(mac).trim().toLowerCase() : '';
+			var matchedPol = null;
+			for (var i = 0; i < policies.length; i++) {
+				var p = policies[i];
+				if (!p || !p.target) continue;
+				var t = String(p.target).trim().toLowerCase();
+				if ((cip && t === cip) || (cmac && t === cmac)) {
+					matchedPol = p;
+					break;
+				}
+			}
+
+			var curVal = 'default';
+			var curLabel = 'По секциям (default)';
+			if (matchedPol && matchedPol.mode && matchedPol.mode !== 'default') {
+				if (matchedPol.mode === 'section' && matchedPol.section_id) {
+					curVal = 'section:' + matchedPol.section_id;
+					var secName = matchedPol.section_id;
+					sections.forEach(function(s) {
+						if ((s.id || s['.name']) === matchedPol.section_id)
+							secName = s.name || secName;
+					});
+					curLabel = 'Весь трафик → ' + secName;
+				} else if (matchedPol.mode === 'direct') {
+					curVal = 'direct';
+					curLabel = 'Напрямую (Direct)';
+				} else if (matchedPol.mode === 'block') {
+					curVal = 'block';
+					curLabel = 'Блокировать';
+				}
+			}
+
+			var opts = [
+				E('option', { 'value': 'default', 'selected': curVal === 'default' ? 'selected' : null }, 'По секциям (default)')
+			];
+			sections.forEach(function(s) {
+				var sid = s.id || s['.name'];
+				if (!sid) return;
+				var val = 'section:' + sid;
+				opts.push(E('option', {
+					'value': val,
+					'selected': curVal === val ? 'selected' : null
+				}, 'Весь трафик → ' + (s.name || sid)));
+			});
+			opts.push(E('option', { 'value': 'direct', 'selected': curVal === 'direct' ? 'selected' : null }, 'Напрямую (Direct)'));
+			opts.push(E('option', { 'value': 'block', 'selected': curVal === 'block' ? 'selected' : null }, 'Блокировать'));
+
+			var sel = E('select', {
+				'class': 'obs-inp',
+				'style': 'font-size:11.5px;max-width:220px;',
+				'aria-label': 'Политика прокси truba-proxy'
+			}, opts);
+
+			sel.addEventListener('change', function() {
+				var v = sel.value || 'default';
+				var targetKey = (ip && ip !== '—') ? ip : mac;
+				if (!targetKey || targetKey === '—') return;
+				var existingId = matchedPol && (matchedPol.id || matchedPol['.name']);
+				if (v === 'default') {
+					if (!existingId) return;
+					truba_api.deleteClientPolicy(existingId).then(function() {
+						ui.addNotification(null, E('p', 'Политика прокси для ' + (hostTitle || targetKey) + ' сброшена («По секциям»)'), 'info');
+						refreshDrawerTrubaConfig();
+					});
+					return;
+				}
+				var mode = v;
+				var secId = '';
+				if (v.indexOf('section:') === 0) {
+					mode = 'section';
+					secId = v.slice(8);
+				}
+				truba_api.saveClientPolicy({
+					id: existingId || undefined,
+					target: targetKey,
+					mode: mode,
+					section_id: secId,
+					comment: hostTitle || targetKey
+				}).then(function(res) {
+					if (res && res.ok === false) {
+						ui.addNotification(null, E('p', 'Ошибка сохранения политики прокси: ' + (res.error || '')), 'danger');
+						return;
+					}
+					ui.addNotification(null, E('p', 'Политика прокси для ' + (hostTitle || targetKey) + ' обновлена'), 'info');
+					refreshDrawerTrubaConfig();
+				}).catch(function(err) {
+					ui.addNotification(null, E('p', 'Ошибка saveClientPolicy: ' + (err ? err.message : '')), 'danger');
+				});
+			});
+
+			return { curLabel: curLabel, selectEl: sel };
+		}
+
 		function buildEntityDrawerDom(ent, outRefs) {
 			var snap = ctx.state.snapshot || {};
 			var conns = snap.connections || [];
@@ -880,15 +1014,21 @@ return baseclass.extend({
 					cObj.doh_suspect ? E('span', { 'class': 'obs-pill crit' }, 'DoH/DoT') : null
 				]);
 
-				bodySecs.push(E('div', { 'class': 'obs-sect' }, [
+				var trubaClientCtrl = buildDrawerClientTrubaSection(ip, mac, ent.title || ip);
+
+				bodySecs.push(E('div', { 'class': 'obs-sect' }, utils.notNull([
 					E('div', { 'class': 'obs-kv' }, [E('span', { 'class': 'k' }, 'ip'), E('span', { 'class': 'v' }, ip)]),
 					E('div', { 'class': 'obs-kv' }, [E('span', { 'class': 'k' }, 'mac / вендор'), E('span', { 'class': 'v' }, macVendorStr)]),
 					E('div', { 'class': 'obs-kv' }, [E('span', { 'class': 'k' }, 'интерфейс / ssid'), E('span', { 'class': 'v' }, ifaceStr)]),
 					E('div', { 'class': 'obs-kv' }, [E('span', { 'class': 'k' }, 'rx / tx сейчас'), E('span', { 'class': 'v' }, [liveRxEl, ' / ', liveTxEl])]),
 					E('div', { 'class': 'obs-kv' }, [E('span', { 'class': 'k' }, 'трафик всего'), E('span', { 'class': 'v' }, [sessRxEl, ' / ', sessTxEl])]),
 					E('div', { 'class': 'obs-kv' }, [E('span', { 'class': 'k' }, 'лимит'), limitValEl]),
+					trubaClientCtrl ? E('div', { 'class': 'obs-kv', 'style': 'align-items:center;' }, [
+						E('span', { 'class': 'k' }, 'политика прокси'),
+						E('span', { 'class': 'v' }, [trubaClientCtrl.selectEl])
+					]) : null,
 					E('div', { 'style': 'display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;' }, flagBadges)
-				]));
+				])));
 
 				var tlWrap = E('div', {}, [buildActivityTimeline24h(cObj, cFlows, ip)]);
 				refs.tlWrap = tlWrap;

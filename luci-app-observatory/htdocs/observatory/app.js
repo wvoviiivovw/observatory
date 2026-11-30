@@ -654,7 +654,8 @@
     $('ov-svc-val').innerHTML = `↓ ${esc(fmtBps(sum.service_tunnel_rx_bps || f.service_rx_bps))} <span class="muted" style="font-size:14px">↑ ${esc(fmtBps(sum.service_tunnel_tx_bps || f.service_tx_bps))}</span>`;
     $('ov-ct-cnt').textContent = `${r.conntrack_count || 0} потоков`;
     $('ov-sys-val').textContent = `CPU ${(r.cpu_pct || 0).toFixed(1)}% • RAM ${(r.mem_used_pct || 0).toFixed(1)}%`;
-    $('ov-sys-sub').textContent = `${r.hostname || 'OpenWrt'} • Clash ${sum.clash_connected ? 'подключён' : 'не обнаружен'} • Offload ${sum.offloaded_flows || 0}`;
+    const hasTruba = isTrubaProxyDetected();
+    $('ov-sys-sub').textContent = `${r.hostname || 'OpenWrt'} • ${hasTruba ? 'truba-proxy' : 'Clash'} ${sum.clash_connected ? 'подключён' : 'не обнаружен'} • Offload ${sum.offloaded_flows || 0}`;
 
     $('ov-clients-body').innerHTML = clients.length ? clients.map((c) => `
       <tr>
@@ -900,19 +901,38 @@
       </div>`;
   }
 
+  function isTrubaProxyDetected() {
+    const px = STATE.slow?.proxy || {};
+    const usnap = STATE.slow?.ubus_snapshot || {};
+    const topoPx = usnap.topology?.proxy || {};
+    const rClash = usnap.router?.clash_status || STATE.fast?.router?.clash_status || {};
+    return !!(
+      px.pkg === 'truba-proxy' ||
+      px.status?.pkg === 'truba-proxy' ||
+      topoPx.pkg === 'truba-proxy' ||
+      topoPx.name === 'truba-proxy' ||
+      rClash.pkg === 'truba-proxy'
+    );
+  }
+
   function renderProxyTab(root) {
     const px = STATE.slow?.proxy || {};
     const groups = Array.isArray(px.groups) ? px.groups : (Array.isArray(px.proxies) ? px.proxies : []);
     const mode = px.mode || 'rule';
+    const hasTruba = isTrubaProxyDetected();
+    const host = window.location.hostname || '192.168.1.1';
+    const proto = window.location.protocol === 'https:' ? 'https:' : 'http:';
+    const luciCfgUrl = `${proto}//${host}/cgi-bin/luci/admin/status/observatory`;
     STATE.fullRenderTab = 'proxy';
     root.innerHTML = `
       <div class="card">
         <div class="card-head">
           <div>
-            <div class="card-title">Clash / Mihomo Прокси</div>
+            <div class="card-title">Clash / Sing-box Прокси ${hasTruba ? '<span class="tag tag-purple">truba-proxy</span>' : ''}</div>
             <div class="card-sub">${px.available ? `API: ${esc(px.api_url || 'подключён')}` : 'Clash API не активен или не настроен в Настройках'}</div>
           </div>
-          <div class="chip-row">
+          <div class="chip-row" style="align-items:center">
+            ${hasTruba ? `<a class="btn btn-sm" href="${esc(luciCfgUrl)}" title="Открыть полный конфигуратор секций, портов, подписок и Geo в LuCI Observatory">Конфигуратор truba-proxy в LuCI →</a>` : ''}
             ${['rule', 'global', 'direct'].map((m) => `<button class="chip ${String(mode).toLowerCase() === m ? 'active' : ''}" data-proxy-mode="${m}">${m.toUpperCase()}</button>`).join('')}
           </div>
         </div>

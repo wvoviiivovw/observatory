@@ -2,9 +2,84 @@
 'require baseclass';
 'require observatory.utils as utils';
 'require observatory.icons as icons';
+'require observatory.truba_api as truba_api';
 
 function createClientsTab(ctx) {
 	var state = ctx.state;
+
+	function ensureTrubaLoaded() {
+		if (ctx._trubaClientsProbed) return;
+		ctx._trubaClientsProbed = true;
+		truba_api.detectAvailable(false).then(function(avail) {
+			state.trubaAvailable = !!avail;
+			if (!avail) return;
+			if (!state.trubaConfig && !state.trubaConfigLoading) {
+				state.trubaConfigLoading = true;
+				truba_api.getConfig().then(function(cfg) {
+					state.trubaConfigLoading = false;
+					if (cfg && typeof cfg === 'object' && cfg.ok !== false) {
+						state.trubaConfig = cfg;
+						state.trubaConfigSeq = (Number(state.trubaConfigSeq) || 0) + 1;
+						updateClientsInPlace();
+					}
+				}).catch(function() {
+					state.trubaConfigLoading = false;
+				});
+			} else {
+				updateClientsInPlace();
+			}
+		}).catch(function() {});
+	}
+
+	function getClientTrubaPolicyMeta(c) {
+		if (!c || !truba_api.isAvailableCached() || !state.trubaConfig) return null;
+		var cfg = state.trubaConfig;
+		var policies = Array.isArray(cfg.client_policies) ? cfg.client_policies : [];
+		var sections = Array.isArray(cfg.sections) ? cfg.sections : [];
+		var secNameById = {};
+		sections.forEach(function(s) {
+			var sid = s && (s.id || s['.name']);
+			if (sid) secNameById[sid] = s.name || sid;
+		});
+
+		var cip = c.ip ? String(c.ip).trim().toLowerCase() : '';
+		var cmac = c.mac ? String(c.mac).trim().toLowerCase() : '';
+
+		for (var i = 0; i < policies.length; i++) {
+			var p = policies[i];
+			if (!p || !p.target || !p.mode || p.mode === 'default') continue;
+			var t = String(p.target).trim().toLowerCase();
+			var match = (cip && t === cip) || (cmac && t === cmac) ||
+				(cip && t.indexOf('/') >= 0 && utils.ipMatchesSubnet && utils.ipMatchesSubnet(cip, t));
+			if (!match) continue;
+			if (p.mode === 'direct')
+				return { label: 'Direct', cls: 'ok', title: 'Политика truba-proxy: Напрямую в WAN (Direct)' };
+			if (p.mode === 'block')
+				return { label: 'Block', cls: 'crit', title: 'Политика truba-proxy: Блокировать прокси' };
+			if (p.mode === 'section') {
+				var sName = secNameById[p.section_id] || p.section_id || 'Секция';
+				return { label: 'Прокси: ' + utils.middleTruncate(sName, 14), cls: 'info', title: 'Политика truba-proxy: Весь трафик → ' + sName };
+			}
+		}
+
+		for (var j = 0; j < sections.length; j++) {
+			var sec = sections[j];
+			if (!sec || sec.enabled === '0' || sec.enabled === false) continue;
+			var fList = Array.isArray(sec.full_route_clients)
+				? sec.full_route_clients
+				: (sec.full_route_clients ? String(sec.full_route_clients).split(/[\s,;]+/) : []);
+			for (var k = 0; k < fList.length; k++) {
+				var ft = String(fList[k] || '').trim().toLowerCase();
+				if (!ft) continue;
+				if ((cip && ft === cip) || (cmac && ft === cmac) ||
+					(cip && ft.indexOf('/') >= 0 && utils.ipMatchesSubnet && utils.ipMatchesSubnet(cip, ft))) {
+					var sn = sec.name || sec.id || sec['.name'] || 'Секция';
+					return { label: 'Прокси: ' + utils.middleTruncate(sn, 14), cls: 'info', title: 'Полный маршрут через секцию «' + sn + '»' };
+				}
+			}
+		}
+		return null;
+	}
 
 	function isClientWifi(c) {
 		return !!(c && (c.is_wifi || c.wifi || c.conn_type === 'wifi'));
@@ -254,6 +329,20 @@ function createClientsTab(ctx) {
 					'title': qosMeta.limitTitle
 				}, qosMeta.limitLabel));
 			}
+			var trubaMeta = getClientTrubaPolicyMeta(c);
+			if (trubaMeta) {
+				statusBadges.push(E('span', {
+					'class': 'obs-pill ' + trubaMeta.cls,
+					'style': 'margin-left:5px;cursor:pointer;',
+					'title': trubaMeta.title + ' (нажмите для перехода в политики устройств Proxy)',
+					'click': function(ev) {
+						if (ev && ev.stopPropagation) ev.stopPropagation();
+						state.proxySubTab = 'devices';
+						state.trubaDevicesSearch = c.ip || c.hostname || '';
+						if (ctx.switchTab) ctx.switchTab('proxy');
+					}
+				}, trubaMeta.label));
+			}
 
 			function openDrawer() {
 				if (ctx.openEntityDrawer)
@@ -326,6 +415,7 @@ function createClientsTab(ctx) {
 			ctx.limitsSoftFetched = true;
 			setTimeout(function() { ctx.fetchLimits(); }, 0);
 		}
+		setTimeout(function() { ensureTrubaLoaded(); }, 0);
 
 		var snap = state.snapshot || {};
 		var totalClients = Array.isArray(snap.clients) ? snap.clients.filter(function(c) { return c && !c.is_router; }).length : 0;
