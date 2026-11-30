@@ -1,0 +1,14 @@
+# Build outputs and packages
+luci-app-observatory/daemon/build/
+dist/
+backups/
+*.o
+*.apk
+*.ipk
+
+# Local IDE / agent tooling & temp files
+.kilo/
+*.tmp
+*.bak
+*.swp
+*~

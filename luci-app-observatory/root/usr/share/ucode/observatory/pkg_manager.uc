@@ -1,0 +1,574 @@
+'use strict';
+
+import * as fs from 'fs';
+import { SCHEMA_VERSION } from 'observatory.state';
+import { find_bin, read_trimmed, run_cmd, sh_quote } from 'observatory.common';
+import { invoke_qos } from 'observatory.qos_bridge';
+
+const PKG_GROUPS = [
+	{
+		id: 'qos_tc',
+		title: 'QoS шейпинг (tc HTB / CAKE)'
+	},
+	{
+		id: 'topo_l2',
+		title: 'Топология и диагностика'
+	},
+	{
+		id: 'dns_full',
+		title: 'Расширенный DNS'
+	}
+];
+
+const PKG_CATALOG = [
+	{
+		pkg: 'tc-tiny',
+		alt_pkgs: ['tc-full', 'tc-bpf'],
+		group: 'qos_tc',
+		title: 'Утилита tc (iproute2)',
+		desc: 'Нужна для плавного шейпинга скорости (tc HTB) вместо резкого nftables policing',
+		one_click_safe: true,
+		check_kind: 'bin',
+		bins: ['/usr/sbin/tc', '/sbin/tc', '/usr/bin/tc', '/bin/tc', '/opt/sbin/tc', '/opt/bin/tc']
+	},
+	{
+		pkg: 'kmod-sched-core',
+		alt_pkgs: [],
+		group: 'qos_tc',
+		title: 'Модули ядра HTB / cls_fw',
+		desc: 'Устраняет предупреждение Missing kernel/tc support: sch_htb, cls_fw',
+		one_click_safe: true,
+		check_kind: 'kmod_all',
+		kmods: ['sch_htb', 'cls_fw']
+	},
+	{
+		pkg: 'kmod-ifb',
+		alt_pkgs: [],
+		group: 'qos_tc',
+		title: 'Модуль IFB (Download-шейпинг)',
+		desc: 'Позволяет ограничивать входящий трафик (Download) через tc HTB',
+		one_click_safe: true,
+		check_kind: 'kmod_all',
+		kmods: ['ifb']
+	},
+	{
+		pkg: 'kmod-sched-cake',
+		alt_pkgs: [],
+		group: 'qos_tc',
+		title: 'Очередь CAKE (анти-буферблоат)',
+		desc: 'Современная AQM-очередь для снижения пинга под нагрузкой (опционально)',
+		one_click_safe: true,
+		check_kind: 'kmod_all',
+		kmods: ['sch_cake']
+	},
+	{
+		pkg: 'ip-bridge',
+		alt_pkgs: [],
+		group: 'topo_l2',
+		title: 'Утилита bridge (FDB таблица)',
+		desc: 'Определяет точные физические LAN-порты устройств в Топологии (lan1..lan4)',
+		one_click_safe: true,
+		check_kind: 'bin',
+		bins: ['/sbin/bridge', '/usr/sbin/bridge', '/bin/bridge', '/usr/bin/bridge']
+	},
+	{
+		pkg: 'ss',
+		alt_pkgs: [],
+		group: 'topo_l2',
+		title: 'Утилита ss (сокеты)',
+		desc: 'Быстрая диагностика локальных сокетов и процессов маршрутизатора',
+		one_click_safe: true,
+		check_kind: 'bin',
+		bins: ['/usr/sbin/ss', '/sbin/ss', '/usr/bin/ss', '/bin/ss', '/opt/sbin/ss', '/opt/bin/ss']
+	},
+	{
+		pkg: 'conntrack',
+		alt_pkgs: [],
+		group: 'topo_l2',
+		title: 'Утилита conntrack CLI',
+		desc: 'Позволяет принудительно разрывать активные соединения из таблицы',
+		one_click_safe: true,
+		check_kind: 'bin',
+		bins: ['/usr/sbin/conntrack', '/sbin/conntrack', '/usr/bin/conntrack', '/bin/conntrack', '/opt/sbin/conntrack', '/opt/bin/conntrack']
+	},
+	{
+		pkg: 'dnsmasq-full',
+		alt_pkgs: [],
+		group: 'dns_full',
+		title: 'dnsmasq-full (nftset)',
+		desc: 'Мгновенная блокировка поддоменов для отдельных устройств через nftset. Требует ручной замены пакета dnsmasq',
+		one_click_safe: false,
+		check_kind: 'dnsmasq_nftset',
+		manual_cmd_opkg: 'opkg update && opkg remove dnsmasq && opkg install dnsmasq-full',
+		manual_cmd_apk: 'apk update && apk del dnsmasq && apk add dnsmasq-full'
+	}
+];
+
+const ALLOWLIST_BY_PKG = {};
+const GROUP_TITLE_MAP = {};
+for (let i = 0; i < length(PKG_GROUPS); i++)
+	GROUP_TITLE_MAP[PKG_GROUPS[i].id] = PKG_GROUPS[i].title;
+for (let i = 0; i < length(PKG_CATALOG); i++)
+	ALLOWLIST_BY_PKG[PKG_CATALOG[i].pkg] = PKG_CATALOG[i];
+
+function detect_pkg_manager() {
+	let apk_bin = find_bin(['/usr/bin/apk', '/sbin/apk', '/bin/apk', '/usr/sbin/apk']);
+	if (apk_bin)
+		return { type: 'apk', bin: apk_bin };
+	let opkg_bin = find_bin(['/bin/opkg', '/usr/bin/opkg', '/sbin/opkg', '/usr/sbin/opkg']);
+	if (opkg_bin)
+		return { type: 'opkg', bin: opkg_bin };
+	return { type: 'none', bin: null };
+}
+
+function read_installed_packages(pm) {
+	let installed = {};
+	if (!pm || pm.type == 'none')
+		return installed;
+
+	if (pm.type == 'apk') {
+		let raw = fs.readfile('/lib/apk/db/installed');
+		if (raw && trim(raw) != '') {
+			let lines = split(raw, '\n');
+			for (let i = 0; i < length(lines); i++) {
+				let l = trim(lines[i]);
+				if (substr(l, 0, 2) == 'P:') {
+					let pn = trim(substr(l, 2));
+					if (pn != '')
+						installed[pn] = true;
+				}
+			}
+			if (length(keys(installed)) > 0)
+				return installed;
+		}
+		if (pm.bin) {
+			let out = run_cmd(pm.bin + ' info 2>/dev/null');
+			if (out) {
+				let lines = split(out, '\n');
+				for (let i = 0; i < length(lines); i++) {
+					let l = trim(lines[i]);
+					if (l == '') continue;
+					let sp = index(l, ' ');
+					let pn = (sp > 0) ? substr(l, 0, sp) : l;
+					if (pn != '')
+						installed[pn] = true;
+				}
+			}
+		}
+		return installed;
+	}
+
+	if (pm.type == 'opkg') {
+		let raw = fs.readfile('/usr/lib/opkg/status');
+		if (raw && trim(raw) != '') {
+			let lines = split(raw, '\n');
+			let cur_pkg = '';
+			let cur_inst = false;
+			let commit = function() {
+				if (cur_pkg != '' && cur_inst)
+					installed[cur_pkg] = true;
+				cur_pkg = '';
+				cur_inst = false;
+			};
+			for (let i = 0; i < length(lines); i++) {
+				let l = trim(lines[i]);
+				if (l == '') {
+					commit();
+					continue;
+				}
+				if (substr(l, 0, 8) == 'Package:') {
+					cur_pkg = trim(substr(l, 8));
+				} else if (substr(l, 0, 7) == 'Status:') {
+					let st = lc(trim(substr(l, 7)));
+					cur_inst = (index(st, ' installed') >= 0 || substr(st, length(st) - 9) == 'installed') &&
+						index(st, 'not-installed') < 0 && index(st, 'deinstall') < 0;
+				}
+			}
+			commit();
+			if (length(keys(installed)) > 0)
+				return installed;
+		}
+		if (pm.bin) {
+			let out = run_cmd(pm.bin + ' list-installed 2>/dev/null');
+			if (out) {
+				let lines = split(out, '\n');
+				for (let i = 0; i < length(lines); i++) {
+					let l = trim(lines[i]);
+					if (l == '') continue;
+					let parts = split(l, /[ \t]+/);
+					if (length(parts) >= 1 && parts[0] != '')
+						installed[parts[0]] = true;
+				}
+			}
+		}
+	}
+	return installed;
+}
+
+function check_kmod_avail(mod_name, proc_mods, kver, modules_builtin, modules_dep, modprobe_bin) {
+	if (fs.stat('/sys/module/' + mod_name) != null)
+		return true;
+	if (proc_mods) {
+		let lines = split(proc_mods, '\n');
+		let pfx = mod_name + ' ';
+		let pfx_len = length(pfx);
+		for (let i = 0; i < length(lines); i++) {
+			if (substr(lines[i], 0, pfx_len) == pfx)
+				return true;
+		}
+	}
+	if (kver && kver != '') {
+		let exts = ['.ko', '.ko.gz', '.ko.xz', '.ko.zst'];
+		for (let i = 0; i < length(exts); i++) {
+			if (fs.access('/lib/modules/' + kver + '/' + mod_name + exts[i], 'r'))
+				return true;
+		}
+		let needle = '/' + mod_name + '.ko';
+		if (modules_builtin && index(modules_builtin, needle) >= 0)
+			return true;
+		if (modules_dep && index(modules_dep, needle) >= 0)
+			return true;
+	}
+	if (modprobe_bin && system([modprobe_bin, '-n', '-q', mod_name]) == 0)
+		return true;
+	return false;
+}
+
+function check_dnsmasq_nftset() {
+	let bin = find_bin(['/usr/sbin/dnsmasq', '/sbin/dnsmasq', '/usr/bin/dnsmasq', '/bin/dnsmasq']);
+	if (!bin)
+		return { bin: null, supported: false };
+	let out = run_cmd(bin + ' --version 2>/dev/null');
+	if (!out)
+		return { bin: bin, supported: false };
+	let m = match(out, /(^|[^a-zA-Z0-9_-])nftset([^a-zA-Z0-9_-]|$)/);
+	let no_m = match(out, /no-nftset/);
+	return { bin: bin, supported: (m != null && no_m == null) };
+}
+
+function run_cmd_with_status(cmd) {
+	let p = fs.popen(cmd + ' 2>&1', 'r');
+	if (!p)
+		return { rc: -1, out: 'popen failed: ' + cmd };
+	let out = p.read('all') || '';
+	let rc = p.close();
+	return { rc: rc, out: out };
+}
+
+function get_system_packages() {
+	let pm = detect_pkg_manager();
+	let kver = read_trimmed('/proc/sys/kernel/osrelease') || '';
+	if (kver == '') {
+		let uname_out = run_cmd('uname -r 2>/dev/null');
+		if (uname_out)
+			kver = trim(uname_out);
+	}
+	let installed_db = read_installed_packages(pm);
+	let proc_mods = fs.readfile('/proc/modules');
+	let modules_builtin = (kver != '') ? fs.readfile('/lib/modules/' + kver + '/modules.builtin') : null;
+	let modules_dep = (kver != '') ? fs.readfile('/lib/modules/' + kver + '/modules.dep') : null;
+	let modprobe_bin = find_bin(['/sbin/modprobe', '/usr/sbin/modprobe', '/bin/modprobe', '/usr/bin/modprobe']);
+	let dnsmasq_chk = check_dnsmasq_nftset();
+	let qos_st = invoke_qos('status') || {};
+
+	let components = [];
+	let groups_map = {};
+	for (let i = 0; i < length(PKG_GROUPS); i++) {
+		groups_map[PKG_GROUPS[i].id] = {
+			id: PKG_GROUPS[i].id,
+			title: PKG_GROUPS[i].title,
+			components: []
+		};
+	}
+
+	let tc_ok = false;
+	let sched_core_ok = false;
+
+	for (let i = 0; i < length(PKG_CATALOG); i++) {
+		let spec = PKG_CATALOG[i];
+		let matched_pkg = null;
+		if (exists(installed_db, spec.pkg)) {
+			matched_pkg = spec.pkg;
+		} else if (type(spec.alt_pkgs) == 'array') {
+			for (let j = 0; j < length(spec.alt_pkgs); j++) {
+				if (exists(installed_db, spec.alt_pkgs[j])) {
+					matched_pkg = spec.alt_pkgs[j];
+					break;
+				}
+			}
+		}
+
+		let runtime_ok = false;
+		let runtime_detail = '';
+		let missing_kmods = [];
+
+		if (spec.check_kind == 'bin') {
+			let b = find_bin(spec.bins);
+			if (b) {
+				runtime_ok = true;
+				runtime_detail = 'Найден: ' + b;
+			} else {
+				runtime_ok = false;
+				runtime_detail = 'Бинарный файл не найден';
+			}
+		} else if (spec.check_kind == 'kmod_all') {
+			let avail = [];
+			for (let k = 0; k < length(spec.kmods); k++) {
+				let km = spec.kmods[k];
+				if (check_kmod_avail(km, proc_mods, kver, modules_builtin, modules_dep, modprobe_bin))
+					push(avail, km);
+				else
+					push(missing_kmods, km);
+			}
+			runtime_ok = (length(missing_kmods) == 0);
+			if (runtime_ok)
+				runtime_detail = (length(avail) > 1 ? 'Модули доступны: ' : 'Модуль доступен: ') + join(', ', avail);
+			else
+				runtime_detail = (length(missing_kmods) > 1 ? 'Отсутствуют модули: ' : 'Отсутствует модуль: ') + join(', ', missing_kmods);
+		} else if (spec.check_kind == 'dnsmasq_nftset') {
+			runtime_ok = dnsmasq_chk.supported ? true : false;
+			if (runtime_ok)
+				runtime_detail = 'dnsmasq поддерживает nftset';
+			else if (dnsmasq_chk.bin)
+				runtime_detail = 'Текущий dnsmasq собран без поддержки nftset';
+			else
+				runtime_detail = 'dnsmasq не найден';
+		}
+
+		let installed = (pm.type != 'none') ? ((matched_pkg != null) || runtime_ok) : runtime_ok;
+
+		if (spec.pkg == 'tc-tiny')
+			tc_ok = runtime_ok;
+		else if (spec.pkg == 'kmod-sched-core')
+			sched_core_ok = runtime_ok;
+
+		let manual_opkg = spec.manual_cmd_opkg || ('opkg update && opkg install ' + spec.pkg);
+		let manual_apk = spec.manual_cmd_apk || ('apk update && apk add ' + spec.pkg);
+		let manual_cmd = (pm.type == 'apk') ? manual_apk : manual_opkg;
+
+		let entry = {
+			pkg: spec.pkg,
+			alt_pkgs: spec.alt_pkgs || [],
+			group: spec.group,
+			group_title: GROUP_TITLE_MAP[spec.group] || spec.group,
+			title: spec.title,
+			desc: spec.desc,
+			installed: installed ? true : false,
+			installed_pkg: matched_pkg,
+			runtime_ok: runtime_ok ? true : false,
+			runtime_detail: runtime_detail,
+			missing_kmods: missing_kmods,
+			one_click_safe: spec.one_click_safe ? true : false,
+			manual_cmd: manual_cmd,
+			manual_cmd_opkg: manual_opkg,
+			manual_cmd_apk: manual_apk
+		};
+
+		push(components, entry);
+		if (exists(groups_map, spec.group))
+			push(groups_map[spec.group].components, entry);
+	}
+
+	let groups = [];
+	for (let i = 0; i < length(PKG_GROUPS); i++)
+		push(groups, groups_map[PKG_GROUPS[i].id]);
+
+	let qos_ready = (qos_st.qos_engine_active == 'tc_htb') || (tc_ok && sched_core_ok);
+
+	return {
+		ok: true,
+		schema_version: SCHEMA_VERSION,
+		pkg_manager: pm.type,
+		pkg_bin: pm.bin,
+		kver: kver,
+		qos_ready: qos_ready ? true : false,
+		qos_status: {
+			qos_engine_configured: qos_st.qos_engine_configured || 'auto',
+			qos_engine_active: qos_st.qos_engine_active || 'nft_police',
+			qos_fallback_reason: exists(qos_st, 'qos_fallback_reason') ? qos_st.qos_fallback_reason : null,
+			has_tc: qos_st.has_tc ? true : false,
+			has_htb: qos_st.has_htb ? true : false,
+			has_fq_codel: qos_st.has_fq_codel ? true : false,
+			has_cake: qos_st.has_cake ? true : false,
+			has_cls_fw: qos_st.has_cls_fw ? true : false
+		},
+		groups: groups,
+		components: components
+	};
+}
+
+function install_system_packages(packages_arg, group_arg, update_index) {
+	let pm = detect_pkg_manager();
+	if (pm.type == 'none' || !pm.bin) {
+		return {
+			ok: false,
+			schema_version: SCHEMA_VERSION,
+			error: 'no_pkg_manager',
+			message: 'Пакетный менеджер apk или opkg не найден на системе',
+			pkg_manager: 'none',
+			requested: [],
+			installed_ok: [],
+			failed: [],
+			output_log: '',
+			packages_state: get_system_packages()
+		};
+	}
+
+	let target_pkgs = [];
+	let seen = {};
+	let add_validated = function(pname) {
+		if (!exists(ALLOWLIST_BY_PKG, pname))
+			return { ok: false, error: 'disallowed_package', message: 'Пакет не входит в белый список: ' + pname };
+		let spec = ALLOWLIST_BY_PKG[pname];
+		if (!spec.one_click_safe) {
+			let hint = (pm.type == 'apk') ? spec.manual_cmd_apk : spec.manual_cmd_opkg;
+			return {
+				ok: false,
+				error: 'disallowed_package',
+				message: 'Пакет ' + spec.pkg + ' требует ручной установки в консоли: ' + hint
+			};
+		}
+		if (!exists(seen, spec.pkg)) {
+			seen[spec.pkg] = true;
+			push(target_pkgs, spec.pkg);
+		}
+		return { ok: true };
+	};
+
+	let grp = (group_arg != null) ? trim('' + group_arg) : '';
+	if (grp != '') {
+		if (!exists(GROUP_TITLE_MAP, grp)) {
+			return {
+				ok: false,
+				schema_version: SCHEMA_VERSION,
+				error: 'disallowed_package',
+				message: 'Неизвестная группа компонентов: ' + grp,
+				pkg_manager: pm.type,
+				requested: [],
+				installed_ok: [],
+				failed: [],
+				output_log: '',
+				packages_state: get_system_packages()
+			};
+		}
+		for (let i = 0; i < length(PKG_CATALOG); i++) {
+			let sp = PKG_CATALOG[i];
+			if (sp.group == grp && sp.one_click_safe)
+				add_validated(sp.pkg);
+		}
+	}
+
+	let req_list = [];
+	if (type(packages_arg) == 'array') {
+		req_list = packages_arg;
+	} else if (type(packages_arg) == 'string' && trim(packages_arg) != '') {
+		req_list = split(trim(packages_arg), /[, \t]+/);
+	}
+
+	for (let i = 0; i < length(req_list); i++) {
+		let raw_p = trim('' + (req_list[i] || ''));
+		if (raw_p == '')
+			continue;
+		let v = add_validated(raw_p);
+		if (!v.ok) {
+			return {
+				ok: false,
+				schema_version: SCHEMA_VERSION,
+				error: v.error,
+				message: v.message,
+				pkg_manager: pm.type,
+				requested: [],
+				installed_ok: [],
+				failed: [raw_p],
+				output_log: '',
+				packages_state: get_system_packages()
+			};
+		}
+	}
+
+	if (length(target_pkgs) == 0) {
+		return {
+			ok: false,
+			schema_version: SCHEMA_VERSION,
+			error: 'no_packages',
+			message: 'Не указаны пакеты для установки',
+			pkg_manager: pm.type,
+			requested: [],
+			installed_ok: [],
+			failed: [],
+			output_log: '',
+			packages_state: get_system_packages()
+		};
+	}
+
+	let do_update = true;
+	if (update_index === false || update_index === 0) {
+		do_update = false;
+	} else if (type(update_index) == 'string') {
+		let ul = lc(trim(update_index));
+		if (ul == '0' || ul == 'false' || ul == 'no' || ul == 'off')
+			do_update = false;
+	}
+
+	let log_parts = [];
+	if (do_update) {
+		let ucmd = pm.bin + ' update';
+		let ures = run_cmd_with_status(ucmd);
+		push(log_parts, '$ ' + ucmd + ' (rc=' + ures.rc + ')\n' + trim(ures.out));
+	}
+
+	let qpkgs = [];
+	for (let i = 0; i < length(target_pkgs); i++)
+		push(qpkgs, sh_quote(target_pkgs[i]));
+
+	let icmd = (pm.type == 'apk')
+		? (pm.bin + ' add ' + join(' ', qpkgs))
+		: (pm.bin + ' install ' + join(' ', qpkgs));
+	let ires = run_cmd_with_status(icmd);
+	push(log_parts, '$ ' + icmd + ' (rc=' + ires.rc + ')\n' + trim(ires.out));
+
+	let modprobe_bin = find_bin(['/sbin/modprobe', '/usr/sbin/modprobe', '/bin/modprobe', '/usr/bin/modprobe']);
+	if (modprobe_bin) {
+		let mods = ['sch_htb', 'cls_fw', 'sch_fq_codel', 'ifb', 'sch_cake'];
+		for (let i = 0; i < length(mods); i++)
+			system([modprobe_bin, '-q', mods[i]]);
+	}
+
+	invoke_qos('apply');
+	let pkg_state = get_system_packages();
+
+	let by_pkg = {};
+	for (let i = 0; i < length(pkg_state.components); i++)
+		by_pkg[pkg_state.components[i].pkg] = pkg_state.components[i];
+
+	let installed_ok = [];
+	let failed = [];
+	for (let i = 0; i < length(target_pkgs); i++) {
+		let p = target_pkgs[i];
+		let st = exists(by_pkg, p) ? by_pkg[p] : null;
+		if (st && (st.installed || st.runtime_ok))
+			push(installed_ok, p);
+		else
+			push(failed, p);
+	}
+
+	let ok = (ires.rc == 0 && length(failed) == 0);
+	let msg = ok
+		? ('Установлено: ' + join(', ', installed_ok))
+		: ('Установка завершилась с ошибкой' + (length(failed) > 0 ? (' (не удалось: ' + join(', ', failed) + ')') : ''));
+
+	return {
+		ok: ok,
+		schema_version: SCHEMA_VERSION,
+		pkg_manager: pm.type,
+		requested: target_pkgs,
+		installed_ok: installed_ok,
+		failed: failed,
+		exit_code: ires.rc,
+		output_log: join('\n\n', log_parts),
+		packages_state: pkg_state,
+		message: msg
+	};
+}
+
+export { get_system_packages, install_system_packages };

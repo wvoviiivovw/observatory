@@ -1,0 +1,2188 @@
+#include "collector.hpp"
+
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cctype>
+#include <cerrno>
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <ctime>
+#include <utility>
+
+namespace sm {
+
+namespace {
+
+bool is_valid_ubus_sid(std::string_view s) {
+    if (s.size() < 16 || s.size() > 64) return false;
+    for (char c : s) {
+        if (!std::isxdigit(static_cast<unsigned char>(c)) && c != '-' && c != '_') return false;
+    }
+    return true;
+}
+
+bool is_valid_username(std::string_view u) {
+    if (u.empty() || u.size() > 64) return false;
+    for (char c : u) {
+        if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_' && c != '-' && c != '.') return false;
+    }
+    return true;
+}
+
+std::string_view unquote_sv(std::string_view s) noexcept {
+    if (s.size() >= 2 && ((s.front() == '\'' && s.back() == '\'') ||
+                          (s.front() == '"' && s.back() == '"'))) {
+        return s.substr(1, s.size() - 2);
+    }
+    return s;
+}
+
+// Strip comment starting with '#' outside quotes without any heap allocations
+std::string_view strip_uci_comment(std::string_view raw) noexcept {
+    bool in_squote = false;
+    bool in_dquote = false;
+    for (size_t i = 0; i < raw.size(); ++i) {
+        char c = raw[i];
+        if (c == '\\' && in_dquote && i + 1 < raw.size()) {
+            ++i; // skip escaped char inside double quotes
+            continue;
+        }
+        if (c == '\'' && !in_dquote) {
+            in_squote = !in_squote;
+        } else if (c == '"' && !in_squote) {
+            in_dquote = !in_dquote;
+        } else if (c == '#' && !in_squote && !in_dquote) {
+            return raw.substr(0, i);
+        }
+    }
+    return raw;
+}
+
+bool parse_bool_token(std::string_view val, bool& out) noexcept {
+    val = unquote_sv(trim_sv(val));
+    if (val == "1" || val == "true" || val == "yes" || val == "on") {
+        out = true;
+        return true;
+    }
+    if (val == "0" || val == "false" || val == "no" || val == "off") {
+        out = false;
+        return true;
+    }
+    return false;
+}
+
+bool is_allowed_rpc_method(std::string_view m) {
+    static const char* kAllowed[] = {
+        "getStatus", "getFastStats", "getDnsLogs", "getSnapshot",
+        "setConfig", "getHistory", "clearHistory", "killConnection",
+        "clearDnsCache", "getLimits", "saveLimitRule", "deleteLimitRule",
+        "applyLimitsNow", "getProxyData", "setProxyMode", "selectProxyNode",
+        "testProxyDelay", "closeProxyConn", "runOutageTriage", "getIncidents",
+        "getSystemPackages", "installSystemPackages",
+        "getFirewallData", "toggleFirewallRule",
+        "saveFirewallZone", "toggleFirewallForwarding"
+    };
+    for (const char* a : kAllowed) {
+        if (m == a) return true;
+    }
+    return false;
+}
+
+bool is_mutating_rpc_method(std::string_view m) {
+    return m == "setConfig" || m == "clearHistory" || m == "killConnection" ||
+           m == "clearDnsCache" || m == "saveLimitRule" || m == "deleteLimitRule" ||
+           m == "applyLimitsNow" || m == "setProxyMode" || m == "selectProxyNode" ||
+           m == "closeProxyConn" || m == "runOutageTriage" ||
+           m == "installSystemPackages" || m == "toggleFirewallRule" ||
+           m == "saveFirewallZone" || m == "toggleFirewallForwarding";
+}
+
+// Native UDP DNS A-record probe (zero external processes, strict numeric IP)
+double probe_dns_udp(const std::string& server_ip, uint16_t port, const std::string& domain, int timeout_ms) {
+    struct in_addr in4{};
+    struct in6_addr in6{};
+    int af = AF_INET;
+    if (::inet_pton(AF_INET, server_ip.c_str(), &in4) == 1) {
+        af = AF_INET;
+    } else if (::inet_pton(AF_INET6, server_ip.c_str(), &in6) == 1) {
+        af = AF_INET6;
+    } else {
+        return -1.0;
+    }
+
+    UniqueFd fd(::socket(af, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0));
+    if (!fd) return -1.0;
+
+    uint8_t pkt[256]{};
+    uint16_t txid = static_cast<uint16_t>(now_steady_us() & 0xFFFF);
+    pkt[0] = static_cast<uint8_t>(txid >> 8);
+    pkt[1] = static_cast<uint8_t>(txid & 0xFF);
+    pkt[2] = 0x01;  // RD = 1
+    pkt[3] = 0x00;
+    pkt[4] = 0x00;
+    pkt[5] = 0x01;  // QDCOUNT = 1
+
+    size_t pos = 12;
+    size_t start = 0;
+    while (start < domain.size() && pos + 6 < sizeof(pkt)) {
+        size_t dot = domain.find('.', start);
+        if (dot == std::string::npos) dot = domain.size();
+        size_t len = dot - start;
+        if (len == 0 || len > 63 || pos + 1 + len >= sizeof(pkt) - 5) return -1.0;
+        pkt[pos++] = static_cast<uint8_t>(len);
+        std::memcpy(pkt + pos, domain.data() + start, len);
+        pos += len;
+        start = dot + 1;
+    }
+    pkt[pos++] = 0x00;  // root label
+    pkt[pos++] = 0x00;
+    pkt[pos++] = 0x01;  // QTYPE A
+    pkt[pos++] = 0x00;
+    pkt[pos++] = 0x01;  // QCLASS IN
+
+    sockaddr_storage ss{};
+    socklen_t slen = 0;
+    if (af == AF_INET) {
+        auto* s4 = reinterpret_cast<sockaddr_in*>(&ss);
+        s4->sin_family = AF_INET;
+        s4->sin_port = htons(port);
+        s4->sin_addr = in4;
+        slen = sizeof(sockaddr_in);
+    } else {
+        auto* s6 = reinterpret_cast<sockaddr_in6*>(&ss);
+        s6->sin6_family = AF_INET6;
+        s6->sin6_port = htons(port);
+        s6->sin6_addr = in6;
+        slen = sizeof(sockaddr_in6);
+    }
+
+    int64_t t0 = now_steady_us();
+    ssize_t sent = ::sendto(fd.get(), pkt, pos, 0, reinterpret_cast<sockaddr*>(&ss), slen);
+    if (sent != static_cast<ssize_t>(pos)) return -1.0;
+
+    short revents = 0;
+    int pr = poll_fd_eintr(fd.get(), POLLIN, timeout_ms, &revents);
+    if (pr <= 0 || !(revents & POLLIN)) return -1.0;
+
+    uint8_t resp[512]{};
+    ssize_t recvd = ::recvfrom(fd.get(), resp, sizeof(resp), 0, nullptr, nullptr);
+    int64_t t1 = now_steady_us();
+    if (recvd < 12) return -1.0;
+    if (resp[0] != pkt[0] || resp[1] != pkt[1]) return -1.0;
+    if ((resp[2] & 0x80) == 0) return -1.0;
+    if ((resp[3] & 0x0F) != 0) return -1.0;
+    return static_cast<double>(t1 - t0) / 1000.0;
+}
+
+double probe_icmp_ping_native(const std::string& ip, bool& socket_supported_out) {
+    socket_supported_out = false;
+    struct in_addr in4{};
+    struct in6_addr in6{};
+    bool is_v4 = (::inet_pton(AF_INET, ip.c_str(), &in4) == 1);
+    bool is_v6 = (!is_v4 && ::inet_pton(AF_INET6, ip.c_str(), &in6) == 1);
+    if (!is_v4 && !is_v6) return -1.0;
+
+    int af = is_v4 ? AF_INET : AF_INET6;
+    int proto = is_v4 ? static_cast<int>(IPPROTO_ICMP) : static_cast<int>(IPPROTO_ICMPV6);
+    UniqueFd fd(::socket(af, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, proto));
+    if (!fd) {
+        return -1.0;
+    }
+    socket_supported_out = true;
+
+    uint16_t seq = static_cast<uint16_t>((now_steady_us() & 0xFFFF) | 1u);
+    uint8_t pkt[16]{};
+    pkt[0] = is_v4 ? 8 : 128;
+    pkt[1] = 0;
+    pkt[6] = static_cast<uint8_t>(seq >> 8);
+    pkt[7] = static_cast<uint8_t>(seq & 0xFF);
+    for (size_t i = 8; i < sizeof(pkt); ++i) {
+        pkt[i] = static_cast<uint8_t>('A' + (i - 8));
+    }
+    if (is_v4) {
+        uint32_t sum = 0;
+        for (size_t i = 0; i < sizeof(pkt); i += 2) {
+            sum += (static_cast<uint32_t>(pkt[i]) << 8) | pkt[i + 1];
+        }
+        while (sum >> 16) sum = (sum & 0xFFFFu) + (sum >> 16);
+        uint16_t csum = static_cast<uint16_t>(~sum & 0xFFFFu);
+        pkt[2] = static_cast<uint8_t>(csum >> 8);
+        pkt[3] = static_cast<uint8_t>(csum & 0xFF);
+    }
+
+    sockaddr_storage ss{};
+    socklen_t slen = 0;
+    if (is_v4) {
+        auto* s4 = reinterpret_cast<sockaddr_in*>(&ss);
+        s4->sin_family = AF_INET;
+        s4->sin_addr = in4;
+        slen = sizeof(sockaddr_in);
+    } else {
+        auto* s6 = reinterpret_cast<sockaddr_in6*>(&ss);
+        s6->sin6_family = AF_INET6;
+        s6->sin6_addr = in6;
+        slen = sizeof(sockaddr_in6);
+    }
+
+    int64_t t0 = now_steady_us();
+    ssize_t sent = ::sendto(fd.get(), pkt, sizeof(pkt), 0, reinterpret_cast<sockaddr*>(&ss), slen);
+    if (sent != static_cast<ssize_t>(sizeof(pkt))) return -1.0;
+
+    int64_t deadline_ms = now_steady_ms() + 1000;
+    const uint8_t expected_type = is_v4 ? 0 : 129;
+    while (true) {
+        int rem = static_cast<int>(deadline_ms - now_steady_ms());
+        if (rem <= 0) return -1.0;
+        struct pollfd pfd{fd.get(), POLLIN, 0};
+        int pr = ::poll(&pfd, 1, rem);
+        if (pr < 0) {
+            if (errno == EINTR) continue;
+            return -1.0;
+        }
+        if (pr == 0 || !(pfd.revents & POLLIN)) return -1.0;
+
+        uint8_t resp[256]{};
+        ssize_t recvd = ::recvfrom(fd.get(), resp, sizeof(resp), 0, nullptr, nullptr);
+        int64_t t1 = now_steady_us();
+        if (recvd < 0) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) continue;
+            return -1.0;
+        }
+        if (recvd >= 8 && resp[0] == expected_type && resp[1] == 0 &&
+            resp[6] == pkt[6] && resp[7] == pkt[7]) {
+            return static_cast<double>(t1 - t0) / 1000.0;
+        }
+    }
+}
+
+double probe_icmp_ping(const std::string& ip) {
+    if (!is_valid_ip(ip)) return -1.0;
+    bool socket_supported = false;
+    double native_rtt = probe_icmp_ping_native(ip, socket_supported);
+    if (socket_supported) {
+        return native_rtt;
+    }
+
+    auto res = run_exec_capture({"ping", "-c", "1", "-W", "1", ip}, 1500, 16384);
+    if (res.exit_code != 0 || res.timed_out || res.stdout_data.empty()) return -1.0;
+    size_t pos = res.stdout_data.find("time=");
+    if (pos == std::string::npos) return -1.0;
+    pos += 5;
+    size_t end = pos;
+    while (end < res.stdout_data.size() &&
+           ((res.stdout_data[end] >= '0' && res.stdout_data[end] <= '9') || res.stdout_data[end] == '.')) {
+        ++end;
+    }
+    if (end == pos) return -1.0;
+    auto v = parse_f64(std::string_view(res.stdout_data).substr(pos, end - pos));
+    return v ? *v : -1.0;
+}
+
+bool is_valid_json_object_output(const UbusCallResult& r, std::string_view& trimmed_out) {
+    if (!r.ok || r.timed_out) return false;
+    std::string_view sv = trim_sv(r.json_body);
+    if (sv.size() < 2 || sv.front() != '{' || sv.back() != '}') return false;
+    trimmed_out = sv;
+    return true;
+}
+
+void log_auth_reject(std::string_view sid, std::string_view func, std::string_view reason) {
+    char prefix[7]{};
+    size_t n = std::min<size_t>(6, sid.size());
+    for (size_t i = 0; i < n; ++i) {
+        unsigned char c = static_cast<unsigned char>(sid[i]);
+        prefix[i] = (std::isalnum(c) || c == '-' || c == '_') ? static_cast<char>(c) : '?';
+    }
+    std::fprintf(stderr, "[auth] reject sid=%s... func=%.*s reason=%.*s\n",
+                 prefix,
+                 static_cast<int>(func.size()), func.data(),
+                 static_cast<int>(reason.size()), reason.data());
+}
+
+std::string strip_port_from_upstream(std::string_view up) {
+    size_t hash = up.find('#');
+    if (hash != std::string_view::npos) up = up.substr(0, hash);
+    size_t colon = up.find(':');
+    if (colon != std::string_view::npos && up.find(':', colon + 1) == std::string_view::npos) {
+        up = up.substr(0, colon);
+    }
+    return std::string(trim_sv(up));
+}
+
+std::string json_escape_str(std::string_view s) {
+    JsonWriter w;
+    w.value_string(s);
+    return w.take();
+}
+
+}  // namespace
+
+PerfWindow::PerfWindow(size_t cap) : cap_(cap) {}
+
+void PerfWindow::record(double ms) {
+    std::lock_guard<std::mutex> lk(mu_);
+    last_ = ms;
+    samples_.push_back(ms);
+    while (samples_.size() > cap_) samples_.pop_front();
+}
+
+void PerfWindow::reset() {
+    std::lock_guard<std::mutex> lk(mu_);
+    last_ = 0.0;
+    samples_.clear();
+}
+
+PerfStatsSummary PerfWindow::stats() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    PerfStatsSummary s;
+    s.last_ms = last_;
+    s.count = samples_.size();
+    if (samples_.empty()) return s;
+    std::vector<double> sorted(samples_.begin(), samples_.end());
+    std::sort(sorted.begin(), sorted.end());
+    s.p50_ms = sorted[sorted.size() / 2];
+    size_t idx95 = (sorted.size() * 95) / 100;
+    if (idx95 >= sorted.size()) idx95 = sorted.size() - 1;
+    s.p95_ms = sorted[idx95];
+    s.max_ms = sorted.back();
+    return s;
+}
+
+void PerfWindow::write_json(JsonWriter& w) const {
+    auto s = stats();
+    w.begin_object();
+    w.kv_double("last_ms", s.last_ms, 2);
+    w.kv_double("p50_ms", s.p50_ms, 2);
+    w.kv_double("p95_ms", s.p95_ms, 2);
+    w.kv_double("max_ms", s.max_ms, 2);
+    w.kv_uint("count", s.count);
+    w.end_object();
+}
+
+std::string CollectorEngine::map_history_bin_path(std::string_view configured_path) {
+    std::string_view p = trim_sv(configured_path);
+    if (p.empty() || p.size() > 256 || p.find("..") != std::string_view::npos || p.find('\0') != std::string_view::npos) {
+        return "/tmp/observatory_history.bin";
+    }
+    bool valid_prefix = (p.starts_with("/tmp/") || p.starts_with("/etc/") ||
+                         p.starts_with("/mnt/") || p.starts_with("/overlay/"));
+    if (!valid_prefix) {
+        return "/tmp/observatory_history.bin";
+    }
+    if (p.ends_with(".json")) {
+        return std::string(p.substr(0, p.size() - 5)) + ".bin";
+    }
+    if (p.ends_with(".bin")) {
+        return std::string(p);
+    }
+    return std::string(p) + ".bin";
+}
+
+CollectorEngine::CollectorEngine(HttpWsServer& server)
+    : server_(server), started_ms_(now_wall_ms()) {
+    ct_.set_ctnetlink(&ctnetlink_);
+    ct_.set_ebpf_reader(&ebpf_);
+    load_uci_settings();
+}
+
+CollectorEngine::~CollectorEngine() {
+    stop();
+}
+
+void CollectorEngine::load_uci_settings() {
+    auto cfg = read_file_to_string("/etc/config/observatory", 32768);
+    if (!cfg) return;
+
+    AlertConfig ac = alerts_.config();
+    std::string clash_url;
+    std::string clash_secret;
+    size_t pos = 0;
+    while (pos < cfg->size()) {
+        size_t eol = cfg->find('\n', pos);
+        if (eol == std::string::npos) eol = cfg->size();
+        std::string_view raw_line = std::string_view(*cfg).substr(pos, eol - pos);
+        pos = eol + 1;
+
+        std::string_view line = trim_sv(strip_uci_comment(raw_line));
+        if (line.empty()) continue;
+
+        if (!line.starts_with("option") || line.size() <= 6 || (line[6] != ' ' && line[6] != '\t')) {
+            continue;
+        }
+
+        std::string_view rest = trim_sv(line.substr(6));
+        if (rest.empty()) continue;
+
+        size_t space_idx = rest.find_first_of(" \t");
+        if (space_idx == std::string_view::npos) continue;
+
+        std::string_view key = unquote_sv(trim_sv(rest.substr(0, space_idx)));
+        std::string_view val = unquote_sv(trim_sv(rest.substr(space_idx + 1)));
+
+        if (key == "poll_ms") {
+            if (auto v = parse_i64(val)) {
+                set_poll_ms(static_cast<int>(*v));
+            }
+        } else if (key == "daemon_auth") {
+            bool b = true;
+            if (parse_bool_token(val, b)) {
+                require_auth_.store(b, std::memory_order_release);
+            }
+        } else if (key == "history_path") {
+            history_store_.set_path(map_history_bin_path(val));
+        } else if (key == "alerts_enabled") {
+            parse_bool_token(val, ac.enabled);
+        } else if (key == "alert_syslog") {
+            parse_bool_token(val, ac.syslog_enabled);
+        } else if (key == "alert_webhook_url") {
+            ac.webhook_url = std::string(val);
+        } else if (key == "alert_wan_down") {
+            parse_bool_token(val, ac.wan_down);
+        } else if (key == "alert_new_client") {
+            parse_bool_token(val, ac.new_client);
+        } else if (key == "alert_doh_threshold") {
+            if (auto v = parse_i64(val)) ac.doh_threshold = static_cast<int>(*v);
+        } else if (key == "alert_rtt_ms") {
+            if (auto v = parse_i64(val)) ac.rtt_threshold_ms = static_cast<int>(*v);
+        } else if (key == "alert_ct_pct") {
+            if (auto v = parse_i64(val)) ac.ct_pct_threshold = static_cast<int>(*v);
+        } else if (key == "alert_cooldown_sec") {
+            if (auto v = parse_i64(val)) ac.cooldown_sec = static_cast<int>(*v);
+        } else if (key == "clash_api_url") {
+            clash_url = std::string(val);
+        } else if (key == "clash_secret") {
+            clash_secret = std::string(val);
+        }
+    }
+    alerts_.configure(ac);
+    ct_.configure_clash(clash_url, clash_secret);
+    proxy_api_.configure(clash_url, clash_secret);
+}
+
+void CollectorEngine::apply_set_config_json(std::string_view param_json) {
+    if (auto pms = json_extract_int_field(param_json, "poll_ms")) {
+        set_poll_ms(static_cast<int>(*pms));
+    }
+    auto cu = json_extract_string_field(param_json, "clash_api_url");
+    auto cs = json_extract_string_field(param_json, "clash_secret");
+    bool clear_secret = false;
+    if (auto clr = json_extract_raw_field(param_json, "clear_clash_secret")) {
+        parse_bool_token(*clr, clear_secret);
+    }
+    if (cu || cs || clear_secret) {
+        std::string next_url = cu ? *cu : proxy_api_.configured_url();
+        std::string next_sec = proxy_api_.configured_secret();
+        if (clear_secret) {
+            next_sec.clear();
+        } else if (cs && !cs->empty()) {
+            next_sec = *cs;
+        }
+        ct_.configure_clash(next_url, next_sec);
+        proxy_api_.configure(next_url, next_sec);
+    }
+    if (auto hp = json_extract_string_field(param_json, "history_path")) {
+        history_store_.set_path(map_history_bin_path(*hp));
+    }
+
+    AlertConfig ac = alerts_.config();
+    bool ac_changed = false;
+    auto check_bool = [&](std::string_view field, bool& target) {
+        if (auto raw = json_extract_raw_field(param_json, field)) {
+            bool b = target;
+            if (parse_bool_token(*raw, b)) {
+                target = b;
+                ac_changed = true;
+            }
+        }
+    };
+    check_bool("alerts_enabled", ac.enabled);
+    check_bool("alert_syslog", ac.syslog_enabled);
+    check_bool("alert_wan_down", ac.wan_down);
+    check_bool("alert_new_client", ac.new_client);
+    if (auto wh = json_extract_string_field(param_json, "alert_webhook_url")) {
+        ac.webhook_url = *wh;
+        ac_changed = true;
+    }
+    if (auto v = json_extract_int_field(param_json, "alert_doh_threshold")) {
+        ac.doh_threshold = static_cast<int>(*v);
+        ac_changed = true;
+    }
+    if (auto v = json_extract_int_field(param_json, "alert_rtt_ms")) {
+        ac.rtt_threshold_ms = static_cast<int>(*v);
+        ac_changed = true;
+    }
+    if (auto v = json_extract_int_field(param_json, "alert_ct_pct")) {
+        ac.ct_pct_threshold = static_cast<int>(*v);
+        ac_changed = true;
+    }
+    if (ac_changed) {
+        alerts_.configure(ac);
+    }
+}
+
+void CollectorEngine::set_poll_ms(int ms) {
+    if (ms < 250) ms = 250;
+    if (ms > 10000) ms = 10000;
+    poll_ms_.store(ms, std::memory_order_release);
+}
+
+void CollectorEngine::register_routes() {
+    server_.set_http_handler([this](const HttpRequest& req) -> HttpResponse {
+        if (req.path == "/api/health") return handle_health(req);
+        if (req.path == "/api/login") return handle_login(req);
+        if (req.path == "/api/ws-ticket") return handle_ws_ticket(req);
+        if (req.path == "/api/snapshot") return handle_snapshot(req);
+        if (req.path == "/api/luci/fast") return handle_luci_fast(req);
+        if (req.path == "/api/luci/snapshot") return handle_luci_snapshot(req);
+        if (req.path == "/api/luci/proxy") return handle_luci_cached_json(req, "proxy");
+        if (req.path == "/api/luci/limits") return handle_luci_cached_json(req, "limits");
+        if (req.path == "/api/luci/incidents") return handle_luci_cached_json(req, "incidents");
+        if (req.path == "/api/history") return handle_history(req);
+        if (req.path == "/api/history/clear") return handle_history_clear(req);
+        if (req.path == "/api/alerts") return handle_alerts(req);
+        if (req.path == "/api/alerts/ack") return handle_alerts_ack(req);
+        if (req.path == "/api/alerts/clear") return handle_alerts_clear(req);
+        if (req.path == "/api/perf") return handle_perf(req);
+        if (req.path == "/api/perf/reset") return handle_perf_reset(req);
+        if (req.path == "/api/rpc") return handle_rpc(req);
+        if (req.path == "/api/proxy/rules") return handle_proxy_rules(req);
+        if (req.path == "/api/proxy/test-domain") return handle_proxy_test_domain(req);
+        if (req.path == "/api/proxy/providers") return handle_proxy_providers(req);
+        if (req.path == "/api/proxy/provider/update") return handle_proxy_provider_update(req);
+        if (req.path == "/api/proxy/maintenance") return handle_proxy_maintenance(req);
+        if (req.path == "/api/proxy/close-batch") return handle_proxy_close_batch(req);
+        if (req.path == "/api/proxy/logs") return handle_proxy_logs(req);
+        if (req.path == "/api/proxy/live") return handle_proxy_live(req);
+        if (req.path == "/api/proxy/mode") return handle_proxy_mode(req);
+        if (req.path == "/api/proxy/select") return handle_proxy_select(req);
+        if (req.path == "/api/proxy/delay") return handle_proxy_delay(req);
+        if (req.path == "/api/proxy/close") return handle_proxy_close(req);
+        return HttpResponse{404, "application/json; charset=utf-8", R"({"ok":false,"error":"not_found"})", {}};
+    });
+
+    server_.set_ws_auth_ex([this](const HttpRequest& req) -> WsAuthResult {
+        if (is_authorized(req, false, "setConfig")) {
+            return WsAuthResult{true, true};
+        }
+        if (is_authorized(req, true)) {
+            return WsAuthResult{true, false};
+        }
+        return WsAuthResult{false, false};
+    });
+
+    server_.set_ws_on_connect([this](uint64_t client_id) {
+        server_.send_to_client(client_id, build_hello_json());
+        trigger_active_refresh();
+        trigger_slow_refresh();
+    });
+
+    server_.set_ws_on_message([this](uint64_t client_id, std::string_view msg) {
+        if (auto cmd = json_extract_string_field(msg, "cmd")) {
+            if (*cmd == "ping") {
+                server_.send_to_client(client_id, R"({"type":"pong"})");
+            } else if (*cmd == "subscribe") {
+                if (auto ch_raw = json_extract_raw_field(msg, "channels")) {
+                    if (!ch_raw->empty() && ch_raw->front() == '[') {
+                        uint8_t mask = parse_ws_channel_mask(*ch_raw);
+                        server_.set_client_channels(client_id, mask);
+                        if ((mask & (WS_CH_CONNTRACK | WS_CH_DNS)) != 0) {
+                            trigger_active_refresh();
+                        }
+                        if ((mask & WS_CH_PROXY) != 0) {
+                            std::string ring_msg = proxy_api_.build_live_ring_json();
+                            if (!ring_msg.empty()) {
+                                server_.send_to_client(client_id, ring_msg);
+                            }
+                            trigger_proxy_live_refresh();
+                        }
+                    }
+                }
+            } else if (*cmd == "refresh_slow") {
+                trigger_slow_refresh();
+            } else if (*cmd == "set_poll_ms") {
+                if (server_.ws_client_can_write(client_id)) {
+                    if (auto v = json_extract_int_field(msg, "poll_ms")) {
+                        set_poll_ms(static_cast<int>(*v));
+                    }
+                }
+            }
+        }
+    });
+}
+
+void CollectorEngine::start() {
+    if (running_.exchange(true)) return;
+    register_routes();
+
+    (void)ctnetlink_.start();
+    (void)ebpf_.probe();
+    (void)history_store_.load();
+    alerts_.start();
+
+    // Perform an immediate initial fast + ct/dns pass so first GET /api/snapshot is populated immediately
+    {
+        int64_t t0 = now_steady_us();
+        auto fsnap = std::make_shared<FastSnapshot>(proc_.collect_fast(true));
+        perf_fast_.record(static_cast<double>(now_steady_us() - t0) / 1000.0);
+        auto ring = proc_.get_ring();
+        JsonWriter fw;
+        ProcNetCollector::write_fast_json(fw, *fsnap, true, &ring);
+
+        int64_t td0 = now_steady_us();
+        auto dsnap = dns_.poll_and_snapshot();
+        perf_dns_.record(static_cast<double>(now_steady_us() - td0) / 1000.0);
+        JsonWriter dw;
+        DnsLogCollector::write_dns_json(dw, dsnap);
+
+        int64_t tc0 = now_steady_us();
+        auto csnap = ct_.collect(*fsnap, dns_);
+        perf_ct_.record(static_cast<double>(now_steady_us() - tc0) / 1000.0);
+        JsonWriter cw;
+        ConntrackCollector::write_conntrack_json(cw, csnap);
+
+        uint64_t rx_d = 0, tx_d = 0;
+        compute_wan_byte_deltas(*fsnap, rx_d, tx_d);
+        history_store_.record_sample(static_cast<int64_t>(std::time(nullptr)), rx_d, tx_d, csnap.clients, csnap.flows);
+        (void)alerts_.evaluate(now_wall_ms(), *fsnap, csnap, -1.0);
+        size_t unacked = alerts_.active_unacked_count();
+
+        std::lock_guard<std::mutex> lk(state_mu_);
+        latest_fast_ = fsnap;
+        latest_fast_metrics_ = std::move(fsnap);
+        latest_fast_json_ = fw.take();
+        latest_dns_json_ = dw.take();
+        latest_ct_json_ = cw.take();
+        active_upstream_ = dsnap.active_upstream;
+        latest_slow_json_ = build_slow_json_locked(unacked);
+    }
+
+    fast_thread_ = std::jthread([this](std::stop_token st) { run_fast_loop(st); });
+    ct_dns_thread_ = std::jthread([this](std::stop_token st) { run_ct_dns_loop(st); });
+    slow_thread_ = std::jthread([this](std::stop_token st) { run_slow_loop(st); });
+    proxy_live_thread_ = std::jthread([this](std::stop_token st) { run_proxy_live_loop(st); });
+}
+
+void CollectorEngine::stop() {
+    if (!running_.exchange(false)) return;
+    if (fast_thread_.joinable()) {
+        fast_thread_.request_stop();
+        fast_wake_cv_.notify_all();
+    }
+    if (ct_dns_thread_.joinable()) {
+        ct_dns_thread_.request_stop();
+        ct_dns_wake_cv_.notify_all();
+    }
+    if (slow_thread_.joinable()) {
+        slow_thread_.request_stop();
+        slow_wake_cv_.notify_all();
+    }
+    if (proxy_live_thread_.joinable()) {
+        proxy_live_thread_.request_stop();
+        proxy_wake_cv_.notify_all();
+    }
+    // Flush history BEFORE waiting on slow/alert threads so procd 5s SIGTERM never loses data.
+    (void)history_store_.flush_if_due(static_cast<int64_t>(std::time(nullptr)), true);
+
+    if (fast_thread_.joinable()) fast_thread_.join();
+    if (ct_dns_thread_.joinable()) ct_dns_thread_.join();
+    if (slow_thread_.joinable()) slow_thread_.join();
+    if (proxy_live_thread_.joinable()) proxy_live_thread_.join();
+
+    ctnetlink_.stop();
+    alerts_.stop();
+    (void)history_store_.flush_if_due(static_cast<int64_t>(std::time(nullptr)), true);
+}
+
+void CollectorEngine::trigger_slow_refresh() {
+    {
+        std::lock_guard<std::mutex> lk(slow_wake_mu_);
+        slow_refresh_requested_ = true;
+    }
+    slow_wake_cv_.notify_one();
+}
+
+void CollectorEngine::trigger_active_refresh() {
+    {
+        std::lock_guard<std::mutex> lk(fast_wake_mu_);
+        fast_refresh_requested_ = true;
+    }
+    fast_wake_cv_.notify_one();
+    {
+        std::lock_guard<std::mutex> lk(ct_dns_wake_mu_);
+        ct_dns_refresh_requested_ = true;
+    }
+    ct_dns_wake_cv_.notify_one();
+}
+
+void CollectorEngine::trigger_proxy_live_refresh() {
+    {
+        std::lock_guard<std::mutex> lk(proxy_wake_mu_);
+        proxy_refresh_requested_ = true;
+    }
+    proxy_wake_cv_.notify_one();
+}
+
+void CollectorEngine::mark_api_activity() {
+    int64_t now = now_steady_ms();
+    int64_t prev = last_api_activity_ms_.exchange(now, std::memory_order_relaxed);
+    if (prev == 0 || (now - prev) > 25000) {
+        trigger_active_refresh();
+    }
+}
+
+void CollectorEngine::compute_wan_byte_deltas(const FastSnapshot& fast,
+                                              uint64_t& rx_delta_out,
+                                              uint64_t& tx_delta_out) {
+    uint64_t cur_rx = 0;
+    uint64_t cur_tx = 0;
+    bool matched = false;
+    for (const auto& iface : fast.interfaces) {
+        if (iface.is_dsa_conduit) continue;
+        bool is_wan = (fast.wan_ifaces.count(iface.name) > 0) ||
+                      (iface.role == "wan") ||
+                      (!fast.wan_iface.empty() && iface.name == fast.wan_iface);
+        if (is_wan) {
+            cur_rx += iface.rx_bytes;
+            cur_tx += iface.tx_bytes;
+            matched = true;
+        }
+    }
+    if (!matched) {
+        rx_delta_out = 0;
+        tx_delta_out = 0;
+        return;
+    }
+
+    std::lock_guard<std::mutex> lk(hist_delta_mu_);
+    if (!has_prev_hist_wan_) {
+        prev_hist_wan_rx_ = cur_rx;
+        prev_hist_wan_tx_ = cur_tx;
+        has_prev_hist_wan_ = true;
+        rx_delta_out = 0;
+        tx_delta_out = 0;
+        return;
+    }
+    rx_delta_out = (cur_rx >= prev_hist_wan_rx_) ? (cur_rx - prev_hist_wan_rx_) : cur_rx;
+    tx_delta_out = (cur_tx >= prev_hist_wan_tx_) ? (cur_tx - prev_hist_wan_tx_) : cur_tx;
+    prev_hist_wan_rx_ = cur_rx;
+    prev_hist_wan_tx_ = cur_tx;
+}
+
+void CollectorEngine::check_and_broadcast_alerts(int64_t now_ms,
+                                                 const FastSnapshot& fast,
+                                                 const ConntrackSnapshot& ct,
+                                                 double wan_rtt_ms) {
+    auto emitted = alerts_.evaluate(now_ms, fast, ct, wan_rtt_ms);
+    if (emitted.empty()) return;
+    if ((server_.active_ws_channels() & WS_CH_ALERTS) == 0) return;
+
+    JsonWriter w(1024);
+    w.begin_object();
+    w.kv_string("type", "alerts");
+    w.kv_int("schema_version", 2);
+    w.kv_int("ts_ms", now_ms);
+    w.kv_uint("unacked", alerts_.active_unacked_count());
+    w.key("alerts");
+    w.begin_array();
+    for (const auto& a : emitted) {
+        w.begin_object();
+        w.kv_uint("id", a.id);
+        w.kv_int("ts_ms", a.ts_ms);
+        w.kv_string("rule", a.rule);
+        w.kv_string("severity", a.severity);
+        w.kv_string("title", a.title);
+        w.kv_string("detail", a.detail);
+        w.kv_string("entity_key", a.entity_key);
+        w.kv_bool("acked", a.acked);
+        w.end_object();
+    }
+    w.end_array();
+    w.end_object();
+    server_.broadcast_channel(WS_CH_ALERTS, w.take());
+}
+
+void CollectorEngine::run_fast_loop(std::stop_token st) {
+    while (!st.stop_requested()) {
+        {
+            std::lock_guard<std::mutex> flk(fast_wake_mu_);
+            fast_refresh_requested_ = false;
+        }
+
+        int64_t now_s = now_steady_ms();
+        int64_t last_http = last_api_activity_ms_.load(std::memory_order_relaxed);
+        bool http_active = (last_http > 0) && ((now_s - last_http) <= 30000);
+        bool idle_mode = (server_.ws_client_count() == 0) && !http_active;
+
+        int period = idle_mode ? 2000 : poll_ms_.load(std::memory_order_acquire);
+        auto sleep_until = std::chrono::steady_clock::now() + std::chrono::milliseconds(period);
+
+        int64_t t0 = now_steady_us();
+        auto fsnap = std::make_shared<FastSnapshot>(proc_.collect_fast(false, idle_mode));
+        double elapsed_ms = static_cast<double>(now_steady_us() - t0) / 1000.0;
+
+        if (!idle_mode) {
+            perf_fast_.record(elapsed_ms);
+
+            JsonWriter fw;
+            ProcNetCollector::write_fast_json(fw, *fsnap, false, nullptr);
+            std::string fast_json = fw.take();
+
+            {
+                std::lock_guard<std::mutex> lk(state_mu_);
+                latest_fast_ = fsnap;
+                latest_fast_metrics_ = std::move(fsnap);
+                latest_fast_json_ = fast_json;
+            }
+
+            if ((server_.active_ws_channels() & WS_CH_FAST) != 0) {
+                std::string frame;
+                frame.reserve(fast_json.size() + 80);
+                frame = R"({"type":"fast","schema_version":2,"data":)";
+                frame += fast_json;
+                frame += R"(,"perf":)";
+                frame += build_perf_json();
+                frame += "}";
+                server_.broadcast_channel(WS_CH_FAST, frame);
+            }
+        } else {
+            std::lock_guard<std::mutex> lk(state_mu_);
+            latest_fast_metrics_ = fsnap;
+            if (!latest_fast_) {
+                latest_fast_ = std::move(fsnap);
+            }
+        }
+
+        std::unique_lock<std::mutex> flk(fast_wake_mu_);
+        fast_wake_cv_.wait_until(flk, st, sleep_until, [this]() {
+            return fast_refresh_requested_;
+        });
+    }
+}
+
+void CollectorEngine::run_ct_dns_loop(std::stop_token st) {
+    while (!st.stop_requested()) {
+        {
+            std::lock_guard<std::mutex> clk(ct_dns_wake_mu_);
+            ct_dns_refresh_requested_ = false;
+        }
+
+        uint8_t ws_ch = server_.active_ws_channels();
+        int64_t now_s = now_steady_ms();
+        int64_t last_http = last_api_activity_ms_.load(std::memory_order_relaxed);
+        bool http_active = (last_http > 0) && ((now_s - last_http) <= 30000);
+
+        bool want_ct = ((ws_ch & WS_CH_CONNTRACK) != 0) || http_active;
+        bool want_dns = ((ws_ch & WS_CH_DNS) != 0) || ((ws_ch & WS_CH_CONNTRACK) != 0) || http_active;
+        bool idle_mode = (!want_ct && !want_dns);
+
+        int period = idle_mode ? 2000 : std::max(1000, poll_ms_.load(std::memory_order_acquire));
+        auto sleep_until = std::chrono::steady_clock::now() + std::chrono::milliseconds(period);
+
+        std::shared_ptr<const FastSnapshot> fsnap;
+        std::shared_ptr<const FastSnapshot> metrics_snap;
+        {
+            std::lock_guard<std::mutex> lk(state_mu_);
+            fsnap = latest_fast_;
+            metrics_snap = latest_fast_metrics_ ? latest_fast_metrics_ : latest_fast_;
+        }
+
+        if (fsnap) {
+            uint64_t wan_rx_d = 0;
+            uint64_t wan_tx_d = 0;
+            compute_wan_byte_deltas(metrics_snap ? *metrics_snap : *fsnap, wan_rx_d, wan_tx_d);
+            int64_t now_sec = static_cast<int64_t>(std::time(nullptr));
+
+            if (!idle_mode) {
+                std::string dns_json;
+                std::string new_upstream;
+                bool ran_dns = false;
+                if (want_dns) {
+                    int64_t td0 = now_steady_us();
+                    auto dsnap = dns_.poll_and_snapshot();
+                    perf_dns_.record(static_cast<double>(now_steady_us() - td0) / 1000.0);
+
+                    JsonWriter dw;
+                    DnsLogCollector::write_dns_json(dw, dsnap);
+                    dns_json = dw.take();
+                    new_upstream = dsnap.active_upstream;
+                    ran_dns = true;
+                }
+
+                std::string ct_json;
+                ConntrackSnapshot csnap;
+                bool ran_ct = false;
+                if (want_ct) {
+                    int64_t tc0 = now_steady_us();
+                    csnap = ct_.collect(*fsnap, dns_);
+                    perf_ct_.record(static_cast<double>(now_steady_us() - tc0) / 1000.0);
+
+                    JsonWriter cw;
+                    ConntrackCollector::write_conntrack_json(cw, csnap);
+                    ct_json = cw.take();
+                    ran_ct = true;
+                }
+
+                {
+                    std::lock_guard<std::mutex> lk(state_mu_);
+                    if (ran_dns) {
+                        latest_dns_json_ = dns_json;
+                        if (!new_upstream.empty()) {
+                            active_upstream_ = new_upstream;
+                        }
+                    }
+                    if (ran_ct) {
+                        latest_ct_json_ = ct_json;
+                    }
+                }
+
+                if (ran_ct) {
+                    history_store_.record_sample(now_sec, wan_rx_d, wan_tx_d, csnap.clients, csnap.flows);
+                    check_and_broadcast_alerts(now_wall_ms(), *fsnap, csnap,
+                                               latest_wan_rtt_ms_.load(std::memory_order_relaxed));
+                } else {
+                    history_store_.record_sample(now_sec, wan_rx_d, wan_tx_d, {}, {});
+                }
+
+                uint8_t cur_ch = server_.active_ws_channels();
+                if (ran_ct && (cur_ch & WS_CH_CONNTRACK) != 0) {
+                    std::string ct_frame;
+                    ct_frame.reserve(ct_json.size() + 48);
+                    ct_frame = R"({"type":"conntrack","schema_version":2,"data":)";
+                    ct_frame += ct_json;
+                    ct_frame += "}";
+                    server_.broadcast_channel(WS_CH_CONNTRACK, ct_frame);
+                }
+
+                if (ran_dns && (cur_ch & WS_CH_DNS) != 0) {
+                    std::string dns_frame;
+                    dns_frame.reserve(dns_json.size() + 48);
+                    dns_frame = R"({"type":"dns","schema_version":2,"data":)";
+                    dns_frame += dns_json;
+                    dns_frame += "}";
+                    server_.broadcast_channel(WS_CH_DNS, dns_frame);
+                }
+            } else {
+                history_store_.record_sample(now_sec, wan_rx_d, wan_tx_d, {}, {});
+            }
+
+            (void)history_store_.flush_if_due(now_sec, false);
+        }
+
+        std::unique_lock<std::mutex> clk(ct_dns_wake_mu_);
+        ct_dns_wake_cv_.wait_until(clk, st, sleep_until, [this]() {
+            return ct_dns_refresh_requested_;
+        });
+    }
+}
+
+void CollectorEngine::run_proxy_live_loop(std::stop_token st) {
+    int fail_streak = 0;
+    int stall_streak = 0;
+    int64_t traffic_retry_after_ms = 0;
+    uint64_t last_ep_epoch = proxy_api_.endpoint_epoch();
+
+    while (!st.stop_requested()) {
+        {
+            std::lock_guard<std::mutex> plk(proxy_wake_mu_);
+            proxy_refresh_requested_ = false;
+        }
+
+        uint64_t cur_epoch = proxy_api_.endpoint_epoch();
+        if (cur_epoch != last_ep_epoch) {
+            last_ep_epoch = cur_epoch;
+            traffic_retry_after_ms = 0;
+            fail_streak = 0;
+            stall_streak = 0;
+        }
+
+        auto need_stream = [this, &st]() -> bool {
+            if (st.stop_requested()) return false;
+            if ((server_.active_ws_channels() & WS_CH_PROXY) != 0) return true;
+            int64_t now_s = now_steady_ms();
+            int64_t last_http = last_proxy_live_http_ms_.load(std::memory_order_relaxed);
+            return (last_http > 0) && ((now_s - last_http) <= 10000);
+        };
+
+        uint8_t ws_ch = server_.active_ws_channels();
+        bool ws_proxy = (ws_ch & WS_CH_PROXY) != 0;
+        bool ws_connected = (server_.ws_client_count() > 0);
+        int64_t now_s = now_steady_ms();
+        int64_t last_http = last_proxy_live_http_ms_.load(std::memory_order_relaxed);
+        bool http_proxy = (last_http > 0) && ((now_s - last_http) <= 10000);
+
+        bool ran_stream = false;
+        bool stream_saw_sample = false;
+        if ((ws_proxy || http_proxy) && now_s >= traffic_retry_after_ms) {
+            ran_stream = true;
+            auto stream_rc = proxy_api_.stream_traffic_live(
+                st,
+                [this, &stream_saw_sample, &fail_streak, &stall_streak](std::string&& frame) {
+                    stream_saw_sample = true;
+                    fail_streak = 0;
+                    stall_streak = 0;
+                    if ((server_.active_ws_channels() & WS_CH_PROXY) != 0 && !frame.empty()) {
+                        server_.broadcast_channel(WS_CH_PROXY, frame);
+                    }
+                },
+                need_stream);
+
+            if (st.stop_requested()) break;
+            if (stream_rc == ProxyApiClient::TrafficStreamStatus::Unsupported) {
+                traffic_retry_after_ms = now_steady_ms() + 30000;
+            } else if (stream_rc == ProxyApiClient::TrafficStreamStatus::AuthError) {
+                traffic_retry_after_ms = now_steady_ms() + 15000;
+            } else if (stream_rc == ProxyApiClient::TrafficStreamStatus::Unavailable) {
+                traffic_retry_after_ms = now_steady_ms() + 5000;
+            } else if (stream_rc == ProxyApiClient::TrafficStreamStatus::StalledOrEnded) {
+                if (!stream_saw_sample) {
+                    if (++stall_streak >= 2) {
+                        traffic_retry_after_ms = now_steady_ms() + 20000;
+                    }
+                } else {
+                    stall_streak = 0;
+                }
+            }
+        }
+
+        // Re-check endpoint epoch and channel activity after stream returns
+        cur_epoch = proxy_api_.endpoint_epoch();
+        if (cur_epoch != last_ep_epoch) {
+            last_ep_epoch = cur_epoch;
+            traffic_retry_after_ms = 0;
+            fail_streak = 0;
+            stall_streak = 0;
+        }
+        ws_ch = server_.active_ws_channels();
+        ws_proxy = (ws_ch & WS_CH_PROXY) != 0;
+        ws_connected = (server_.ws_client_count() > 0);
+        now_s = now_steady_ms();
+        last_http = last_proxy_live_http_ms_.load(std::memory_order_relaxed);
+        http_proxy = (last_http > 0) && ((now_s - last_http) <= 10000);
+
+        if ((ws_proxy || ws_connected) && !(ran_stream && stream_saw_sample)) {
+            bool proxy_ok = false;
+            std::string proxy_frame = proxy_api_.collect_live_json(&proxy_ok, false);
+            if (proxy_ok) {
+                fail_streak = 0;
+                if ((server_.active_ws_channels() & WS_CH_PROXY) != 0 && !proxy_frame.empty()) {
+                    server_.broadcast_channel(WS_CH_PROXY, proxy_frame);
+                }
+            } else {
+                if (fail_streak < 10) ++fail_streak;
+            }
+        }
+
+        int active_period = std::clamp(poll_ms_.load(std::memory_order_acquire), 500, 1000);
+        int period = 5000;
+        if (ws_proxy || http_proxy) {
+            period = (fail_streak == 0) ? active_period : std::min(15000, 2000 * fail_streak);
+        } else if (ws_connected) {
+            period = (fail_streak == 0) ? 2000 : 30000;
+        }
+        auto sleep_until = std::chrono::steady_clock::now() + std::chrono::milliseconds(period);
+
+        std::unique_lock<std::mutex> plk(proxy_wake_mu_);
+        proxy_wake_cv_.wait_until(plk, st, sleep_until, [this]() {
+            return proxy_refresh_requested_;
+        });
+    }
+}
+
+DnsProbeResult CollectorEngine::run_dns_and_icmp_probe(const std::string& active_upstream) {
+    DnsProbeResult res;
+    res.ts_ms = now_wall_ms();
+    res.probe_target = "127.0.0.1:53";
+    res.probe_domain = "one.one.one.one";
+    res.probe_rtt_ms = probe_dns_udp("127.0.0.1", 53, res.probe_domain, 750);
+    res.probe_ok = (res.probe_rtt_ms >= 0.0);
+
+    std::string up_ip = strip_port_from_upstream(active_upstream);
+    if (!up_ip.empty() && is_valid_ip(up_ip)) {
+        res.upstream_target = up_ip;
+        res.upstream_is_local = (up_ip.rfind("127.", 0) == 0 || up_ip == "::1");
+        if (!res.upstream_is_local) {
+            res.upstream_icmp_rtt_ms = probe_icmp_ping(up_ip);
+        }
+    } else {
+        res.upstream_target = "1.1.1.1";
+        res.upstream_is_local = false;
+        res.upstream_icmp_rtt_ms = probe_icmp_ping("1.1.1.1");
+    }
+    return res;
+}
+
+void CollectorEngine::run_slow_loop(std::stop_token st) {
+    bool first = true;
+    int cycle = 0;
+    while (!st.stop_requested()) {
+        bool forced = false;
+        {
+            std::lock_guard<std::mutex> wlk(slow_wake_mu_);
+            forced = std::exchange(slow_refresh_requested_, false);
+        }
+
+        int64_t now_s = now_steady_ms();
+        int64_t last_http = last_api_activity_ms_.load(std::memory_order_relaxed);
+        bool has_clients = (server_.ws_client_count() > 0) || (last_http > 0 && (now_s - last_http) < 45000);
+        if (first || has_clients || forced) {
+            bool pull_extras = first || forced || (cycle % 2 == 0);
+            first = false;
+            ++cycle;
+            int64_t t0 = now_steady_us();
+
+            std::string up;
+            {
+                std::lock_guard<std::mutex> lk(state_mu_);
+                up = active_upstream_;
+            }
+
+            DnsProbeResult probe = run_dns_and_icmp_probe(up);
+            double wan_rtt = (probe.upstream_icmp_rtt_ms >= 0.0) ? probe.upstream_icmp_rtt_ms : probe.probe_rtt_ms;
+            latest_wan_rtt_ms_.store(wan_rtt, std::memory_order_relaxed);
+
+            static constexpr const char* kSnapParams =
+                R"({"include_dns":false,"include_sockets":true,"include_topology":true,"include_conntrack":false,"skip_history":true})";
+            auto snap_r = ubus_.call_detailed("luci.observatory", "getSnapshot", kSnapParams, 5500);
+            if (st.stop_requested()) break;
+
+            UbusCallResult proxy_r, limits_r, inc_r;
+            bool called_proxy = false;
+            if (pull_extras) {
+                if (!proxy_api_.has_endpoint()) {
+                    called_proxy = true;
+                    proxy_r = ubus_.call_detailed("luci.observatory", "getProxyData", "{}", 3500);
+                    if (st.stop_requested()) break;
+                }
+
+                limits_r = ubus_.call_detailed("luci.observatory", "getLimits", "{}", 3500);
+                if (st.stop_requested()) break;
+
+                inc_r = ubus_.call_detailed("luci.observatory", "getIncidents", "{}", 3500);
+            }
+
+            double elapsed_ms = static_cast<double>(now_steady_us() - t0) / 1000.0;
+            perf_slow_.record(elapsed_ms);
+            size_t unacked = alerts_.active_unacked_count();
+
+            std::string discovered_proxy_url;
+            if (called_proxy) {
+                std::string_view valid_proxy;
+                if (is_valid_json_object_output(proxy_r, valid_proxy)) {
+                    if (auto st_obj = json_extract_raw_field(valid_proxy, "status")) {
+                        auto reach = json_extract_raw_field(*st_obj, "reachable");
+                        auto api_u = json_extract_string_field(*st_obj, "api_url");
+                        if (reach && *reach == "true" && api_u && !api_u->empty()) {
+                            discovered_proxy_url = *api_u;
+                        }
+                    }
+                }
+            }
+
+            std::string slow_json;
+            {
+                std::lock_guard<std::mutex> lk(state_mu_);
+                latest_probe_ = std::move(probe);
+                std::string_view valid_json;
+                if (is_valid_json_object_output(snap_r, valid_json)) {
+                    slow_ubus_snapshot_json_.assign(valid_json.data(), valid_json.size());
+                }
+                if (pull_extras) {
+                    if (called_proxy && is_valid_json_object_output(proxy_r, valid_json)) {
+                        slow_proxy_json_.assign(valid_json.data(), valid_json.size());
+                    }
+                    if (is_valid_json_object_output(limits_r, valid_json)) {
+                        slow_limits_json_.assign(valid_json.data(), valid_json.size());
+                    }
+                    if (is_valid_json_object_output(inc_r, valid_json)) {
+                        slow_incidents_json_.assign(valid_json.data(), valid_json.size());
+                    }
+                }
+                slow_json = build_slow_json_locked(unacked);
+                latest_slow_json_ = slow_json;
+            }
+
+            if (!discovered_proxy_url.empty()) {
+                uint64_t before_epoch = proxy_api_.endpoint_epoch();
+                proxy_api_.set_discovered_hint(discovered_proxy_url);
+                if (proxy_api_.endpoint_epoch() != before_epoch) {
+                    trigger_proxy_live_refresh();
+                }
+            }
+
+            if ((server_.active_ws_channels() & WS_CH_SLOW) != 0) {
+                std::string frame;
+                frame.reserve(slow_json.size() + 48);
+                frame = R"({"type":"slow","schema_version":2,"data":)";
+                frame += slow_json;
+                frame += "}";
+                server_.broadcast_channel(WS_CH_SLOW, frame);
+            }
+        }
+
+        std::unique_lock<std::mutex> wlk(slow_wake_mu_);
+        slow_wake_cv_.wait_for(wlk, st, std::chrono::seconds(15), [this]() {
+            return slow_refresh_requested_;
+        });
+    }
+}
+
+std::string CollectorEngine::build_slow_json_locked(size_t unacked_alerts) const {
+    JsonWriter w;
+    w.begin_object();
+    w.kv_int("schema_version", 2);
+    w.kv_bool("ctnetlink_active", ctnetlink_.active());
+    w.kv_uint("ctnetlink_events", ctnetlink_.events_received());
+    w.kv_bool("ebpf_active", ebpf_.available());
+    w.kv_string("ubus_backend", UbusClient::backend_name());
+    w.kv_string("history_backend", "daemon_bin_ring");
+    w.kv_uint("unacked_alerts", unacked_alerts);
+    w.key("dns_probe");
+    w.begin_object();
+    w.kv_int("ts_ms", latest_probe_.ts_ms);
+    w.kv_string("probe_target", latest_probe_.probe_target);
+    w.kv_string("probe_domain", latest_probe_.probe_domain);
+    w.kv_bool("probe_ok", latest_probe_.probe_ok);
+    if (latest_probe_.probe_rtt_ms >= 0.0) w.kv_double("probe_rtt_ms", latest_probe_.probe_rtt_ms, 2);
+    else w.kv_null("probe_rtt_ms");
+    w.kv_string("upstream_target", latest_probe_.upstream_target);
+    w.kv_bool("upstream_is_local", latest_probe_.upstream_is_local);
+    if (latest_probe_.upstream_icmp_rtt_ms >= 0.0) {
+        w.kv_double("upstream_icmp_rtt_ms", latest_probe_.upstream_icmp_rtt_ms, 2);
+    } else {
+        w.kv_null("upstream_icmp_rtt_ms");
+    }
+    w.end_object();
+    w.kv_raw("ubus_snapshot", slow_ubus_snapshot_json_);
+    w.kv_raw("proxy", slow_proxy_json_);
+    w.kv_raw("limits", slow_limits_json_);
+    w.kv_raw("incidents", slow_incidents_json_);
+    w.end_object();
+    return w.take();
+}
+
+std::string CollectorEngine::build_perf_json() const {
+    JsonWriter w;
+    w.begin_object();
+    w.kv_int("poll_ms", poll_ms_.load(std::memory_order_acquire));
+    w.kv_uint("ws_clients", server_.ws_client_count());
+    w.key("fast");
+    perf_fast_.write_json(w);
+    w.key("conntrack");
+    perf_ct_.write_json(w);
+    w.key("dns");
+    perf_dns_.write_json(w);
+    w.key("slow");
+    perf_slow_.write_json(w);
+    w.end_object();
+    return w.take();
+}
+
+std::string CollectorEngine::build_hello_json() {
+    auto ring = proc_.get_ring();
+    std::string alerts_json = alerts_.build_alerts_json();
+    size_t unacked = alerts_.active_unacked_count();
+    std::lock_guard<std::mutex> lk(state_mu_);
+    JsonWriter w;
+    w.begin_object();
+    w.kv_string("type", "hello");
+    w.kv_int("schema_version", 2);
+    w.kv_int("poll_ms", poll_ms_.load(std::memory_order_acquire));
+    w.kv_bool("ctnetlink_active", ctnetlink_.active());
+    w.kv_uint("ctnetlink_events", ctnetlink_.events_received());
+    w.kv_bool("ebpf_active", ebpf_.available());
+    w.kv_string("ubus_backend", UbusClient::backend_name());
+    w.kv_string("history_backend", "daemon_bin_ring");
+    w.kv_uint("unacked_alerts", unacked);
+    if (latest_fast_) {
+        w.key("fast");
+        ProcNetCollector::write_fast_json(w, *latest_fast_, true, &ring);
+    } else {
+        w.kv_raw("fast", latest_fast_json_);
+    }
+    w.kv_raw("conntrack", latest_ct_json_);
+    w.kv_raw("dns", latest_dns_json_);
+    w.kv_raw("slow", latest_slow_json_);
+    w.kv_raw("alerts", alerts_json);
+    w.kv_raw("perf", build_perf_json());
+    w.end_object();
+    return w.take();
+}
+
+std::string CollectorEngine::extract_session_id(const HttpRequest& req) const {
+    if (auto h = req.header("x-session-id"); !h.empty()) return std::string(h);
+    if (auto q = req.query_param("session"); !q.empty()) return std::string(q);
+    if (auto q2 = req.query_param("sid"); !q2.empty()) return std::string(q2);
+    if (auto c1 = req.cookie("sysauth_https"); !c1.empty()) return std::string(c1);
+    if (auto c2 = req.cookie("sysauth_http"); !c2.empty()) return std::string(c2);
+    if (auto c3 = req.cookie("sysauth"); !c3.empty()) return std::string(c3);
+    return {};
+}
+
+void CollectorEngine::cache_session_locked(const std::string& cache_key, int64_t ttl_ms) {
+    int64_t now = now_steady_ms();
+    for (auto it = session_cache_.begin(); it != session_cache_.end(); ) {
+        if (it->second <= now) {
+            it = session_cache_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    if (!session_cache_.contains(cache_key) && session_cache_.size() >= 64) {
+        auto oldest = std::ranges::min_element(session_cache_, [](const auto& a, const auto& b) {
+            return a.second < b.second;
+        });
+        if (oldest != session_cache_.end()) {
+            session_cache_.erase(oldest);
+        }
+    }
+    session_cache_[cache_key] = now + ttl_ms;
+}
+
+bool CollectorEngine::verify_session_id(const std::string& sid, std::string_view write_func) {
+    const bool is_write = !write_func.empty();
+    const std::string_view func = is_write ? write_func : std::string_view("getSnapshot");
+
+    if (!is_valid_ubus_sid(sid)) {
+        log_auth_reject(sid, func, "invalid_sid");
+        return false;
+    }
+    if (std::ranges::all_of(sid, [](char c) { return c == '0'; })) {
+        log_auth_reject(sid, func, "anonymous_sid");
+        return false;
+    }
+
+    std::string cache_key = sid + ":" + (is_write ? std::string(write_func) : std::string("r"));
+    int64_t now = now_steady_ms();
+    {
+        std::lock_guard<std::mutex> lk(auth_mu_);
+        auto it = session_cache_.find(cache_key);
+        if (it != session_cache_.end() && it->second > now) return true;
+    }
+
+    // 1) Verify ubus session + ACL permission for luci.observatory.<func> via UbusClient
+    std::string acc_payload = std::string(R"({"ubus_rpc_session":")") + sid +
+        R"(","scope":"ubus","object":"luci.observatory","function":")" + std::string(func) + R"("})";
+    auto ares = ubus_.call_detailed("session", "access", acc_payload, 2500);
+    if (ares.ok) {
+        auto acc_val = json_extract_raw_field(ares.json_body, "access");
+        if (acc_val && *acc_val == "true") {
+            std::lock_guard<std::mutex> lk(auth_mu_);
+            cache_session_locked(cache_key, 15000);
+            return true;
+        }
+        log_auth_reject(sid, func, "acl_denied");
+        return false;
+    }
+
+    // Never allow filesystem or session.get fallbacks when write ACL is required.
+    if (is_write) {
+        log_auth_reject(sid, func, ares.timed_out ? "ubus_timeout" : "ubus_denied");
+        return false;
+    }
+
+    // 2) Fallback to ubus session get ONLY for read-only when session.access method/object was not found
+    if (ares.not_found) {
+        std::string payload = std::string(R"({"ubus_rpc_session":")") + sid + R"("})";
+        auto gres = ubus_.call_detailed("session", "get", payload, 2500);
+        if (gres.ok && !gres.json_body.empty() &&
+            gres.json_body.front() == '{' && gres.json_body.find("Not found") == std::string::npos) {
+            std::lock_guard<std::mutex> lk(auth_mu_);
+            cache_session_locked(cache_key, 15000);
+            return true;
+        }
+    }
+
+    // 3) Restricted read-only fallback for legacy LuCI filesystem session in /tmp/luci-sessions/<sid>
+    struct stat dir_st{};
+    if (::lstat("/tmp/luci-sessions", &dir_st) == 0 && S_ISDIR(dir_st.st_mode)) {
+        const uid_t my_uid = ::geteuid();
+        const bool dir_owner_ok = (dir_st.st_uid == 0 || dir_st.st_uid == my_uid);
+        const bool dir_perm_ok = ((dir_st.st_mode & S_IWOTH) == 0) || ((dir_st.st_mode & S_ISVTX) != 0);
+        if (dir_owner_ok && dir_perm_ok) {
+            std::string fs_path = "/tmp/luci-sessions/" + sid;
+            struct stat st{};
+            if (::lstat(fs_path.c_str(), &st) == 0 && S_ISREG(st.st_mode)) {
+                const bool file_owner_ok = (st.st_uid == 0 || st.st_uid == my_uid);
+                const bool file_perm_ok = ((st.st_mode & S_IWOTH) == 0);
+                time_t now_wall = ::time(nullptr);
+                long age = static_cast<long>(now_wall - st.st_mtime);
+                if (file_owner_ok && file_perm_ok && age >= -60 && age < 86400) {
+                    std::lock_guard<std::mutex> lk(auth_mu_);
+                    cache_session_locked(cache_key, 15000);
+                    return true;
+                }
+            }
+        }
+    }
+
+    log_auth_reject(sid, func, ares.timed_out ? "ubus_timeout" : "ubus_denied");
+    return false;
+}
+
+std::string CollectorEngine::issue_ws_ticket() {
+    uint8_t raw[16]{};
+    UniqueFd fd(::open("/dev/urandom", O_RDONLY | O_CLOEXEC));
+    if (!fd) return {};
+    size_t got = 0;
+    while (got < sizeof(raw)) {
+        ssize_t n = ::read(fd.get(), raw + got, sizeof(raw) - got);
+        if (n > 0) {
+            got += static_cast<size_t>(n);
+        } else if (n < 0 && errno == EINTR) {
+            continue;
+        } else {
+            return {};
+        }
+    }
+    static constexpr char kHex[] = "0123456789abcdef";
+    std::string token;
+    token.resize(32);
+    for (size_t i = 0; i < sizeof(raw); ++i) {
+        token[i * 2] = kHex[(raw[i] >> 4) & 0x0F];
+        token[i * 2 + 1] = kHex[raw[i] & 0x0F];
+    }
+
+    int64_t now = now_steady_ms();
+    std::lock_guard<std::mutex> lk(ticket_mu_);
+    for (auto it = ws_tickets_.begin(); it != ws_tickets_.end(); ) {
+        if (it->second <= now) {
+            it = ws_tickets_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    if (ws_tickets_.size() >= 64) {
+        auto oldest = std::ranges::min_element(ws_tickets_, [](const auto& a, const auto& b) {
+            return a.second < b.second;
+        });
+        if (oldest != ws_tickets_.end()) {
+            ws_tickets_.erase(oldest);
+        }
+    }
+    ws_tickets_[token] = now + 30000;
+    return token;
+}
+
+bool CollectorEngine::consume_ws_ticket(std::string_view ticket) {
+    if (ticket.size() != 32) return false;
+    for (char c : ticket) {
+        if (!std::isxdigit(static_cast<unsigned char>(c))) return false;
+    }
+    int64_t now = now_steady_ms();
+    std::lock_guard<std::mutex> lk(ticket_mu_);
+    auto it = ws_tickets_.find(std::string(ticket));
+    if (it == ws_tickets_.end()) return false;
+    bool valid = (it->second > now);
+    ws_tickets_.erase(it);
+    return valid;
+}
+
+bool CollectorEngine::is_authorized(const HttpRequest& req, bool allow_ws_ticket, std::string_view write_func) {
+    if (allow_ws_ticket) {
+        std::string ticket_raw = req.query_param("ticket");
+        std::string_view ticket = trim_sv(unquote_sv(trim_sv(ticket_raw)));
+        if (!ticket.empty() && consume_ws_ticket(ticket)) return true;
+    }
+    if (!require_auth_.load(std::memory_order_acquire)) return true;
+    auto test_cand = [this, write_func](std::string_view cand) -> bool {
+        std::string_view clean = trim_sv(unquote_sv(trim_sv(cand)));
+        return !clean.empty() && verify_session_id(std::string(clean), write_func);
+    };
+    if (test_cand(req.header("x-session-id"))) return true;
+    if (test_cand(req.query_param("session"))) return true;
+    if (test_cand(req.query_param("sid"))) return true;
+    if (test_cand(req.cookie("sysauth_https"))) return true;
+    if (test_cand(req.cookie("sysauth_http"))) return true;
+    if (test_cand(req.cookie("sysauth"))) return true;
+    return false;
+}
+
+HttpResponse CollectorEngine::handle_health(const HttpRequest& /*req*/) {
+    JsonWriter w;
+    w.begin_object();
+    w.kv_bool("ok", true);
+    w.kv_int("schema_version", 2);
+    w.kv_string("daemon", "observatory_d");
+    w.kv_string("version", "2.0-cpp");
+    w.kv_int("uptime_ms", now_wall_ms() - started_ms_);
+    w.kv_int("poll_ms", poll_ms_.load(std::memory_order_acquire));
+    w.kv_uint("ws_clients", server_.ws_client_count());
+    w.kv_bool("ctnetlink_active", ctnetlink_.active());
+    w.kv_uint("ctnetlink_events", ctnetlink_.events_received());
+    w.kv_bool("ebpf_active", ebpf_.available());
+    w.kv_string("ubus_backend", UbusClient::backend_name());
+    w.kv_string("history_backend", "daemon_bin_ring");
+    w.kv_uint("unacked_alerts", alerts_.active_unacked_count());
+    w.end_object();
+    return HttpResponse{200, "application/json; charset=utf-8", w.take(), {}};
+}
+
+HttpResponse CollectorEngine::handle_login(const HttpRequest& req) {
+    if (req.method != "POST") {
+        return HttpResponse{405, "application/json; charset=utf-8", R"({"ok":false,"error":"method_not_allowed"})", {}};
+    }
+
+    const std::string client_key = req.remote_ip.empty() ? std::string("unknown") : req.remote_ip;
+    static constexpr int64_t kWindowMs = 60000;
+    static constexpr size_t kMaxFails = 10;
+
+    {
+        int64_t now = now_steady_ms();
+        std::lock_guard<std::mutex> lk(login_rl_mu_);
+        auto it = login_failures_by_ip_.find(client_key);
+        if (it != login_failures_by_ip_.end()) {
+            while (!it->second.empty() && (now - it->second.front()) >= kWindowMs) {
+                it->second.pop_front();
+            }
+            if (it->second.size() >= kMaxFails) {
+                return HttpResponse{429, "application/json; charset=utf-8",
+                                    R"({"ok":false,"error":"too_many_attempts"})", "Retry-After: 60\r\n"};
+            }
+        }
+    }
+
+    auto record_failure = [&]() {
+        int64_t now = now_steady_ms();
+        std::lock_guard<std::mutex> lk(login_rl_mu_);
+        for (auto it = login_failures_by_ip_.begin(); it != login_failures_by_ip_.end(); ) {
+            while (!it->second.empty() && (now - it->second.front()) >= kWindowMs) {
+                it->second.pop_front();
+            }
+            if (it->second.empty() && it->first != client_key) {
+                it = login_failures_by_ip_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        if (!login_failures_by_ip_.contains(client_key) && login_failures_by_ip_.size() >= 256) {
+            login_failures_by_ip_.erase(login_failures_by_ip_.begin());
+        }
+        login_failures_by_ip_[client_key].push_back(now);
+    };
+
+    auto user = json_extract_string_field(req.body, "username");
+    auto pass = json_extract_string_field(req.body, "password");
+    if (!user || !is_valid_username(*user) || !pass) {
+        record_failure();
+        return HttpResponse{400, "application/json; charset=utf-8", R"({"ok":false,"error":"invalid_credentials_format"})", {}};
+    }
+
+    std::string arg = R"({"username":)" + json_escape_str(*user) + R"(,"password":)" + json_escape_str(*pass) + "}";
+    auto res = ubus_.call_detailed("session", "login", arg, 3000);
+    if (!res.ok) {
+        record_failure();
+        return HttpResponse{401, "application/json; charset=utf-8", R"({"ok":false,"error":"auth_failed"})", {}};
+    }
+    auto sid = json_extract_string_field(res.json_body, "ubus_rpc_session");
+    if (!sid || !is_valid_ubus_sid(*sid)) {
+        record_failure();
+        return HttpResponse{401, "application/json; charset=utf-8", R"({"ok":false,"error":"auth_failed"})", {}};
+    }
+
+    {
+        std::lock_guard<std::mutex> lk(login_rl_mu_);
+        login_failures_by_ip_.erase(client_key);
+    }
+
+    JsonWriter w;
+    w.begin_object();
+    w.kv_bool("ok", true);
+    w.kv_int("schema_version", 2);
+    w.kv_string("sid", *sid);
+    w.kv_string("username", *user);
+    w.end_object();
+
+    std::string extra = "Set-Cookie: sysauth_http=" + *sid + "; Path=/; HttpOnly; SameSite=Lax\r\n";
+    return HttpResponse{200, "application/json; charset=utf-8", w.take(), std::move(extra)};
+}
+
+HttpResponse CollectorEngine::handle_ws_ticket(const HttpRequest& req) {
+    if (!is_authorized(req, false)) {
+        return HttpResponse{401, "application/json; charset=utf-8", R"({"ok":false,"error":"unauthorized"})", {}};
+    }
+    if (req.method != "POST") {
+        return HttpResponse{405, "application/json; charset=utf-8", R"({"ok":false,"error":"method_not_allowed"})", {}};
+    }
+    mark_api_activity();
+    std::string ticket = issue_ws_ticket();
+    if (ticket.empty()) {
+        return HttpResponse{500, "application/json; charset=utf-8", R"({"ok":false,"error":"ticket_generation_failed"})", {}};
+    }
+    JsonWriter w;
+    w.begin_object();
+    w.kv_bool("ok", true);
+    w.kv_int("schema_version", 2);
+    w.kv_string("ticket", ticket);
+    w.kv_int("ttl_ms", 30000);
+    w.end_object();
+    return HttpResponse{200, "application/json; charset=utf-8", w.take(), {}};
+}
+
+HttpResponse CollectorEngine::handle_snapshot(const HttpRequest& req) {
+    if (!is_authorized(req, false)) {
+        return HttpResponse{401, "application/json; charset=utf-8", R"({"ok":false,"error":"unauthorized"})", {}};
+    }
+    mark_api_activity();
+    auto ring = proc_.get_ring();
+    size_t unacked = alerts_.active_unacked_count();
+    std::lock_guard<std::mutex> lk(state_mu_);
+    JsonWriter w;
+    w.begin_object();
+    w.kv_bool("ok", true);
+    w.kv_int("schema_version", 2);
+    w.kv_int("timestamp_ms", now_wall_ms());
+    w.kv_int("poll_ms", poll_ms_.load(std::memory_order_acquire));
+    w.kv_bool("ctnetlink_active", ctnetlink_.active());
+    w.kv_uint("ctnetlink_events", ctnetlink_.events_received());
+    w.kv_bool("ebpf_active", ebpf_.available());
+    w.kv_string("ubus_backend", UbusClient::backend_name());
+    w.kv_string("history_backend", "daemon_bin_ring");
+    w.kv_uint("unacked_alerts", unacked);
+    if (latest_fast_) {
+        w.key("fast");
+        ProcNetCollector::write_fast_json(w, *latest_fast_, true, &ring);
+    } else {
+        w.kv_raw("fast", latest_fast_json_);
+    }
+    w.kv_raw("conntrack", latest_ct_json_);
+    w.kv_raw("dns", latest_dns_json_);
+    w.kv_raw("slow", latest_slow_json_);
+    w.kv_raw("perf", build_perf_json());
+    w.end_object();
+    return HttpResponse{200, "application/json; charset=utf-8", w.take(), {}};
+}
+
+HttpResponse CollectorEngine::handle_luci_fast(const HttpRequest& req) {
+    if (!is_authorized(req, false)) {
+        return HttpResponse{401, "application/json; charset=utf-8", R"({"ok":false,"error":"unauthorized"})", {}};
+    }
+    mark_api_activity();
+    int64_t t0 = now_steady_us();
+    bool include_ring = (req.query_param("include_ring") == "1" || req.query_param("include_ring") == "true");
+    std::vector<FastRingSample> ring;
+    if (include_ring) ring = proc_.get_ring();
+
+    std::shared_ptr<const FastSnapshot> snap;
+    {
+        std::lock_guard<std::mutex> lk(state_mu_);
+        snap = latest_fast_;
+    }
+    if (!snap) {
+        return HttpResponse{503, "application/json; charset=utf-8", R"({"ok":false,"error":"not_ready"})", {}};
+    }
+
+    JsonWriter w;
+    w.begin_object();
+    w.kv_int("schema_version", 2);
+    w.kv_int("timestamp_ms", snap->ts_ms);
+    w.key("router");
+    w.begin_object();
+    w.kv_uint("uptime", snap->router.uptime);
+    w.kv_string("load", snap->router.load);
+    w.kv_double("cpu_pct", snap->router.cpu_pct, 1);
+    w.kv_double("mem_used_pct", snap->router.mem_used_pct, 1);
+    w.kv_uint("conntrack_count", snap->router.conntrack_count);
+    w.kv_uint("conntrack_max", snap->router.conntrack_max);
+    w.end_object();
+
+    w.key("interfaces");
+    w.begin_array();
+    for (const auto& i : snap->interfaces) {
+        w.begin_object();
+        w.kv_string("name", i.name);
+        w.kv_string("state", i.state);
+        w.kv_double("rx_bps", i.rx_bps, 1);
+        w.kv_double("tx_bps", i.tx_bps, 1);
+        w.kv_double("rx_pps", i.rx_pps, 1);
+        w.kv_double("tx_pps", i.tx_pps, 1);
+        w.kv_uint("rx_bytes", i.rx_bytes);
+        w.kv_uint("tx_bytes", i.tx_bytes);
+        w.kv_uint("rx_packets", i.rx_packets);
+        w.kv_uint("tx_packets", i.tx_packets);
+        w.kv_uint("rx_errors", i.rx_errors);
+        w.kv_uint("tx_errors", i.tx_errors);
+        w.kv_uint("rx_drops", i.rx_drops);
+        w.kv_uint("tx_drops", i.tx_drops);
+        w.kv_uint("err_delta", i.err_delta);
+        w.kv_uint("drop_delta", i.drop_delta);
+        w.kv_double("err_rate", i.err_rate, 2);
+        w.kv_double("drop_rate", i.drop_rate, 2);
+        w.end_object();
+    }
+    w.end_array();
+
+    if (include_ring) {
+        w.key("ring");
+        w.begin_array();
+        for (const auto& s : ring) {
+            w.begin_object();
+            w.kv_int("ts_ms", s.ts_ms);
+            w.key("sys");
+            w.begin_object();
+            w.kv_double("cpu_pct", s.cpu_pct, 1);
+            w.kv_double("mem_used_pct", s.mem_used_pct, 1);
+            w.kv_uint("conntrack_count", s.conntrack_count);
+            w.end_object();
+            w.key("ifaces");
+            w.begin_object();
+            for (const auto& [ifn, bps] : s.ifaces) {
+                w.key(ifn);
+                w.begin_object();
+                w.kv_double("rx_bps", bps.first, 1);
+                w.kv_double("tx_bps", bps.second, 1);
+                w.end_object();
+            }
+            w.end_object();
+            w.end_object();
+        }
+        w.end_array();
+    }
+
+    double ms = static_cast<double>(now_steady_us() - t0) / 1000.0;
+    w.key("perf");
+    w.begin_object();
+    w.kv_double("total_ms", ms, 2);
+    w.kv_bool("daemon", true);
+    w.end_object();
+    w.end_object();
+    return HttpResponse{200, "application/json; charset=utf-8", w.take(), {}};
+}
+
+HttpResponse CollectorEngine::handle_luci_snapshot(const HttpRequest& req) {
+    if (!is_authorized(req, false)) {
+        return HttpResponse{401, "application/json; charset=utf-8", R"({"ok":false,"error":"unauthorized"})", {}};
+    }
+    mark_api_activity();
+    int64_t t0 = now_steady_us();
+    size_t unacked = alerts_.active_unacked_count();
+    std::lock_guard<std::mutex> lk(state_mu_);
+    JsonWriter w;
+    w.begin_object();
+    w.kv_bool("ok", true);
+    w.kv_int("schema_version", 2);
+    w.kv_int("timestamp_ms", now_wall_ms());
+    w.kv_bool("ctnetlink_active", ctnetlink_.active());
+    w.kv_uint("ctnetlink_events", ctnetlink_.events_received());
+    w.kv_bool("ebpf_active", ebpf_.available());
+    w.kv_string("ubus_backend", UbusClient::backend_name());
+    w.kv_string("history_backend", "daemon_bin_ring");
+    w.kv_uint("unacked_alerts", unacked);
+    w.kv_raw("ubus_base", slow_ubus_snapshot_json_);
+    w.kv_raw("fast", latest_fast_json_);
+    w.kv_raw("conntrack", latest_ct_json_);
+    w.kv_raw("dns", latest_dns_json_);
+    w.key("dns_probe");
+    w.begin_object();
+    w.kv_int("ts_ms", latest_probe_.ts_ms);
+    w.kv_string("probe_target", latest_probe_.probe_target);
+    w.kv_string("probe_domain", latest_probe_.probe_domain);
+    w.kv_bool("probe_ok", latest_probe_.probe_ok);
+    if (latest_probe_.probe_rtt_ms >= 0.0) w.kv_double("probe_rtt_ms", latest_probe_.probe_rtt_ms, 2);
+    else w.kv_null("probe_rtt_ms");
+    w.kv_string("upstream_target", latest_probe_.upstream_target);
+    w.kv_bool("upstream_is_local", latest_probe_.upstream_is_local);
+    if (latest_probe_.upstream_icmp_rtt_ms >= 0.0) {
+        w.kv_double("upstream_icmp_rtt_ms", latest_probe_.upstream_icmp_rtt_ms, 2);
+    } else {
+        w.kv_null("upstream_icmp_rtt_ms");
+    }
+    w.end_object();
+    w.kv_raw("perf", build_perf_json());
+    w.kv_double("serve_ms", static_cast<double>(now_steady_us() - t0) / 1000.0, 2);
+    w.end_object();
+    return HttpResponse{200, "application/json; charset=utf-8", w.take(), {}};
+}
+
+HttpResponse CollectorEngine::handle_luci_cached_json(const HttpRequest& req, const std::string& which) {
+    if (!is_authorized(req, false)) {
+        return HttpResponse{401, "application/json; charset=utf-8", R"({"ok":false,"error":"unauthorized"})", {}};
+    }
+    mark_api_activity();
+    std::lock_guard<std::mutex> lk(state_mu_);
+    const std::string* src = nullptr;
+    if (which == "proxy") src = &slow_proxy_json_;
+    else if (which == "limits") src = &slow_limits_json_;
+    else if (which == "incidents") src = &slow_incidents_json_;
+    if (!src || *src == "null" || src->empty()) {
+        return HttpResponse{503, "application/json; charset=utf-8", R"({"ok":false,"error":"warming_up"})", {}};
+    }
+    return HttpResponse{200, "application/json; charset=utf-8", *src, {}};
+}
+
+HttpResponse CollectorEngine::handle_history(const HttpRequest& req) {
+    if (!is_authorized(req, false)) {
+        return HttpResponse{401, "application/json; charset=utf-8", R"({"ok":false,"error":"unauthorized"})", {}};
+    }
+    if (req.method != "GET") {
+        return HttpResponse{405, "application/json; charset=utf-8", R"({"ok":false,"error":"method_not_allowed"})", {}};
+    }
+    mark_api_activity();
+    std::string range = req.query_param("range");
+    if (range.empty()) range = "1h";
+    return HttpResponse{200, "application/json; charset=utf-8", history_store_.build_history_json(range), {}};
+}
+
+HttpResponse CollectorEngine::handle_history_clear(const HttpRequest& req) {
+    if (!is_authorized(req, false, "clearHistory")) {
+        return HttpResponse{401, "application/json; charset=utf-8", R"({"ok":false,"error":"unauthorized"})", {}};
+    }
+    if (req.method != "POST") {
+        return HttpResponse{405, "application/json; charset=utf-8", R"({"ok":false,"error":"method_not_allowed"})", {}};
+    }
+    mark_api_activity();
+    history_store_.clear();
+    return HttpResponse{200, "application/json; charset=utf-8", R"({"ok":true,"schema_version":2})", {}};
+}
+
+HttpResponse CollectorEngine::handle_alerts(const HttpRequest& req) {
+    if (!is_authorized(req, false)) {
+        return HttpResponse{401, "application/json; charset=utf-8", R"({"ok":false,"error":"unauthorized"})", {}};
+    }
+    if (req.method != "GET") {
+        return HttpResponse{405, "application/json; charset=utf-8", R"({"ok":false,"error":"method_not_allowed"})", {}};
+    }
+    mark_api_activity();
+    return HttpResponse{200, "application/json; charset=utf-8", alerts_.build_alerts_json(), {}};
+}
+
+HttpResponse CollectorEngine::handle_alerts_ack(const HttpRequest& req) {
+    if (!is_authorized(req, false, "setConfig")) {
+        return HttpResponse{401, "application/json; charset=utf-8", R"({"ok":false,"error":"unauthorized"})", {}};
+    }
+    if (req.method != "POST") {
+        return HttpResponse{405, "application/json; charset=utf-8", R"({"ok":false,"error":"method_not_allowed"})", {}};
+    }
+    mark_api_activity();
+    auto id_opt = json_extract_int_field(req.body, "id");
+    if (!id_opt || *id_opt <= 0) {
+        return HttpResponse{400, "application/json; charset=utf-8", R"({"ok":false,"error":"invalid_alert_id"})", {}};
+    }
+    bool found = alerts_.ack(static_cast<uint64_t>(*id_opt));
+    JsonWriter w;
+    w.begin_object();
+    w.kv_bool("ok", true);
+    w.kv_int("schema_version", 2);
+    w.kv_bool("found", found);
+    w.kv_uint("id", static_cast<uint64_t>(*id_opt));
+    w.kv_uint("unacked", alerts_.active_unacked_count());
+    w.end_object();
+    return HttpResponse{200, "application/json; charset=utf-8", w.take(), {}};
+}
+
+HttpResponse CollectorEngine::handle_alerts_clear(const HttpRequest& req) {
+    if (!is_authorized(req, false, "setConfig")) {
+        return HttpResponse{401, "application/json; charset=utf-8", R"({"ok":false,"error":"unauthorized"})", {}};
+    }
+    if (req.method != "POST") {
+        return HttpResponse{405, "application/json; charset=utf-8", R"({"ok":false,"error":"method_not_allowed"})", {}};
+    }
+    mark_api_activity();
+    alerts_.clear();
+    return HttpResponse{200, "application/json; charset=utf-8", R"({"ok":true,"schema_version":2,"unacked":0})", {}};
+}
+
+HttpResponse CollectorEngine::handle_perf(const HttpRequest& req) {
+    if (!is_authorized(req, false)) {
+        return HttpResponse{401, "application/json; charset=utf-8", R"({"ok":false,"error":"unauthorized"})", {}};
+    }
+    return HttpResponse{200, "application/json; charset=utf-8", build_perf_json(), {}};
+}
+
+HttpResponse CollectorEngine::handle_perf_reset(const HttpRequest& req) {
+    if (!is_authorized(req, false, "setConfig")) {
+        return HttpResponse{401, "application/json; charset=utf-8", R"({"ok":false,"error":"unauthorized"})", {}};
+    }
+    if (req.method != "POST") {
+        return HttpResponse{405, "application/json; charset=utf-8", R"({"ok":false,"error":"method_not_allowed"})", {}};
+    }
+    perf_fast_.reset();
+    perf_ct_.reset();
+    perf_dns_.reset();
+    perf_slow_.reset();
+    return HttpResponse{200, "application/json; charset=utf-8", R"({"ok":true,"schema_version":2})", {}};
+}
+
+HttpResponse CollectorEngine::handle_rpc(const HttpRequest& req) {
+    if (req.method != "POST") {
+        if (!is_authorized(req, false)) {
+            return HttpResponse{401, "application/json; charset=utf-8", R"({"ok":false,"error":"unauthorized"})", {}};
+        }
+        return HttpResponse{405, "application/json; charset=utf-8", R"({"ok":false,"error":"method_not_allowed"})", {}};
+    }
+
+    auto method = json_extract_string_field(req.body, "method");
+    if (!method || !is_allowed_rpc_method(*method)) {
+        if (!is_authorized(req, false)) {
+            return HttpResponse{401, "application/json; charset=utf-8", R"({"ok":false,"error":"unauthorized"})", {}};
+        }
+        return HttpResponse{400, "application/json; charset=utf-8", R"({"ok":false,"error":"invalid_rpc_method"})", {}};
+    }
+
+    const bool is_write_acl = is_mutating_rpc_method(*method) || (*method == "testProxyDelay");
+    std::string_view write_func = is_write_acl ? std::string_view(*method) : std::string_view{};
+    if (!is_authorized(req, false, write_func)) {
+        return HttpResponse{401, "application/json; charset=utf-8", R"({"ok":false,"error":"unauthorized"})", {}};
+    }
+    mark_api_activity();
+    auto params = json_extract_raw_field(req.body, "params");
+    std::string param_json = (params && !params->empty() && (*params)[0] == '{') ? std::string(*params) : "{}";
+
+    if (*method == "setConfig") {
+        apply_set_config_json(param_json);
+    } else if (*method == "clearHistory") {
+        history_store_.clear();
+    }
+
+    const int rpc_timeout_ms = (*method == "installSystemPackages")
+        ? 60000
+        : ((*method == "toggleFirewallRule" || *method == "saveFirewallZone" || *method == "toggleFirewallForwarding") ? 15000 : 8000);
+    auto res = ubus_.call_detailed("luci.observatory", *method, param_json, rpc_timeout_ms);
+    if (!res.ok) {
+        JsonWriter w;
+        w.begin_object();
+        w.kv_bool("ok", false);
+        w.kv_string("error", res.timed_out ? "ubus_timeout" : "ubus_call_failed");
+        w.kv_string("detail", res.json_body.empty() ? res.error : res.json_body);
+        w.end_object();
+        return HttpResponse{502, "application/json; charset=utf-8", w.take(), {}};
+    }
+
+    if (*method == "setConfig") {
+        load_uci_settings();
+        apply_set_config_json(param_json);
+    }
+
+    if (is_mutating_rpc_method(*method)) {
+        trigger_slow_refresh();
+    }
+
+    std::string out = trim_sv(res.json_body).empty() ? "{}" : res.json_body;
+    JsonWriter w;
+    w.begin_object();
+    w.kv_bool("ok", true);
+    w.kv_int("schema_version", 2);
+    w.kv_raw("result", out);
+    w.end_object();
+    return HttpResponse{200, "application/json; charset=utf-8", w.take(), {}};
+}
+
+HttpResponse CollectorEngine::handle_proxy_rules(const HttpRequest& req) {
+    if (!is_authorized(req, false)) {
+        return HttpResponse{401, "application/json; charset=utf-8", R"({"ok":false,"error":"unauthorized"})", {}};
+    }
+    if (req.method != "GET") {
+        return HttpResponse{405, "application/json; charset=utf-8", R"({"ok":false,"error":"method_not_allowed"})", {}};
+    }
+    mark_api_activity();
+    return HttpResponse{200, "application/json; charset=utf-8", proxy_api_.get_rules_json(), {}};
+}
+
+HttpResponse CollectorEngine::handle_proxy_test_domain(const HttpRequest& req) {
+    if (!is_authorized(req, false)) {
+        return HttpResponse{401, "application/json; charset=utf-8", R"({"ok":false,"error":"unauthorized"})", {}};
+    }
+    if (req.method != "POST") {
+        return HttpResponse{405, "application/json; charset=utf-8", R"({"ok":false,"error":"method_not_allowed"})", {}};
+    }
+    mark_api_activity();
+    auto target = json_extract_string_field(req.body, "target");
+    if (!target || trim_sv(*target).empty()) {
+        return HttpResponse{400, "application/json; charset=utf-8", R"({"ok":false,"schema_version":2,"error":"invalid_target"})", {}};
+    }
+    auto qtype = json_extract_string_field(req.body, "qtype");
+    return HttpResponse{200, "application/json; charset=utf-8", proxy_api_.test_domain_json(*target, qtype ? *qtype : "A"), {}};
+}
+
+HttpResponse CollectorEngine::handle_proxy_providers(const HttpRequest& req) {
+    if (!is_authorized(req, false)) {
+        return HttpResponse{401, "application/json; charset=utf-8", R"({"ok":false,"error":"unauthorized"})", {}};
+    }
+    if (req.method != "GET") {
+        return HttpResponse{405, "application/json; charset=utf-8", R"({"ok":false,"error":"method_not_allowed"})", {}};
+    }
+    mark_api_activity();
+    return HttpResponse{200, "application/json; charset=utf-8", proxy_api_.get_providers_json(), {}};
+}
+
+HttpResponse CollectorEngine::handle_proxy_provider_update(const HttpRequest& req) {
+    if (!is_authorized(req, false, "setConfig")) {
+        return HttpResponse{401, "application/json; charset=utf-8", R"({"ok":false,"error":"unauthorized"})", {}};
+    }
+    if (req.method != "POST") {
+        return HttpResponse{405, "application/json; charset=utf-8", R"({"ok":false,"error":"method_not_allowed"})", {}};
+    }
+    mark_api_activity();
+    auto kind = json_extract_string_field(req.body, "kind");
+    auto name = json_extract_string_field(req.body, "name");
+    if (!kind || !name) {
+        return HttpResponse{400, "application/json; charset=utf-8", R"({"ok":false,"schema_version":2,"error":"invalid_params"})", {}};
+    }
+    std::string body = proxy_api_.update_provider_json(*kind, *name);
+    if (body.find("\"ok\":true") != std::string::npos) {
+        trigger_slow_refresh();
+    }
+    return HttpResponse{200, "application/json; charset=utf-8", std::move(body), {}};
+}
+
+HttpResponse CollectorEngine::handle_proxy_maintenance(const HttpRequest& req) {
+    if (!is_authorized(req, false, "setConfig")) {
+        return HttpResponse{401, "application/json; charset=utf-8", R"({"ok":false,"error":"unauthorized"})", {}};
+    }
+    if (req.method != "POST") {
+        return HttpResponse{405, "application/json; charset=utf-8", R"({"ok":false,"error":"method_not_allowed"})", {}};
+    }
+    mark_api_activity();
+    auto action = json_extract_string_field(req.body, "action");
+    if (!action || trim_sv(*action).empty()) {
+        return HttpResponse{400, "application/json; charset=utf-8", R"({"ok":false,"schema_version":2,"error":"invalid_action"})", {}};
+    }
+    std::string body = proxy_api_.maintenance_json(*action);
+    if (body.find("\"ok\":true") != std::string::npos) {
+        trigger_slow_refresh();
+    }
+    return HttpResponse{200, "application/json; charset=utf-8", std::move(body), {}};
+}
+
+HttpResponse CollectorEngine::handle_proxy_close_batch(const HttpRequest& req) {
+    if (!is_authorized(req, false, "closeProxyConn")) {
+        return HttpResponse{401, "application/json; charset=utf-8", R"({"ok":false,"error":"unauthorized"})", {}};
+    }
+    if (req.method != "POST") {
+        return HttpResponse{405, "application/json; charset=utf-8", R"({"ok":false,"error":"method_not_allowed"})", {}};
+    }
+    mark_api_activity();
+    auto ids = ProxyApiClient::parse_json_string_array_field(req.body, "ids");
+    if (ids.empty()) {
+        return HttpResponse{400, "application/json; charset=utf-8", R"({"ok":false,"schema_version":2,"error":"invalid_ids"})", {}};
+    }
+    std::string body = proxy_api_.close_batch_json(ids);
+    if (body.find("\"ok\":true") != std::string::npos) {
+        trigger_slow_refresh();
+    }
+    return HttpResponse{200, "application/json; charset=utf-8", std::move(body), {}};
+}
+
+HttpResponse CollectorEngine::handle_proxy_logs(const HttpRequest& req) {
+    if (!is_authorized(req, false)) {
+        return HttpResponse{401, "application/json; charset=utf-8", R"({"ok":false,"error":"unauthorized"})", {}};
+    }
+    if (req.method != "GET") {
+        return HttpResponse{405, "application/json; charset=utf-8", R"({"ok":false,"error":"method_not_allowed"})", {}};
+    }
+    mark_api_activity();
+    std::string level = req.query_param("level");
+    if (level.empty()) level = "info";
+    size_t limit = 150;
+    if (std::string lim_s = req.query_param("limit"); !lim_s.empty()) {
+        if (auto lv = parse_u64(lim_s)) {
+            limit = static_cast<size_t>(std::clamp<uint64_t>(*lv, 1, 200));
+        }
+    }
+    return HttpResponse{200, "application/json; charset=utf-8", proxy_api_.get_logs_json(level, limit), {}};
+}
+
+HttpResponse CollectorEngine::handle_proxy_live(const HttpRequest& req) {
+    if (!is_authorized(req, false)) {
+        return HttpResponse{401, "application/json; charset=utf-8", R"({"ok":false,"error":"unauthorized"})", {}};
+    }
+    if (req.method != "GET") {
+        return HttpResponse{405, "application/json; charset=utf-8", R"({"ok":false,"error":"method_not_allowed"})", {}};
+    }
+    mark_api_activity();
+    int64_t now_s = now_steady_ms();
+    int64_t prev_http = last_proxy_live_http_ms_.exchange(now_s, std::memory_order_relaxed);
+    if (prev_http == 0 || (now_s - prev_http) > 10000) {
+        trigger_proxy_live_refresh();
+    }
+    std::string inc_p = req.query_param("include_ring");
+    bool include_ring = (inc_p == "1" || inc_p == "true");
+    return HttpResponse{200, "application/json; charset=utf-8", proxy_api_.collect_live_json(nullptr, include_ring), {}};
+}
+
+HttpResponse CollectorEngine::handle_proxy_mode(const HttpRequest& req) {
+    if (!is_authorized(req, false, "setProxyMode")) {
+        return HttpResponse{401, "application/json; charset=utf-8", R"({"ok":false,"error":"unauthorized"})", {}};
+    }
+    if (req.method != "POST") {
+        return HttpResponse{405, "application/json; charset=utf-8", R"({"ok":false,"error":"method_not_allowed"})", {}};
+    }
+    mark_api_activity();
+    auto mode = json_extract_string_field(req.body, "mode");
+    if (!mode) {
+        return HttpResponse{400, "application/json; charset=utf-8", R"({"ok":false,"schema_version":2,"error":"invalid_mode"})", {}};
+    }
+    std::string body = proxy_api_.set_mode_json(*mode);
+    if (body.find("\"status\":\"ok\"") != std::string::npos) {
+        trigger_slow_refresh();
+    }
+    return HttpResponse{200, "application/json; charset=utf-8", std::move(body), {}};
+}
+
+HttpResponse CollectorEngine::handle_proxy_select(const HttpRequest& req) {
+    if (!is_authorized(req, false, "selectProxyNode")) {
+        return HttpResponse{401, "application/json; charset=utf-8", R"({"ok":false,"error":"unauthorized"})", {}};
+    }
+    if (req.method != "POST") {
+        return HttpResponse{405, "application/json; charset=utf-8", R"({"ok":false,"error":"method_not_allowed"})", {}};
+    }
+    mark_api_activity();
+    auto group = json_extract_string_field(req.body, "group");
+    auto node = json_extract_string_field(req.body, "node");
+    if (!group || !node) {
+        return HttpResponse{400, "application/json; charset=utf-8", R"({"ok":false,"schema_version":2,"error":"invalid_params"})", {}};
+    }
+    std::string body = proxy_api_.select_node_json(*group, *node);
+    if (body.find("\"status\":\"ok\"") != std::string::npos) {
+        trigger_slow_refresh();
+    }
+    return HttpResponse{200, "application/json; charset=utf-8", std::move(body), {}};
+}
+
+HttpResponse CollectorEngine::handle_proxy_delay(const HttpRequest& req) {
+    if (!is_authorized(req, false, "testProxyDelay")) {
+        return HttpResponse{401, "application/json; charset=utf-8", R"({"ok":false,"error":"unauthorized"})", {}};
+    }
+    if (req.method != "POST") {
+        return HttpResponse{405, "application/json; charset=utf-8", R"({"ok":false,"error":"method_not_allowed"})", {}};
+    }
+    mark_api_activity();
+    auto name = json_extract_string_field(req.body, "name");
+    if (!name) {
+        return HttpResponse{400, "application/json; charset=utf-8", R"({"ok":false,"schema_version":2,"error":"invalid_name"})", {}};
+    }
+    auto url = json_extract_string_field(req.body, "url");
+    int timeout_ms = 3000;
+    if (auto tout = json_extract_int_field(req.body, "timeout")) {
+        timeout_ms = static_cast<int>(*tout);
+    } else if (auto tout_s = json_extract_string_field(req.body, "timeout")) {
+        if (auto tv = parse_i64(*tout_s)) timeout_ms = static_cast<int>(*tv);
+    }
+    return HttpResponse{200, "application/json; charset=utf-8",
+                        proxy_api_.test_delay_json(*name, url ? *url : "", timeout_ms), {}};
+}
+
+HttpResponse CollectorEngine::handle_proxy_close(const HttpRequest& req) {
+    if (!is_authorized(req, false, "closeProxyConn")) {
+        return HttpResponse{401, "application/json; charset=utf-8", R"({"ok":false,"error":"unauthorized"})", {}};
+    }
+    if (req.method != "POST") {
+        return HttpResponse{405, "application/json; charset=utf-8", R"({"ok":false,"error":"method_not_allowed"})", {}};
+    }
+    mark_api_activity();
+    auto id = json_extract_string_field(req.body, "id");
+    std::string body = proxy_api_.close_conn_json(id ? *id : "");
+    if (body.find("\"status\":\"ok\"") != std::string::npos) {
+        trigger_slow_refresh();
+    }
+    return HttpResponse{200, "application/json; charset=utf-8", std::move(body), {}};
+}
+
+}  // namespace sm

@@ -1,0 +1,2793 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<title>OpenWrt LuCI — Observatory (Local UI Preview)</title>
+	<style>
+		:root {
+			--background-color-low: #f8f9fa;
+			--background-color-medium: #f1f3f5;
+			--background-color-high: #ffffff;
+			--border-color-low: #e5e7eb;
+			--border-color-medium: #d1d5db;
+			--border-color-high: #9ca3af;
+			--text-color-high: #1f2937;
+			--text-color-medium: #4b5563;
+			--text-color-low: #6b7280;
+			--primary-color-high: #0069d9;
+			--sm-radius-panel: 6px;
+			--sm-radius-control: 4px;
+			--sm-focus-ring: rgba(0, 105, 217, 0.35);
+		}
+		[data-darkmode="true"] {
+			--background-color-low: #141821;
+			--background-color-medium: #1f2430;
+			--background-color-high: #262c3a;
+			--border-color-low: #2e3646;
+			--border-color-medium: #3b4458;
+			--border-color-high: #525e78;
+			--text-color-high: #e5e7eb;
+			--text-color-medium: #a1aab8;
+			--text-color-low: #7c8798;
+			--primary-color-high: #3b82f6;
+			--sm-focus-ring: rgba(96, 165, 250, 0.45);
+		}
+		html, body {
+			margin: 0;
+			max-width: 100%;
+			overflow-x: clip;
+			box-sizing: border-box;
+		}
+		body {
+			background: var(--background-color-low);
+			color: var(--text-color-high);
+			font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+			padding: 16px;
+		}
+		*, *::before, *::after {
+			box-sizing: border-box;
+		}
+		:focus-visible {
+			outline: 2px solid var(--sm-focus-ring);
+			outline-offset: 1px;
+		}
+		.preview-banner {
+			max-width: 1440px;
+			width: 100%;
+			margin: 0 auto 12px;
+			padding: 10px 14px;
+			border-radius: var(--sm-radius-panel);
+			background: var(--background-color-high);
+			border: 1px solid var(--border-color-medium);
+			font-size: 12px;
+			display: flex;
+			justify-content: space-between;
+			align-items: center;
+			flex-wrap: wrap;
+			gap: 8px 12px;
+		}
+		.preview-banner-info,
+		.preview-banner-actions {
+			display: flex;
+			flex-wrap: wrap;
+			align-items: center;
+			gap: 6px 10px;
+			min-width: 0;
+			max-width: 100%;
+		}
+		.preview-banner-sub {
+			color: var(--text-color-medium);
+			overflow-wrap: anywhere;
+		}
+		.preview-banner code {
+			background: var(--background-color-medium);
+			border: 1px solid var(--border-color-low);
+			padding: 1px 5px;
+			border-radius: var(--sm-radius-control);
+			font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+			overflow-wrap: anywhere;
+		}
+		.preview-theme-btn {
+			padding: 5px 10px;
+			font-size: 12px;
+			font-weight: 500;
+			border: 1px solid var(--border-color-medium);
+			border-radius: var(--sm-radius-control);
+			background: var(--background-color-medium);
+			color: var(--text-color-high);
+			cursor: pointer;
+		}
+		.preview-theme-btn:hover {
+			border-color: var(--primary-color-high);
+			color: var(--primary-color-high);
+		}
+		@media (max-width: 650px) {
+			body { padding: 10px; }
+			.preview-banner { padding: 8px 10px; }
+			.preview-theme-btn { min-height: 32px; }
+		}
+		#app {
+			max-width: 1440px;
+			width: 100%;
+			margin: 0 auto;
+			min-width: 0;
+		}
+		.luci-notify {
+			position: fixed;
+			right: 16px;
+			bottom: 16px;
+			z-index: 10000;
+			display: flex;
+			flex-direction: column;
+			gap: 8px;
+			max-width: min(380px, calc(100vw - 32px));
+		}
+		.luci-toast {
+			background: var(--background-color-high);
+			color: var(--text-color-high);
+			border: 1px solid var(--primary-color-high);
+			border-left: 4px solid var(--primary-color-high);
+			border-radius: var(--sm-radius-panel);
+			padding: 10px 14px;
+			font-size: 13px;
+			box-shadow: 0 6px 18px rgba(0, 0, 0, 0.16);
+		}
+		.luci-toast p { margin: 0; }
+		/* OpenWrt 25.12 LuCI Bootstrap baseline classes for standalone preview */
+		.cbi-map { margin: 0; max-width: 100%; }
+		.cbi-section { margin: 0 0 14px 0; }
+		ul.tabs,
+		ul.cbi-tabmenu {
+			display: flex;
+			flex-wrap: wrap;
+			list-style: none;
+			margin: 0 0 14px 0;
+			padding: 0;
+			border-bottom: 1px solid var(--border-color-medium);
+			gap: 2px;
+		}
+		ul.tabs > li,
+		ul.cbi-tabmenu > li {
+			margin-bottom: -1px;
+		}
+		ul.tabs > li > a,
+		ul.cbi-tabmenu > li > a {
+			display: block;
+			padding: 8px 14px;
+			font-size: 13px;
+			font-weight: 500;
+			text-decoration: none;
+			color: var(--text-color-medium);
+			background: transparent;
+			border: 1px solid transparent;
+			border-bottom: none;
+			border-radius: var(--sm-radius-control) var(--sm-radius-control) 0 0;
+			transition: background-color 0.12s ease, color 0.12s ease;
+		}
+		ul.tabs > li > a:hover,
+		ul.cbi-tabmenu > li > a:hover,
+		ul.cbi-tabmenu > li.cbi-tab-disabled > a:hover {
+			color: var(--text-color-high);
+			background: var(--background-color-medium);
+		}
+		ul.tabs > li.active > a,
+		ul.cbi-tabmenu > li.cbi-tab > a,
+		ul.cbi-tabmenu > li.active > a {
+			background: var(--background-color-high);
+			color: var(--primary-color-high);
+			border-color: var(--border-color-medium);
+			border-bottom-color: var(--background-color-high);
+			font-weight: 600;
+		}
+		ul.cbi-tabmenu > li.cbi-tab-disabled > a {
+			color: var(--text-color-medium);
+			background: transparent;
+			border-color: transparent;
+		}
+		[data-darkmode="true"] ul.cbi-tabmenu > li.cbi-tab > a,
+		[data-darkmode="true"] ul.tabs > li.active > a {
+			background: var(--background-color-high);
+			color: var(--primary-color-high);
+			border-color: var(--border-color-medium);
+			border-bottom-color: var(--background-color-high);
+		}
+		.btn.cbi-button { display: inline-flex; align-items: center; gap: 4px; padding: 5px 10px; font-size: 12px; font-weight: 500; border: 1px solid var(--border-color-medium); border-radius: var(--sm-radius-control); background: var(--background-color-medium); color: var(--text-color-high); cursor: pointer; line-height: 1.35; }
+		.btn.cbi-button:hover { border-color: var(--primary-color-high); color: var(--primary-color-high); }
+		.btn.cbi-button.cbi-button-action, .btn.cbi-button.cbi-button-apply, .btn.cbi-button.cbi-button-save { background: var(--primary-color-high); border-color: var(--primary-color-high); color: #ffffff; }
+		.btn.cbi-button.cbi-button-reset { background: var(--background-color-medium); border-color: var(--border-color-medium); color: var(--text-color-high); }
+		.btn.cbi-button.cbi-button-remove { border-color: rgba(220, 38, 38, 0.35); color: #b91c1c; background: rgba(220, 38, 38, 0.08); }
+		[data-darkmode="true"] .btn.cbi-button.cbi-button-remove { border-color: rgba(248, 113, 113, 0.38); color: #f87171; background: rgba(248, 113, 113, 0.14); }
+		.alert-message { padding: 10px 14px; border-radius: var(--sm-radius-panel); border: 1px solid var(--border-color-medium); background: var(--background-color-high); color: var(--text-color-high); font-size: 12.5px; }
+		.alert-message.warning { border-color: rgba(217, 119, 6, 0.45); background: rgba(217, 119, 6, 0.10); color: var(--text-color-high); }
+		.alert-message.error, .alert-message.danger { border-color: rgba(220, 38, 38, 0.45); background: rgba(220, 38, 38, 0.10); color: var(--text-color-high); }
+	</style>
+</head>
+<body>
+	<div class="preview-banner">
+		<div class="preview-banner-info">
+			<strong>LuCI Observatory — Локальный предпросмотр интерфейса</strong>
+			<span class="preview-banner-sub">
+				Загружает оригинальный <code>overview.js</code> (на роутере используется только реальный <code>ubus</code>, здесь подключён тестовый RPC-shim)
+			</span>
+		</div>
+		<div class="preview-banner-actions">
+			<button type="button" id="theme-toggle" class="preview-theme-btn">Тема: Тёмная</button>
+			<span class="preview-banner-sub">Деплой: <code>./install_to_router.sh root@192.168.1.1</code></span>
+		</div>
+	</div>
+	<div id="app">Загрузка интерфейса...</div>
+	<div id="toasts" class="luci-notify"></div>
+
+	<script>
+		window.__SM_PREVIEW_MODE__ = true;
+
+		var THEME_CYCLE = ['dark', 'light', 'terminal'];
+		var THEME_LABELS = { dark: 'Тема: Тёмная', light: 'Тема: Светлая', terminal: 'Тема: Терминал' };
+		function syncPreviewThemeBtn(t) {
+			var btn = document.getElementById('theme-toggle');
+			if (btn) btn.textContent = THEME_LABELS[t] || THEME_LABELS.dark;
+		}
+		(function() {
+			var cur = 'dark';
+			try {
+				var saved = window.localStorage && window.localStorage.getItem('sm_theme_v1');
+				if (saved === 'dark' || saved === 'light' || saved === 'terminal') cur = saved;
+			} catch (e) {}
+			document.documentElement.setAttribute('data-sm-theme', cur);
+			document.documentElement.setAttribute('data-darkmode', cur === 'light' ? 'false' : 'true');
+			syncPreviewThemeBtn(cur);
+		})();
+		document.getElementById('theme-toggle').addEventListener('click', function() {
+			var root = document.documentElement;
+			var cur = root.getAttribute('data-sm-theme') || 'dark';
+			var idx = THEME_CYCLE.indexOf(cur);
+			var next = THEME_CYCLE[(idx + 1) % THEME_CYCLE.length];
+			root.setAttribute('data-sm-theme', next);
+			root.setAttribute('data-darkmode', next === 'light' ? 'false' : 'true');
+			var wrap = document.querySelector('.sm-wrap');
+			if (wrap) wrap.setAttribute('data-sm-theme', next);
+			try { if (window.localStorage) window.localStorage.setItem('sm_theme_v1', next); } catch (e) {}
+			syncPreviewThemeBtn(next);
+			window.dispatchEvent(new CustomEvent('sm-theme-change', { detail: { theme: next } }));
+			window.dispatchEvent(new Event('resize'));
+		});
+
+		function E(tag, attrs, children) {
+			if (Array.isArray(attrs) || typeof attrs === 'string' || typeof attrs === 'number' || attrs instanceof Node) {
+				children = attrs;
+				attrs = null;
+			}
+			var el = document.createElement(tag);
+			if (attrs && typeof attrs === 'object') {
+				Object.keys(attrs).forEach(function(k) {
+					var v = attrs[k];
+					if (v == null) return;
+					if (typeof v === 'function') {
+						el.addEventListener(k, v);
+					} else if (k === 'class') {
+						el.className = v;
+					} else if (k === 'style') {
+						el.setAttribute('style', v);
+					} else if (k === 'checked') {
+						el.checked = !!v;
+						if (v) el.setAttribute('checked', 'checked');
+					} else if (k === 'disabled') {
+						el.disabled = !!v;
+						if (v) el.setAttribute('disabled', 'disabled');
+					} else if (k === 'selected') {
+						el.selected = !!v;
+						if (v) el.setAttribute('selected', 'selected');
+					} else if (k === 'value') {
+						el.value = String(v);
+					} else {
+						el.setAttribute(k, String(v));
+					}
+				});
+			}
+			function append(child) {
+				if (child == null || child === false) return;
+				if (Array.isArray(child)) {
+					child.forEach(append);
+				} else if (child instanceof Node) {
+					el.appendChild(child);
+				} else {
+					el.appendChild(document.createTextNode(String(child)));
+				}
+			}
+			append(children);
+			return el;
+		}
+
+		var LuciViewShim = {
+			extend: function(proto) { return proto; }
+		};
+
+		var shimState = (function() {
+			var startMs = Date.now();
+			var tick = 0;
+			var clashStatus = {
+				detected: true,
+				pkg: 'homeproxy',
+				engine: 'sing-box',
+				api_url: 'http://127.0.0.1:9090',
+				reachable: true,
+				auth_ok: true,
+				error: null
+			};
+			var status = {
+				hostname: 'OpenWrt-Router',
+				uptime: 412340,
+				load: '0.24',
+				cpu_pct: 14.6,
+				mem_used_pct: 38,
+				conntrack_count: 148,
+				conntrack_max: 16384,
+				acct_enabled: true,
+				dns_log_enabled: true,
+				has_ss: true,
+				has_conntrack: true,
+				has_nft: true,
+				has_tc: true,
+				has_bridge_fdb: true,
+				has_iwinfo: true,
+				has_wg: true,
+				has_awg: true,
+				clash_status: clashStatus,
+				diagnostics: {
+					has_ss: true,
+					has_conntrack: true,
+					has_nft: true,
+					has_tc: true,
+					has_bridge_fdb: true,
+					has_iwinfo: true,
+					has_wg: true,
+					has_awg: true,
+					acct_enabled: true,
+					flow_offloading: false,
+					flow_offloading_hw: false,
+					clash_status: clashStatus
+				},
+				flow_offloading: false,
+				flow_offloading_hw: false,
+				any_flow_offloading: false,
+				poll_ms: 2000,
+				history_path: '/tmp/observatory_history.json',
+				clash_secret_set: true
+			};
+
+			function validateHistoryPath(p) {
+				if (typeof p !== 'string') return false;
+				if (p.length < 6 || p.length > 200) return false;
+				if (p.indexOf('..') >= 0 || p.indexOf('//') >= 0) return false;
+				if (p.charAt(p.length - 1) === '/') return false;
+				return /^\/(tmp|etc|mnt|overlay)\/[a-zA-Z0-9._\/-]+$/.test(p);
+			}
+
+			var ruleSeq = 3;
+			var ifaces = [
+				{ name: 'eth1', logical: 'wan, wan6', ips: ['5.227.60.72/22'], state: 'up', carrier: 1, kind: 'wan', role: 'wan', wg_role: null, is_dsa_conduit: false, dsa_slaves: [], zone: 'wan', proto: 'dhcp', master: null, is_bridge: false, br_ports: [], speed_mbps: 1000, duplex: 'full', mtu: 1500, mac: 'aa:bb:cc:dd:ee:01', rx_bps: 4320000, tx_bps: 720000, rx_pps: 3820, tx_pps: 980, rx_bytes: 29450200100, tx_bytes: 3914010000, rx_packets: 24502100, tx_packets: 11120300, rx_errors: 0, tx_errors: 0, hw_errors: 0, rx_drops: 2425419, tx_drops: 12, err_delta: 0, hw_err_delta: 0, drop_delta: 30, err_rate: 0, drop_rate: 15.0 },
+				{ name: 'awg0', logical: 'awg_vpn', ips: ['10.8.1.2/32'], state: 'up', carrier: 1, kind: 'vpn', role: 'vpn_uplink', wg_role: 'uplink', is_dsa_conduit: false, dsa_slaves: [], zone: 'vpn', proto: 'amneziawg', master: null, is_bridge: false, br_ports: [], speed_mbps: 0, duplex: null, mtu: 1420, mac: '', rx_bps: 1580000, tx_bps: 245000, rx_pps: 1450, tx_pps: 420, rx_bytes: 1450200000, tx_bytes: 412000000, rx_packets: 1820000, tx_packets: 780000, rx_errors: 0, tx_errors: 0, hw_errors: 0, rx_drops: 0, tx_drops: 0, err_delta: 0, hw_err_delta: 0, drop_delta: 0, err_rate: 0, drop_rate: 0 },
+				{ name: 'warp', logical: 'warp', ips: ['172.16.0.2/32'], state: 'up', carrier: 1, kind: 'vpn', role: 'vpn_uplink', wg_role: 'uplink', is_dsa_conduit: false, dsa_slaves: [], zone: 'vpn', proto: 'wireguard', master: null, is_bridge: false, br_ports: [], speed_mbps: 0, duplex: null, mtu: 1280, mac: '', rx_bps: 740000, tx_bps: 135000, rx_pps: 680, tx_pps: 210, rx_bytes: 1180000000, tx_bytes: 290000000, rx_packets: 1040000, tx_packets: 520000, rx_errors: 0, tx_errors: 0, hw_errors: 0, rx_drops: 0, tx_drops: 0, err_delta: 0, hw_err_delta: 0, drop_delta: 0, err_rate: 0, drop_rate: 0 },
+				{ name: 'wg1', logical: 'wg_srv', ips: ['10.0.1.1/24'], state: 'up', carrier: 1, kind: 'vpn', role: 'vpn_server', wg_role: 'server', is_dsa_conduit: false, dsa_slaves: [], zone: 'lan', proto: 'wireguard', master: null, is_bridge: false, br_ports: [], speed_mbps: 0, duplex: null, mtu: 1420, mac: '', rx_bps: 242000, tx_bps: 432000, rx_pps: 290, tx_pps: 510, rx_bytes: 310000000, tx_bytes: 540000000, rx_packets: 290000, tx_packets: 480000, rx_errors: 0, tx_errors: 0, hw_errors: 0, rx_drops: 0, tx_drops: 0, err_delta: 0, hw_err_delta: 0, drop_delta: 0, err_rate: 0, drop_rate: 0 },
+				{ name: 'eth0', logical: '', ips: [], state: 'up', carrier: 1, kind: 'lan', role: 'dsa_conduit', wg_role: null, is_dsa_conduit: true, dsa_slaves: ['lan1', 'lan2', 'lan3', 'lan4', 'lan5'], zone: '', proto: '', master: null, is_bridge: false, br_ports: [], speed_mbps: 2500, duplex: 'full', mtu: 1500, mac: 'aa:bb:cc:dd:ee:00', rx_bps: 492000, tx_bps: 3170000, rx_pps: 520, tx_pps: 2640, rx_bytes: 940000000, tx_bytes: 8040000000, rx_packets: 2210000, tx_packets: 6250000, rx_errors: 0, tx_errors: 0, hw_errors: 0, rx_drops: 0, tx_drops: 0, err_delta: 0, hw_err_delta: 0, drop_delta: 0, err_rate: 0, drop_rate: 0 },
+				{ name: 'br-lan', logical: 'lan', ips: ['192.168.1.1/24'], state: 'up', carrier: 1, kind: 'bridge', role: 'bridge', wg_role: null, is_dsa_conduit: false, dsa_slaves: [], zone: 'lan', proto: 'static', master: null, is_bridge: true, br_ports: ['lan1', 'lan2', 'lan3', 'lan5', 'phy0-ap0', 'phy1-ap0'], speed_mbps: 0, duplex: null, mtu: 1500, mac: 'aa:bb:cc:dd:ee:02', rx_bps: 815000, tx_bps: 4990000, rx_pps: 980, tx_pps: 3940, rx_bytes: 3890120000, tx_bytes: 28410200000, rx_packets: 10910000, tx_packets: 24320000, rx_errors: 0, tx_errors: 0, hw_errors: 0, rx_drops: 0, tx_drops: 0, err_delta: 0, hw_err_delta: 0, drop_delta: 0, err_rate: 0, drop_rate: 0 },
+				{ name: 'br-guest', logical: 'guest', ips: ['192.168.2.1/24'], state: 'up', carrier: 1, kind: 'bridge', role: 'bridge', wg_role: null, is_dsa_conduit: false, dsa_slaves: [], zone: 'guest', proto: 'static', master: null, is_bridge: true, br_ports: ['phy1-ap1'], speed_mbps: 0, duplex: null, mtu: 1500, mac: 'aa:bb:cc:dd:ee:12', rx_bps: 38000, tx_bps: 245000, rx_pps: 62, tx_pps: 240, rx_bytes: 620000000, tx_bytes: 2940000000, rx_packets: 980000, tx_packets: 2640000, rx_errors: 0, tx_errors: 0, hw_errors: 0, rx_drops: 0, tx_drops: 0, err_delta: 0, hw_err_delta: 0, drop_delta: 0, err_rate: 0, drop_rate: 0 },
+				{ name: 'br-iot', logical: 'iot', ips: ['192.168.3.1/24'], state: 'up', carrier: 1, kind: 'bridge', role: 'bridge', wg_role: null, is_dsa_conduit: false, dsa_slaves: [], zone: 'iot', proto: 'static', master: null, is_bridge: true, br_ports: ['lan4', 'phy0-ap1'], speed_mbps: 0, duplex: null, mtu: 1500, mac: 'aa:bb:cc:dd:ee:22', rx_bps: 64000, tx_bps: 312000, rx_pps: 94, tx_pps: 310, rx_bytes: 490000000, tx_bytes: 3180000000, rx_packets: 840000, tx_packets: 2910000, rx_errors: 0, tx_errors: 0, hw_errors: 0, rx_drops: 0, tx_drops: 0, err_delta: 0, hw_err_delta: 0, drop_delta: 0, err_rate: 0, drop_rate: 0 },
+				{ name: 'lan1', logical: '', ips: [], state: 'up', carrier: 1, kind: 'lan_port', role: 'lan_port', wg_role: null, is_dsa_conduit: false, dsa_slaves: [], zone: 'lan', proto: '', master: 'br-lan', is_bridge: false, br_ports: [], speed_mbps: 1000, duplex: 'full', mtu: 1500, mac: 'aa:bb:cc:dd:ee:03', rx_bps: 420000, tx_bps: 2850000, rx_pps: 440, tx_pps: 2380, rx_bytes: 910000000, tx_bytes: 8000000000, rx_packets: 2100000, tx_packets: 6100000, rx_errors: 0, tx_errors: 0, hw_errors: 0, rx_drops: 0, tx_drops: 0, err_delta: 0, hw_err_delta: 0, drop_delta: 0, err_rate: 0, drop_rate: 0 },
+				{ name: 'lan2', logical: '', ips: [], state: 'lowerlayerdown', carrier: 0, kind: 'lan_port', role: 'lan_port', wg_role: null, is_dsa_conduit: false, dsa_slaves: [], zone: 'lan', proto: '', master: 'br-lan', is_bridge: false, br_ports: [], speed_mbps: 0, duplex: null, mtu: 1500, mac: 'aa:bb:cc:dd:ee:04', rx_bps: 0, tx_bps: 0, rx_pps: 0, tx_pps: 0, rx_bytes: 0, tx_bytes: 0, rx_packets: 0, tx_packets: 0, rx_errors: 0, tx_errors: 0, hw_errors: 0, rx_drops: 0, tx_drops: 0, err_delta: 0, hw_err_delta: 0, drop_delta: 0, err_rate: 0, drop_rate: 0 },
+				{ name: 'lan3', logical: '', ips: [], state: 'lowerlayerdown', carrier: 0, kind: 'lan_port', role: 'lan_port', wg_role: null, is_dsa_conduit: false, dsa_slaves: [], zone: 'lan', proto: '', master: 'br-lan', is_bridge: false, br_ports: [], speed_mbps: 0, duplex: null, mtu: 1500, mac: 'aa:bb:cc:dd:ee:05', rx_bps: 0, tx_bps: 0, rx_pps: 0, tx_pps: 0, rx_bytes: 0, tx_bytes: 0, rx_packets: 0, tx_packets: 0, rx_errors: 0, tx_errors: 0, hw_errors: 0, rx_drops: 0, tx_drops: 0, err_delta: 0, hw_err_delta: 0, drop_delta: 0, err_rate: 0, drop_rate: 0 },
+				{ name: 'lan4', logical: '', ips: [], state: 'up', carrier: 1, kind: 'lan_port', role: 'lan_port', wg_role: null, is_dsa_conduit: false, dsa_slaves: [], zone: 'iot', proto: '', master: 'br-iot', is_bridge: false, br_ports: [], speed_mbps: 1000, duplex: 'full', mtu: 1500, mac: 'aa:bb:cc:dd:ee:06', rx_bps: 22000, tx_bps: 265000, rx_pps: 38, tx_pps: 245, rx_bytes: 185000000, tx_bytes: 2450000000, rx_packets: 320000, tx_packets: 2150000, rx_errors: 0, tx_errors: 0, hw_errors: 0, rx_drops: 0, tx_drops: 0, err_delta: 0, hw_err_delta: 0, drop_delta: 0, err_rate: 0, drop_rate: 0 },
+				{ name: 'lan5', logical: '', ips: [], state: 'lowerlayerdown', carrier: 0, kind: 'lan_port', role: 'lan_port', wg_role: null, is_dsa_conduit: false, dsa_slaves: [], zone: 'lan', proto: '', master: 'br-lan', is_bridge: false, br_ports: [], speed_mbps: 0, duplex: null, mtu: 1500, mac: 'aa:bb:cc:dd:ee:07', rx_bps: 0, tx_bps: 0, rx_pps: 0, tx_pps: 0, rx_bytes: 0, tx_bytes: 0, rx_packets: 0, tx_packets: 0, rx_errors: 0, tx_errors: 0, hw_errors: 0, rx_drops: 0, tx_drops: 0, err_delta: 0, hw_err_delta: 0, drop_delta: 0, err_rate: 0, drop_rate: 0 },
+				{ name: 'phy0-ap0', logical: 'lan', ips: [], state: 'up', carrier: 1, kind: 'wifi_ap', role: 'wifi_ap', wg_role: null, is_dsa_conduit: false, dsa_slaves: [], zone: 'lan', proto: '', master: 'br-lan', is_bridge: false, br_ports: [], speed_mbps: 0, duplex: null, mtu: 1500, mac: 'aa:bb:cc:dd:ee:08', phy: 'phy0', band: '2.4 GHz', freq: 2452, channel: 9, htmode: 'HE20', center_channel: null, txpower_dbm: 20, ssid: 'Keenetic-0812', rx_bps: 95000, tx_bps: 380000, rx_pps: 145, tx_pps: 360, rx_bytes: 420000000, tx_bytes: 1840000000, rx_packets: 910000, tx_packets: 2150000, rx_errors: 0, tx_errors: 0, hw_errors: 0, rx_drops: 0, tx_drops: 0, err_delta: 0, hw_err_delta: 0, drop_delta: 0, err_rate: 0, drop_rate: 0 },
+				{ name: 'phy1-ap0', logical: 'lan', ips: [], state: 'up', carrier: 1, kind: 'wifi_ap', role: 'wifi_ap', wg_role: null, is_dsa_conduit: false, dsa_slaves: [], zone: 'lan', proto: '', master: 'br-lan', is_bridge: false, br_ports: [], speed_mbps: 0, duplex: null, mtu: 1500, mac: 'aa:bb:cc:dd:ee:09', phy: 'phy1', band: '5 GHz', freq: 5240, channel: 48, htmode: 'HE160', center_channel: 50, txpower_dbm: 23, ssid: 'Keenetic-0812', rx_bps: 310000, tx_bps: 1820000, rx_pps: 390, tx_pps: 1580, rx_bytes: 1920100000, tx_bytes: 11840000000, rx_packets: 4210000, tx_packets: 9150000, rx_errors: 0, tx_errors: 0, hw_errors: 0, rx_drops: 0, tx_drops: 0, err_delta: 0, hw_err_delta: 0, drop_delta: 0, err_rate: 0, drop_rate: 0 },
+				{ name: 'phy1-ap1', logical: 'guest', ips: [], state: 'up', carrier: 1, kind: 'wifi_ap', role: 'wifi_ap', wg_role: null, is_dsa_conduit: false, dsa_slaves: [], zone: 'guest', proto: '', master: 'br-guest', is_bridge: false, br_ports: [], speed_mbps: 0, duplex: null, mtu: 1500, mac: 'aa:bb:cc:dd:ee:19', phy: 'phy1', band: '5 GHz', freq: 5240, channel: 48, htmode: 'HE160', center_channel: 50, txpower_dbm: 23, ssid: 'Keenetic-Guest', rx_bps: 38000, tx_bps: 245000, rx_pps: 62, tx_pps: 240, rx_bytes: 620000000, tx_bytes: 2940000000, rx_packets: 980000, tx_packets: 2640000, rx_errors: 0, tx_errors: 0, hw_errors: 0, rx_drops: 0, tx_drops: 0, err_delta: 0, hw_err_delta: 0, drop_delta: 0, err_rate: 0, drop_rate: 0 },
+				{ name: 'phy0-ap1', logical: 'iot', ips: [], state: 'up', carrier: 1, kind: 'wifi_ap', role: 'wifi_ap', wg_role: null, is_dsa_conduit: false, dsa_slaves: [], zone: 'iot', proto: '', master: 'br-iot', is_bridge: false, br_ports: [], speed_mbps: 0, duplex: null, mtu: 1500, mac: 'aa:bb:cc:dd:ee:28', phy: 'phy0', band: '2.4 GHz', freq: 2452, channel: 9, htmode: 'HE20', center_channel: null, txpower_dbm: 20, ssid: 'Keenetic-IoT', rx_bps: 42000, tx_bps: 47000, rx_pps: 56, tx_pps: 65, rx_bytes: 305000000, tx_bytes: 730000000, rx_packets: 520000, tx_packets: 760000, rx_errors: 0, tx_errors: 0, hw_errors: 0, rx_drops: 0, tx_drops: 0, err_delta: 0, hw_err_delta: 0, drop_delta: 0, err_rate: 0, drop_rate: 0 }
+			];
+
+			var uplinkHealth = [
+				{ dev: 'eth1', kind: 'wan', role: 'wan', wg_role: null, listen_port: null, state: 'up', carrier: 1, gw_ip: '5.227.60.5', gw_neigh_state: 'REACHABLE', target_ip: '1.1.1.1', health_status: 'icmp_filtered', status_label: 'ICMP filtered', rtt_ms: null, loss_pct: null, reachable: true, tool: null, peer_count: 0, active_peers: 0, latest_handshake_sec: null, endpoint: null, underlay_dev: null, underlay_via: null, transfer_rx: 0, transfer_tx: 0, sli_samples: 0, sli_loss_pct: null, sli_p50_ms: null, sli_p95_ms: null, sli_jitter_ms: null },
+				{ dev: 'awg0', kind: 'vpn', role: 'vpn_uplink', wg_role: 'uplink', listen_port: null, state: 'up', carrier: 1, gw_ip: null, gw_neigh_state: null, target_ip: '1.1.1.1', health_status: 'ok', status_label: 'OK', rtt_ms: 34.2, loss_pct: 0, reachable: true, tool: 'awg', peer_count: 1, active_peers: 1, latest_handshake_sec: 86, endpoint: '82.97.250.105:443', underlay_dev: 'eth1', underlay_via: '5.227.60.5', transfer_rx: 1450200000, transfer_tx: 412000000, sli_samples: 18, sli_loss_pct: 0, sli_p50_ms: 33.8, sli_p95_ms: 41.2, sli_jitter_ms: 2.4 },
+				{ dev: 'warp', kind: 'vpn', role: 'vpn_uplink', wg_role: 'uplink', listen_port: null, state: 'up', carrier: 1, gw_ip: null, gw_neigh_state: null, target_ip: '1.1.1.1', health_status: 'ok', status_label: 'OK', rtt_ms: 24.5, loss_pct: 0, reachable: true, tool: 'wg', peer_count: 1, active_peers: 1, latest_handshake_sec: 86, endpoint: '8.47.69.81:4500', underlay_dev: 'eth1', underlay_via: '5.227.60.5', transfer_rx: 1180000000, transfer_tx: 290000000, sli_samples: 18, sli_loss_pct: 0, sli_p50_ms: 24.1, sli_p95_ms: 29.8, sli_jitter_ms: 1.9 },
+				{ dev: 'wg1', kind: 'vpn', role: 'vpn_server', wg_role: 'server', listen_port: 51820, state: 'up', carrier: 1, gw_ip: null, gw_neigh_state: null, target_ip: null, health_status: 'ok', status_label: 'Server', rtt_ms: null, loss_pct: null, reachable: true, tool: 'wg', peer_count: 2, active_peers: 2, latest_handshake_sec: 32, endpoint: '192.168.1.128:51209', underlay_dev: null, underlay_via: null, transfer_rx: 310000000, transfer_tx: 540000000, sli_samples: 0, sli_loss_pct: null, sli_p50_ms: null, sli_p95_ms: null, sli_jitter_ms: null }
+			];
+
+			var kernelNet = {
+				out_segs_delta: 420,
+				retrans_delta: 1,
+				retrans_pct: 0.2,
+				retrans_total: 184,
+				in_errs_delta: 0,
+				out_rsts_delta: 1,
+				timeouts_delta: 0,
+				syn_retrans_delta: 0,
+				listen_drops_delta: 0,
+				conntrack_count: 335,
+				conntrack_max: 16384,
+				conntrack_pct: 2,
+				fd_used: 412,
+				fd_max: 65536,
+				fd_pct: 1,
+				qdiscs: [
+					{ dev: 'eth1', kind: 'cake', queues: 1, dropped: 148, overlimits: 612, requeues: 0, backlog_bytes: 0, backlog_pkts: 0, dropped_delta: 2, overlimits_delta: 5 },
+					{ dev: 'eth0', kind: 'fq_codel', queues: 16, dropped: 12, overlimits: 48, requeues: 0, backlog_bytes: 0, backlog_pkts: 0, dropped_delta: 0, overlimits_delta: 0 }
+				]
+			};
+
+			var proxyState = {
+				mode: 'rule',
+				version: 'Mihomo 1.19.0',
+				memory_inuse: 48234496,
+				groups: [
+					{ name: 'PROXY', type: 'Selector', now: 'awg-eu-01', all: ['awg-eu-01', 'awg-fi-02', 'warp-auto', 'DIRECT'] },
+					{ name: 'STREAMING', type: 'Selector', now: 'awg-fi-02', all: ['awg-fi-02', 'awg-eu-01', 'warp-auto'] },
+					{ name: 'warp-auto', type: 'URLTest', now: 'warp-cf-ams', all: ['warp-cf-ams', 'warp-cf-fra'] },
+					{ name: 'GLOBAL', type: 'Selector', now: 'PROXY', all: ['PROXY', 'STREAMING', 'DIRECT'] }
+				],
+				nodes_delay: {
+					'awg-eu-01': 34,
+					'awg-fi-02': 48,
+					'warp-auto': 24,
+					'warp-cf-ams': 24,
+					'warp-cf-fra': 31,
+					'DIRECT': 12,
+					'PROXY': 34,
+					'STREAMING': 48
+				},
+				conns: [
+					{ id: 'px-101', src_ip: '192.168.1.107', src_port: 51422, client_name: 'DESKTOP', client_mac: 'dc:a6:32:10:44:91', dst_ip: '198.18.0.12', dst_port: 443, host: 'github.com', sniff_host: 'github.com', network: 'tcp', type: 'TUN', rule: 'RuleSet', rule_payload: 'dev-proxy', chains: ['PROXY', 'awg-eu-01'], outbound: 'PROXY', final_node: 'awg-eu-01', dl_bytes: 184200000, ul_bytes: 19500000, dl_bps: 1520000, ul_bps: 195000, start: '2026-11-15T00:12:04Z', process: '' },
+					{ id: 'px-102', src_ip: '192.168.1.208', src_port: 58310, client_name: 'iPhone', client_mac: 'a4:83:e7:31:5c:12', dst_ip: '198.18.0.19', dst_port: 443, host: 'scontent-lga3-3.cdninstagram.com', sniff_host: 'scontent-lga3-3.cdninstagram.com', network: 'tcp', type: 'TUN', rule: 'RuleSet', rule_payload: 'media-warp', chains: ['STREAMING', 'warp-auto', 'warp-cf-ams'], outbound: 'STREAMING', final_node: 'warp-cf-ams', dl_bytes: 94200000, ul_bytes: 8200000, dl_bps: 350000, ul_bps: 42000, start: '2026-11-15T00:18:22Z', process: '' },
+					{ id: 'px-103', src_ip: '10.0.1.2', src_port: 44190, client_name: 'S25U-wg', client_mac: '', dst_ip: '198.18.0.21', dst_port: 443, host: 'signal.org', sniff_host: 'signal.org', network: 'tcp', type: 'TUN', rule: 'RuleSet', rule_payload: 'msg-proxy', chains: ['PROXY', 'awg-eu-01'], outbound: 'PROXY', final_node: 'awg-eu-01', dl_bytes: 96000000, ul_bytes: 34000000, dl_bps: 260000, ul_bps: 54000, start: '2026-11-15T00:14:51Z', process: '' },
+					{ id: 'px-104', src_ip: '192.168.1.128', src_port: 49210, client_name: 'S25U', client_mac: '48:2c:a0:71:22:08', dst_ip: '142.250.74.142', dst_port: 443, host: 'youtube.com', sniff_host: 'youtube.com', network: 'udp', type: 'TUN', rule: 'RuleSet', rule_payload: 'video-direct', chains: ['DIRECT'], outbound: 'DIRECT', final_node: 'DIRECT', dl_bytes: 215000000, ul_bytes: 18400000, dl_bps: 690000, ul_bps: 82000, start: '2026-11-15T00:10:15Z', process: '' }
+				]
+			};
+
+			var mockFirewallState = {
+				zones: [
+					{ id: 'cfg02dc81', name: 'lan', input: 'ACCEPT', output: 'ACCEPT', forward: 'ACCEPT', masq: false, mtu_fix: false, networks: ['lan'], forward_to: ['wan', 'wg'], blocked_to: [], forwardings: [], description: 'Основная локальная сеть' },
+					{ id: 'cfg03dc81', name: 'wan', input: 'REJECT', output: 'ACCEPT', forward: 'REJECT', masq: true, mtu_fix: true, networks: ['wan', 'wan6'], forward_to: [], blocked_to: ['lan', 'guest', 'iot'], forwardings: [], description: 'Внешний интерфейс (PPPoE/ETH)' },
+					{ id: 'cfg04dc81', name: 'guest', input: 'REJECT', output: 'ACCEPT', forward: 'REJECT', masq: false, mtu_fix: false, networks: ['guest'], forward_to: ['wan'], blocked_to: ['lan', 'iot'], forwardings: [], description: 'Изоляция от LAN' },
+					{ id: 'cfg05dc81', name: 'iot', input: 'REJECT', output: 'ACCEPT', forward: 'REJECT', masq: false, mtu_fix: false, networks: ['iot'], forward_to: ['wan'], blocked_to: ['lan', 'guest'], forwardings: [], description: 'Только интернет, без локалки' },
+					{ id: 'cfg06dc81', name: 'wg', input: 'ACCEPT', output: 'ACCEPT', forward: 'REJECT', masq: true, mtu_fix: true, networks: ['awg_vpn', 'warp'], forward_to: ['wan'], blocked_to: ['lan', 'guest', 'iot'], forwardings: [], description: 'VPN туннели (AWG / WireGuard)' }
+				],
+				forwardings: [
+					{ id: 'cfg07ad58', src: 'lan', dest: 'wan', enabled: true },
+					{ id: 'cfg08ad58', src: 'lan', dest: 'wg', enabled: true },
+					{ id: 'cfg09ad58', src: 'guest', dest: 'wan', enabled: true },
+					{ id: 'cfg0aad58', src: 'iot', dest: 'wan', enabled: true },
+					{ id: 'cfg0bad58', src: 'wg', dest: 'wan', enabled: true },
+					{ id: 'cfg0cad58', src: 'guest', dest: 'lan', enabled: false },
+					{ id: 'cfg0dad58', src: 'iot', dest: 'lan', enabled: false }
+				],
+				rules: [
+					{ id: 'cfg04a101', section: 'cfg04a101', name: 'Allow-WireGuard-In', kind: 'rule', src: 'wan', dest: '', proto: 'udp', src_port: '', dest_port: '51820', action: 'ACCEPT', match: 'udp dport 51820', enabled: true, packets: 1284556, bytes: 2040109465, comment: 'VPN вход WireGuard' },
+					{ id: 'cfg04a102', section: 'cfg04a102', name: 'Allow-SSH-LAN', kind: 'rule', src: 'lan', dest: '', proto: 'tcp', src_port: '', dest_port: '22', action: 'ACCEPT', match: 'tcp dport 22', enabled: true, packets: 88318, bytes: 100663296, comment: 'Доступ по SSH из LAN' },
+					{ id: 'cfg04a103', section: 'cfg04a103', name: 'Block-Telemetry-IoT', kind: 'rule', src: 'iot', dest: 'wan', proto: 'tcp udp', src_port: '', dest_port: '80 443', action: 'DROP', match: 'ip daddr @telemetry_set', enabled: true, packets: 42118, bytes: 8808038, comment: 'Блокировка телеметрии IoT' },
+					{ id: 'cfg04a104', section: 'cfg04a104', name: 'Block-Guest-To-LAN', kind: 'rule', src: 'guest', dest: 'lan', proto: 'all', src_port: '', dest_port: '', action: 'REJECT', match: 'ip daddr 192.168.1.0/24', enabled: true, packets: 1204, bytes: 421888, comment: 'Изоляция гостевого Wi-Fi' },
+					{ id: 'cfg04a105', section: 'cfg04a105', name: 'PortForward-NAS-HTTPS', kind: 'redirect', src: 'wan', dest: 'lan', proto: 'tcp', src_port: '8443', dest_port: '443', dest_ip: '192.168.1.10', action: 'DNAT', match: 'tcp dport 8443 -> 192.168.1.10:443', enabled: true, packets: 210441, bytes: 4402341478, comment: 'Проброс к NAS' },
+					{ id: 'cfg04a106', section: 'cfg04a106', name: 'RateLimit-ICMP', kind: 'rule', src: 'wan', dest: '', proto: 'icmp', src_port: '', dest_port: '', action: 'DROP', match: 'icmp > 10/s', enabled: true, packets: 6733, bytes: 614400, comment: 'Лимит ICMP flood' },
+					{ id: 'cfg04a107', section: 'cfg04a107', name: 'Legacy-UPnP-Allow', kind: 'rule', src: 'lan', dest: 'lan', proto: 'udp', src_port: '', dest_port: '1900', action: 'ACCEPT', match: 'udp dport 1900', enabled: false, packets: 0, bytes: 0, comment: 'Устаревшее UPnP правило' }
+				]
+			};
+
+			function computeMockFwDropStats() {
+				var pkts = 0;
+				var bytes = 0;
+				mockFirewallState.rules.forEach(function(r) {
+					if (r.enabled && (r.action === 'DROP' || r.action === 'REJECT')) {
+						pkts += Number(r.packets) || 0;
+						bytes += Number(r.bytes) || 0;
+					}
+				});
+				return { packets: pkts, bytes: bytes };
+			}
+
+			var wgPeers = [
+				{ dev: 'awg0', tool: 'awg', wg_role: 'uplink', listen_port: null, pubkey_short: 'awgP1kX9...', endpoint: '82.97.250.105:443', endpoint_ip: '82.97.250.105', endpoint_port: 443, allowed_ips: ['0.0.0.0/0'], tunnel_ips: [], latest_handshake_sec: 86, active: true, transfer_rx: 1450200000, transfer_tx: 412000000, underlay_dev: 'eth1', underlay_via: '5.227.60.5' },
+				{ dev: 'warp', tool: 'wg', wg_role: 'uplink', listen_port: null, pubkey_short: 'bmXOC+F1...', endpoint: '8.47.69.81:4500', endpoint_ip: '8.47.69.81', endpoint_port: 4500, allowed_ips: ['0.0.0.0/0'], tunnel_ips: [], latest_handshake_sec: 86, active: true, transfer_rx: 1180000000, transfer_tx: 290000000, underlay_dev: 'eth1', underlay_via: '5.227.60.5' },
+				{ dev: 'wg1', tool: 'wg', wg_role: 'server', listen_port: 51820, pubkey_short: 's25uWg22...', endpoint: '192.168.1.128:51209', endpoint_ip: '192.168.1.128', endpoint_port: 51209, allowed_ips: ['10.0.1.2/32'], tunnel_ips: ['10.0.1.2'], latest_handshake_sec: 32, active: true, transfer_rx: 210000000, transfer_tx: 380000000, underlay_dev: 'br-lan', underlay_via: null },
+				{ dev: 'wg1', tool: 'wg', wg_role: 'server', listen_port: 51820, pubkey_short: 'roadW33k...', endpoint: '185.120.44.19:53112', endpoint_ip: '185.120.44.19', endpoint_port: 53112, allowed_ips: ['10.0.1.3/32'], tunnel_ips: ['10.0.1.3'], latest_handshake_sec: 64, active: true, transfer_rx: 100000000, transfer_tx: 160000000, underlay_dev: 'eth1', underlay_via: '5.227.60.5' }
+			];
+
+			var clientUplinkBaseBytes = {
+				'192.168.1.107': {
+					awg0: { kind: 'vpn', rx_bytes: 4920000000, tx_bytes: 460000000 },
+					eth1: { kind: 'wan', rx_bytes: 2860000000, tx_bytes: 310000000 }
+				},
+				'192.168.1.128': {
+					eth1: { kind: 'wan', rx_bytes: 2150000000, tx_bytes: 240000000 },
+					warp: { kind: 'vpn', rx_bytes: 680000000, tx_bytes: 120000000 }
+				},
+				'10.0.1.2': {
+					awg0: { kind: 'vpn', rx_bytes: 480000000, tx_bytes: 110000000 },
+					eth1: { kind: 'wan', rx_bytes: 190000000, tx_bytes: 45000000 }
+				},
+				'10.0.1.3': {
+					eth1: { kind: 'wan', rx_bytes: 210000000, tx_bytes: 58000000 }
+				},
+				'192.168.1.208': {
+					eth1: { kind: 'wan', rx_bytes: 1840000000, tx_bytes: 180000000 },
+					warp: { kind: 'vpn', rx_bytes: 420000000, tx_bytes: 64000000 }
+				},
+				'192.168.1.151': {
+					eth1: { kind: 'wan', rx_bytes: 1420000000, tx_bytes: 120000000 },
+					awg0: { kind: 'vpn', rx_bytes: 310000000, tx_bytes: 38000000 }
+				},
+				'192.168.1.160': {
+					eth1: { kind: 'wan', rx_bytes: 410000000, tx_bytes: 95000000 }
+				},
+				'192.168.1.199': {
+					eth1: { kind: 'wan', rx_bytes: 920000000, tx_bytes: 140000000 }
+				},
+				'10.94.193.180': {
+					eth1: { kind: 'wan', rx_bytes: 410000000, tx_bytes: 72000000 }
+				},
+				'192.168.2.21': {
+					eth1: { kind: 'wan', rx_bytes: 540000000, tx_bytes: 68000000 }
+				},
+				'192.168.2.34': {
+					eth1: { kind: 'wan', rx_bytes: 195000000, tx_bytes: 24000000 }
+				},
+				'192.168.3.10': {
+					eth1: { kind: 'wan', rx_bytes: 2450000000, tx_bytes: 185000000 }
+				},
+				'192.168.3.15': {
+					eth1: { kind: 'wan', rx_bytes: 88000000, tx_bytes: 410000000 }
+				}
+			};
+
+			var clients = [
+				{
+					ip: '192.168.1.107', mac: 'dc:a6:32:10:44:91', hostname: 'DESKTOP', dev: 'br-lan', port: 'lan1', master: 'br-lan', conn_type: 'wired', entity_type: 'lan', fdb_verified: true,
+					in_lan_subnet: true, subnet_anomaly: false, anomaly_reason: null,
+					wg_endpoint_ip: null, wg_client_badge: null, is_wifi: false, wifi: null,
+					rx_bps: 2241000, tx_bps: 270000, rx_bytes: 7780000000, tx_bytes: 770000000, conn_count: 4, dns_count: 34,
+					top_domains: ['github.com', 'api.github.com', 'cloudflare-dns.com'],
+					uplink_stats: [
+						{ dev: 'awg0', kind: 'vpn', rx_bps: 1520000, tx_bps: 195000, rx_bytes: 4920000000, tx_bytes: 460000000, conns: 1 },
+						{ dev: 'eth1', kind: 'wan', rx_bps: 721000, tx_bps: 75000, rx_bytes: 2860000000, tx_bytes: 310000000, conns: 2 }
+					],
+					ext_conns: 3, dns_matched_ext_conns: 2, unmatched_ext_conns: 1, ext_dns53_conns: 0, ext_dns53_servers: [], dot_doh_conns: 1, doh_servers: ['1.1.1.1 (cloudflare-dns.com)'], doh_suspect: true
+				},
+				{
+					ip: '192.168.1.128', mac: '48:2c:a0:71:22:08', hostname: 'S25U', dev: 'br-lan', port: 'phy1-ap0', master: 'br-lan', conn_type: 'wifi', entity_type: 'lan', fdb_verified: true,
+					in_lan_subnet: true, subnet_anomaly: false, anomaly_reason: null,
+					wg_endpoint_ip: null, wg_client_badge: { dev: 'wg1', tunnel_ip: '10.0.1.2' }, is_wifi: true,
+					wifi: { iface: 'phy1-ap0', ssid: 'Keenetic-0812', band: '5 GHz', phy: 'phy1', channel: 48, htmode: 'HE160', center_channel: 50, txpower_dbm: 23, signal: -52, noise: -92, rx_rate: 1201, tx_rate: 960, tx_retries: 142, tx_failed: 2, retry_pct: 1.2 },
+					rx_bps: 855000, tx_bps: 124000, rx_bytes: 2830000000, tx_bytes: 360000000, conn_count: 2, dns_count: 28,
+					top_domains: ['youtube.com', 't.me'],
+					uplink_stats: [
+						{ dev: 'eth1', kind: 'wan', rx_bps: 690000, tx_bps: 82000, rx_bytes: 2150000000, tx_bytes: 240000000, conns: 1 },
+						{ dev: 'warp', kind: 'vpn', rx_bps: 165000, tx_bps: 42000, rx_bytes: 680000000, tx_bytes: 120000000, conns: 1 }
+					],
+					ext_conns: 2, dns_matched_ext_conns: 2, unmatched_ext_conns: 0, ext_dns53_conns: 0, ext_dns53_servers: [], dot_doh_conns: 0, doh_servers: [], doh_suspect: false
+				},
+				{
+					ip: '10.0.1.2', mac: '', hostname: 'S25U-wg', dev: 'wg1', port: 'wg1', master: 'wg1', conn_type: 'vpn', entity_type: 'vpn_peer', fdb_verified: true,
+					in_lan_subnet: false, subnet_anomaly: false, anomaly_reason: null,
+					wg_endpoint_ip: '192.168.1.128', wg_client_badge: null, is_wifi: false, wifi: null,
+					rx_bps: 380000, tx_bps: 78000, rx_bytes: 670000000, tx_bytes: 155000000, conn_count: 2, dns_count: 12,
+					top_domains: ['signal.org', 'api.telegram.org'],
+					uplink_stats: [
+						{ dev: 'awg0', kind: 'vpn', rx_bps: 260000, tx_bps: 54000, rx_bytes: 480000000, tx_bytes: 110000000, conns: 1 },
+						{ dev: 'eth1', kind: 'wan', rx_bps: 120000, tx_bps: 24000, rx_bytes: 190000000, tx_bytes: 45000000, conns: 1 }
+					],
+					ext_conns: 2, dns_matched_ext_conns: 2, unmatched_ext_conns: 0, ext_dns53_conns: 0, ext_dns53_servers: [], dot_doh_conns: 0, doh_servers: [], doh_suspect: false
+				},
+				{
+					ip: '10.0.1.3', mac: '', hostname: 'roadwarrior-laptop', dev: 'wg1', port: 'wg1', master: 'wg1', conn_type: 'vpn', entity_type: 'vpn_peer', fdb_verified: true,
+					in_lan_subnet: false, subnet_anomaly: false, anomaly_reason: null,
+					wg_endpoint_ip: '185.120.44.19', wg_client_badge: null, is_wifi: false, wifi: null,
+					rx_bps: 52000, tx_bps: 14000, rx_bytes: 210000000, tx_bytes: 58000000, conn_count: 1, dns_count: 5,
+					top_domains: ['gitlab.com'],
+					uplink_stats: [
+						{ dev: 'eth1', kind: 'wan', rx_bps: 52000, tx_bps: 14000, rx_bytes: 210000000, tx_bytes: 58000000, conns: 1 }
+					],
+					ext_conns: 1, dns_matched_ext_conns: 1, unmatched_ext_conns: 0, dot_doh_conns: 0, doh_suspect: false
+				},
+				{
+					ip: '192.168.1.208', mac: 'a4:83:e7:31:5c:12', hostname: 'iPhone', dev: 'br-lan', port: 'phy1-ap0', master: 'br-lan', conn_type: 'wifi', entity_type: 'lan', fdb_verified: true,
+					in_lan_subnet: true, subnet_anomaly: false, anomaly_reason: null,
+					wg_endpoint_ip: null, wg_client_badge: null, is_wifi: true,
+					wifi: { iface: 'phy1-ap0', ssid: 'Keenetic-0812', band: '5 GHz', phy: 'phy1', channel: 48, htmode: 'HE160', center_channel: 50, txpower_dbm: 23, signal: -58, noise: -92, rx_rate: 866, tx_rate: 720, tx_retries: 215, tx_failed: 4, retry_pct: 2.1 },
+					rx_bps: 730000, tx_bps: 94000, rx_bytes: 2260000000, tx_bytes: 244000000, conn_count: 3, dns_count: 19,
+					top_domains: ['scontent-lga3-3.cdninstagram.com', 'itunes.apple.com', 'icloud.com'],
+					uplink_stats: [
+						{ dev: 'eth1', kind: 'wan', rx_bps: 380000, tx_bps: 52000, rx_bytes: 1840000000, tx_bytes: 180000000, conns: 1 },
+						{ dev: 'warp', kind: 'vpn', rx_bps: 350000, tx_bps: 42000, rx_bytes: 420000000, tx_bytes: 64000000, conns: 2 }
+					],
+					ext_conns: 3, dns_matched_ext_conns: 3, unmatched_ext_conns: 0, dot_doh_conns: 0, doh_suspect: false
+				},
+				{
+					ip: '192.168.1.151', mac: 'b0:4e:26:98:11:3a', hostname: 'Galaxy Tab', dev: 'br-lan', port: 'phy1-ap0', master: 'br-lan', conn_type: 'wifi', entity_type: 'lan', fdb_verified: true,
+					in_lan_subnet: true, subnet_anomaly: false, anomaly_reason: null,
+					wg_endpoint_ip: null, wg_client_badge: null, is_wifi: true,
+					wifi: { iface: 'phy1-ap0', ssid: 'Keenetic-0812', band: '5 GHz', phy: 'phy1', channel: 48, htmode: 'HE160', center_channel: 50, txpower_dbm: 23, signal: -61, noise: -92, rx_rate: 650, tx_rate: 585, tx_retries: 310, tx_failed: 6, retry_pct: 3.4 },
+					rx_bps: 405000, tx_bps: 47000, rx_bytes: 1730000000, tx_bytes: 158000000, conn_count: 2, dns_count: 14,
+					top_domains: ['nflxvideo.net', 'googlevideo.com'],
+					uplink_stats: [
+						{ dev: 'eth1', kind: 'wan', rx_bps: 340000, tx_bps: 31000, rx_bytes: 1420000000, tx_bytes: 120000000, conns: 1 },
+						{ dev: 'awg0', kind: 'vpn', rx_bps: 65000, tx_bps: 16000, rx_bytes: 310000000, tx_bytes: 38000000, conns: 1 }
+					],
+					ext_conns: 2, dns_matched_ext_conns: 2, unmatched_ext_conns: 0, ext_dns53_conns: 0, ext_dns53_servers: [], dot_doh_conns: 0, doh_servers: [], doh_suspect: false
+				},
+				{
+					ip: '192.168.3.10', mac: 'ac:f1:08:77:33:10', hostname: 'smart-tv-lg', dev: 'br-iot', port: 'lan4', master: 'br-iot', conn_type: 'wired', entity_type: 'lan', fdb_verified: true,
+					in_lan_subnet: true, subnet_anomaly: false, anomaly_reason: null,
+					wg_endpoint_ip: null, wg_client_badge: null, is_wifi: false, wifi: null,
+					rx_bps: 265000, tx_bps: 22000, rx_bytes: 2450000000, tx_bytes: 185000000, conn_count: 2, dns_count: 8,
+					top_domains: ['lgsmartad.com', 'youtube.com'],
+					uplink_stats: [
+						{ dev: 'eth1', kind: 'wan', rx_bps: 265000, tx_bps: 22000, rx_bytes: 2450000000, tx_bytes: 185000000, conns: 2 }
+					],
+					ext_conns: 3, dns_matched_ext_conns: 2, unmatched_ext_conns: 1, ext_dns53_conns: 1, ext_dns53_servers: ['8.8.8.8'], dot_doh_conns: 0, doh_servers: [], doh_suspect: false
+				},
+				{
+					ip: '192.168.2.21', mac: '6c:72:20:41:90:21', hostname: 'guest-laptop', dev: 'br-guest', port: 'phy1-ap1', master: 'br-guest', conn_type: 'wifi', entity_type: 'lan', fdb_verified: true,
+					in_lan_subnet: true, subnet_anomaly: false, anomaly_reason: null,
+					wg_endpoint_ip: null, wg_client_badge: null, is_wifi: true,
+					wifi: { iface: 'phy1-ap1', ssid: 'Keenetic-Guest', band: '5 GHz', phy: 'phy1', channel: 48, htmode: 'HE160', center_channel: 50, txpower_dbm: 23, signal: -60, noise: -92, rx_rate: 780, tx_rate: 650, tx_retries: 118, tx_failed: 1, retry_pct: 1.9 },
+					rx_bps: 185000, tx_bps: 24000, rx_bytes: 540000000, tx_bytes: 68000000, conn_count: 2, dns_count: 11,
+					top_domains: ['slack.com', 'zoom.us'],
+					uplink_stats: [
+						{ dev: 'eth1', kind: 'wan', rx_bps: 185000, tx_bps: 24000, rx_bytes: 540000000, tx_bytes: 68000000, conns: 2 }
+					],
+					ext_conns: 2, dns_matched_ext_conns: 2, unmatched_ext_conns: 0, ext_dns53_conns: 0, ext_dns53_servers: [], dot_doh_conns: 0, doh_servers: [], doh_suspect: false
+				},
+				{
+					ip: '192.168.2.34', mac: '94:65:2d:19:bb:34', hostname: 'guest-pixel', dev: 'br-guest', port: 'phy1-ap1', master: 'br-guest', conn_type: 'wifi', entity_type: 'lan', fdb_verified: true,
+					in_lan_subnet: true, subnet_anomaly: false, anomaly_reason: null,
+					wg_endpoint_ip: null, wg_client_badge: null, is_wifi: true,
+					wifi: { iface: 'phy1-ap1', ssid: 'Keenetic-Guest', band: '5 GHz', phy: 'phy1', channel: 48, htmode: 'HE160', center_channel: 50, txpower_dbm: 23, signal: -66, noise: -92, rx_rate: 433, tx_rate: 390, tx_retries: 280, tx_failed: 9, retry_pct: 5.8 },
+					rx_bps: 60000, tx_bps: 14000, rx_bytes: 195000000, tx_bytes: 24000000, conn_count: 1, dns_count: 4,
+					top_domains: ['maps.google.com'],
+					uplink_stats: [
+						{ dev: 'eth1', kind: 'wan', rx_bps: 60000, tx_bps: 14000, rx_bytes: 195000000, tx_bytes: 24000000, conns: 1 }
+					],
+					ext_conns: 1, dns_matched_ext_conns: 1, unmatched_ext_conns: 0, dot_doh_conns: 0, doh_suspect: false
+				},
+				{
+					ip: '192.168.3.15', mac: '44:19:b6:52:09:15', hostname: 'ipcam-entrance', dev: 'br-iot', port: 'phy0-ap1', master: 'br-iot', conn_type: 'wifi', entity_type: 'lan', fdb_verified: true,
+					in_lan_subnet: true, subnet_anomaly: false, anomaly_reason: null,
+					wg_endpoint_ip: null, wg_client_badge: null, is_wifi: true,
+					wifi: { iface: 'phy0-ap1', ssid: 'Keenetic-IoT', band: '2.4 GHz', phy: 'phy0', channel: 9, htmode: 'HE20', center_channel: null, txpower_dbm: 20, signal: -63, noise: -94, rx_rate: 72, tx_rate: 65, tx_retries: 420, tx_failed: 12, retry_pct: 6.4 },
+					rx_bps: 18000, tx_bps: 36000, rx_bytes: 88000000, tx_bytes: 410000000, conn_count: 1, dns_count: 3,
+					top_domains: ['rtsp.cloudcam.io'],
+					uplink_stats: [
+						{ dev: 'eth1', kind: 'wan', rx_bps: 18000, tx_bps: 36000, rx_bytes: 88000000, tx_bytes: 410000000, conns: 1 }
+					],
+					ext_conns: 1, dns_matched_ext_conns: 1, unmatched_ext_conns: 0, dot_doh_conns: 0, doh_suspect: false
+				},
+				{
+					ip: '192.168.1.199', mac: '00:11:32:88:4b:10', hostname: 'nas-unverified', dev: 'br-lan', port: 'br-lan', master: 'br-lan', conn_type: 'wired', entity_type: 'lan', fdb_verified: false,
+					in_lan_subnet: true, subnet_anomaly: false, anomaly_reason: null,
+					wg_endpoint_ip: null, wg_client_badge: null, is_wifi: false, wifi: null,
+					rx_bps: 280000, tx_bps: 52000, rx_bytes: 920000000, tx_bytes: 140000000, conn_count: 1, dns_count: 6,
+					top_domains: ['registry.hub.docker.com'],
+					uplink_stats: [
+						{ dev: 'eth1', kind: 'wan', rx_bps: 280000, tx_bps: 52000, rx_bytes: 920000000, tx_bytes: 140000000, conns: 1 }
+					],
+					ext_conns: 1, dns_matched_ext_conns: 1, unmatched_ext_conns: 0, dot_doh_conns: 0, doh_suspect: false
+				},
+				{
+					ip: '10.94.193.180', mac: '02:50:41:00:01:80', hostname: 'docker-bridge-host', dev: 'br-lan', port: 'br-lan', master: 'br-lan', conn_type: 'wired', entity_type: 'lan', fdb_verified: false,
+					in_lan_subnet: false, subnet_anomaly: true, anomaly_reason: 'IP вне подсети br-lan',
+					wg_endpoint_ip: null, wg_client_badge: null, is_wifi: false, wifi: null,
+					rx_bps: 165000, tx_bps: 28000, rx_bytes: 410000000, tx_bytes: 72000000, conn_count: 1, dns_count: 4,
+					top_domains: ['corp-intranet.local'],
+					uplink_stats: [
+						{ dev: 'eth1', kind: 'wan', rx_bps: 165000, tx_bps: 28000, rx_bytes: 410000000, tx_bytes: 72000000, conns: 1 }
+					],
+					ext_conns: 1, dns_matched_ext_conns: 1, unmatched_ext_conns: 0, dot_doh_conns: 0, doh_suspect: false
+				},
+				{
+					ip: '192.168.1.160', mac: '7c:9e:bd:44:21:05', hostname: 'smart-hub-24g', dev: 'br-lan', port: 'phy0-ap0', master: 'br-lan', conn_type: 'wifi', entity_type: 'lan', fdb_verified: true,
+					in_lan_subnet: true, subnet_anomaly: false, anomaly_reason: null,
+					wg_endpoint_ip: null, wg_client_badge: null, is_wifi: true,
+					wifi: { iface: 'phy0-ap0', ssid: 'Keenetic-0812', band: '2.4 GHz', phy: 'phy0', channel: 9, htmode: 'HE20', center_channel: null, txpower_dbm: 20, signal: -56, noise: -94, rx_rate: 144, tx_rate: 130, tx_retries: 95, tx_failed: 1, retry_pct: 1.5 },
+					rx_bps: 145000, tx_bps: 32000, rx_bytes: 410000000, tx_bytes: 95000000, conn_count: 1, dns_count: 9,
+					top_domains: ['mqtt.home-assistant.io'],
+					uplink_stats: [
+						{ dev: 'eth1', kind: 'wan', rx_bps: 145000, tx_bps: 32000, rx_bytes: 410000000, tx_bytes: 95000000, conns: 1 }
+					],
+					ext_conns: 1, dns_matched_ext_conns: 1, unmatched_ext_conns: 0, dot_doh_conns: 0, doh_suspect: false
+				},
+				{ ip: '192.168.1.142', mac: 'f0:18:98:12:aa:31', hostname: 'macbook-pro', dev: 'br-lan', port: 'phy1-ap0', master: 'br-lan', conn_type: 'wifi', entity_type: 'lan', fdb_verified: true, in_lan_subnet: true, subnet_anomaly: false, anomaly_reason: null, wg_endpoint_ip: null, wg_client_badge: null, is_wifi: true, wifi: { iface: 'phy1-ap0', ssid: 'Keenetic-0812', band: '5 GHz', phy: 'phy1', channel: 48, htmode: 'HE160', center_channel: 50, txpower_dbm: 23, signal: -59, noise: -92, rx_rate: 866, tx_rate: 780, tx_retries: 130, tx_failed: 2, retry_pct: 1.7 }, rx_bps: 118000, tx_bps: 24000, rx_bytes: 610000000, tx_bytes: 92000000, conn_count: 3, dns_count: 11, top_domains: ['apple.com'], uplink_stats: [{ dev: 'eth1', kind: 'wan', rx_bps: 118000, tx_bps: 24000, rx_bytes: 610000000, tx_bytes: 92000000, conns: 3 }], ext_conns: 3, dns_matched_ext_conns: 3, unmatched_ext_conns: 0, dot_doh_conns: 0, doh_suspect: false },
+				{ ip: '192.168.1.145', mac: '28:cf:e9:55:19:02', hostname: 'ps5-living', dev: 'br-lan', port: 'lan1', master: 'br-lan', conn_type: 'wired', entity_type: 'lan', fdb_verified: true, in_lan_subnet: true, subnet_anomaly: false, anomaly_reason: null, wg_endpoint_ip: null, wg_client_badge: null, is_wifi: false, wifi: null, rx_bps: 96000, tx_bps: 18000, rx_bytes: 1240000000, tx_bytes: 84000000, conn_count: 2, dns_count: 5, top_domains: ['playstation.net'], uplink_stats: [{ dev: 'eth1', kind: 'wan', rx_bps: 96000, tx_bps: 18000, rx_bytes: 1240000000, tx_bytes: 84000000, conns: 2 }], ext_conns: 2, dns_matched_ext_conns: 2, unmatched_ext_conns: 0, dot_doh_conns: 0, doh_suspect: false },
+				{ ip: '192.168.1.154', mac: '54:2a:1b:77:03:88', hostname: 'tv-bedroom', dev: 'br-lan', port: 'phy1-ap0', master: 'br-lan', conn_type: 'wifi', entity_type: 'lan', fdb_verified: true, in_lan_subnet: true, subnet_anomaly: false, anomaly_reason: null, wg_endpoint_ip: null, wg_client_badge: null, is_wifi: true, wifi: { iface: 'phy1-ap0', ssid: 'Keenetic-0812', band: '5 GHz', phy: 'phy1', channel: 48, htmode: 'HE160', center_channel: 50, txpower_dbm: 23, signal: -64, noise: -92, rx_rate: 433, tx_rate: 390, tx_retries: 190, tx_failed: 3, retry_pct: 2.8 }, rx_bps: 84000, tx_bps: 11000, rx_bytes: 890000000, tx_bytes: 41000000, conn_count: 2, dns_count: 4, top_domains: ['youtube.com'], uplink_stats: [{ dev: 'eth1', kind: 'wan', rx_bps: 84000, tx_bps: 11000, rx_bytes: 890000000, tx_bytes: 41000000, conns: 2 }], ext_conns: 2, dns_matched_ext_conns: 2, unmatched_ext_conns: 0, dot_doh_conns: 0, doh_suspect: false },
+				{ ip: '192.168.1.163', mac: '34:ce:00:81:6a:11', hostname: 'vacuum-roborock', dev: 'br-lan', port: 'phy0-ap0', master: 'br-lan', conn_type: 'wifi', entity_type: 'lan', fdb_verified: true, in_lan_subnet: true, subnet_anomaly: false, anomaly_reason: null, wg_endpoint_ip: null, wg_client_badge: null, is_wifi: true, wifi: { iface: 'phy0-ap0', ssid: 'Keenetic-0812', band: '2.4 GHz', phy: 'phy0', channel: 9, htmode: 'HE20', center_channel: null, txpower_dbm: 20, signal: -67, noise: -94, rx_rate: 72, tx_rate: 65, tx_retries: 340, tx_failed: 8, retry_pct: 7.2 }, rx_bps: 42000, tx_bps: 14000, rx_bytes: 120000000, tx_bytes: 38000000, conn_count: 1, dns_count: 3, top_domains: ['iot.roborock.com'], uplink_stats: [{ dev: 'eth1', kind: 'wan', rx_bps: 42000, tx_bps: 14000, rx_bytes: 120000000, tx_bytes: 38000000, conns: 1 }], ext_conns: 1, dns_matched_ext_conns: 1, unmatched_ext_conns: 0, dot_doh_conns: 0, doh_suspect: false },
+				{ ip: '192.168.1.168', mac: '9c:8e:99:14:7c:22', hostname: 'printer-hp', dev: 'br-lan', port: 'phy0-ap0', master: 'br-lan', conn_type: 'wifi', entity_type: 'lan', fdb_verified: true, in_lan_subnet: true, subnet_anomaly: false, anomaly_reason: null, wg_endpoint_ip: null, wg_client_badge: null, is_wifi: true, wifi: { iface: 'phy0-ap0', ssid: 'Keenetic-0812', band: '2.4 GHz', phy: 'phy0', channel: 9, htmode: 'HE20', center_channel: null, txpower_dbm: 20, signal: -62, noise: -94, rx_rate: 72, tx_rate: 72, tx_retries: 112, tx_failed: 2, retry_pct: 3.1 }, rx_bps: 28000, tx_bps: 9000, rx_bytes: 64000000, tx_bytes: 18000000, conn_count: 1, dns_count: 2, top_domains: ['hpsmart.com'], uplink_stats: [{ dev: 'eth1', kind: 'wan', rx_bps: 28000, tx_bps: 9000, rx_bytes: 64000000, tx_bytes: 18000000, conns: 1 }], ext_conns: 1, dns_matched_ext_conns: 1, unmatched_ext_conns: 0, dot_doh_conns: 0, doh_suspect: false },
+				{ ip: '192.168.3.22', mac: 'ec:fa:bc:29:18:90', hostname: 'smart-plug-hall', dev: 'br-iot', port: 'phy0-ap1', master: 'br-iot', conn_type: 'wifi', entity_type: 'lan', fdb_verified: true, in_lan_subnet: true, subnet_anomaly: false, anomaly_reason: null, wg_endpoint_ip: null, wg_client_badge: null, is_wifi: true, wifi: { iface: 'phy0-ap1', ssid: 'Keenetic-IoT', band: '2.4 GHz', phy: 'phy0', channel: 9, htmode: 'HE20', center_channel: null, txpower_dbm: 20, signal: -68, noise: -94, rx_rate: 72, tx_rate: 58, tx_retries: 260, tx_failed: 7, retry_pct: 8.1 }, rx_bps: 15000, tx_bps: 5000, rx_bytes: 34000000, tx_bytes: 14000000, conn_count: 1, dns_count: 2, top_domains: ['tuya.com'], uplink_stats: [{ dev: 'eth1', kind: 'wan', rx_bps: 15000, tx_bps: 5000, rx_bytes: 34000000, tx_bytes: 14000000, conns: 1 }], ext_conns: 1, dns_matched_ext_conns: 1, unmatched_ext_conns: 0, dot_doh_conns: 0, doh_suspect: false },
+				{ ip: '192.168.3.28', mac: '24:6f:28:3a:50:41', hostname: 'esp32-thermostat', dev: 'br-iot', port: 'phy0-ap1', master: 'br-iot', conn_type: 'wifi', entity_type: 'lan', fdb_verified: true, in_lan_subnet: true, subnet_anomaly: false, anomaly_reason: null, wg_endpoint_ip: null, wg_client_badge: null, is_wifi: true, wifi: { iface: 'phy0-ap1', ssid: 'Keenetic-IoT', band: '2.4 GHz', phy: 'phy0', channel: 9, htmode: 'HE20', center_channel: null, txpower_dbm: 20, signal: -65, noise: -94, rx_rate: 72, tx_rate: 65, tx_retries: 185, tx_failed: 4, retry_pct: 4.9 }, rx_bps: 14000, tx_bps: 6000, rx_bytes: 21000000, tx_bytes: 11000000, conn_count: 1, dns_count: 2, top_domains: ['pool.ntp.org'], uplink_stats: [{ dev: 'eth1', kind: 'wan', rx_bps: 14000, tx_bps: 6000, rx_bytes: 21000000, tx_bytes: 11000000, conns: 1 }], ext_conns: 1, dns_matched_ext_conns: 1, unmatched_ext_conns: 0, dot_doh_conns: 0, doh_suspect: false },
+				{ ip: '192.168.1.181', mac: 'b8:27:eb:91:30:c4', hostname: 'homebridge-pi', dev: 'br-lan', port: 'lan1', master: 'br-lan', conn_type: 'wired', entity_type: 'lan', fdb_verified: true, in_lan_subnet: true, subnet_anomaly: false, anomaly_reason: null, wg_endpoint_ip: null, wg_client_badge: null, is_wifi: false, wifi: null, rx_bps: 11000, tx_bps: 4500, rx_bytes: 48000000, tx_bytes: 19000000, conn_count: 1, dns_count: 2, top_domains: ['registry.npmjs.org'], uplink_stats: [{ dev: 'eth1', kind: 'wan', rx_bps: 11000, tx_bps: 4500, rx_bytes: 48000000, tx_bytes: 19000000, conns: 1 }], ext_conns: 1, dns_matched_ext_conns: 1, unmatched_ext_conns: 0, dot_doh_conns: 0, doh_suspect: false },
+				{ ip: '192.168.1.186', mac: '40:b0:76:19:de:02', hostname: 'kindle-reader', dev: 'br-lan', port: 'phy0-ap0', master: 'br-lan', conn_type: 'wifi', entity_type: 'lan', fdb_verified: true, in_lan_subnet: true, subnet_anomaly: false, anomaly_reason: null, wg_endpoint_ip: null, wg_client_badge: null, is_wifi: true, wifi: { iface: 'phy0-ap0', ssid: 'Keenetic-0812', band: '2.4 GHz', phy: 'phy0', channel: 9, htmode: 'HE20', center_channel: null, txpower_dbm: 20, signal: -60, noise: -94, rx_rate: 72, tx_rate: 72, tx_retries: 78, tx_failed: 1, retry_pct: 2.3 }, rx_bps: 8000, tx_bps: 2500, rx_bytes: 32000000, tx_bytes: 8000000, conn_count: 1, dns_count: 1, top_domains: ['amazon.com'], uplink_stats: [{ dev: 'eth1', kind: 'wan', rx_bps: 8000, tx_bps: 2500, rx_bytes: 32000000, tx_bytes: 8000000, conns: 1 }], ext_conns: 1, dns_matched_ext_conns: 1, unmatched_ext_conns: 0, dot_doh_conns: 0, doh_suspect: false },
+				{ ip: '192.168.1.192', mac: 'd4:5d:64:82:11:f0', hostname: 'switch-office', dev: 'br-lan', port: 'lan1', master: 'br-lan', conn_type: 'wired', entity_type: 'lan', fdb_verified: true, in_lan_subnet: true, subnet_anomaly: false, anomaly_reason: null, wg_endpoint_ip: null, wg_client_badge: null, is_wifi: false, wifi: null, rx_bps: 5500, tx_bps: 1800, rx_bytes: 19000000, tx_bytes: 6000000, conn_count: 1, dns_count: 1, top_domains: ['nintendo.net'], uplink_stats: [{ dev: 'eth1', kind: 'wan', rx_bps: 5500, tx_bps: 1800, rx_bytes: 19000000, tx_bytes: 6000000, conns: 1 }], ext_conns: 1, dns_matched_ext_conns: 1, unmatched_ext_conns: 0, dot_doh_conns: 0, doh_suspect: false }
+			];
+
+			var bgClientBases = {
+				'192.168.1.142': { rx: 118000, tx: 24000, dev: 'eth1', kind: 'wan', conns: 3 },
+				'192.168.1.145': { rx: 96000, tx: 18000, dev: 'eth1', kind: 'wan', conns: 2 },
+				'192.168.1.154': { rx: 84000, tx: 11000, dev: 'eth1', kind: 'wan', conns: 2 },
+				'192.168.1.163': { rx: 42000, tx: 14000, dev: 'eth1', kind: 'wan', conns: 1 },
+				'192.168.1.168': { rx: 28000, tx: 9000, dev: 'eth1', kind: 'wan', conns: 1 },
+				'192.168.3.22': { rx: 15000, tx: 5000, dev: 'eth1', kind: 'wan', conns: 1 },
+				'192.168.3.28': { rx: 14000, tx: 6000, dev: 'eth1', kind: 'wan', conns: 1 },
+				'192.168.1.181': { rx: 11000, tx: 4500, dev: 'eth1', kind: 'wan', conns: 1 },
+				'192.168.1.186': { rx: 8000, tx: 2500, dev: 'eth1', kind: 'wan', conns: 1 },
+				'192.168.1.192': { rx: 5500, tx: 1800, dev: 'eth1', kind: 'wan', conns: 1 },
+				'192.168.2.34': { rx: 60000, tx: 14000, dev: 'eth1', kind: 'wan', conns: 1 },
+				'10.0.1.3': { rx: 52000, tx: 14000, dev: 'eth1', kind: 'wan', conns: 1 }
+			};
+
+			var connections = [
+				{ id: 'c1', source: 'conntrack', l3: 'ipv4', proto: 'tcp', state: 'ESTABLISHED', ttl: 43180, timeout_sec: 43180, offload: false, hw_offload: false, mark: '0x1', attr_source: 'clash_sni', attr_quality: 'clash_api', nat_type: 'SNAT', reply_src: '198.18.0.7', reply_dst: '5.227.60.72', reply_sport: 443, reply_dport: 51422, client_ip: '192.168.1.107', client_name: 'DESKTOP', client_dev: 'br-lan', client_port: 'lan1', egress_dev: 'awg0', src: '192.168.1.107', sport: 51422, dst: '198.18.0.7', dport: 443, remote_ip: '140.82.121.4', remote_port: 443, domain: 'github.com', cname: 'github.map.fastly.net', dns_cname: 'github.map.fastly.net', service: 'HTTPS', is_dot_doh: false, is_local_service: false, is_management: false, via_proxy: true, proxy_name: 'sing-box', proxy_chain: 'awg0', clash_chain: 'awg0', clash_rule: 'RuleSet:dev-proxy', clash_node: 'awg-eu-01', is_fake_ip: true, fake_ip: '198.18.0.7', real_ip: '140.82.121.4', is_underlay: false, underlay_for: null, rx_bps: 1520000, tx_bps: 195000, rx_bytes: 412000000, tx_bytes: 54000000, rx_pkts: 310200, tx_pkts: 148000, is_router: false },
+				{ id: 'c2', source: 'conntrack', l3: 'ipv4', proto: 'udp', state: 'ASSURED', ttl: 165, timeout_sec: 165, offload: true, hw_offload: false, mark: '0x0', attr_source: 'dns', attr_quality: 'conntrack', nat_type: 'SNAT', reply_src: '172.217.16.142', reply_dst: '5.227.60.72', reply_sport: 443, reply_dport: 49210, client_ip: '192.168.1.128', client_name: 'S25U', client_dev: 'br-lan', client_port: 'phy1-ap0', egress_dev: 'eth1', src: '192.168.1.128', sport: 49210, dst: '172.217.16.142', dport: 443, remote_ip: '172.217.16.142', remote_port: 443, domain: 'youtube.com', cname: 'youtube-ui.l.google.com', dns_cname: 'youtube-ui.l.google.com', service: 'QUIC', is_dot_doh: false, is_local_service: false, is_management: false, via_proxy: false, proxy_name: null, proxy_chain: null, clash_chain: null, clash_rule: null, clash_node: null, is_fake_ip: false, fake_ip: null, real_ip: null, is_underlay: false, underlay_for: null, rx_bps: 690000, tx_bps: 82000, rx_bytes: 980000000, tx_bytes: 41000000, rx_pkts: 720000, tx_pkts: 192000, is_router: false },
+				{ id: 'c3', source: 'conntrack', l3: 'ipv4', proto: 'tcp', state: 'ESTABLISHED', ttl: 43110, timeout_sec: 43110, offload: false, hw_offload: false, mark: '0x1', attr_source: 'clash_rule', attr_quality: 'clash_api', nat_type: 'SNAT', reply_src: '45.57.86.12', reply_dst: '5.227.60.72', reply_sport: 443, reply_dport: 60114, client_ip: '192.168.1.151', client_name: 'Galaxy Tab', client_dev: 'br-lan', client_port: 'phy1-ap0', egress_dev: 'eth1', src: '192.168.1.151', sport: 60114, dst: '45.57.86.12', dport: 443, remote_ip: '45.57.86.12', remote_port: 443, domain: 'nflxvideo.net', cname: null, dns_cname: null, service: 'HTTPS', is_dot_doh: false, is_local_service: false, is_management: false, via_proxy: true, proxy_name: 'sing-box', proxy_chain: 'DIRECT', clash_chain: 'DIRECT', clash_rule: 'DomainSuffix:nflxvideo.net', clash_node: 'DIRECT', is_fake_ip: false, fake_ip: null, real_ip: '45.57.86.12', is_underlay: false, underlay_for: null, rx_bps: 340000, tx_bps: 31000, rx_bytes: 2910000000, tx_bytes: 95000000, rx_pkts: 2100000, tx_pkts: 640000, is_router: false },
+				{ id: 'c4', source: 'conntrack', l3: 'ipv4', proto: 'udp', state: 'ASSURED', ttl: 140, timeout_sec: 140, offload: true, mark: '0x0', attr_source: 'dns', nat_type: 'SNAT', reply_src: '1.1.1.1', reply_dst: '5.227.60.72', reply_sport: 853, reply_dport: 55912, client_ip: '192.168.1.107', client_name: 'DESKTOP', client_dev: 'br-lan', client_port: 'lan1', egress_dev: 'eth1', src: '192.168.1.107', sport: 55912, dst: '1.1.1.1', dport: 853, remote_ip: '1.1.1.1', remote_port: 853, domain: 'cloudflare-dns.com', cname: null, dns_cname: null, service: 'DoT', is_dot_doh: true, is_local_service: false, is_management: false, via_proxy: false, proxy_name: null, proxy_chain: null, clash_chain: null, clash_rule: null, clash_node: null, is_fake_ip: false, fake_ip: null, real_ip: null, is_underlay: false, underlay_for: null, rx_bps: 24000, tx_bps: 18000, rx_bytes: 18000000, tx_bytes: 12000000, rx_pkts: 42000, tx_pkts: 41000, is_router: false },
+				{ id: 'c5', source: 'conntrack', l3: 'ipv4', proto: 'tcp', state: 'ESTABLISHED', ttl: 320, timeout_sec: 320, offload: false, mark: '0x1', attr_source: 'clash_sni', nat_type: 'SNAT', reply_src: '198.18.0.14', reply_dst: '172.16.0.2', reply_sport: 443, reply_dport: 39812, client_ip: '192.168.1.128', client_name: 'S25U', client_dev: 'br-lan', client_port: 'phy1-ap0', egress_dev: 'warp', src: '192.168.1.128', sport: 39812, dst: '198.18.0.14', dport: 443, remote_ip: '149.154.167.99', remote_port: 443, domain: 't.me', cname: null, dns_cname: null, service: 'HTTPS', is_dot_doh: false, is_local_service: false, is_management: false, via_proxy: true, proxy_name: 'sing-box', proxy_chain: 'warp', clash_chain: 'warp', clash_rule: 'RuleSet:telegram', clash_node: 'warp-out', is_fake_ip: true, fake_ip: '198.18.0.14', real_ip: '149.154.167.99', is_underlay: false, underlay_for: null, rx_bps: 165000, tx_bps: 42000, rx_bytes: 42000000, tx_bytes: 21000000, rx_pkts: 58000, tx_pkts: 49000, is_router: false },
+				{ id: 'c6', source: 'conntrack', l3: 'ipv4', proto: 'tcp', state: 'ESTABLISHED', ttl: 7100, timeout_sec: 7100, offload: false, mark: '0x1', attr_source: 'clash_sni', nat_type: 'SNAT', reply_src: '198.18.0.21', reply_dst: '10.8.1.2', reply_sport: 443, reply_dport: 44190, client_ip: '10.0.1.2', client_name: 'S25U-wg', client_dev: 'wg1', client_port: 'wg1', egress_dev: 'awg0', src: '10.0.1.2', sport: 44190, dst: '198.18.0.21', dport: 443, remote_ip: '76.223.126.88', remote_port: 443, domain: 'signal.org', cname: null, dns_cname: null, service: 'HTTPS', is_dot_doh: false, is_local_service: false, is_management: false, via_proxy: true, proxy_name: 'sing-box', proxy_chain: 'awg0', clash_chain: 'awg0', clash_rule: 'RuleSet:msg-proxy', clash_node: 'awg-eu-01', is_fake_ip: true, fake_ip: '198.18.0.21', real_ip: '76.223.126.88', is_underlay: false, underlay_for: null, rx_bps: 260000, tx_bps: 54000, rx_bytes: 96000000, tx_bytes: 34000000, rx_pkts: 81000, tx_pkts: 62000, is_router: false },
+				{ id: 'c7', source: 'conntrack', l3: 'ipv4', proto: 'tcp', state: 'ESTABLISHED', ttl: 43050, timeout_sec: 43050, offload: false, mark: '0x1', attr_source: 'clash_rule', nat_type: 'SNAT', reply_src: '198.18.0.8', reply_dst: '5.227.60.72', reply_sport: 443, reply_dport: 52218, client_ip: '192.168.1.107', client_name: 'DESKTOP', client_dev: 'br-lan', client_port: 'lan1', egress_dev: 'eth1', src: '192.168.1.107', sport: 52218, dst: '198.18.0.8', dport: 443, remote_ip: '104.16.132.229', remote_port: 443, domain: 'api.github.com', cname: null, dns_cname: null, service: 'HTTPS', is_dot_doh: false, is_local_service: false, is_management: false, via_proxy: true, proxy_name: 'sing-box', proxy_chain: 'DIRECT', clash_chain: 'DIRECT', clash_rule: 'Domain:api.github.com', clash_node: 'DIRECT', is_fake_ip: true, fake_ip: '198.18.0.8', real_ip: '104.16.132.229', is_underlay: false, underlay_for: null, rx_bps: 721000, tx_bps: 57000, rx_bytes: 340000000, tx_bytes: 28000000, rx_pkts: 284000, tx_pkts: 91000, is_router: false },
+				{ id: 'c8', source: 'conntrack', l3: 'ipv4', proto: 'tcp', state: 'ESTABLISHED', ttl: 43010, timeout_sec: 43010, offload: false, mark: '0x1', attr_source: 'clash_sni', nat_type: 'SNAT', reply_src: '17.253.144.10', reply_dst: '172.16.0.2', reply_sport: 443, reply_dport: 60492, client_ip: '192.168.1.208', client_name: 'iPhone', client_dev: 'br-lan', client_port: 'phy1-ap0', egress_dev: 'warp', src: '192.168.1.208', sport: 60492, dst: '17.253.144.10', dport: 443, remote_ip: '17.253.144.10', remote_port: 443, domain: 'itunes.apple.com', cname: 'itunes-apple.com.akadns.net', dns_cname: 'itunes-apple.com.akadns.net', service: 'HTTPS', is_dot_doh: false, is_local_service: false, is_management: false, via_proxy: true, proxy_name: 'sing-box', proxy_chain: 'warp', clash_chain: 'warp', clash_rule: 'RuleSet:apple-media', clash_node: 'warp-out', is_fake_ip: false, fake_ip: null, real_ip: '17.253.144.10', is_underlay: false, underlay_for: null, rx_bps: 140000, tx_bps: 14000, rx_bytes: 185000000, tx_bytes: 19000000, rx_pkts: 148000, tx_pkts: 43000, is_router: false },
+				{ id: 'c9', source: 'conntrack', l3: 'ipv4', proto: 'udp', state: 'ASSURED', ttl: 120, timeout_sec: 120, offload: false, mark: '0x1', attr_source: 'clash_sni', nat_type: 'SNAT', reply_src: '142.250.74.46', reply_dst: '10.8.1.2', reply_sport: 443, reply_dport: 51104, client_ip: '192.168.1.151', client_name: 'Galaxy Tab', client_dev: 'br-lan', client_port: 'phy1-ap0', egress_dev: 'awg0', src: '192.168.1.151', sport: 51104, dst: '142.250.74.46', dport: 443, remote_ip: '142.250.74.46', remote_port: 443, domain: 'googlevideo.com', cname: null, dns_cname: null, service: 'QUIC', is_dot_doh: false, is_local_service: false, is_management: false, via_proxy: true, proxy_name: 'sing-box', proxy_chain: 'awg0', clash_chain: 'awg0', clash_rule: 'RuleSet:youtube', clash_node: 'awg-eu-01', is_fake_ip: false, fake_ip: null, real_ip: '142.250.74.46', is_underlay: false, underlay_for: null, rx_bps: 65000, tx_bps: 16000, rx_bytes: 74000000, tx_bytes: 9500000, rx_pkts: 62000, tx_pkts: 21000, is_router: false },
+				{ id: 'c10', source: 'conntrack', l3: 'ipv4', proto: 'tcp', state: 'ESTABLISHED', ttl: 42900, timeout_sec: 42900, offload: true, mark: '0x0', attr_source: 'dns', nat_type: 'SNAT', reply_src: '17.248.185.72', reply_dst: '5.227.60.72', reply_sport: 443, reply_dport: 58311, client_ip: '192.168.1.208', client_name: 'iPhone', client_dev: 'br-lan', client_port: 'phy1-ap0', egress_dev: 'eth1', src: '192.168.1.208', sport: 58311, dst: '17.248.185.72', dport: 443, remote_ip: '17.248.185.72', remote_port: 443, domain: 'icloud.com', cname: null, dns_cname: null, service: 'HTTPS', is_dot_doh: false, is_local_service: false, is_management: false, via_proxy: false, proxy_name: null, proxy_chain: null, clash_chain: null, clash_rule: null, clash_node: null, is_fake_ip: false, fake_ip: null, real_ip: null, is_underlay: false, underlay_for: null, rx_bps: 380000, tx_bps: 52000, rx_bytes: 290000000, tx_bytes: 31000000, rx_pkts: 215000, tx_pkts: 78000, is_router: false },
+				{ id: 'c11', source: 'conntrack', l3: 'ipv4', proto: 'tcp', state: 'ESTABLISHED', ttl: 42800, timeout_sec: 42800, offload: true, mark: '0x0', attr_source: 'dns', nat_type: 'SNAT', reply_src: '54.198.86.24', reply_dst: '5.227.60.72', reply_sport: 443, reply_dport: 44812, client_ip: '192.168.1.199', client_name: 'nas-unverified', client_dev: 'br-lan', client_port: 'br-lan', egress_dev: 'eth1', src: '192.168.1.199', sport: 44812, dst: '54.198.86.24', dport: 443, remote_ip: '54.198.86.24', remote_port: 443, domain: 'registry.hub.docker.com', cname: null, dns_cname: null, service: 'HTTPS', is_dot_doh: false, is_local_service: false, is_management: false, via_proxy: false, proxy_name: null, proxy_chain: null, clash_chain: null, clash_rule: null, clash_node: null, is_fake_ip: false, fake_ip: null, real_ip: null, is_underlay: false, underlay_for: null, rx_bps: 280000, tx_bps: 52000, rx_bytes: 920000000, tx_bytes: 140000000, rx_pkts: 610000, tx_pkts: 185000, is_router: false },
+				{ id: 'c12', source: 'conntrack', l3: 'ipv4', proto: 'tcp', state: 'ESTABLISHED', ttl: 42700, timeout_sec: 42700, offload: false, mark: '0x0', attr_source: 'dns', nat_type: 'SNAT', reply_src: '18.184.99.21', reply_dst: '5.227.60.72', reply_sport: 8883, reply_dport: 39104, client_ip: '192.168.1.160', client_name: 'smart-hub-24g', client_dev: 'br-lan', client_port: 'phy0-ap0', egress_dev: 'eth1', src: '192.168.1.160', sport: 39104, dst: '18.184.99.21', dport: 8883, remote_ip: '18.184.99.21', remote_port: 8883, domain: 'mqtt.home-assistant.io', cname: null, dns_cname: null, service: 'MQTT-TLS', is_dot_doh: false, is_local_service: false, is_management: false, via_proxy: false, proxy_name: null, proxy_chain: null, clash_chain: null, clash_rule: null, clash_node: null, is_fake_ip: false, fake_ip: null, real_ip: null, is_underlay: false, underlay_for: null, rx_bps: 145000, tx_bps: 32000, rx_bytes: 410000000, tx_bytes: 95000000, rx_pkts: 310000, tx_pkts: 142000, is_router: false },
+				{ id: 'c13', source: 'conntrack', l3: 'ipv4', proto: 'tcp', state: 'ESTABLISHED', ttl: 1200, timeout_sec: 1200, offload: false, mark: '0x0', attr_source: 'dns', nat_type: 'SNAT', reply_src: '149.154.167.220', reply_dst: '5.227.60.72', reply_sport: 443, reply_dport: 45120, client_ip: '10.0.1.2', client_name: 'S25U-wg', client_dev: 'wg1', client_port: 'wg1', egress_dev: 'eth1', src: '10.0.1.2', sport: 45120, dst: '149.154.167.220', dport: 443, remote_ip: '149.154.167.220', remote_port: 443, domain: 'api.telegram.org', cname: null, dns_cname: null, service: 'HTTPS', is_dot_doh: false, is_local_service: false, is_management: false, via_proxy: false, proxy_name: null, proxy_chain: null, clash_chain: null, clash_rule: null, clash_node: null, is_fake_ip: false, fake_ip: null, real_ip: null, is_underlay: false, underlay_for: null, rx_bps: 120000, tx_bps: 24000, rx_bytes: 62000000, tx_bytes: 18000000, rx_pkts: 51000, tx_pkts: 28000, is_router: false },
+				{ id: 'c14', source: 'conntrack', l3: 'ipv4', proto: 'udp', state: 'ASSURED', ttl: 170, timeout_sec: 170, offload: true, mark: '0x100', attr_source: 'l4_port', nat_type: null, reply_src: '8.47.69.81', reply_dst: '5.227.60.72', reply_sport: 4500, reply_dport: 51821, client_ip: '5.227.60.72', client_name: 'OpenWRT (self)', client_dev: 'eth1', client_port: 'eth1', egress_dev: 'eth1', src: '5.227.60.72', sport: 51821, dst: '8.47.69.81', dport: 4500, remote_ip: '8.47.69.81', remote_port: 4500, domain: null, cname: null, dns_cname: null, service: 'WireGuard', is_dot_doh: false, is_local_service: false, is_management: false, via_proxy: false, proxy_name: null, proxy_chain: null, clash_chain: null, clash_rule: null, clash_node: null, is_fake_ip: false, fake_ip: null, real_ip: null, is_underlay: true, underlay_for: 'warp', rx_bps: 310000, tx_bps: 58000, rx_bytes: 1180000000, tx_bytes: 290000000, rx_pkts: 950000, tx_pkts: 410000, is_router: true },
+				{ id: 'c15', source: 'conntrack', l3: 'ipv4', proto: 'udp', state: 'ASSURED', ttl: 175, timeout_sec: 175, offload: true, mark: '0x100', attr_source: 'l4_port', nat_type: null, reply_src: '82.97.250.105', reply_dst: '5.227.60.72', reply_sport: 443, reply_dport: 51822, client_ip: '10.8.1.2', client_name: 'OpenWRT (self)', client_dev: 'awg0', client_port: 'awg0', egress_dev: 'eth1', src: '5.227.60.72', sport: 51822, dst: '82.97.250.105', dport: 443, remote_ip: '82.97.250.105', remote_port: 443, domain: null, cname: null, dns_cname: null, service: 'AmneziaWG', is_dot_doh: false, is_local_service: false, is_management: false, via_proxy: false, proxy_name: null, proxy_chain: null, clash_chain: null, clash_rule: null, clash_node: null, is_fake_ip: false, fake_ip: null, real_ip: null, is_underlay: true, underlay_for: 'awg0', rx_bps: 185000, tx_bps: 44000, rx_bytes: 1450200000, tx_bytes: 412000000, rx_pkts: 1120000, tx_pkts: 490000, is_router: true },
+				{ id: 'c16', source: 'conntrack', l3: 'ipv4', proto: 'tcp', state: 'TIME_WAIT', ttl: 95, timeout_sec: 95, offload: false, mark: '0x0', attr_source: 'l4_port', nat_type: null, reply_src: '192.168.1.1', reply_dst: '192.168.1.107', reply_sport: 80, reply_dport: 54910, client_ip: '192.168.1.107', client_name: 'DESKTOP', client_dev: 'br-lan', client_port: 'lan1', egress_dev: 'local', src: '192.168.1.107', sport: 54910, dst: '192.168.1.1', dport: 80, remote_ip: '192.168.1.1', remote_port: 80, domain: null, cname: null, dns_cname: null, service: 'HTTP', is_dot_doh: false, is_local_service: true, is_management: true, via_proxy: false, proxy_name: null, proxy_chain: null, clash_chain: null, clash_rule: null, clash_node: null, is_fake_ip: false, fake_ip: null, real_ip: null, is_underlay: false, underlay_for: null, rx_bps: 48000, tx_bps: 510000, rx_bytes: 14000000, tx_bytes: 280000000, rx_pkts: 31000, tx_pkts: 195000, is_router: false },
+				{ id: 'c17', source: 'conntrack', l3: 'ipv4', proto: 'tcp', state: 'ESTABLISHED', ttl: 41900, timeout_sec: 41900, offload: true, mark: '0x0', attr_source: 'dns', nat_type: 'SNAT', reply_src: '185.199.108.133', reply_dst: '5.227.60.72', reply_sport: 443, reply_dport: 38214, client_ip: '10.94.193.180', client_name: 'docker-bridge-host', client_dev: 'br-lan', client_port: 'br-lan', egress_dev: 'eth1', src: '10.94.193.180', sport: 38214, dst: '185.199.108.133', dport: 443, remote_ip: '185.199.108.133', remote_port: 443, domain: 'raw.githubusercontent.com', cname: null, dns_cname: null, service: 'HTTPS', is_dot_doh: false, is_local_service: false, is_management: false, via_proxy: false, proxy_name: null, proxy_chain: null, clash_chain: null, clash_rule: null, clash_node: null, is_fake_ip: false, fake_ip: null, real_ip: null, is_underlay: false, underlay_for: null, rx_bps: 165000, tx_bps: 28000, rx_bytes: 410000000, tx_bytes: 72000000, rx_pkts: 290000, tx_pkts: 94000, is_router: false },
+				{ id: 'c18', source: 'conntrack', l3: 'ipv4', proto: 'tcp', state: 'ESTABLISHED', ttl: 42100, timeout_sec: 42100, offload: false, mark: '0x1', attr_source: 'clash_sni', nat_type: 'SNAT', reply_src: '198.18.0.33', reply_dst: '172.16.0.2', reply_sport: 443, reply_dport: 61204, client_ip: '192.168.1.208', client_name: 'iPhone', client_dev: 'br-lan', client_port: 'phy1-ap0', egress_dev: 'warp', src: '192.168.1.208', sport: 61204, dst: '198.18.0.33', dport: 443, remote_ip: '157.240.22.174', remote_port: 443, domain: 'scontent-lga3-3.cdninstagram.com', cname: 'instagram.c10r.facebook.com', dns_cname: 'instagram.c10r.facebook.com', service: 'HTTPS', is_dot_doh: false, is_local_service: false, is_management: false, via_proxy: true, proxy_name: 'sing-box', proxy_chain: 'warp', clash_chain: 'warp', clash_rule: 'RuleSet:meta', clash_node: 'warp-out', is_fake_ip: true, fake_ip: '198.18.0.33', real_ip: '157.240.22.174', is_underlay: false, underlay_for: null, rx_bps: 210000, tx_bps: 28000, rx_bytes: 164000000, tx_bytes: 14000000, rx_pkts: 121000, tx_pkts: 31000, is_router: false },
+				{ id: 'c19', source: 'conntrack', l3: 'ipv4', proto: 'udp', state: 'ASSURED', ttl: 45, timeout_sec: 45, offload: false, mark: '0x0', attr_source: 'l4_port', nat_type: null, reply_src: '192.168.1.1', reply_dst: '192.168.1.107', reply_sport: 53, reply_dport: 53411, client_ip: '192.168.1.107', client_name: 'DESKTOP', client_dev: 'br-lan', client_port: 'lan1', egress_dev: 'local', src: '192.168.1.107', sport: 53411, dst: '192.168.1.1', dport: 53, remote_ip: '192.168.1.1', remote_port: 53, domain: null, cname: null, dns_cname: null, service: 'DNS', is_dot_doh: false, is_local_service: true, is_management: false, via_proxy: false, proxy_name: null, proxy_chain: null, clash_chain: null, clash_rule: null, clash_node: null, is_fake_ip: false, fake_ip: null, real_ip: null, is_underlay: false, underlay_for: null, rx_bps: 12000, tx_bps: 8500, rx_bytes: 9400000, tx_bytes: 6200000, rx_pkts: 48000, tx_pkts: 47000, is_router: false },
+				{ id: 'c20', source: 'conntrack', l3: 'ipv4', proto: 'tcp', state: 'ESTABLISHED', ttl: 3600, timeout_sec: 3600, offload: false, mark: '0x0', attr_source: 'dns', nat_type: null, reply_src: '151.101.2.132', reply_dst: '5.227.60.72', reply_sport: 443, reply_dport: 48210, client_ip: '5.227.60.72', client_name: 'OpenWRT (self)', client_dev: 'eth1', client_port: 'eth1', egress_dev: 'eth1', src: '5.227.60.72', sport: 48210, dst: '151.101.2.132', dport: 443, remote_ip: '151.101.2.132', remote_port: 443, domain: 'downloads.openwrt.org', cname: 'dualstack.r.ssl.global.fastly.net', dns_cname: 'dualstack.r.ssl.global.fastly.net', service: 'HTTPS', is_dot_doh: false, is_local_service: false, is_management: false, via_proxy: false, proxy_name: null, proxy_chain: null, clash_chain: null, clash_rule: null, clash_node: null, is_fake_ip: false, fake_ip: null, real_ip: null, is_underlay: false, underlay_for: null, rx_bps: 42000, tx_bps: 9000, rx_bytes: 18500000, tx_bytes: 2100000, rx_pkts: 15400, tx_pkts: 6200, is_router: true },
+				{ id: 'c21', source: 'conntrack', l3: 'ipv4', proto: 'tcp', state: 'ESTABLISHED', ttl: 2450, timeout_sec: 2450, offload: true, mark: '0x0', attr_source: 'dns', nat_type: 'SNAT', reply_src: '52.94.236.248', reply_dst: '5.227.60.72', reply_sport: 443, reply_dport: 51190, client_ip: '192.168.3.10', client_name: 'smart-tv-lg', client_dev: 'br-iot', client_port: 'lan4', egress_dev: 'eth1', src: '192.168.3.10', sport: 51190, dst: '52.94.236.248', dport: 443, remote_ip: '52.94.236.248', remote_port: 443, domain: 'lgsmartad.com', cname: null, dns_cname: null, service: 'HTTPS', is_dot_doh: false, is_local_service: false, is_management: false, via_proxy: false, proxy_name: null, proxy_chain: null, clash_chain: null, clash_rule: null, clash_node: null, is_fake_ip: false, fake_ip: null, real_ip: null, is_underlay: false, underlay_for: null, rx_bps: 265000, tx_bps: 22000, rx_bytes: 2450000000, tx_bytes: 185000000, rx_pkts: 1820000, tx_pkts: 310000, is_router: false },
+				{ id: 'c22', source: 'conntrack', l3: 'ipv4', proto: 'tcp', state: 'ESTABLISHED', ttl: 4100, timeout_sec: 4100, offload: true, mark: '0x0', attr_source: 'dns', nat_type: 'SNAT', reply_src: '34.237.73.95', reply_dst: '5.227.60.72', reply_sport: 443, reply_dport: 49812, client_ip: '192.168.2.21', client_name: 'guest-laptop', client_dev: 'br-guest', client_port: 'phy1-ap1', egress_dev: 'eth1', src: '192.168.2.21', sport: 49812, dst: '34.237.73.95', dport: 443, remote_ip: '34.237.73.95', remote_port: 443, domain: 'slack.com', cname: null, dns_cname: null, service: 'HTTPS', is_dot_doh: false, is_local_service: false, is_management: false, via_proxy: false, proxy_name: null, proxy_chain: null, clash_chain: null, clash_rule: null, clash_node: null, is_fake_ip: false, fake_ip: null, real_ip: null, is_underlay: false, underlay_for: null, rx_bps: 185000, tx_bps: 24000, rx_bytes: 540000000, tx_bytes: 68000000, rx_pkts: 420000, tx_pkts: 112000, is_router: false },
+				{ id: 'c23', source: 'conntrack', l3: 'ipv4', proto: 'tcp', state: 'ESTABLISHED', ttl: 1900, timeout_sec: 1900, offload: false, mark: '0x0', attr_source: 'dns', nat_type: 'SNAT', reply_src: '54.214.12.88', reply_dst: '5.227.60.72', reply_sport: 554, reply_dport: 41022, client_ip: '192.168.3.15', client_name: 'ipcam-entrance', client_dev: 'br-iot', client_port: 'phy0-ap1', egress_dev: 'eth1', src: '192.168.3.15', sport: 41022, dst: '54.214.12.88', dport: 554, remote_ip: '54.214.12.88', remote_port: 554, domain: 'rtsp.cloudcam.io', cname: null, dns_cname: null, service: 'RTSP', is_dot_doh: false, is_local_service: false, is_management: false, via_proxy: false, proxy_name: null, proxy_chain: null, clash_chain: null, clash_rule: null, clash_node: null, is_fake_ip: false, fake_ip: null, real_ip: null, is_underlay: false, underlay_for: null, rx_bps: 18000, tx_bps: 36000, rx_bytes: 88000000, tx_bytes: 410000000, rx_pkts: 140000, tx_pkts: 390000, is_router: false },
+				{ id: 'c24', source: 'conntrack', l3: 'ipv4', proto: 'tcp', state: 'TIME_WAIT', ttl: 42, timeout_sec: 42, offload: false, mark: '0x0', attr_source: 'l4_port', nat_type: 'SNAT', reply_src: '91.189.91.48', reply_dst: '5.227.60.72', reply_sport: 80, reply_dport: 58012, client_ip: '192.168.1.107', client_name: 'DESKTOP', client_dev: 'br-lan', client_port: 'lan1', egress_dev: 'eth1', src: '192.168.1.107', sport: 58012, dst: '91.189.91.48', dport: 80, remote_ip: '91.189.91.48', remote_port: 80, domain: null, cname: null, dns_cname: null, service: 'HTTP', is_dot_doh: false, is_local_service: false, is_management: false, via_proxy: false, proxy_name: null, proxy_chain: null, clash_chain: null, clash_rule: null, clash_node: null, is_fake_ip: false, fake_ip: null, real_ip: null, is_underlay: false, underlay_for: null, rx_bps: 0, tx_bps: 0, rx_bytes: 4820000, tx_bytes: 310000, rx_pkts: 3420, tx_pkts: 1940, is_router: false },
+				{ id: 'c25', source: 'conntrack', l3: 'ipv4', proto: 'udp', state: 'ASSURED', ttl: 28, timeout_sec: 28, offload: false, mark: '0x0', attr_source: 'l4_port', nat_type: 'SNAT', reply_src: '162.159.200.1', reply_dst: '5.227.60.72', reply_sport: 123, reply_dport: 43210, client_ip: '192.168.3.28', client_name: 'esp32-thermostat', client_dev: 'br-iot', client_port: 'phy0-ap1', egress_dev: 'eth1', src: '192.168.3.28', sport: 43210, dst: '162.159.200.1', dport: 123, remote_ip: '162.159.200.1', remote_port: 123, domain: 'pool.ntp.org', cname: null, dns_cname: null, service: 'NTP', is_dot_doh: false, is_local_service: false, is_management: false, via_proxy: false, proxy_name: null, proxy_chain: null, clash_chain: null, clash_rule: null, clash_node: null, is_fake_ip: false, fake_ip: null, real_ip: null, is_underlay: false, underlay_for: null, rx_bps: 0, tx_bps: 0, rx_bytes: 96000, tx_bytes: 96000, rx_pkts: 1200, tx_pkts: 1200, is_router: false },
+				{ id: 'c26', source: 'conntrack', l3: 'ipv4', proto: 'udp', state: 'ASSURED', ttl: 34, timeout_sec: 34, offload: false, mark: '0x0', attr_source: 'l4_port', nat_type: 'SNAT', reply_src: '8.8.8.8', reply_dst: '5.227.60.72', reply_sport: 53, reply_dport: 51904, client_ip: '192.168.3.10', client_name: 'smart-tv-lg', client_dev: 'br-iot', client_port: 'lan4', egress_dev: 'eth1', src: '192.168.3.10', sport: 51904, dst: '8.8.8.8', dport: 53, remote_ip: '8.8.8.8', remote_port: 53, domain: null, cname: null, dns_cname: null, service: 'DNS', is_dot_doh: false, is_ext_dns53: true, dns_bypass_type: 'ext_dns53', is_local_service: false, is_management: false, via_proxy: false, proxy_name: null, proxy_chain: null, clash_chain: null, clash_rule: null, clash_node: null, is_fake_ip: false, fake_ip: null, real_ip: null, is_underlay: false, underlay_for: null, rx_bps: 1800, tx_bps: 1200, rx_bytes: 248000, tx_bytes: 164000, rx_pkts: 1420, tx_pkts: 1420, is_router: false }
+			];
+
+			var localSockets = [
+				{ proto: 'tcp', state: 'LISTEN', recv_q: 0, send_q: 128, local_ip: '0.0.0.0', local_port: 80, remote_ip: '0.0.0.0', remote_port: 0, domain: null, service: 'HTTP', process: 'uhttpd', pid: 1420 },
+				{ proto: 'tcp', state: 'LISTEN', recv_q: 0, send_q: 128, local_ip: '192.168.1.1', local_port: 22, remote_ip: '0.0.0.0', remote_port: 0, domain: null, service: 'SSH', process: 'dropbear', pid: 1185 },
+				{ proto: 'tcp', state: 'LISTEN', recv_q: 0, send_q: 128, local_ip: '127.0.0.1', local_port: 9090, remote_ip: '0.0.0.0', remote_port: 0, domain: null, service: 'Clash-API', process: 'sing-box', pid: 2140 },
+				{ proto: 'tcp', state: 'ESTABLISHED', recv_q: 0, send_q: 0, local_ip: '5.227.60.72', local_port: 48210, remote_ip: '151.101.2.132', remote_port: 443, domain: 'downloads.openwrt.org', service: 'HTTPS', process: 'apk', pid: 3412 },
+				{ proto: 'tcp', state: 'TIME_WAIT', recv_q: 0, send_q: 0, local_ip: '192.168.1.1', local_port: 80, remote_ip: '192.168.1.107', remote_port: 54910, domain: null, service: 'HTTP', process: 'uhttpd', pid: 1420 },
+				{ proto: 'udp', state: 'UNCONNECTED', recv_q: 0, send_q: 0, local_ip: '0.0.0.0', local_port: 53, remote_ip: '0.0.0.0', remote_port: 0, domain: null, service: 'DNS', process: 'dnsmasq', pid: 1890 },
+				{ proto: 'udp', state: 'ESTABLISHED', recv_q: 0, send_q: 0, local_ip: '5.227.60.72', local_port: 51821, remote_ip: '8.47.69.81', remote_port: 4500, domain: null, service: 'WireGuard', process: 'kernel', pid: null },
+				{ proto: 'udp', state: 'ESTABLISHED', recv_q: 0, send_q: 0, local_ip: '5.227.60.72', local_port: 51822, remote_ip: '82.97.250.105', remote_port: 443, domain: null, service: 'AmneziaWG', process: 'kernel', pid: null }
+			];
+
+			function fmtTimeSec(tsSec) {
+				var d = new Date(tsSec * 1000);
+				var p = function(n) { return n < 10 ? '0' + n : String(n); };
+				return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+			}
+
+			var initNowSec = Math.floor(Date.now() / 1000);
+			var dnsQueries = [
+				{ id: 'd1', ts: initNowSec - 4, time_str: fmtTimeSec(initNowSec - 4), client_ip: '192.168.1.107', client_name: 'DESKTOP', is_self_client: false, is_local_noise: false, qtype: 'A', domain: 'github.com', status: 'RESOLVED', repeat_count: 3, duration_ms: 18, answers: ['198.18.0.7'], has_fake_ip: true, real_ips: ['140.82.121.4'], proxy_outbound: 'awg0', cname_chain: [], upstream: '127.0.0.42#53', upstream_label: 'sing-box (127.0.0.42)' },
+				{ id: 'd2', ts: initNowSec - 7, time_str: fmtTimeSec(initNowSec - 7), client_ip: '192.168.1.128', client_name: 'S25U', is_self_client: false, is_local_noise: false, qtype: 'A', domain: 't.me', status: 'RESOLVED', repeat_count: 2, duration_ms: 22, answers: ['198.18.0.14'], has_fake_ip: true, real_ips: ['149.154.167.99'], proxy_outbound: 'warp', cname_chain: [], upstream: '127.0.0.42#53', upstream_label: 'sing-box (127.0.0.42)' },
+				{ id: 'd3', ts: initNowSec - 11, time_str: fmtTimeSec(initNowSec - 11), client_ip: '192.168.1.208', client_name: 'iPhone', is_self_client: false, is_local_noise: false, qtype: 'A', domain: 'scontent-lga3-3.cdninstagram.com', status: 'RESOLVED', repeat_count: 1, duration_ms: 27, answers: ['198.18.0.33'], has_fake_ip: true, real_ips: ['157.240.22.174'], proxy_outbound: 'warp', cname_chain: ['instagram.c10r.facebook.com'], upstream: '127.0.0.42#53', upstream_label: 'sing-box (127.0.0.42)' },
+				{ id: 'd4', ts: initNowSec - 15, time_str: fmtTimeSec(initNowSec - 15), client_ip: '127.0.0.1', client_name: 'OpenWRT (self)', is_self_client: true, is_local_noise: false, qtype: 'A', domain: 'downloads.openwrt.org', status: 'RESOLVED', repeat_count: 1, duration_ms: 15, answers: ['151.101.2.132'], has_fake_ip: false, real_ips: [], proxy_outbound: null, cname_chain: ['dualstack.r.ssl.global.fastly.net'], upstream: '127.0.0.42#53', upstream_label: 'sing-box (127.0.0.42)' },
+				{ id: 'd5', ts: initNowSec - 19, time_str: fmtTimeSec(initNowSec - 19), client_ip: '192.168.1.128', client_name: 'S25U', is_self_client: false, is_local_noise: false, qtype: 'HTTPS', domain: 'youtube.com', status: 'FORWARDED', repeat_count: 1, duration_ms: null, answers: [], has_fake_ip: false, real_ips: [], proxy_outbound: null, cname_chain: [], upstream: '127.0.0.42#53', upstream_label: 'sing-box (127.0.0.42)' },
+				{ id: 'd6', ts: initNowSec - 24, time_str: fmtTimeSec(initNowSec - 24), client_ip: '192.168.1.151', client_name: 'Galaxy Tab', is_self_client: false, is_local_noise: false, qtype: 'A', domain: 'nflxvideo.net', status: 'CACHED', repeat_count: 2, duration_ms: 0, answers: ['45.57.86.12'], has_fake_ip: false, real_ips: [], proxy_outbound: 'DIRECT', cname_chain: [], upstream: null, upstream_label: null },
+				{ id: 'd7', ts: initNowSec - 29, time_str: fmtTimeSec(initNowSec - 29), client_ip: '192.168.1.208', client_name: 'iPhone', is_self_client: false, is_local_noise: false, qtype: 'A', domain: 'app-measurement.com', status: 'BLOCKED', repeat_count: 4, duration_ms: 0, answers: ['0.0.0.0'], has_fake_ip: false, real_ips: [], proxy_outbound: null, cname_chain: [], upstream: null, upstream_label: null },
+				{ id: 'd8', ts: initNowSec - 35, time_str: fmtTimeSec(initNowSec - 35), client_ip: '192.168.1.128', client_name: 'S25U', is_self_client: false, is_local_noise: false, qtype: 'HTTPS', domain: 'metrics.icloud.com', status: 'BLOCKED', repeat_count: 2, duration_ms: 0, answers: ['::'], has_fake_ip: false, real_ips: [], proxy_outbound: null, cname_chain: [], upstream: null, upstream_label: null },
+				{ id: 'd9', ts: initNowSec - 41, time_str: fmtTimeSec(initNowSec - 41), client_ip: '192.168.1.107', client_name: 'DESKTOP', is_self_client: false, is_local_noise: false, qtype: 'A', domain: 'nonexistent-repo.internal.example', status: 'NXDOMAIN', repeat_count: 1, duration_ms: 19, answers: [], has_fake_ip: false, real_ips: [], proxy_outbound: null, cname_chain: [], upstream: '127.0.0.42#53', upstream_label: 'sing-box (127.0.0.42)' },
+				{ id: 'd10', ts: initNowSec - 46, time_str: fmtTimeSec(initNowSec - 46), client_ip: '192.168.1.151', client_name: 'Galaxy Tab', is_self_client: false, is_local_noise: false, qtype: 'AAAA', domain: 'nflxvideo.net', status: 'NODATA', repeat_count: 1, duration_ms: 16, answers: [], has_fake_ip: false, real_ips: [], proxy_outbound: null, cname_chain: [], upstream: '127.0.0.42#53', upstream_label: 'sing-box (127.0.0.42)' },
+				{ id: 'd11', ts: initNowSec - 53, time_str: fmtTimeSec(initNowSec - 53), client_ip: '192.168.1.142', client_name: 'macbook-pro', is_self_client: false, is_local_noise: false, qtype: 'A', domain: 'broken-dnssec.example.org', status: 'SERVFAIL', repeat_count: 1, duration_ms: 48, answers: [], has_fake_ip: false, real_ips: [], proxy_outbound: null, cname_chain: [], upstream: '127.0.0.42#53', upstream_label: 'sing-box (127.0.0.42)' },
+				{ id: 'd12', ts: initNowSec - 60, time_str: fmtTimeSec(initNowSec - 60), client_ip: '10.94.193.180', client_name: 'docker-bridge-host', is_self_client: false, is_local_noise: false, qtype: 'A', domain: 'corp-intranet.local', status: 'REFUSED', repeat_count: 1, duration_ms: 12, answers: [], has_fake_ip: false, real_ips: [], proxy_outbound: null, cname_chain: [], upstream: '127.0.0.42#53', upstream_label: 'sing-box (127.0.0.42)' },
+				{ id: 'd13', ts: initNowSec - 68, time_str: fmtTimeSec(initNowSec - 68), client_ip: '192.168.1.160', client_name: 'smart-hub-24g', is_self_client: false, is_local_noise: false, qtype: 'A', domain: 'slow-telemetry.iot.example', status: 'TIMEOUT', repeat_count: 2, duration_ms: null, answers: [], has_fake_ip: false, real_ips: [], proxy_outbound: null, cname_chain: [], upstream: '127.0.0.42#53', upstream_label: 'sing-box (127.0.0.42)' },
+				{ id: 'd14', ts: initNowSec - 74, time_str: fmtTimeSec(initNowSec - 74), client_ip: '192.168.1.128', client_name: 'S25U', is_self_client: false, is_local_noise: false, qtype: 'A', domain: 'youtube.com', status: 'RESOLVED', repeat_count: 1, duration_ms: 19, answers: ['172.217.16.142', '142.250.74.46'], has_fake_ip: false, real_ips: [], proxy_outbound: null, cname_chain: ['youtube-ui.l.google.com'], upstream: '127.0.0.42#53', upstream_label: 'sing-box (127.0.0.42)' },
+				{ id: 'd15', ts: initNowSec - 81, time_str: fmtTimeSec(initNowSec - 81), client_ip: '192.168.1.107', client_name: 'DESKTOP', is_self_client: false, is_local_noise: false, qtype: 'AAAA', domain: 'cloudflare-dns.com', status: 'RESOLVED', repeat_count: 1, duration_ms: 31, answers: ['2606:4700:4700::1111'], has_fake_ip: false, real_ips: [], proxy_outbound: null, cname_chain: [], upstream: '127.0.0.42#53', upstream_label: 'sing-box (127.0.0.42)' },
+				{ id: 'd16', ts: initNowSec - 88, time_str: fmtTimeSec(initNowSec - 88), client_ip: '127.0.0.1', client_name: 'OpenWRT (self)', is_self_client: true, is_local_noise: false, qtype: 'AAAA', domain: 'time.cloudflare.com', status: 'CACHED', repeat_count: 2, duration_ms: 0, answers: ['2606:4700:f1::1'], has_fake_ip: false, real_ips: [], proxy_outbound: null, cname_chain: [], upstream: null, upstream_label: null },
+				{ id: 'd17', ts: initNowSec - 94, time_str: fmtTimeSec(initNowSec - 94), client_ip: '127.0.0.1', client_name: 'OpenWRT (self)', is_self_client: true, is_local_noise: true, qtype: 'A', domain: 'localhost', status: 'LOCAL', repeat_count: 6, duration_ms: 0, answers: ['127.0.0.1'], has_fake_ip: false, real_ips: [], proxy_outbound: null, cname_chain: [], upstream: null, upstream_label: null },
+				{ id: 'd18', ts: initNowSec - 99, time_str: fmtTimeSec(initNowSec - 99), client_ip: '::1', client_name: 'OpenWRT (self)', is_self_client: true, is_local_noise: true, qtype: 'PTR', domain: '1.0.0.127.in-addr.arpa', status: 'LOCAL', repeat_count: 3, duration_ms: 0, answers: ['localhost'], has_fake_ip: false, real_ips: [], proxy_outbound: null, cname_chain: [], upstream: null, upstream_label: null }
+			];
+
+			var dnsLatencySamples = [
+				{ time_str: '15:49:20', local_ms: 2, probe_dns_ms: 22, upstream_ms: 22, upstream_ping_ms: null, upstream_is_local_proxy: true, cache_pct: 40 },
+				{ time_str: '15:49:35', local_ms: 3, probe_dns_ms: 25, upstream_ms: 25, upstream_ping_ms: null, upstream_is_local_proxy: true, cache_pct: 35 },
+				{ time_str: '15:49:50', local_ms: 2, probe_dns_ms: 19, upstream_ms: 19, upstream_ping_ms: null, upstream_is_local_proxy: true, cache_pct: 45 },
+				{ time_str: '15:50:05', local_ms: 3, probe_dns_ms: 28, upstream_ms: 28, upstream_ping_ms: null, upstream_is_local_proxy: true, cache_pct: 30 },
+				{ time_str: '15:50:12', local_ms: 2, probe_dns_ms: 21, upstream_ms: 21, upstream_ping_ms: null, upstream_is_local_proxy: true, cache_pct: 40 }
+			];
+
+			function buildDnsTimelineBuckets() {
+				var buckets = [];
+				var nowSec = Math.floor(Date.now() / 1000);
+				var baseTs = Math.floor(nowSec / 60) * 60;
+				var p = function(n) { return n < 10 ? '0' + n : String(n); };
+				for (var i = 23; i >= 0; i--) {
+					var bTs = baseTs - i * 60;
+					var d = new Date(bTs * 1000);
+					var wave = Math.abs(Math.sin((24 - i) * 0.55));
+					var cached = 4 + Math.round(wave * 6);
+					var resolved = 5 + Math.round(Math.abs(Math.cos(i * 0.7)) * 7);
+					var blocked = (i % 3 === 0) ? 3 : 1;
+					var nodata = (i % 4 === 0) ? 2 : 1;
+					var error = (i % 5 === 0) ? 2 : ((i % 2 === 0) ? 1 : 0);
+					buckets.push({
+						ts: bTs,
+						time_str: p(d.getHours()) + ':' + p(d.getMinutes()),
+						cached: cached,
+						resolved: resolved,
+						blocked: blocked,
+						error: error,
+						nodata: nodata,
+						total: cached + resolved + blocked + error + nodata
+					});
+				}
+				return buckets;
+			}
+
+			function buildDnsStatsPayload() {
+				var total = 0;
+				var noiseCount = 0;
+				var cached = 0;
+				var blocked = 0;
+				var nxdomain = 0;
+				var nodata = 0;
+				var servfail = 0;
+				var refused = 0;
+				var timeout = 0;
+				var forwarded = 0;
+				var domSet = {};
+				var qtypeCounts = {};
+				var upCounts = {};
+				var cliMap = {};
+				var blockErrMap = {};
+				var durs = [];
+				dnsQueries.forEach(function(q) {
+					var rep = Number(q.repeat_count) || 1;
+					if (q.is_local_noise) {
+						noiseCount += rep;
+						return;
+					}
+					total += rep;
+					if (q.status === 'CACHED') cached += rep;
+					else if (q.status === 'BLOCKED') blocked += rep;
+					else if (q.status === 'NXDOMAIN') nxdomain += rep;
+					else if (q.status === 'NODATA') nodata += rep;
+					else if (q.status === 'SERVFAIL') servfail += rep;
+					else if (q.status === 'REFUSED') refused += rep;
+					else if (q.status === 'TIMEOUT') timeout += rep;
+					else if (q.status === 'FORWARDED') forwarded += rep;
+
+					if (q.status === 'BLOCKED' || q.status === 'NXDOMAIN' || q.status === 'SERVFAIL' || q.status === 'REFUSED' || q.status === 'TIMEOUT') {
+						var bek = q.domain + '|' + q.status;
+						if (!blockErrMap[bek]) blockErrMap[bek] = { domain: q.domain, count: 0, status: q.status };
+						blockErrMap[bek].count += rep;
+					}
+
+					if (q.domain) domSet[q.domain] = true;
+					var qt = q.qtype || 'A';
+					qtypeCounts[qt] = (qtypeCounts[qt] || 0) + rep;
+					var upKey = q.upstream_label || q.upstream;
+					if (upKey) upCounts[upKey] = (upCounts[upKey] || 0) + rep;
+					var ck = q.client_ip || 'local';
+					if (!cliMap[ck]) cliMap[ck] = { ip: ck, name: q.client_name || ck, is_self_client: !!q.is_self_client, count: 0 };
+					cliMap[ck].count += rep;
+					if (q.duration_ms != null && q.duration_ms > 0) durs.push(Number(q.duration_ms));
+				});
+				var errorCount = nxdomain + servfail + refused + timeout;
+				var topClients = Object.keys(cliMap).map(function(k) { return cliMap[k]; })
+					.sort(function(a, b) { return b.count - a.count; });
+				var topBlockedErrors = Object.keys(blockErrMap).map(function(k) { return blockErrMap[k]; })
+					.sort(function(a, b) { return b.count - a.count; });
+				var sortedDurs = durs.slice().sort(function(a, b) { return a - b; });
+				var avgMs = sortedDurs.length ? (sortedDurs.reduce(function(a, b) { return a + b; }, 0) / sortedDurs.length) : 21.4;
+				var minMs = sortedDurs.length ? sortedDurs[0] : 0;
+				var maxMs = sortedDurs.length ? sortedDurs[sortedDurs.length - 1] : 48;
+				var medianMs = sortedDurs.length ? sortedDurs[Math.floor((sortedDurs.length - 1) * 0.5)] : 19;
+				var p95Ms = sortedDurs.length ? sortedDurs[Math.min(sortedDurs.length - 1, Math.floor((sortedDurs.length - 1) * 0.95))] : 48;
+				var lastS = dnsLatencySamples.length ? dnsLatencySamples[dnsLatencySamples.length - 1] : { local_ms: 2, probe_dns_ms: 22, upstream_ms: 22, upstream_ping_ms: null };
+				var ext53Cli = clients.filter(function(c) { return (c.ext_dns53_conns || 0) > 0; }).map(function(c) {
+					return { ip: c.ip, hostname: c.hostname || c.ip, count: c.ext_dns53_conns, servers: c.ext_dns53_servers || [] };
+				});
+				var dohCli = clients.filter(function(c) { return !!c.doh_suspect || (c.dot_doh_conns || 0) > 0; }).map(function(c) {
+					return { ip: c.ip, hostname: c.hostname || c.ip, dot_doh_conns: c.dot_doh_conns || 0, ext_conns: c.ext_conns || 0, dns_matched_ext_conns: c.dns_matched_ext_conns || 0, heuristic_only: !(c.dot_doh_conns > 0), servers: c.doh_servers || [] };
+				});
+				return {
+					queries_per_min: Math.max(1, Math.round(total * 1.4)),
+					total: total,
+					noise_count: noiseCount,
+					cached: cached,
+					blocked: blocked,
+					nxdomain: nxdomain,
+					nodata: nodata,
+					servfail: servfail,
+					refused: refused,
+					timeout: timeout,
+					forwarded: forwarded,
+					error_count: errorCount,
+					unique_domains: Object.keys(domSet).length,
+					avg_duration_ms: null,
+					min_duration_ms: null,
+					max_duration_ms: null,
+					median_duration_ms: null,
+					p95_duration_ms: null,
+					dnsmasq_avg_ms: null,
+					dnsmasq_min_ms: null,
+					dnsmasq_max_ms: null,
+					dnsmasq_median_ms: null,
+					dnsmasq_p95_ms: null,
+					dnsmasq_log_precision: '1s',
+					dnsmasq_measured_count: 0,
+					latency_source: 'syslog_1s',
+					local_rtt_ms: lastS.local_ms,
+					probe_dns_ms: lastS.probe_dns_ms,
+					probe_dns_ok: true,
+					probe_median_ms: 22,
+					probe_p95_ms: 28,
+					probe_sample_count: dnsLatencySamples.length,
+					upstream_rtt_ms: lastS.probe_dns_ms,
+					probe_upstream: '127.0.0.42#53',
+					probe_upstream_ip: '127.0.0.42',
+					probe_upstream_is_local_proxy: true,
+					upstream_ping_ms: null,
+					upstream_ping_median_ms: null,
+					upstream_ping_target: null,
+					upstream_ping_note: 'dnsmasq пересылает запросы в локальный прокси (127.0.0.42#53); реальный внешний DNS скрыт за прокси, поэтому ICMP ping не отражает путь до резолвера',
+					syslog_measured_count: 0,
+					latency_samples: dnsLatencySamples.slice(-24),
+					bypass: {
+						dnsmasq_queries: total,
+						dnsmasq_clients: Object.keys(cliMap).length,
+						dnsmasq_matched_conns: connections.filter(function(c) { return c.attr_source === 'dns'; }).length,
+						ext_dns53_conns: ext53Cli.reduce(function(acc, c) { return acc + c.count; }, 0),
+						ext_dns53_clients: ext53Cli,
+						ext_dns53_servers: [{ ip: '8.8.8.8', count: 1 }],
+						dot_doh_conns: dohCli.reduce(function(acc, c) { return acc + (c.dot_doh_conns || 0); }, 0),
+						dot_853_conns: 1,
+						doh_443_conns: 0,
+						doh_suspect_clients: dohCli.length,
+						unmatched_ext_clients: 0,
+						doh_servers: [{ ip: '1.1.1.1 (cloudflare-dns.com)', count: 1 }],
+						dot_doh_clients: dohCli,
+						encrypted_dns_note: 'Для DoH/DoT имена запрашиваемых доменов недоступны без расшифровки TLS: видны только клиент, IP сервера и порт/SNI (или отсутствие совпадений с dnsmasq).',
+						dns53_note: 'Для внешнего DNS на порту 53 conntrack фиксирует клиента и сервер назначения, но без разбора пакетов имена доменов не извлекаются.'
+					},
+					timeline_buckets: buildDnsTimelineBuckets(),
+					top_blocked_errors: topBlockedErrors,
+					qtype_counts: qtypeCounts,
+					upstream_counts: upCounts,
+					top_clients: topClients,
+					ip_map_size: 42
+				};
+			}
+
+			var rules = [
+				{
+					id: 'cfg01a2b3',
+					name: 'Galaxy Tab Night Limit',
+					enabled: true,
+					rule_type: 'speed',
+					target: '192.168.1.151',
+					resolved_ips: ['192.168.1.151'],
+					dl_kbps: 15000,
+					ul_kbps: 4000,
+					domains: '',
+					ports: '',
+					proto: 'any',
+					block_doh: false,
+					schedule_enabled: true,
+					days: 'mon,tue,wed,thu,fri,sat,sun',
+					start_time: '23:00',
+					end_time: '07:00',
+					active_now: false,
+					status_reason: 'outside_schedule',
+					counter_name: 'cnt_cfg01a2b3',
+					hits_pkts: 48210,
+					hits_bytes: 54120960,
+					domain_ips_count: 0
+				},
+				{
+					id: 'cfg02b3c4',
+					name: 'Guest Social & Short-Video Block',
+					enabled: true,
+					rule_type: 'block_domains',
+					target: '192.168.2.0/24',
+					resolved_ips: ['192.168.2.0/24'],
+					dl_kbps: 0,
+					ul_kbps: 0,
+					domains: 'tiktok.com, byteoversea.com, doubleclick.net, ads.youtube.com',
+					ports: '',
+					proto: 'any',
+					block_doh: false,
+					schedule_enabled: false,
+					days: '',
+					start_time: '',
+					end_time: '',
+					active_now: true,
+					status_reason: 'always_active',
+					counter_name: 'cnt_cfg02b3c4',
+					hits_pkts: 1942,
+					hits_bytes: 318464,
+					domain_ips_count: 14
+				},
+				{
+					id: 'cfg03c4d5',
+					name: 'IoT Enforce Local DNS (Block DoH)',
+					enabled: true,
+					rule_type: 'block_doh',
+					target: '192.168.3.0/24',
+					resolved_ips: ['192.168.3.0/24'],
+					dl_kbps: 0,
+					ul_kbps: 0,
+					domains: '',
+					ports: '443,853',
+					proto: 'tcpudp',
+					block_doh: true,
+					schedule_enabled: false,
+					days: '',
+					start_time: '',
+					end_time: '',
+					active_now: true,
+					status_reason: 'always_active',
+					counter_name: 'cnt_cfg03c4d5',
+					hits_pkts: 814,
+					hits_bytes: 109056,
+					domain_ips_count: 28
+				}
+			];
+
+			function isScheduleWindowActive(r, nowD) {
+				if (!r.schedule_enabled) return true;
+				var wdays = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+				var today = wdays[nowD.getDay()];
+				var daysList = String(r.days || '').toLowerCase().split(',').map(function(s) { return s.trim(); }).filter(Boolean);
+				if (daysList.length > 0 && daysList.indexOf(today) === -1) return false;
+				var parseMin = function(str) {
+					var m = /^(\d{1,2}):(\d{2})$/.exec(String(str || '').trim());
+					if (!m) return null;
+					return parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
+				};
+				var startMin = parseMin(r.start_time);
+				var endMin = parseMin(r.end_time);
+				if (startMin == null || endMin == null) return true;
+				var curMin = nowD.getHours() * 60 + nowD.getMinutes();
+				if (startMin === endMin) return true;
+				if (startMin < endMin) return curMin >= startMin && curMin < endMin;
+				return curMin >= startMin || curMin < endMin;
+			}
+
+			function buildLimitsPayload() {
+				var activeSpeed = 0;
+				var activeNft = 0;
+				var hasSched = false;
+				var blockedDomainCount = 0;
+				var nftsetDomainCount = 0;
+				var nowD = new Date();
+				var wdays = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+				var pad = function(n) { return n < 10 ? '0' + n : String(n); };
+				rules.forEach(function(r) {
+					if (!r.counter_name) r.counter_name = 'cnt_' + r.id;
+					if (typeof r.hits_pkts !== 'number') r.hits_pkts = 0;
+					if (typeof r.hits_bytes !== 'number') r.hits_bytes = 0;
+					var doms = String(r.domains || '').split(/[\s,]+/).filter(Boolean);
+					if (!r.enabled) {
+						r.active_now = false;
+						r.status_reason = 'disabled';
+					} else if (r.schedule_enabled) {
+						hasSched = true;
+						if (isScheduleWindowActive(r, nowD)) {
+							r.active_now = true;
+							r.status_reason = 'scheduled_active';
+						} else {
+							r.active_now = false;
+							r.status_reason = 'outside_schedule';
+						}
+					} else {
+						r.active_now = true;
+						r.status_reason = 'always_active';
+					}
+					if (r.active_now) {
+						if ((r.rule_type || 'speed') === 'speed') {
+							activeSpeed++;
+						} else {
+							activeNft++;
+							if (r.rule_type === 'block_domains') {
+								blockedDomainCount += doms.length;
+								nftsetDomainCount += doms.length;
+							} else if (r.rule_type === 'block_doh') {
+								nftsetDomainCount += 12;
+							}
+						}
+					}
+				});
+				return {
+					ok: true,
+					applied_count: activeSpeed * 2,
+					applied_nft_count: activeNft,
+					dnsmasq_blocked_domains: blockedDomainCount,
+					nftset_domains_count: nftsetDomainCount,
+					rules: JSON.parse(JSON.stringify(rules)),
+					has_nft: true,
+					has_conntrack: true,
+					has_tc: true,
+					has_dnsmasq_nftset: true,
+					error: null,
+					flow_offloading: !!status.flow_offloading,
+					cron_active: hasSched,
+					router_time: pad(nowD.getHours()) + ':' + pad(nowD.getMinutes()),
+					router_day: wdays[nowD.getDay()]
+				};
+			}
+
+			var ifByName = {};
+			ifaces.forEach(function(it) { ifByName[it.name] = it; });
+
+			var connBases = {
+				c1: { rx: 1520000, tx: 195000 },
+				c2: { rx: 690000, tx: 82000 },
+				c3: { rx: 340000, tx: 31000 },
+				c4: { rx: 24000, tx: 18000 },
+				c5: { rx: 165000, tx: 42000 },
+				c6: { rx: 260000, tx: 54000 },
+				c7: { rx: 721000, tx: 57000 },
+				c8: { rx: 140000, tx: 14000 },
+				c9: { rx: 65000, tx: 16000 },
+				c10: { rx: 380000, tx: 52000 },
+				c11: { rx: 280000, tx: 52000 },
+				c12: { rx: 145000, tx: 32000 },
+				c13: { rx: 120000, tx: 24000 },
+				c14: { rx: 310000, tx: 58000 },
+				c15: { rx: 185000, tx: 44000 },
+				c16: { rx: 48000, tx: 510000 },
+				c17: { rx: 165000, tx: 28000 },
+				c18: { rx: 210000, tx: 28000 },
+				c19: { rx: 12000, tx: 8500 },
+				c20: { rx: 42000, tx: 9000 },
+				c21: { rx: 265000, tx: 22000 },
+				c22: { rx: 185000, tx: 24000 },
+				c23: { rx: 18000, tx: 36000 },
+				c24: { rx: 0, tx: 0 },
+				c25: { rx: 0, tx: 0 }
+			};
+
+			var fastRing = [];
+			function buildFastIfacesPayload() {
+				return ifaces.map(function(ifc) {
+					return {
+						name: ifc.name,
+						up: !!ifc.up || ifc.state === 'up',
+						rx_bps: ifc.rx_bps || 0,
+						tx_bps: ifc.tx_bps || 0,
+						rx_pps: ifc.rx_pps || 0,
+						tx_pps: ifc.tx_pps || 0,
+						rx_bytes: ifc.rx_bytes || 0,
+						tx_bytes: ifc.tx_bytes || 0,
+						rx_packets: ifc.rx_packets || 0,
+						tx_packets: ifc.tx_packets || 0,
+						rx_errors: ifc.rx_errors || 0,
+						tx_errors: ifc.tx_errors || 0,
+						rx_dropped: ifc.rx_dropped || 0,
+						tx_dropped: ifc.tx_dropped || 0
+					};
+				});
+			}
+			function pushFastRingSample(tsMs) {
+				var ifMap = {};
+				ifaces.forEach(function(ifc) {
+					ifMap[ifc.name] = {
+						rx_bps: ifc.rx_bps || 0,
+						tx_bps: ifc.tx_bps || 0,
+						rx_pps: ifc.rx_pps || 0,
+						tx_pps: ifc.tx_pps || 0,
+						err_rate: ifc.err_rate || 0,
+						drop_rate: ifc.drop_rate || 0
+					};
+				});
+				fastRing.push({
+					ts_ms: tsMs,
+					sys: {
+						cpu_pct: status.cpu_pct,
+						mem_used_pct: status.mem_used_pct,
+						load: status.load[0],
+						conntrack_count: status.conntrack_count,
+						conntrack_max: status.conntrack_max
+					},
+					ifaces: ifMap
+				});
+				if (fastRing.length > 180) fastRing.shift();
+			}
+			(function seedFastRing() {
+				var nowMs = Date.now();
+				for (var i = 45; i >= 1; i--) {
+					var wave = 1 + 0.14 * Math.sin(i * 0.45);
+					var tsMs = nowMs - i * 2000;
+					var ifMap = {};
+					ifaces.forEach(function(ifc) {
+						ifMap[ifc.name] = {
+							rx_bps: Math.round((ifc.rx_bps || 0) * wave),
+							tx_bps: Math.round((ifc.tx_bps || 0) * wave),
+							rx_pps: Math.round((ifc.rx_pps || 0) * wave),
+							tx_pps: Math.round((ifc.tx_pps || 0) * wave),
+							err_rate: ifc.err_rate || 0,
+							drop_rate: ifc.drop_rate || 0
+						};
+					});
+					fastRing.push({
+						ts_ms: tsMs,
+						sys: {
+							cpu_pct: Number((18.4 + 4.2 * Math.sin(i * 0.35)).toFixed(1)),
+							mem_used_pct: Number((27.5 + 0.8 * Math.cos(i * 0.25)).toFixed(1)),
+							load: Number((0.40 + 0.12 * Math.sin(i * 0.3)).toFixed(2)),
+							conntrack_count: 340 + (i % 12),
+							conntrack_max: status.conntrack_max
+						},
+						ifaces: ifMap
+					});
+				}
+			})();
+
+			var totalNonUnderlayRxBytes = 29450200100;
+			var totalNonUnderlayTxBytes = 3914010000;
+
+			function pad2(n) { return n < 10 ? '0' + n : String(n); }
+
+			function fmtBucketLabel(tsSec, mode) {
+				var d = new Date(tsSec * 1000);
+				if (mode === 'md') return pad2(d.getDate()) + '.' + pad2(d.getMonth() + 1);
+				return pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+			}
+
+			function makeSeededHistory() {
+				var nowSec = Math.floor(Date.now() / 1000);
+				function seedSeries(count, stepSec, rxScale, txScale) {
+					var arr = [];
+					var baseTs = Math.floor(nowSec / stepSec) * stepSec;
+					for (var i = count - 1; i >= 0; i--) {
+						var ts = baseTs - i * stepSec;
+						var wave = 0.72 + 0.38 * Math.abs(Math.sin((count - i) * 0.65));
+						var rxB = Math.round(rxScale * wave);
+						var txB = Math.round(txScale * (0.8 + 0.25 * Math.cos(i * 0.5)));
+						arr.push({
+							ts: ts,
+							rx_bytes: rxB,
+							tx_bytes: txB,
+							clients: {
+								'192.168.1.107': { name: 'DESKTOP', rx: Math.round(rxB * 0.46), tx: Math.round(txB * 0.49) },
+								'192.168.1.128': { name: 'S25U', rx: Math.round(rxB * 0.26), tx: Math.round(txB * 0.28) },
+								'192.168.1.208': { name: 'iPhone', rx: Math.round(rxB * 0.16), tx: Math.round(txB * 0.14) },
+								'192.168.1.151': { name: 'Galaxy Tab', rx: Math.round(rxB * 0.12), tx: Math.round(txB * 0.09) }
+							},
+							uplinks: {
+								eth1: { kind: 'wan', rx: Math.round(rxB * 0.56), tx: Math.round(txB * 0.52) },
+								awg0: { kind: 'vpn', rx: Math.round(rxB * 0.30), tx: Math.round(txB * 0.32) },
+								warp: { kind: 'vpn', rx: Math.round(rxB * 0.14), tx: Math.round(txB * 0.16) }
+							},
+							domains: {
+								'youtube.com': { rx: Math.round(rxB * 0.31), tx: Math.round(txB * 0.19) },
+								'github.com': { rx: Math.round(rxB * 0.27), tx: Math.round(txB * 0.32) },
+								'nflxvideo.net': { rx: Math.round(rxB * 0.22), tx: Math.round(txB * 0.12) },
+								't.me': { rx: Math.round(rxB * 0.12), tx: Math.round(txB * 0.21) },
+								'cloudflare-dns.com': { rx: Math.round(rxB * 0.08), tx: Math.round(txB * 0.16) }
+							}
+						});
+					}
+					return arr;
+				}
+				return {
+					series_5m: seedSeries(12, 300, 195000000, 34000000),
+					series_1h: seedSeries(24, 3600, 1650000000, 290000000),
+					series_1d: seedSeries(30, 86400, 24500000000, 4200000000)
+				};
+			}
+
+			var historyStore = makeSeededHistory();
+
+			function upsertHistoryBucket(series, widthSec, maxBuckets, nowSec, rxD, txD) {
+				if (rxD <= 0 && txD <= 0) return;
+				var bts = Math.floor(nowSec / widthSec) * widthSec;
+				var last = series.length ? series[series.length - 1] : null;
+				if (!last || last.ts !== bts) {
+					last = { ts: bts, rx_bytes: 0, tx_bytes: 0, clients: {}, uplinks: {}, domains: {} };
+					series.push(last);
+					if (series.length > maxBuckets) series.splice(0, series.length - maxBuckets);
+				}
+				last.rx_bytes += rxD;
+				last.tx_bytes += txD;
+				clients.forEach(function(c) {
+					var crx = (c.rx_bps || 0) * 2;
+					var ctx = (c.tx_bps || 0) * 2;
+					if (!last.clients[c.ip]) last.clients[c.ip] = { name: c.hostname || c.ip, rx: 0, tx: 0 };
+					last.clients[c.ip].rx += crx;
+					last.clients[c.ip].tx += ctx;
+				});
+				['eth1', 'awg0', 'warp'].forEach(function(udev) {
+					var inf = ifByName[udev];
+					if (!inf) return;
+					if (!last.uplinks[udev]) last.uplinks[udev] = { kind: inf.kind, rx: 0, tx: 0 };
+					last.uplinks[udev].rx += (inf.rx_bps || 0) * 2;
+					last.uplinks[udev].tx += (inf.tx_bps || 0) * 2;
+				});
+				connections.forEach(function(cn) {
+					if (!cn.domain || cn.is_management || cn.is_local_service) return;
+					if (!last.domains[cn.domain]) last.domains[cn.domain] = { rx: 0, tx: 0 };
+					last.domains[cn.domain].rx += (cn.rx_bps || 0) * 2;
+					last.domains[cn.domain].tx += (cn.tx_bps || 0) * 2;
+				});
+			}
+
+			function getHistoryMetrics() {
+				var count = historyStore.series_5m.length + historyStore.series_1h.length + historyStore.series_1d.length;
+				var bytes = count > 0 ? JSON.stringify(historyStore).length : 0;
+				return { buckets_count: count, storage_bytes: bytes };
+			}
+
+			function buildHistoryPayload(rangeArg) {
+				var r = String(rangeArg || '1h').trim().toLowerCase();
+				if (r !== '1h' && r !== '24h' && r !== '7d' && r !== '30d') r = '1h';
+				var nowSec = Math.floor(Date.now() / 1000);
+				var src = historyStore.series_5m;
+				var cutoff = (Math.floor(nowSec / 300) * 300) - (11 * 300);
+				var mode = 'hm';
+				if (r === '24h') {
+					src = historyStore.series_1h;
+					cutoff = (Math.floor(nowSec / 3600) * 3600) - (23 * 3600);
+				} else if (r === '7d') {
+					src = historyStore.series_1d;
+					cutoff = (Math.floor(nowSec / 86400) * 86400) - (6 * 86400);
+					mode = 'md';
+				} else if (r === '30d') {
+					src = historyStore.series_1d;
+					cutoff = (Math.floor(nowSec / 86400) * 86400) - (29 * 86400);
+					mode = 'md';
+				}
+				var series = [];
+				var totalRx = 0;
+				var totalTx = 0;
+				var aggCli = {};
+				var aggUp = {};
+				var aggDom = {};
+				src.forEach(function(b) {
+					if (b.ts < cutoff) return;
+					totalRx += b.rx_bytes;
+					totalTx += b.tx_bytes;
+					series.push({ ts: b.ts, label: fmtBucketLabel(b.ts, mode), rx_bytes: b.rx_bytes, tx_bytes: b.tx_bytes });
+					Object.keys(b.clients || {}).forEach(function(ip) {
+						var cs = b.clients[ip];
+						if (!aggCli[ip]) aggCli[ip] = { ip: ip, name: cs.name || ip, rx_bytes: 0, tx_bytes: 0 };
+						aggCli[ip].rx_bytes += cs.rx || 0;
+						aggCli[ip].tx_bytes += cs.tx || 0;
+					});
+					Object.keys(b.uplinks || {}).forEach(function(dev) {
+						var us = b.uplinks[dev];
+						if (!aggUp[dev]) aggUp[dev] = { dev: dev, kind: us.kind || 'wan', rx_bytes: 0, tx_bytes: 0 };
+						aggUp[dev].rx_bytes += us.rx || 0;
+						aggUp[dev].tx_bytes += us.tx || 0;
+					});
+					Object.keys(b.domains || {}).forEach(function(dom) {
+						var ds = b.domains[dom];
+						if (!aggDom[dom]) aggDom[dom] = { domain: dom, rx_bytes: 0, tx_bytes: 0 };
+						aggDom[dom].rx_bytes += ds.rx || 0;
+						aggDom[dom].tx_bytes += ds.tx || 0;
+					});
+				});
+				var topClients = Object.keys(aggCli).map(function(k) {
+					var o = aggCli[k];
+					o.total_bytes = o.rx_bytes + o.tx_bytes;
+					return o;
+				}).sort(function(a, b) { return b.total_bytes - a.total_bytes; }).slice(0, 15);
+				var topUplinks = Object.keys(aggUp).map(function(k) {
+					var o = aggUp[k];
+					o.total_bytes = o.rx_bytes + o.tx_bytes;
+					return o;
+				}).sort(function(a, b) { return b.total_bytes - a.total_bytes; }).slice(0, 10);
+				var topDomains = Object.keys(aggDom).map(function(k) {
+					var o = aggDom[k];
+					o.bytes = o.rx_bytes + o.tx_bytes;
+					return o;
+				}).sort(function(a, b) { return b.bytes - a.bytes; }).slice(0, 15);
+				return {
+					ok: true,
+					range: r,
+					bucket_sec: r === '1h' ? 300 : (r === '24h' ? 3600 : 86400),
+					history_path: status.history_path,
+					storage_bytes: getHistoryMetrics().storage_bytes,
+					total_rx_bytes: totalRx,
+					total_tx_bytes: totalTx,
+					series: series,
+					top_clients: topClients,
+					top_uplinks: topUplinks,
+					top_domains: topDomains
+				};
+			}
+
+			function buildTopDomainsPayload() {
+				var domMap = {};
+				dnsQueries.forEach(function(q) {
+					if (q.is_local_noise || !q.domain) return;
+					var rep = Number(q.repeat_count) || 1;
+					domMap[q.domain] = (domMap[q.domain] || 0) + rep;
+				});
+				return Object.keys(domMap).map(function(d) {
+					return { domain: d, count: domMap[d] };
+				}).sort(function(a, b) { return b.count - a.count; }).slice(0, 20);
+			}
+
+			function stepSimulation() {
+				tick++;
+				status.uptime = 412340 + Math.floor((Date.now() - startMs) / 1000);
+				status.cpu_pct = Number((18.4 + 4.5 * Math.sin(tick * 0.4)).toFixed(1));
+				status.mem_used_pct = Number((27.7 + 0.6 * Math.cos(tick * 0.25)).toFixed(1));
+				status.load = [
+					Number((0.42 + 0.14 * Math.sin(tick * 0.3)).toFixed(2)),
+					0.38,
+					0.35
+				];
+				status.conntrack_count = 335 + (tick % 16);
+				var uplinkAgg = { eth1: { rx: 0, tx: 0 }, awg0: { rx: 0, tx: 0 }, warp: { rx: 0, tx: 0 } };
+				var cliAgg = {};
+				var mgmtRx = 0;
+				var mgmtTx = 0;
+				var underlayRx = 0;
+				var underlayTx = 0;
+				var localRouterRx = 0;
+				var localRouterTx = 0;
+				var wanTransitRx = 0;
+				var wanTransitTx = 0;
+
+				connections.forEach(function(c, idx) {
+					var base = connBases[c.id] || { rx: 50000, tx: 18000 };
+					var factor = 1 + 0.16 * Math.sin(tick * 0.5 + idx * 0.8);
+					c.rx_bps = base.rx === 0 ? 0 : Math.max(4000, Math.round(base.rx * factor));
+					c.tx_bps = base.tx === 0 ? 0 : Math.max(2000, Math.round(base.tx * factor));
+					var dRx = c.rx_bps * 2;
+					var dTx = c.tx_bps * 2;
+					c.rx_bytes += dRx;
+					c.tx_bytes += dTx;
+
+					if (c.is_management) {
+						mgmtRx += c.rx_bps;
+						mgmtTx += c.tx_bps;
+						return;
+					}
+					if (c.is_underlay || c.underlay_for != null) {
+						underlayRx += c.rx_bps;
+						underlayTx += c.tx_bps;
+						uplinkAgg.eth1.rx += c.rx_bps;
+						uplinkAgg.eth1.tx += c.tx_bps;
+						return;
+					}
+					if (c.is_local_service || c.egress_dev === 'local') {
+						localRouterRx += c.rx_bps;
+						localRouterTx += c.tx_bps;
+						return;
+					}
+					var ed = c.egress_dev || 'eth1';
+					if (!uplinkAgg[ed]) uplinkAgg[ed] = { rx: 0, tx: 0 };
+					uplinkAgg[ed].rx += c.rx_bps;
+					uplinkAgg[ed].tx += c.tx_bps;
+					if (c.is_router) {
+						localRouterRx += c.rx_bps;
+						localRouterTx += c.tx_bps;
+					} else {
+						wanTransitRx += c.rx_bps;
+						wanTransitTx += c.tx_bps;
+						if (!cliAgg[c.client_ip]) cliAgg[c.client_ip] = { rx: 0, tx: 0, count: 0, uplinks: {} };
+						cliAgg[c.client_ip].rx += c.rx_bps;
+						cliAgg[c.client_ip].tx += c.tx_bps;
+						cliAgg[c.client_ip].count++;
+						if (!cliAgg[c.client_ip].uplinks[ed]) cliAgg[c.client_ip].uplinks[ed] = { rx: 0, tx: 0, conns: 0 };
+						cliAgg[c.client_ip].uplinks[ed].rx += c.rx_bps;
+						cliAgg[c.client_ip].uplinks[ed].tx += c.tx_bps;
+						cliAgg[c.client_ip].uplinks[ed].conns++;
+						if (clientUplinkBaseBytes[c.client_ip] && clientUplinkBaseBytes[c.client_ip][ed]) {
+							clientUplinkBaseBytes[c.client_ip][ed].rx_bytes += dRx;
+							clientUplinkBaseBytes[c.client_ip][ed].tx_bytes += dTx;
+						}
+					}
+				});
+
+				Object.keys(bgClientBases).forEach(function(ip, idx) {
+					var b = bgClientBases[ip];
+					var f = 1 + 0.12 * Math.cos(tick * 0.4 + idx);
+					var r = Math.round(b.rx * f);
+					var t = Math.round(b.tx * f);
+					wanTransitRx += r;
+					wanTransitTx += t;
+					if (!cliAgg[ip]) cliAgg[ip] = { rx: 0, tx: 0, count: b.conns, uplinks: {} };
+					cliAgg[ip].rx += r;
+					cliAgg[ip].tx += t;
+					cliAgg[ip].count = b.conns;
+					if (!cliAgg[ip].uplinks[b.dev]) cliAgg[ip].uplinks[b.dev] = { rx: 0, tx: 0, conns: b.conns };
+					cliAgg[ip].uplinks[b.dev].rx += r;
+					cliAgg[ip].uplinks[b.dev].tx += t;
+					if (!uplinkAgg[b.dev]) uplinkAgg[b.dev] = { rx: 0, tx: 0 };
+					uplinkAgg[b.dev].rx += r;
+					uplinkAgg[b.dev].tx += t;
+				});
+
+				totalNonUnderlayRxBytes += (wanTransitRx + localRouterRx) * 2;
+				totalNonUnderlayTxBytes += (wanTransitTx + localRouterTx) * 2;
+
+				var wanRx = 0;
+				var wanTx = 0;
+				['eth1', 'awg0', 'warp'].forEach(function(udev) {
+					var inf = ifByName[udev];
+					var ag = uplinkAgg[udev] || { rx: 0, tx: 0 };
+					inf.rx_bps = ag.rx;
+					inf.tx_bps = ag.tx;
+					inf.rx_pps = Math.max(1, Math.round(ag.rx / 1080));
+					inf.tx_pps = Math.max(1, Math.round(ag.tx / 720));
+					inf.rx_bytes += ag.rx * 2;
+					inf.tx_bytes += ag.tx * 2;
+					inf.rx_packets += inf.rx_pps * 2;
+					inf.tx_packets += inf.tx_pps * 2;
+					wanRx += ag.rx;
+					wanTx += ag.tx;
+				});
+
+				var eth1 = ifByName.eth1;
+				eth1.rx_drops += 30;
+				eth1.drop_delta = 30;
+				eth1.drop_rate = 15.0;
+				eth1.hw_errors = 0;
+				eth1.hw_err_delta = 0;
+				eth1.err_delta = 0;
+				eth1.err_rate = 0;
+
+				var lan1 = ifByName.lan1;
+				var lan4 = ifByName.lan4;
+				var eth0 = ifByName.eth0;
+				var ap24 = ifByName['phy0-ap0'];
+				var ap5 = ifByName['phy1-ap0'];
+				var apGuest5 = ifByName['phy1-ap1'];
+				var apIot24 = ifByName['phy0-ap1'];
+				var wg1If = ifByName.wg1;
+				var brIf = ifByName['br-lan'];
+				var brGuestIf = ifByName['br-guest'];
+				var brIotIf = ifByName['br-iot'];
+
+				var lan1Rx = 0, lan1Tx = 0;
+				var lan4Rx = 0, lan4Tx = 0;
+				var ap24Rx = 0, ap24Tx = 0;
+				var ap5Rx = 0, ap5Tx = 0;
+				var apGuest5Rx = 0, apGuest5Tx = 0;
+				var apIot24Rx = 0, apIot24Tx = 0;
+				var wg1Rx = 0, wg1Tx = 0;
+
+				clients.forEach(function(cl) {
+					var ca = cliAgg[cl.ip] || { rx: 0, tx: 0, count: 0, uplinks: {} };
+					cl.rx_bps = ca.rx;
+					cl.tx_bps = ca.tx;
+					cl.rx_bytes += ca.rx * 2;
+					cl.tx_bytes += ca.tx * 2;
+					cl.conn_count = ca.count;
+
+					if (cl.entity_type === 'vpn_peer' || cl.port === 'wg1') {
+						wg1Rx += cl.tx_bps;
+						wg1Tx += cl.rx_bps;
+					} else if (cl.port === 'lan1') {
+						lan1Rx += cl.tx_bps;
+						lan1Tx += cl.rx_bps;
+					} else if (cl.port === 'lan4') {
+						lan4Rx += cl.tx_bps;
+						lan4Tx += cl.rx_bps;
+					} else if (cl.port === 'phy0-ap0') {
+						ap24Rx += cl.tx_bps;
+						ap24Tx += cl.rx_bps;
+					} else if (cl.port === 'phy1-ap0') {
+						ap5Rx += cl.tx_bps;
+						ap5Tx += cl.rx_bps;
+					} else if (cl.port === 'phy1-ap1') {
+						apGuest5Rx += cl.tx_bps;
+						apGuest5Tx += cl.rx_bps;
+					} else if (cl.port === 'phy0-ap1') {
+						apIot24Rx += cl.tx_bps;
+						apIot24Tx += cl.rx_bps;
+					}
+
+					var baseMap = clientUplinkBaseBytes[cl.ip] || {};
+					var seenDev = {};
+					var stats = [];
+					Object.keys(baseMap).forEach(function(dev) {
+						seenDev[dev] = true;
+						var ua = ca.uplinks[dev] || { rx: 0, tx: 0, conns: 0 };
+						stats.push({
+							dev: dev,
+							kind: baseMap[dev].kind,
+							rx_bps: ua.rx,
+							tx_bps: ua.tx,
+							rx_bytes: baseMap[dev].rx_bytes,
+							tx_bytes: baseMap[dev].tx_bytes,
+							conns: ua.conns
+						});
+					});
+					Object.keys(ca.uplinks).forEach(function(dev) {
+						if (seenDev[dev]) return;
+						var ua = ca.uplinks[dev];
+						stats.push({
+							dev: dev,
+							kind: (ifByName[dev] && ifByName[dev].kind) || 'wan',
+							rx_bps: ua.rx,
+							tx_bps: ua.tx,
+							rx_bytes: Math.max(ua.rx * 600, cl.rx_bytes),
+							tx_bytes: Math.max(ua.tx * 600, cl.tx_bytes),
+							conns: ua.conns
+						});
+					});
+					stats.sort(function(a, b) {
+						var sa = a.rx_bps + a.tx_bps;
+						var sb = b.rx_bps + b.tx_bps;
+						if (sb !== sa) return sb - sa;
+						return (b.rx_bytes + b.tx_bytes) - (a.rx_bytes + a.tx_bytes);
+					});
+					cl.uplink_stats = stats;
+				});
+
+				clients.sort(function(a, b) {
+					return (b.rx_bps + b.tx_bps) - (a.rx_bps + a.tx_bps);
+				});
+
+				lan1.rx_bps = lan1Rx;
+				lan1.tx_bps = lan1Tx;
+				lan1.rx_pps = Math.max(0, Math.round(lan1Rx / 950));
+				lan1.tx_pps = Math.max(0, Math.round(lan1Tx / 1180));
+				lan1.rx_bytes += lan1Rx * 2;
+				lan1.tx_bytes += lan1Tx * 2;
+
+				lan4.rx_bps = lan4Rx;
+				lan4.tx_bps = lan4Tx;
+				lan4.rx_pps = Math.max(0, Math.round(lan4Rx / 600));
+				lan4.tx_pps = Math.max(0, Math.round(lan4Tx / 1080));
+				lan4.rx_bytes += lan4Rx * 2;
+				lan4.tx_bytes += lan4Tx * 2;
+
+				eth0.rx_bps = lan1Rx + lan4Rx;
+				eth0.tx_bps = lan1Tx + lan4Tx;
+				eth0.rx_pps = lan1.rx_pps + lan4.rx_pps;
+				eth0.tx_pps = lan1.tx_pps + lan4.tx_pps;
+				eth0.rx_bytes += eth0.rx_bps * 2;
+				eth0.tx_bytes += eth0.tx_bps * 2;
+
+				ap24.rx_bps = ap24Rx;
+				ap24.tx_bps = ap24Tx;
+				ap24.rx_pps = Math.max(0, Math.round(ap24Rx / 650));
+				ap24.tx_pps = Math.max(0, Math.round(ap24Tx / 1050));
+				ap24.rx_bytes += ap24Rx * 2;
+				ap24.tx_bytes += ap24Tx * 2;
+
+				ap5.rx_bps = ap5Rx;
+				ap5.tx_bps = ap5Tx;
+				ap5.rx_pps = Math.max(0, Math.round(ap5Rx / 790));
+				ap5.tx_pps = Math.max(0, Math.round(ap5Tx / 1150));
+				ap5.rx_bytes += ap5Rx * 2;
+				ap5.tx_bytes += ap5Tx * 2;
+
+				apGuest5.rx_bps = apGuest5Rx;
+				apGuest5.tx_bps = apGuest5Tx;
+				apGuest5.rx_pps = Math.max(0, Math.round(apGuest5Rx / 620));
+				apGuest5.tx_pps = Math.max(0, Math.round(apGuest5Tx / 1020));
+				apGuest5.rx_bytes += apGuest5Rx * 2;
+				apGuest5.tx_bytes += apGuest5Tx * 2;
+
+				apIot24.rx_bps = apIot24Rx;
+				apIot24.tx_bps = apIot24Tx;
+				apIot24.rx_pps = Math.max(0, Math.round(apIot24Rx / 750));
+				apIot24.tx_pps = Math.max(0, Math.round(apIot24Tx / 720));
+				apIot24.rx_bytes += apIot24Rx * 2;
+				apIot24.tx_bytes += apIot24Tx * 2;
+
+				wg1If.rx_bps = wg1Rx;
+				wg1If.tx_bps = wg1Tx;
+				wg1If.rx_pps = Math.max(0, Math.round(wg1Rx / 830));
+				wg1If.tx_pps = Math.max(0, Math.round(wg1Tx / 850));
+				wg1If.rx_bytes += wg1Rx * 2;
+				wg1If.tx_bytes += wg1Tx * 2;
+
+				var nasCli = cliAgg['192.168.1.199'] || { rx: 0, tx: 0 };
+				var rogueCli = cliAgg['10.94.193.180'] || { rx: 0, tx: 0 };
+				brIf.rx_bps = lan1Rx + ap24Rx + ap5Rx + nasCli.tx + rogueCli.tx;
+				brIf.tx_bps = lan1Tx + ap24Tx + ap5Tx + nasCli.rx + rogueCli.rx;
+				brIf.rx_pps = lan1.rx_pps + ap24.rx_pps + ap5.rx_pps;
+				brIf.tx_pps = lan1.tx_pps + ap24.tx_pps + ap5.tx_pps;
+				brIf.rx_bytes += brIf.rx_bps * 2;
+				brIf.tx_bytes += brIf.tx_bps * 2;
+
+				brGuestIf.rx_bps = apGuest5Rx;
+				brGuestIf.tx_bps = apGuest5Tx;
+				brGuestIf.rx_pps = apGuest5.rx_pps;
+				brGuestIf.tx_pps = apGuest5.tx_pps;
+				brGuestIf.rx_bytes += brGuestIf.rx_bps * 2;
+				brGuestIf.tx_bytes += brGuestIf.tx_bps * 2;
+
+				brIotIf.rx_bps = lan4Rx + apIot24Rx;
+				brIotIf.tx_bps = lan4Tx + apIot24Tx;
+				brIotIf.rx_pps = lan4.rx_pps + apIot24.rx_pps;
+				brIotIf.tx_pps = lan4.tx_pps + apIot24.tx_pps;
+				brIotIf.rx_bytes += brIotIf.rx_bps * 2;
+				brIotIf.tx_bytes += brIotIf.tx_bps * 2;
+
+				pushFastRingSample(Date.now());
+
+				uplinkHealth.forEach(function(uh) {
+					if (uh.dev === 'eth1') {
+						uh.rtt_ms = null;
+						uh.loss_pct = null;
+						uh.health_status = 'icmp_filtered';
+						uh.status_label = 'ICMP filtered';
+						uh.reachable = true;
+					} else if (uh.dev === 'awg0') {
+						uh.rtt_ms = Math.round((34.2 + Math.sin(tick * 0.35) * 2.1) * 10) / 10;
+						uh.loss_pct = 0;
+						uh.health_status = 'ok';
+						uh.status_label = 'OK';
+						uh.reachable = true;
+						uh.latest_handshake_sec = 86 + (tick % 24);
+						uh.sli_samples = Math.min(30, 18 + tick);
+						uh.sli_loss_pct = 0;
+						uh.sli_p50_ms = Math.round((33.5 + Math.sin(tick * 0.2) * 1.4) * 10) / 10;
+						uh.sli_p95_ms = Math.round((40.8 + Math.cos(tick * 0.25) * 2.2) * 10) / 10;
+						uh.sli_jitter_ms = Math.round((2.3 + Math.abs(Math.sin(tick * 0.3)) * 1.1) * 10) / 10;
+					} else if (uh.dev === 'warp') {
+						uh.rtt_ms = Math.round((24.5 + Math.sin(tick * 0.4) * 1.3) * 10) / 10;
+						uh.loss_pct = (tick % 11 === 0) ? 3.3 : 0;
+						uh.health_status = 'ok';
+						uh.status_label = 'OK';
+						uh.reachable = true;
+						uh.latest_handshake_sec = 86 + (tick % 24);
+						uh.sli_samples = Math.min(30, 18 + tick);
+						uh.sli_loss_pct = uh.loss_pct;
+						uh.sli_p50_ms = Math.round((24.0 + Math.sin(tick * 0.25) * 1.1) * 10) / 10;
+						uh.sli_p95_ms = Math.round((29.5 + Math.cos(tick * 0.3) * 1.9) * 10) / 10;
+						uh.sli_jitter_ms = Math.round((1.8 + Math.abs(Math.cos(tick * 0.35)) * 0.9) * 10) / 10;
+					} else if (uh.dev === 'wg1') {
+						uh.rtt_ms = null;
+						uh.loss_pct = null;
+						uh.health_status = 'ok';
+						uh.status_label = 'Server';
+						uh.reachable = true;
+						uh.latest_handshake_sec = 32 + (tick % 20);
+					}
+					var uIf = ifByName[uh.dev];
+					if (uIf && uh.kind === 'vpn') {
+						uh.transfer_rx = uIf.rx_bytes;
+						uh.transfer_tx = uIf.tx_bytes;
+					}
+				});
+
+				wgPeers.forEach(function(wp) {
+					if (wp.dev === 'awg0' || wp.dev === 'warp') {
+						wp.latest_handshake_sec = 86 + (tick % 24);
+						var inf = ifByName[wp.dev];
+						if (inf) {
+							wp.transfer_rx = inf.rx_bytes;
+							wp.transfer_tx = inf.tx_bytes;
+						}
+					} else if (wp.dev === 'wg1') {
+						wp.latest_handshake_sec = (wp.endpoint_ip === '192.168.1.128' ? 32 : 64) + (tick % 20);
+					}
+				});
+
+				clients.forEach(function(cl, cIdx) {
+					if (cl.is_wifi && cl.wifi) {
+						var retDelta = ((tick + cIdx) % 3 === 0) ? 2 : 1;
+						cl.wifi.tx_retries = (cl.wifi.tx_retries || 0) + retDelta;
+						if ((tick + cIdx) % 13 === 0) cl.wifi.tx_failed = (cl.wifi.tx_failed || 0) + 1;
+						var baseRetry = Number(cl.wifi.retry_pct || 2.0);
+						cl.wifi.retry_pct = Math.max(0.2, Number((baseRetry + 0.3 * Math.sin(tick * 0.3 + cIdx)).toFixed(1)));
+					}
+				});
+
+				kernelNet.out_segs_delta = 410 + Math.round(90 * Math.sin(tick * 0.55));
+				kernelNet.retrans_delta = (tick % 7 === 0) ? 3 : ((tick % 3 === 0) ? 1 : 0);
+				kernelNet.retrans_total += kernelNet.retrans_delta;
+				kernelNet.retrans_pct = Number((kernelNet.retrans_delta * 100 / Math.max(1, kernelNet.out_segs_delta)).toFixed(1));
+				kernelNet.out_rsts_delta = (tick % 5 === 0) ? 1 : 0;
+				kernelNet.timeouts_delta = (tick % 9 === 0) ? 1 : 0;
+				kernelNet.conntrack_count = status.conntrack_count;
+				kernelNet.conntrack_max = status.conntrack_max;
+				kernelNet.conntrack_pct = Math.round((status.conntrack_count * 100) / Math.max(1, status.conntrack_max));
+				kernelNet.fd_used = 412 + (tick % 12);
+				kernelNet.fd_pct = Math.round((kernelNet.fd_used * 100) / kernelNet.fd_max);
+				if (kernelNet.qdiscs && kernelNet.qdiscs.length) {
+					var qd = (tick % 4 === 0) ? 2 : ((tick % 2 === 0) ? 1 : 0);
+					var qo = 3 + (tick % 5);
+					kernelNet.qdiscs[0].dropped_delta = qd;
+					kernelNet.qdiscs[0].overlimits_delta = qo;
+					kernelNet.qdiscs[0].dropped += qd;
+					kernelNet.qdiscs[0].overlimits += qo;
+				}
+
+				proxyState.conns.forEach(function(pc, pIdx) {
+					var pf = 1 + 0.14 * Math.sin(tick * 0.45 + pIdx * 0.9);
+					pc.dl_bps = Math.max(8000, Math.round(pc.dl_bps * (0.94 + 0.08 * pf)));
+					pc.ul_bps = Math.max(2000, Math.round(pc.ul_bps * (0.94 + 0.08 * pf)));
+					pc.dl_bytes += pc.dl_bps * 2;
+					pc.ul_bytes += pc.ul_bps * 2;
+				});
+
+				var nowSec = Math.floor(Date.now() / 1000);
+				upsertHistoryBucket(historyStore.series_5m, 300, 12, nowSec, wanTransitRx * 2, wanTransitTx * 2);
+				upsertHistoryBucket(historyStore.series_1h, 3600, 24, nowSec, wanTransitRx * 2, wanTransitTx * 2);
+				upsertHistoryBucket(historyStore.series_1d, 86400, 30, nowSec, wanTransitRx * 2, wanTransitTx * 2);
+				return {
+					mgmtRx: mgmtRx,
+					mgmtTx: mgmtTx,
+					underlayRx: underlayRx,
+					underlayTx: underlayTx,
+					localRouterRx: localRouterRx,
+					localRouterTx: localRouterTx,
+					wanTransitRx: wanTransitRx,
+					wanTransitTx: wanTransitTx
+				};
+			}
+
+			var fastTick = 0;
+			function stepFastStats() {
+				fastTick++;
+				var nowMs = Date.now();
+				status.uptime = 412340 + Math.floor((nowMs - startMs) / 1000);
+				status.cpu_pct = Number((18.4 + 4.5 * Math.sin((tick * 4 + fastTick) * 0.35)).toFixed(1));
+				status.mem_used_pct = Number((27.7 + 0.6 * Math.cos((tick * 4 + fastTick) * 0.2)).toFixed(1));
+				status.conntrack_count = 335 + ((tick + fastTick) % 16);
+				var jitter = 1 + 0.04 * Math.sin(fastTick * 0.9);
+				ifaces.forEach(function(ifc) {
+					if ((ifc.rx_bps || 0) > 0) {
+						ifc.rx_bps = Math.max(1000, Math.round(ifc.rx_bps * (0.98 + 0.04 * jitter)));
+						ifc.rx_pps = Math.max(1, Math.round(ifc.rx_bps / 980));
+					}
+					if ((ifc.tx_bps || 0) > 0) {
+						ifc.tx_bps = Math.max(1000, Math.round(ifc.tx_bps * (0.98 + 0.04 * jitter)));
+						ifc.tx_pps = Math.max(1, Math.round(ifc.tx_bps / 920));
+					}
+				});
+				pushFastRingSample(nowMs);
+				return nowMs;
+			}
+
+			function buildProxyDataPayload() {
+				var totDlBytes = 0;
+				var totUlBytes = 0;
+				var totDlBps = 0;
+				var totUlBps = 0;
+				var cliAcc = {};
+				var outAcc = {};
+				var ruleAcc = {};
+				var outConns = proxyState.conns.map(function(rc) {
+					totDlBytes += rc.dl_bytes || 0;
+					totUlBytes += rc.ul_bytes || 0;
+					totDlBps += rc.dl_bps || 0;
+					totUlBps += rc.ul_bps || 0;
+
+					var obKey = rc.final_node || rc.outbound || 'DIRECT';
+					var cKey = rc.src_ip || 'unknown';
+					if (!cliAcc[cKey]) {
+						cliAcc[cKey] = {
+							ip: cKey,
+							name: rc.client_name || cKey,
+							mac: rc.client_mac || '',
+							active_conns: 0,
+							dl_bps: 0,
+							ul_bps: 0,
+							dl_bytes: 0,
+							ul_bytes: 0,
+							_ob: {},
+							_dom: {}
+						};
+					}
+					var ca = cliAcc[cKey];
+					ca.active_conns++;
+					ca.dl_bps += rc.dl_bps || 0;
+					ca.ul_bps += rc.ul_bps || 0;
+					ca.dl_bytes += rc.dl_bytes || 0;
+					ca.ul_bytes += rc.ul_bytes || 0;
+					ca._ob[obKey] = (ca._ob[obKey] || 0) + 1;
+					var dLbl = rc.host || rc.dst_ip || '';
+					if (dLbl) ca._dom[dLbl] = (ca._dom[dLbl] || 0) + (rc.dl_bps || 0) + (rc.ul_bps || 0) + 1;
+
+					if (!outAcc[obKey]) {
+						outAcc[obKey] = { name: obKey, active_conns: 0, dl_bps: 0, ul_bps: 0, dl_bytes: 0, ul_bytes: 0 };
+					}
+					var oa = outAcc[obKey];
+					oa.active_conns++;
+					oa.dl_bps += rc.dl_bps || 0;
+					oa.ul_bps += rc.ul_bps || 0;
+					oa.dl_bytes += rc.dl_bytes || 0;
+					oa.ul_bytes += rc.ul_bytes || 0;
+
+					var rKey = rc.rule ? (rc.rule_payload ? (rc.rule + ':' + rc.rule_payload) : rc.rule) : 'MATCH';
+					if (!ruleAcc[rKey]) {
+						ruleAcc[rKey] = { rule: rKey, active_conns: 0, dl_bps: 0, ul_bps: 0, dl_bytes: 0, ul_bytes: 0 };
+					}
+					var ra = ruleAcc[rKey];
+					ra.active_conns++;
+					ra.dl_bps += rc.dl_bps || 0;
+					ra.ul_bps += rc.ul_bps || 0;
+					ra.dl_bytes += rc.dl_bytes || 0;
+					ra.ul_bytes += rc.ul_bytes || 0;
+
+					return JSON.parse(JSON.stringify(rc));
+				});
+
+				var cmpTraffic = function(a, b) {
+					var sa = (a.dl_bps || 0) + (a.ul_bps || 0);
+					var sb = (b.dl_bps || 0) + (b.ul_bps || 0);
+					if (sb !== sa) return sb - sa;
+					return ((b.dl_bytes || 0) + (b.ul_bytes || 0)) - ((a.dl_bytes || 0) + (a.ul_bytes || 0));
+				};
+
+				var byClient = Object.keys(cliAcc).map(function(k) {
+					var ca = cliAcc[k];
+					var topOb = Object.keys(ca._ob).sort(function(a, b) { return ca._ob[b] - ca._ob[a]; })[0] || '';
+					var topDoms = Object.keys(ca._dom).sort(function(a, b) { return ca._dom[b] - ca._dom[a]; }).slice(0, 5);
+					return {
+						ip: ca.ip,
+						name: ca.name,
+						mac: ca.mac,
+						active_conns: ca.active_conns,
+						dl_bps: ca.dl_bps,
+						ul_bps: ca.ul_bps,
+						dl_bytes: ca.dl_bytes,
+						ul_bytes: ca.ul_bytes,
+						top_outbound: topOb,
+						top_domains: topDoms
+					};
+				}).sort(cmpTraffic);
+
+				var byOutbound = Object.keys(outAcc).map(function(k) { return outAcc[k]; }).sort(cmpTraffic);
+				var byRule = Object.keys(ruleAcc).map(function(k) { return ruleAcc[k]; }).sort(cmpTraffic);
+
+				var groupsOut = proxyState.groups.map(function(g) {
+					var hMs = (g.now && proxyState.nodes_delay[g.now] !== undefined)
+						? proxyState.nodes_delay[g.now]
+						: (proxyState.nodes_delay[g.name] !== undefined ? proxyState.nodes_delay[g.name] : null);
+					return {
+						name: g.name,
+						type: g.type,
+						now: g.now,
+						all: g.all.slice(),
+						history_delay_ms: hMs
+					};
+				});
+
+				return {
+					status: {
+						detected: clashStatus.detected,
+						pkg: clashStatus.pkg,
+						engine: clashStatus.engine,
+						api_url: clashStatus.api_url,
+						ui_url: clashStatus.api_url + '/ui/',
+						reachable: clashStatus.reachable,
+						auth_ok: clashStatus.auth_ok,
+						error: clashStatus.error,
+						version: proxyState.version,
+						mode: proxyState.mode,
+						has_secret: false
+					},
+					summary: {
+						active_connections: outConns.length,
+						total_dl_bytes: totDlBytes,
+						total_ul_bytes: totUlBytes,
+						dl_bps: totDlBps,
+						ul_bps: totUlBps,
+						memory_inuse: proxyState.memory_inuse
+					},
+					groups: groupsOut,
+					nodes_delay: JSON.parse(JSON.stringify(proxyState.nodes_delay)),
+					connections: outConns,
+					by_client: byClient,
+					by_outbound: byOutbound,
+					by_rule: byRule
+				};
+			}
+
+			function buildOutageTriagePayload() {
+				var activeGrp = proxyState.groups[0];
+				var activeNode = (activeGrp && activeGrp.now) ? activeGrp.now : 'awg-eu-01';
+				var nodeDelay = proxyState.nodes_delay[activeNode] || 34;
+				return {
+					ok: true,
+					ts: Math.floor(Date.now() / 1000),
+					wan_dev: 'eth1',
+					ipv4_default: true,
+					ipv6_default: false,
+					hops: [
+						{ ttl: 1, ip: '5.227.60.5', rtt_ms: 1.4, reached: false },
+						{ ttl: 2, ip: '10.220.4.1', rtt_ms: 4.8, reached: false },
+						{ ttl: 3, ip: '1.1.1.1', rtt_ms: 14.2, reached: true }
+					],
+					mtu: { supported: true, ok_1472: true, ok_1280: null },
+					kernel_net: JSON.parse(JSON.stringify(kernelNet)),
+					verdict: {
+						severity: 'ok',
+						layer: 'OK',
+						title: 'Все слои сети работают штатно',
+						detail: 'Физика, шлюз, маршрут, внешний WAN, DNS и туннель в норме.'
+					},
+					steps: [
+						{ id: 'l1_link', title: 'L1 Физика', status: 'ok', summary: 'eth1 UP · 1000M' },
+						{ id: 'l2_gw', title: 'L2 Шлюз', status: 'ok', summary: '5.227.60.5 · ARP REACHABLE · 1.4ms' },
+						{ id: 'l3_route', title: 'L3 Маршрут', status: 'ok', summary: 'IPv4: OK · IPv6: нет' },
+						{ id: 'bypass_wan', title: 'WAN Выход', status: 'ok', summary: '1.1.1.1 OK · 14.2ms' },
+						{ id: 'mtu', title: 'MTU / DF', status: 'ok', summary: '1472B DF OK (MTU 1500)' },
+						{ id: 'dns', title: 'DNS', status: 'ok', summary: 'dnsmasq 127.0.0.1: 2.1ms · Проба DNS (127.0.0.42#53, лок. прокси): 21ms' },
+						{ id: 'tunnel', title: 'Proxy / VPN', status: 'ok', summary: activeNode + ' · ' + nodeDelay + 'ms' }
+					]
+				};
+			}
+
+			function buildIncidentsPayload() {
+				var nowS = Math.floor(Date.now() / 1000);
+				return {
+					ok: true,
+					ts: nowS,
+					state_events: [
+						{ ts: nowS - 1800, source: 'state', severity: 'warn', tag: 'awg0', message: 'Статус awg0: OK → Handshake stale (192s)' },
+						{ ts: nowS - 1740, source: 'state', severity: 'ok', tag: 'awg0', message: 'Статус awg0: Handshake stale → OK' }
+					],
+					syslog_events: [
+						{ ts: nowS - 3600, source: 'logread', severity: 'ok', tag: 'netifd', repeat_count: 1, message: 'Interface \'wan\' is now up (eth1, 1000Mb/s Full)' },
+						{ ts: nowS - 1200, source: 'logread', severity: 'info', tag: 'sing-box', repeat_count: 1, message: 'clash api listening on 127.0.0.1:9090' },
+						{ ts: nowS - 420, source: 'logread', severity: 'warn', tag: 'dnsmasq', repeat_count: 1, message: 'nameserver 127.0.0.42#5353 slow response (185ms)' },
+						{ ts: nowS - 85, source: 'logread', severity: 'err', tag: 'dnsmasq', repeat_count: 14, message: 'Sun Nov 29 13:18:10 2026 daemon.info dnsmasq[1]: 814 192.168.1.208/58088 reply error is REFUSED' },
+						{ ts: nowS - 82, source: 'logread', severity: 'err', tag: 'dnsmasq', repeat_count: 1, message: 'Sun Nov 29 13:18:13 2026 daemon.info dnsmasq[1]: 815 192.168.1.208/58102 reply error is REFUSED' },
+						{ ts: nowS - 79, source: 'logread', severity: 'err', tag: 'dnsmasq', repeat_count: 1, message: 'Sun Nov 29 13:18:16 2026 daemon.info dnsmasq[1]: 816 192.168.1.208/58144 reply error is REFUSED' }
+					]
+				};
+			}
+
+			return {
+				call: function(method, args) {
+					args = args || [];
+					if (method === 'getStatus') {
+						return Promise.resolve(JSON.parse(JSON.stringify(status)));
+					}
+					if (method === 'getFastStats') {
+						var tFast0 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+						var arg0 = args[0];
+						var includeRing = arg0 === true || (arg0 && typeof arg0 === 'object' && arg0.include_ring === true);
+						var nowMs = stepFastStats();
+						var res = {
+							timestamp_ms: nowMs,
+							perf: { total_ms: Math.max(2, Math.round(((typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now()) - tFast0 + 4)) },
+							router: {
+								uptime: status.uptime,
+								load: status.load.slice(),
+								cpu_pct: status.cpu_pct,
+								mem_used_pct: status.mem_used_pct,
+								conntrack_count: status.conntrack_count,
+								conntrack_max: status.conntrack_max
+							},
+							interfaces: buildFastIfacesPayload()
+						};
+						if (includeRing)
+							res.ring = JSON.parse(JSON.stringify(fastRing));
+						return Promise.resolve(res);
+					}
+					if (method === 'getSnapshot') {
+						var tSnap0 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+						var simMeta = stepSimulation();
+						var includeDns = args[0] !== false;
+						var includeSockets = args[1] !== false;
+						var includeTopology = args[2] !== false;
+						var rxSum = simMeta.wanTransitRx + simMeta.localRouterRx;
+						var txSum = simMeta.wanTransitTx + simMeta.localRouterTx;
+						var errDeltaTotal = ifaces.reduce(function(acc, x) { return acc + (x.err_delta || 0); }, 0);
+						var hwErrDeltaTotal = ifaces.reduce(function(acc, x) { return acc + (x.hw_err_delta || 0); }, 0);
+						var dropDeltaTotal = ifaces.reduce(function(acc, x) { return acc + (x.drop_delta || 0); }, 0);
+						var dohSuspectCount = clients.filter(function(c) { return !!c.doh_suspect; }).length;
+						var hMetrics = getHistoryMetrics();
+						var eth0If = ifByName.eth0;
+						var lan1If = ifByName.lan1;
+						var lan2If = ifByName.lan2;
+						var lan3If = ifByName.lan3;
+						var lan4If = ifByName.lan4;
+						var lan5If = ifByName.lan5;
+						var ap24If = ifByName['phy0-ap0'];
+						var ap5If = ifByName['phy1-ap0'];
+						var apGuest5If = ifByName['phy1-ap1'];
+						var apIot24If = ifByName['phy0-ap1'];
+						var brIf = ifByName['br-lan'];
+						var brGuestIf = ifByName['br-guest'];
+						var brIotIf = ifByName['br-iot'];
+						var nonMgmtConns = connections.filter(function(c) { return !c.is_management && !c.is_local_service; });
+						var proxyActiveConns = nonMgmtConns.filter(function(c) { return !!c.via_proxy && !c.is_underlay; }).length;
+						var portClientCounts = {};
+						clients.forEach(function(cl) {
+							if (cl.fdb_verified && cl.port)
+								portClientCounts[cl.port] = (portClientCounts[cl.port] || 0) + 1;
+						});
+						var dnsStatsObj = buildDnsStatsPayload();
+						var wanIfaces = ifaces.filter(function(x) { return x.role === 'wan' || x.kind === 'wan'; });
+						var vpnUpIfaces = ifaces.filter(function(x) { return x.role === 'vpn_uplink'; });
+						var offloadList = nonMgmtConns.filter(function(c) { return !!c.offload && !c.is_underlay; });
+						var wifiApsPreview = [
+							{ dev: 'phy0-ap0', ssid: 'Keenetic-0812', band: '2.4 GHz', freq: 2452, channel: 9, center_channel: null, htmode: 'HE20', phy: 'phy0', txpower_dbm: 20, channel_busy_pct: Math.round(31 + 4 * Math.sin(tick * 0.3)), noise_dbm: -94, master: 'br-lan', state: 'up', carrier: 1, rx_bps: ap24If.rx_bps, tx_bps: ap24If.tx_bps, hw_errors: 0, hw_err_delta: 0, client_count: portClientCounts['phy0-ap0'] || 0 },
+							{ dev: 'phy1-ap0', ssid: 'Keenetic-0812', band: '5 GHz', freq: 5240, channel: 48, center_channel: 50, htmode: 'HE160', phy: 'phy1', txpower_dbm: 23, channel_busy_pct: Math.round(16 + 3 * Math.cos(tick * 0.25)), noise_dbm: -92, master: 'br-lan', state: 'up', carrier: 1, rx_bps: ap5If.rx_bps, tx_bps: ap5If.tx_bps, hw_errors: 0, hw_err_delta: 0, client_count: portClientCounts['phy1-ap0'] || 0 },
+							{ dev: 'phy1-ap1', ssid: 'Keenetic-Guest', band: '5 GHz', freq: 5240, channel: 48, center_channel: 50, htmode: 'HE160', phy: 'phy1', txpower_dbm: 23, channel_busy_pct: Math.round(16 + 3 * Math.cos(tick * 0.25)), noise_dbm: -92, master: 'br-guest', state: 'up', carrier: 1, rx_bps: apGuest5If.rx_bps, tx_bps: apGuest5If.tx_bps, hw_errors: 0, hw_err_delta: 0, client_count: portClientCounts['phy1-ap1'] || 0 },
+							{ dev: 'phy0-ap1', ssid: 'Keenetic-IoT', band: '2.4 GHz', freq: 2452, channel: 9, htmode: 'HE20', phy: 'phy0', txpower_dbm: 20, channel_busy_pct: Math.round(31 + 4 * Math.sin(tick * 0.3)), noise_dbm: -94, master: 'br-iot', state: 'up', carrier: 1, rx_bps: apIot24If.rx_bps, tx_bps: apIot24If.tx_bps, hw_errors: 0, hw_err_delta: 0, client_count: portClientCounts['phy0-ap1'] || 0 }
+						];
+						var proxyTopoPreview = {
+							detected: true,
+							name: 'sing-box (homeproxy)',
+							engine: 'sing-box',
+							package: 'homeproxy',
+							clash_api_url: 'http://127.0.0.1:9090',
+							clash_api_reachable: true,
+							dns_upstream: '127.0.0.42',
+							fakeip_cidr: '198.18.0.0/15',
+							active_connections: proxyActiveConns
+						};
+						var fullTopoPreview = {
+							hostname: status.hostname,
+							default_wan_dev: 'eth1',
+							lan_cidrs: ['192.168.1.1/24', '192.168.2.1/24', '192.168.3.1/24'],
+							router_ips: ['127.0.0.1', '::1', '192.168.1.1', '192.168.2.1', '192.168.3.1', '5.227.60.72', '10.8.1.2', '172.16.0.2', '10.0.1.1'],
+							gateways: [
+								{ l3: 'ipv4', dev: 'eth1', gw_ip: '5.227.60.5', metric: 0 }
+							],
+							uplinks: ['eth1', 'awg0', 'warp'],
+							proxy: proxyTopoPreview,
+							dsa_conduits: [
+								{
+									dev: 'eth0',
+									state: eth0If.state,
+									carrier: eth0If.carrier,
+									speed_mbps: eth0If.speed_mbps,
+									duplex: eth0If.duplex,
+									rx_bps: eth0If.rx_bps,
+									tx_bps: eth0If.tx_bps,
+									hw_errors: eth0If.hw_errors,
+									hw_err_delta: eth0If.hw_err_delta,
+									slaves: ['lan1', 'lan2', 'lan3', 'lan4', 'lan5']
+								}
+							],
+							bridges: [
+								{
+									dev: 'br-lan',
+									logical: 'lan',
+									ips: ['192.168.1.1/24'],
+									state: 'up',
+									carrier: 1,
+									rx_bps: brIf.rx_bps,
+									tx_bps: brIf.tx_bps,
+									hw_errors: 0,
+									hw_err_delta: 0,
+									vlan_filtering: true,
+									vlans: [
+										{
+											vid: 1,
+											ports: [
+												{ dev: 'br-lan', pvid: true, untagged: true },
+												{ dev: 'lan1', pvid: true, untagged: true },
+												{ dev: 'lan2', pvid: true, untagged: true },
+												{ dev: 'lan3', pvid: true, untagged: true },
+												{ dev: 'lan5', pvid: true, untagged: true },
+												{ dev: 'phy0-ap0', pvid: true, untagged: true },
+												{ dev: 'phy1-ap0', pvid: true, untagged: true }
+											]
+										}
+									],
+									ports: [
+										{ dev: 'lan1', kind: 'lan_port', role: 'lan_port', state: 'up', carrier: 1, speed_mbps: 1000, duplex: 'full', rx_bps: lan1If.rx_bps, tx_bps: lan1If.tx_bps, rx_errors: 0, tx_errors: 0, hw_errors: 0, rx_drops: 0, tx_drops: 0, err_delta: 0, hw_err_delta: 0, drop_delta: 0, client_count: portClientCounts['lan1'] || 0 },
+										{ dev: 'lan2', kind: 'lan_port', role: 'lan_port', state: 'lowerlayerdown', carrier: 0, speed_mbps: 0, duplex: null, rx_bps: lan2If.rx_bps, tx_bps: lan2If.tx_bps, rx_errors: 0, tx_errors: 0, hw_errors: 0, rx_drops: 0, tx_drops: 0, err_delta: 0, hw_err_delta: 0, drop_delta: 0, client_count: 0 },
+										{ dev: 'lan3', kind: 'lan_port', role: 'lan_port', state: 'lowerlayerdown', carrier: 0, speed_mbps: 0, duplex: null, rx_bps: lan3If.rx_bps, tx_bps: lan3If.tx_bps, rx_errors: 0, tx_errors: 0, hw_errors: 0, rx_drops: 0, tx_drops: 0, err_delta: 0, hw_err_delta: 0, drop_delta: 0, client_count: 0 },
+										{ dev: 'lan5', kind: 'lan_port', role: 'lan_port', state: 'lowerlayerdown', carrier: 0, speed_mbps: 0, duplex: null, rx_bps: lan5If.rx_bps, tx_bps: lan5If.tx_bps, rx_errors: 0, tx_errors: 0, hw_errors: 0, rx_drops: 0, tx_drops: 0, err_delta: 0, hw_err_delta: 0, drop_delta: 0, client_count: 0 },
+										{ dev: 'phy0-ap0', kind: 'wifi_ap', role: 'wifi_ap', state: 'up', carrier: 1, speed_mbps: 0, duplex: null, band: '2.4 GHz', channel: 9, htmode: 'HE20', rx_bps: ap24If.rx_bps, tx_bps: ap24If.tx_bps, rx_errors: 0, tx_errors: 0, hw_errors: 0, rx_drops: 0, tx_drops: 0, err_delta: 0, hw_err_delta: 0, drop_delta: 0, client_count: portClientCounts['phy0-ap0'] || 0 },
+										{ dev: 'phy1-ap0', kind: 'wifi_ap', role: 'wifi_ap', state: 'up', carrier: 1, speed_mbps: 0, duplex: null, band: '5 GHz', channel: 48, htmode: 'HE160', rx_bps: ap5If.rx_bps, tx_bps: ap5If.tx_bps, rx_errors: 0, tx_errors: 0, hw_errors: 0, rx_drops: 0, tx_drops: 0, err_delta: 0, hw_err_delta: 0, drop_delta: 0, client_count: portClientCounts['phy1-ap0'] || 0 }
+									]
+								},
+								{
+									dev: 'br-guest',
+									logical: 'guest',
+									ips: ['192.168.2.1/24'],
+									state: 'up',
+									carrier: 1,
+									rx_bps: brGuestIf.rx_bps,
+									tx_bps: brGuestIf.tx_bps,
+									hw_errors: 0,
+									hw_err_delta: 0,
+									vlan_filtering: true,
+									vlans: [
+										{
+											vid: 20,
+											ports: [
+												{ dev: 'br-guest', pvid: true, untagged: true },
+												{ dev: 'phy1-ap1', pvid: true, untagged: true }
+											]
+										}
+									],
+									ports: [
+										{ dev: 'phy1-ap1', kind: 'wifi_ap', role: 'wifi_ap', state: 'up', carrier: 1, speed_mbps: 0, duplex: null, band: '5 GHz', channel: 48, htmode: 'HE160', rx_bps: apGuest5If.rx_bps, tx_bps: apGuest5If.tx_bps, rx_errors: 0, tx_errors: 0, hw_errors: 0, rx_drops: 0, tx_drops: 0, err_delta: 0, hw_err_delta: 0, drop_delta: 0, client_count: portClientCounts['phy1-ap1'] || 0 }
+									]
+								},
+								{
+									dev: 'br-iot',
+									logical: 'iot',
+									ips: ['192.168.3.1/24'],
+									state: 'up',
+									carrier: 1,
+									rx_bps: brIotIf.rx_bps,
+									tx_bps: brIotIf.tx_bps,
+									hw_errors: 0,
+									hw_err_delta: 0,
+									vlan_filtering: true,
+									vlans: [
+										{
+											vid: 30,
+											ports: [
+												{ dev: 'br-iot', pvid: true, untagged: true },
+												{ dev: 'lan4', pvid: true, untagged: true },
+												{ dev: 'phy0-ap1', pvid: true, untagged: true }
+											]
+										}
+									],
+									ports: [
+										{ dev: 'lan4', kind: 'lan_port', role: 'lan_port', state: 'up', carrier: 1, speed_mbps: 1000, duplex: 'full', rx_bps: lan4If.rx_bps, tx_bps: lan4If.tx_bps, rx_errors: 0, tx_errors: 0, hw_errors: 0, rx_drops: 0, tx_drops: 0, err_delta: 0, hw_err_delta: 0, drop_delta: 0, client_count: portClientCounts['lan4'] || 0 },
+										{ dev: 'phy0-ap1', kind: 'wifi_ap', role: 'wifi_ap', state: 'up', carrier: 1, speed_mbps: 0, duplex: null, band: '2.4 GHz', channel: 9, htmode: 'HE20', rx_bps: apIot24If.rx_bps, tx_bps: apIot24If.tx_bps, rx_errors: 0, tx_errors: 0, hw_errors: 0, rx_drops: 0, tx_drops: 0, err_delta: 0, hw_err_delta: 0, drop_delta: 0, client_count: portClientCounts['phy0-ap1'] || 0 }
+									]
+								}
+							],
+							wifi_aps: wifiApsPreview,
+							wg_peers: JSON.parse(JSON.stringify(wgPeers)),
+							fdb_available: true,
+							fdb_tool: 'ip-bridge',
+							dns_matched_conns: nonMgmtConns.filter(function(c) { return !!c.domain; }).length,
+							dns_external_conns: nonMgmtConns.length
+						};
+						var lightTopoPreview = {
+							hostname: status.hostname,
+							default_wan_dev: 'eth1',
+							dsa_conduits: [{ dev: 'eth0', slaves: ['lan1', 'lan2', 'lan3', 'lan4', 'lan5'] }],
+							wifi_aps: wifiApsPreview.map(function(ap) {
+								return { dev: ap.dev, ssid: ap.ssid, band: ap.band, freq: ap.freq, channel: ap.channel, center_channel: ap.center_channel, htmode: ap.htmode, txpower_dbm: ap.txpower_dbm };
+							}),
+							lightweight: true,
+							proxy: proxyTopoPreview
+						};
+						var snapStages = {
+							router_info_ms: 4,
+							meta_ifaces_ms: 5,
+							clients_ms: 6,
+							proxy_clash_ms: 9,
+							conntrack_ms: 14,
+							dns_ms: includeDns ? 5 : 1,
+							uplink_health_ms: 3,
+							history_ms: 2,
+							topology_ms: includeTopology ? 12 : 0,
+							incidents_ms: 1
+						};
+						var snapBackendTotal = Object.keys(snapStages).reduce(function(a, k) { return a + snapStages[k]; }, 0);
+						return Promise.resolve({
+							timestamp_ms: Date.now(),
+							perf: {
+								total_ms: Math.max(snapBackendTotal, Math.round(((typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now()) - tSnap0 + snapBackendTotal)),
+								cached: false,
+								lightweight_topology: !includeTopology,
+								stages: snapStages
+							},
+							router: JSON.parse(JSON.stringify(status)),
+							diagnostics: JSON.parse(JSON.stringify(status.diagnostics)),
+							summary: {
+								rx_bps: rxSum,
+								tx_bps: txSum,
+								wan_iface_rx_bps: wanIfaces.reduce(function(acc, x) { return acc + (Number(x.rx_bps) || 0); }, 0),
+								wan_iface_tx_bps: wanIfaces.reduce(function(acc, x) { return acc + (Number(x.tx_bps) || 0); }, 0),
+								wan_iface_devs: wanIfaces.map(function(x) { return x.name; }),
+								vpn_uplink_iface_rx_bps: vpnUpIfaces.reduce(function(acc, x) { return acc + (Number(x.rx_bps) || 0); }, 0),
+								vpn_uplink_iface_tx_bps: vpnUpIfaces.reduce(function(acc, x) { return acc + (Number(x.tx_bps) || 0); }, 0),
+								vpn_uplink_devs: vpnUpIfaces.map(function(x) { return x.name; }),
+								wan_transit_rx_bps: simMeta.wanTransitRx,
+								wan_transit_tx_bps: simMeta.wanTransitTx,
+								local_router_rx_bps: simMeta.localRouterRx,
+								local_router_tx_bps: simMeta.localRouterTx,
+								underlay_rx_bps: simMeta.underlayRx,
+								underlay_tx_bps: simMeta.underlayTx,
+								management_rx_bps: simMeta.mgmtRx,
+								management_tx_bps: simMeta.mgmtTx,
+								service_tunnel_rx_bps: simMeta.mgmtRx + simMeta.underlayRx,
+								service_tunnel_tx_bps: simMeta.mgmtTx + simMeta.underlayTx,
+								missing_iface_stats_devs: [],
+								missing_iface_stats_count: 0,
+								offload_conns: offloadList.length,
+								hw_offload_conns: offloadList.filter(function(c) { return !!c.hw_offload; }).length,
+								offload_rx_bps: offloadList.reduce(function(acc, c) { return acc + (Number(c.rx_bps) || 0); }, 0),
+								offload_tx_bps: offloadList.reduce(function(acc, c) { return acc + (Number(c.tx_bps) || 0); }, 0),
+								attr_clash_conns: nonMgmtConns.filter(function(c) { return c.attr_quality === 'clash_api'; }).length,
+								attr_conntrack_conns: nonMgmtConns.filter(function(c) { return !c.attr_quality || c.attr_quality === 'conntrack'; }).length,
+								attr_estimate_conns: nonMgmtConns.filter(function(c) { return c.attr_quality === 'estimate'; }).length,
+								clash_reachable: !!(clashStatus && clashStatus.reachable),
+								total_rx_bytes: totalNonUnderlayRxBytes,
+								total_tx_bytes: totalNonUnderlayTxBytes,
+								tcp_count: nonMgmtConns.filter(function(c) { return c.proto === 'tcp'; }).length,
+								udp_count: nonMgmtConns.filter(function(c) { return c.proto === 'udp'; }).length,
+								other_count: 0,
+								client_count: clients.length,
+								socket_count: localSockets.length,
+								dns_queries_total: dnsStatsObj.total,
+								dns_cached: dnsStatsObj.cached,
+								dns_blocked: dnsStatsObj.blocked,
+								ip_dns_map_size: 42,
+								err_delta_total: errDeltaTotal,
+								hw_err_delta_total: hwErrDeltaTotal,
+								drop_delta_total: dropDeltaTotal,
+								doh_suspect_clients: dohSuspectCount,
+								ext_dns53_conns: dnsStatsObj.bypass ? dnsStatsObj.bypass.ext_dns53_conns : 1,
+								ext_dns53_servers: dnsStatsObj.bypass ? dnsStatsObj.bypass.ext_dns53_servers : [{ ip: '8.8.8.8', count: 1 }],
+								dot_doh_conns: dnsStatsObj.bypass ? dnsStatsObj.bypass.dot_doh_conns : 1,
+								dot_853_conns: dnsStatsObj.bypass ? dnsStatsObj.bypass.dot_853_conns : 1,
+								doh_443_conns: dnsStatsObj.bypass ? dnsStatsObj.bypass.doh_443_conns : 0,
+								doh_servers: dnsStatsObj.bypass ? dnsStatsObj.bypass.doh_servers : [{ ip: '1.1.1.1 (cloudflare-dns.com)', count: 1 }],
+								dns_only_matched_conns: dnsStatsObj.bypass ? dnsStatsObj.bypass.dnsmasq_matched_conns : 7,
+								history_buckets_count: hMetrics.buckets_count,
+								history_storage_bytes: hMetrics.storage_bytes,
+								fw_drops_packets: (typeof computeMockFwDropStats === 'function') ? computeMockFwDropStats().packets : 661,
+								fw_drops_bytes: (typeof computeMockFwDropStats === 'function') ? computeMockFwDropStats().bytes : 12451840
+							},
+							interfaces: JSON.parse(JSON.stringify(ifaces)),
+							uplink_health: JSON.parse(JSON.stringify(uplinkHealth)),
+							kernel_net: JSON.parse(JSON.stringify(kernelNet)),
+							clients: JSON.parse(JSON.stringify(clients)),
+							connections: JSON.parse(JSON.stringify(connections)),
+							local_sockets: includeSockets ? JSON.parse(JSON.stringify(localSockets)) : [],
+							dns_queries: includeDns ? JSON.parse(JSON.stringify(dnsQueries)) : [],
+							dns_stats: includeDns ? dnsStatsObj : {},
+							top_domains: buildTopDomainsPayload(),
+							topology: includeTopology ? fullTopoPreview : lightTopoPreview
+						});
+					}
+					if (method === 'getHistory') {
+						var rangeArg = (args && args.length) ? (typeof args[0] === 'object' && args[0] !== null ? args[0].range : args[0]) : '1h';
+						return Promise.resolve(buildHistoryPayload(rangeArg));
+					}
+					if (method === 'clearHistory') {
+						historyStore = { series_5m: [], series_1h: [], series_1d: [] };
+						return Promise.resolve({
+							ok: true,
+							history_path: status.history_path,
+							storage_bytes: 0,
+							message: 'Traffic history cleared (preview)'
+						});
+					}
+					if (method === 'setConfig') {
+						var msgs = [];
+						if (args.length >= 4 && args[3] != null) {
+							if (typeof args[3] !== 'string') {
+								return Promise.resolve({ ok: false, message: 'Invalid history_path type', status: JSON.parse(JSON.stringify(status)) });
+							}
+							var hp = args[3].trim();
+							if (hp === '') hp = '/tmp/observatory_history.json';
+							if (!validateHistoryPath(hp)) {
+								return Promise.resolve({
+									ok: false,
+									message: 'Invalid history_path: must start with /tmp/, /etc/, /mnt/, or /overlay/ without .. or special characters',
+									status: JSON.parse(JSON.stringify(status))
+								});
+							}
+							status.history_path = hp;
+							msgs.push('history_path=' + hp);
+						}
+						if (args[0] != null) {
+							status.dns_log_enabled = !!args[0];
+							msgs.push('dnsmasq log-queries=' + (status.dns_log_enabled ? 'on' : 'off'));
+						}
+						if (args[1] != null) {
+							status.acct_enabled = !!args[1];
+							msgs.push('nf_conntrack_acct=' + (status.acct_enabled ? '1' : '0'));
+						}
+						if (args[2] != null) {
+							var pms = Number(args[2]) || 2000;
+							if (pms < 250) pms = 250;
+							if (pms > 30000) pms = 30000;
+							status.poll_ms = pms;
+							msgs.push('poll_ms=' + pms);
+						}
+						if (args[4] === true) {
+							status.flow_offloading = false;
+							status.flow_offloading_hw = false;
+							status.any_flow_offloading = false;
+							msgs.push('flow_offloading=0');
+						}
+						if (args.length >= 6 && args[5] != null && String(args[5]).trim() !== '') {
+							clashStatus.api_url = String(args[5]).trim();
+							msgs.push('clash_api_url=' + clashStatus.api_url);
+						}
+						if (args.length >= 17 && args[16] === true) {
+							status.clash_secret_set = false;
+							msgs.push('clash_secret=cleared');
+						} else if (args.length >= 7 && args[6] != null && String(args[6]).trim() !== '') {
+							status.clash_secret_set = true;
+							msgs.push('clash_secret=updated');
+						}
+						return Promise.resolve({
+							ok: true,
+							message: msgs.length ? msgs.join('; ') : 'Preview configuration updated',
+							status: JSON.parse(JSON.stringify(status))
+						});
+					}
+					if (method === 'getDnsLogs') {
+						return Promise.resolve({
+							dns_queries: JSON.parse(JSON.stringify(dnsQueries)),
+							dns_stats: buildDnsStatsPayload(),
+							top_domains: buildTopDomainsPayload()
+						});
+					}
+					if (method === 'killConnection') {
+						var kProto = String(args[0] || '').toLowerCase();
+						connections = connections.filter(function(c) {
+							return !(String(c.proto || '').toLowerCase() === kProto && c.src === args[1] && Number(c.sport) === Number(args[2]) && c.dst === args[3] && Number(c.dport) === Number(args[4]));
+						});
+						return Promise.resolve({ ok: true, message: 'Connection removed (preview)' });
+					}
+					if (method === 'clearDnsCache') {
+						dnsQueries = [];
+						return Promise.resolve({ ok: true, message: 'In-memory DNS monitor history cleared' });
+					}
+					if (method === 'getLimits' || method === 'applyLimitsNow') {
+						return Promise.resolve(buildLimitsPayload());
+					}
+					if (method === 'saveLimitRule') {
+						var rawId = args[0] != null ? String(args[0]).trim() : '';
+						var id = rawId !== '' ? rawId : ('rule_' + (++ruleSeq) + '_' + Date.now().toString(36));
+						var enabledFlag = args[2] !== false && args[2] !== 0 && args[2] !== '0';
+						var ruleType = String(args[3] || 'speed').trim() || 'speed';
+						var targetStr = String(args[4] || '').trim();
+						var dlKbps = Number(args[5]) || 0;
+						var ulKbps = Number(args[6]) || 0;
+						var domainsStr = String(args[7] || '').trim();
+						var portsStr = String(args[8] || '').trim();
+						var protoStr = String(args[9] || 'any').trim() || 'any';
+						var blockDohFlag = !!args[10] || ruleType === 'block_doh';
+						var schedFlag = !!args[11];
+						var daysStr = String(args[12] || 'mon,tue,wed,thu,fri,sat,sun').trim() || 'mon,tue,wed,thu,fri,sat,sun';
+						var startStr = String(args[13] || '22:00').trim() || '22:00';
+						var endStr = String(args[14] || '07:00').trim() || '07:00';
+
+						var existingIdx = rules.findIndex(function(r) { return r.id === id; });
+						var existing = existingIdx >= 0 ? rules[existingIdx] : null;
+						var resolvedList = targetStr ? targetStr.split(/[\s,]+/).filter(Boolean) : [];
+						var domList = domainsStr ? domainsStr.split(/[\s,]+/).filter(Boolean) : [];
+						var item = {
+							id: id,
+							name: (args[1] && String(args[1]).trim()) ? String(args[1]).trim() : (targetStr || ruleType),
+							enabled: enabledFlag,
+							rule_type: ruleType,
+							target: targetStr,
+							resolved_ips: resolvedList,
+							dl_kbps: dlKbps,
+							ul_kbps: ulKbps,
+							domains: domainsStr,
+							ports: portsStr,
+							proto: protoStr,
+							block_doh: blockDohFlag,
+							schedule_enabled: schedFlag,
+							days: daysStr,
+							start_time: startStr,
+							end_time: endStr,
+							active_now: enabledFlag,
+							status_reason: enabledFlag ? (schedFlag ? 'scheduled_active' : 'always_active') : 'disabled',
+							counter_name: (existing && existing.counter_name) || ('cnt_' + id),
+							hits_pkts: (existing && typeof existing.hits_pkts === 'number') ? existing.hits_pkts : 0,
+							hits_bytes: (existing && typeof existing.hits_bytes === 'number') ? existing.hits_bytes : 0,
+							domain_ips_count: domList.length
+						};
+						if (existingIdx >= 0) rules[existingIdx] = item;
+						else rules.push(item);
+						return Promise.resolve({ ok: true, id: id, message: 'Rule saved and QoS applied (preview)', limits: buildLimitsPayload() });
+					}
+					if (method === 'deleteLimitRule') {
+						rules = rules.filter(function(r) { return r.id !== args[0]; });
+						return Promise.resolve({ ok: true, message: 'Rule deleted (preview)', limits: buildLimitsPayload() });
+					}
+					if (method === 'getProxyData') {
+						return Promise.resolve(buildProxyDataPayload());
+					}
+					if (method === 'setProxyMode') {
+						var modeRaw = args[0] != null ? String(args[0]).trim().toLowerCase() : '';
+						if (modeRaw !== 'rule' && modeRaw !== 'global' && modeRaw !== 'direct') {
+							return Promise.resolve({ status: 'error', mode: modeRaw, message: 'Invalid mode: expected rule, global, or direct' });
+						}
+						proxyState.mode = modeRaw;
+						return Promise.resolve({ status: 'ok', mode: modeRaw, message: 'Proxy mode switched to ' + modeRaw });
+					}
+					if (method === 'selectProxyNode') {
+						var grpName = args[0] != null ? String(args[0]).trim() : '';
+						var nodeName = args[1] != null ? String(args[1]).trim() : '';
+						if (!grpName || !nodeName) {
+							return Promise.resolve({ status: 'error', group: grpName, node: nodeName, message: 'Both group and node are required' });
+						}
+						var grpObj = proxyState.groups.find(function(g) { return g.name === grpName; });
+						if (!grpObj) {
+							return Promise.resolve({ status: 'error', group: grpName, node: nodeName, message: 'Group not found: ' + grpName });
+						}
+						grpObj.now = nodeName;
+						return Promise.resolve({ status: 'ok', group: grpName, node: nodeName, message: grpName + ' -> ' + nodeName });
+					}
+					if (method === 'testProxyDelay') {
+						var tName = args[0] != null ? String(args[0]).trim() : '';
+						if (!tName) {
+							return Promise.resolve({ status: 'error', name: tName, delay: 0, message: 'Valid proxy/group name is required' });
+						}
+						var baseDelay = proxyState.nodes_delay[tName] || 38;
+						var simDelay = Math.max(8, Math.round(baseDelay + (Math.random() * 10 - 5)));
+						proxyState.nodes_delay[tName] = simDelay;
+						return Promise.resolve({ status: 'ok', name: tName, delay: simDelay, message: simDelay + ' ms' });
+					}
+					if (method === 'closeProxyConn') {
+						var cid = args[0] != null ? String(args[0]).trim() : '';
+						var isAll = cid === '' || cid === 'all';
+						if (isAll) {
+							proxyState.conns = [];
+							return Promise.resolve({ status: 'ok', id: 'all', message: 'All proxy connections closed' });
+						}
+						proxyState.conns = proxyState.conns.filter(function(pc) { return pc.id !== cid; });
+						return Promise.resolve({ status: 'ok', id: cid, message: 'Closed connection ' + cid });
+					}
+					if (method === 'runOutageTriage') {
+						return Promise.resolve(buildOutageTriagePayload());
+					}
+					if (method === 'getIncidents') {
+						return Promise.resolve(buildIncidentsPayload());
+					}
+					if (method === 'getFirewallData') {
+						tick += 1;
+						mockFirewallState.rules.forEach(function(r, idx) {
+							if (r.enabled) {
+								var deltaP = (idx % 3) + 1;
+								r.packets += deltaP;
+								r.bytes += deltaP * (128 + idx * 64);
+							}
+						});
+						mockFirewallState.zones.forEach(function(z) {
+							var zFwds = mockFirewallState.forwardings.filter(function(f) { return f.src === z.name; });
+							z.forwardings = zFwds.map(function(f) { return Object.assign({}, f); });
+							z.forward_to = zFwds.filter(function(f) { return !!f.enabled; }).map(function(f) { return f.dest; });
+							z.blocked_to = zFwds.filter(function(f) { return !f.enabled && z.forward_to.indexOf(f.dest) < 0; }).map(function(f) { return f.dest; });
+						});
+						var dropStats = computeMockFwDropStats();
+						return Promise.resolve({
+							ok: true,
+							schema_version: 2,
+							engine: 'fw4',
+							ts: Math.floor(Date.now() / 1000),
+							summary: {
+								zones_count: mockFirewallState.zones.length,
+								rules_total: mockFirewallState.rules.length,
+								rules_enabled: mockFirewallState.rules.filter(function(r) { return !!r.enabled; }).length,
+								redirects_total: mockFirewallState.rules.filter(function(r) { return r.kind === 'redirect'; }).length,
+								drops_packets: dropStats.packets,
+								drops_bytes: dropStats.bytes
+							},
+							zones: JSON.parse(JSON.stringify(mockFirewallState.zones)),
+							forwardings: JSON.parse(JSON.stringify(mockFirewallState.forwardings)),
+							rules: JSON.parse(JSON.stringify(mockFirewallState.rules))
+						});
+					}
+					if (method === 'toggleFirewallRule') {
+						var fwId = (args && args.length) ? (typeof args[0] === 'object' && args[0] !== null ? args[0].id : args[0]) : '';
+						var fwEn = (args && args.length > 1) ? !!args[1] : ((args && args[0] && typeof args[0] === 'object') ? !!args[0].enabled : true);
+						fwId = String(fwId || '').trim();
+						var targetRule = mockFirewallState.rules.find(function(r) { return r.id === fwId || r.section === fwId; });
+						if (!targetRule) {
+							return Promise.resolve({ ok: false, id: fwId, enabled: fwEn, message: 'Правило не найдено: ' + fwId });
+						}
+						targetRule.enabled = fwEn;
+						return Promise.resolve({
+							ok: true,
+							id: targetRule.id,
+							enabled: targetRule.enabled,
+							message: 'Правило ' + targetRule.name + (targetRule.enabled ? ' включено' : ' отключено')
+						});
+					}
+					if (method === 'saveFirewallZone') {
+						var zArgObj = (args && args.length === 1 && args[0] && typeof args[0] === 'object') ? args[0] : null;
+						var zId = String(zArgObj ? (zArgObj.id || '') : (args[0] || '')).trim();
+						var zIn = String(zArgObj ? (zArgObj.input || '') : (args[1] || '')).trim().toUpperCase();
+						var zOut = String(zArgObj ? (zArgObj.output || '') : (args[2] || '')).trim().toUpperCase();
+						var zFwd = String(zArgObj ? (zArgObj.forward || '') : (args[3] || '')).trim().toUpperCase();
+						var zMasq = zArgObj ? !!zArgObj.masq : !!args[4];
+						var zMtu = zArgObj ? !!zArgObj.mtu_fix : !!args[5];
+						var zFwdTo = zArgObj ? zArgObj.forward_to : args[6];
+						var validPol = function(p) { return p === 'ACCEPT' || p === 'REJECT' || p === 'DROP'; };
+						var targetZone = mockFirewallState.zones.find(function(z) { return z.id === zId || z.name === zId; });
+						if (!targetZone) {
+							return Promise.resolve({ ok: false, id: zId, message: 'Зона не найдена: ' + zId });
+						}
+						if ((zIn && !validPol(zIn)) || (zOut && !validPol(zOut)) || (zFwd && !validPol(zFwd))) {
+							return Promise.resolve({ ok: false, id: zId, message: 'Недопустимая политика зоны' });
+						}
+						if (zIn) targetZone.input = zIn;
+						if (zOut) targetZone.output = zOut;
+						if (zFwd) targetZone.forward = zFwd;
+						targetZone.masq = zMasq;
+						targetZone.mtu_fix = zMtu;
+						if (Array.isArray(zFwdTo)) {
+							var validZoneNames = mockFirewallState.zones.map(function(z) { return z.name; });
+							var wantSet = {};
+							for (var zi = 0; zi < zFwdTo.length; zi++) {
+								var dstN = String(zFwdTo[zi] || '').trim();
+								if (!dstN || dstN === targetZone.name || validZoneNames.indexOf(dstN) < 0) {
+									return Promise.resolve({ ok: false, id: zId, message: 'Неизвестная целевая зона: ' + dstN });
+								}
+								wantSet[dstN] = true;
+							}
+							var seenDest = {};
+							mockFirewallState.forwardings.forEach(function(f) {
+								if (f.src !== targetZone.name) return;
+								f.enabled = !!wantSet[f.dest];
+								seenDest[f.dest] = true;
+							});
+							Object.keys(wantSet).forEach(function(d) {
+								if (!seenDest[d]) {
+									mockFirewallState.forwardings.push({
+										id: 'cfg_fwd_' + Date.now().toString(36) + '_' + d,
+										src: targetZone.name,
+										dest: d,
+										enabled: true
+									});
+								}
+							});
+						}
+						return Promise.resolve({
+							ok: true,
+							id: targetZone.id,
+							name: targetZone.name,
+							message: 'Зона «' + targetZone.name + '» сохранена и фаервол перезагружен (preview)'
+						});
+					}
+					if (method === 'toggleFirewallForwarding') {
+						var fArgObj = (args && args.length === 1 && args[0] && typeof args[0] === 'object') ? args[0] : null;
+						var fSrc = String(fArgObj ? (fArgObj.src || '') : (args[0] || '')).trim();
+						var fDest = String(fArgObj ? (fArgObj.dest || '') : (args[1] || '')).trim();
+						var fEn = fArgObj ? !!fArgObj.enabled : !!args[2];
+						var srcExists = mockFirewallState.zones.some(function(z) { return z.name === fSrc; });
+						var dstExists = mockFirewallState.zones.some(function(z) { return z.name === fDest; });
+						if (!srcExists || !dstExists || fSrc === fDest) {
+							return Promise.resolve({ ok: false, src: fSrc, dest: fDest, message: 'Недопустимые зоны пересылки: ' + fSrc + ' → ' + fDest });
+						}
+						var existingFwd = mockFirewallState.forwardings.find(function(f) { return f.src === fSrc && f.dest === fDest; });
+						var fwdId = '';
+						if (existingFwd) {
+							existingFwd.enabled = fEn;
+							fwdId = existingFwd.id;
+						} else if (fEn) {
+							fwdId = 'cfg_fwd_' + Date.now().toString(36);
+							mockFirewallState.forwardings.push({ id: fwdId, src: fSrc, dest: fDest, enabled: true });
+						}
+						return Promise.resolve({
+							ok: true,
+							id: fwdId,
+							src: fSrc,
+							dest: fDest,
+							enabled: fEn,
+							message: 'Пересылка ' + fSrc + ' → ' + fDest + (fEn ? ' разрешена' : ' запрещена') + ' (preview)'
+						});
+					}
+					return Promise.reject(new Error('Unknown RPC method: ' + method));
+				}
+			};
+		})();
+
+		var LuciRpcShim = {
+			declare: function(opts) {
+				var method = opts && opts.method ? opts.method : '';
+				return function() {
+					var args = Array.prototype.slice.call(arguments);
+					return shimState.call(method, args);
+				};
+			}
+		};
+
+		var LuciUiShim = {
+			addNotification: function(title, content) {
+				var box = document.getElementById('toasts');
+				var item = E('div', { 'class': 'luci-toast' }, content);
+				box.appendChild(item);
+				setTimeout(function() {
+					if (item.parentNode) item.parentNode.removeChild(item);
+				}, 4000);
+			}
+		};
+
+		window.L = window.L || {
+			dom: {
+				content: function(node, data) {
+					if (!node) return;
+					node.innerHTML = '';
+					if (Array.isArray(data)) {
+						data.forEach(function(item) {
+							if (item != null)
+								node.appendChild(typeof item === 'string' ? document.createTextNode(item) : item);
+						});
+					} else if (data != null) {
+						node.appendChild(typeof data === 'string' ? document.createTextNode(data) : data);
+					}
+				}
+			}
+		};
+
+		function LuciBaseclassCtor() {}
+		LuciBaseclassCtor.extend = function(props) {
+			var Parent = this;
+			function SubClass() {}
+			SubClass.prototype = Object.create(Parent.prototype);
+			SubClass.prototype.constructor = SubClass;
+			if (props && typeof props === 'object') {
+				Object.keys(props).forEach(function(k) {
+					SubClass.prototype[k] = props[k];
+				});
+			}
+			SubClass.extend = LuciBaseclassCtor.extend;
+			SubClass.isSubclass = LuciBaseclassCtor.isSubclass;
+			SubClass.instantiate = LuciBaseclassCtor.instantiate;
+			SubClass.singleton = LuciBaseclassCtor.singleton;
+			return SubClass;
+		};
+		LuciBaseclassCtor.isSubclass = function(cls) {
+			return typeof cls === 'function' && cls.prototype instanceof this;
+		};
+		LuciBaseclassCtor.instantiate = function(args) {
+			return new (this.bind.apply(this, [null].concat(args || [])))();
+		};
+		LuciBaseclassCtor.singleton = function(props, args) {
+			return this.extend(props).instantiate(args);
+		};
+		LuciBaseclassCtor.prototype.extend = function(props) {
+			return this.constructor.extend(props);
+		};
+		var LuciBaseclassShim = new LuciBaseclassCtor();
+
+		var LuciModuleCache = {
+			baseclass: Promise.resolve(LuciBaseclassShim),
+			view: Promise.resolve(LuciViewShim),
+			rpc: Promise.resolve(LuciRpcShim),
+			ui: Promise.resolve(LuciUiShim)
+		};
+
+		function loadLuciModule(modName) {
+			if (LuciModuleCache[modName])
+				return LuciModuleCache[modName];
+			var url = '../luci-app-observatory/htdocs/luci-static/resources/' + modName.replace(/\./g, '/') + '.js';
+			var p = fetch(url)
+				.then(function(r) {
+					if (!r.ok) throw new Error(url + ': HTTP ' + r.status);
+					return r.text();
+				})
+				.then(function(src) {
+					var reqs = [];
+					var cleaned = src
+						.replace(/['"]use strict['"];?/g, '')
+						.replace(/['"]require\s+(\S+)(?:\s+as\s+([a-zA-Z_]\S*))?['"];?/g, function(_, mod, alias) {
+							reqs.push({ mod: mod.trim(), alias: (alias || mod).replace(/\./g, '_') });
+							return '';
+						});
+					return Promise.all(reqs.map(function(r) { return loadLuciModule(r.mod); })).then(function(deps) {
+						var argNames = reqs.map(function(r) { return r.alias; }).concat(['E']);
+						var argVals = deps.concat([E]);
+						var factory = Function.apply(null, argNames.concat([cleaned]));
+						var res = factory.apply(null, argVals);
+						if (LuciBaseclassCtor.isSubclass(res))
+							return new res();
+						return res;
+					});
+				});
+			LuciModuleCache[modName] = p;
+			return p;
+		}
+
+		loadLuciModule('view.observatory.overview')
+			.then(function(viewObj) {
+				return Promise.resolve(viewObj.load()).then(function(initData) {
+					var app = document.getElementById('app');
+					app.innerHTML = '';
+					app.appendChild(viewObj.render(initData));
+				});
+			})
+			.catch(function(err) {
+				document.getElementById('app').innerHTML =
+					'<div style="padding:20px;background:var(--background-color-high);border-radius:4px;border:1px solid #dc2626;">' +
+					'<strong>Не удалось загрузить overview.js:</strong> ' + err.message +
+					'<br><br>Откройте предпросмотр через локальный HTTP-сервер:<br>' +
+					'<code>python3 -m http.server 8765</code> → <a href="http://localhost:8765/preview/index.html" style="color:var(--primary-color-high);">http://localhost:8765/preview/index.html</a>' +
+					'</div>';
+			});
+	</script>
+</body>
+</html>

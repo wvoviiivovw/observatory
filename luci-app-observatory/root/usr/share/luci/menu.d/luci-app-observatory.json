@@ -1,0 +1,13 @@
+{
+	"admin/status/observatory": {
+		"title": "Observatory",
+		"order": 15,
+		"action": {
+			"type": "view",
+			"path": "observatory/overview"
+		},
+		"depends": {
+			"acl": [ "luci-app-observatory" ]
+		}
+	}
+}

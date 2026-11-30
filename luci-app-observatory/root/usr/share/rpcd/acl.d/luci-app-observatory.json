@@ -1,0 +1,67 @@
+{
+	"luci-app-observatory": {
+		"description": "Grant access to LuCI Observatory (Dashboard, Topology, SS, DNS & Bandwidth Limits)",
+		"read": {
+			"ubus": {
+				"luci.observatory": [
+					"getSnapshot",
+					"getFastStats",
+					"getDnsLogs",
+					"getStatus",
+					"getLimits",
+					"getHistory",
+					"getProxyData",
+					"getProxyRules",
+					"testProxyDomain",
+					"getProxyProviders",
+					"getProxyLogs",
+					"runOutageTriage",
+					"getIncidents",
+					"getSystemPackages",
+					"getFirewallData"
+				],
+				"iwinfo": [
+					"devices",
+					"assoclist",
+					"info"
+				],
+				"network.interface": [
+					"dump"
+				],
+				"luci-rpc": [
+					"getNetworkDevices",
+					"getWirelessDevices",
+					"getHostHints"
+				],
+				"system": [
+					"board",
+					"info"
+				]
+			}
+		},
+		"write": {
+			"ubus": {
+				"luci.observatory": [
+					"setConfig",
+					"killConnection",
+					"clearDnsCache",
+					"saveLimitRule",
+					"deleteLimitRule",
+					"applyLimitsNow",
+					"clearHistory",
+					"setProxyMode",
+					"selectProxyNode",
+					"testProxyDelay",
+					"closeProxyConn",
+					"updateProxyProvider",
+					"proxyMaintenance",
+					"closeProxyConns",
+					"installSystemPackages",
+					"toggleFirewallRule",
+					"saveFirewallZone",
+					"toggleFirewallForwarding"
+				]
+			}
+		}
+	}
+}

@@ -1,0 +1,7 @@
+config global 'settings'
+	option poll_ms '2000'
+	option history_path '/tmp/observatory_history.json'
+	option daemon_enabled '1'
+	option daemon_port '9095'
+	option daemon_bind '0.0.0.0'
+	option daemon_auth '1'

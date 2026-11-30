@@ -1,0 +1,150 @@
+# OpenWrt `luci-app-observatory` (Observatory)
+
+Интерактивный сетевой монитор, L1→L7 диагностика и планировщик ограничений скорости для **OpenWrt 23.05 / 24.10 / 25.12+** с гибридной архитектурой: `ucode` + `rpcd` (базовый RPC-бэкенд и управление QoS/UCI/пакетами) + нативный клиентский LuCI JS + **C++20 демон `observatory_d`** (мультиархитектурный `.apk`/`.ipk` пакет или статический бинарник с автоматическим фолбэком на `rpcd`/`ubus`).
+
+## Вкладки и возможности
+
+1. **Dashboard**:
+   - **Двухконтурный опрос (`getFastStats` + `getSnapshot`)**: быстрый лёгкий поллинг (`/proc/net/dev`, CPU, RAM, `conntrack_count`, кольцевой буфер) для плавных графиков в реальном времени и полный снимок состояния (`getSnapshot`) для топологии, потоков, DNS, SLI и ядерной телеметрии.
+   - Сводка по роутеру (`uptime`, `load`, `RAM`, `conntrack`, общая скорость RX/TX в `bit/s` (`bit/s`/`Kbit/s`/`Mbit/s`/`Gbit/s`) с исключением служебного HTTP-опроса `UI опрос`, `underlay`-инкапсуляции (`underlay_for`) и дублей локальных сокетов прокси; раздельное отображение транзита WAN, локального трафика роутера и underlay; суммарные дельты **аппаратных ошибок** `hw_err_delta_total` отдельно от системных дропов и счётчик `DoH/DoT`-клиентов).
+   - **Мульти-графики сетевых интерфейсов** в реальном времени (`/proc/net/dev` + метаданные `network.interface`) с автоматическим исключением дублей **DSA conduit** (`eth0`) и моста из общей суммы трафика, возможностью добавлять несколько графиков (`+ Добавить график`), настраивать серии (`RX+TX` / `RX` / `TX` / `Сумма`), стиль (`Область` / `Линия` / `Ступеньки`), окно (`30/60/120`), масштаб оси Y и переключение раскладки (`1 в ряд` / `2 в ряд`), плюс синхронизированный hover-курсор (scrubbing) по всем графикам.
+   - **Здоровье аплинков, VPN-пиров и SLI (`uplink_health`)**:
+     - Скользящее окно **SLI** (`sli_samples`, `sli_loss_pct`, `sli_p50_ms`, `sli_p95_ms`, `sli_jitter_ms`) по пингам аплинков.
+     - Для **WAN**: учитывается состояние L2-соседа шлюза (`ip neigh`: `REACHABLE`/`STALE`/`FAILED`), ICMP-пинг **за** шлюз (`1.1.1.1`/`8.8.8.8`) и статус **`ICMP filtered`**, если провайдер/шлюз фильтрует ICMP при активном трафике и живом ARP/NDP (без ложного красного `Offline`).
+     - Для **WireGuard / AmneziaWG аплинков**: основной критерий здоровья — возраст **`Handshake`** (`≤ 180с` OK, `181–300с` предупреждение, `> 300с` Down), а при неудачном ICMP-пинге через туннель выводится `RTT: n/a` без ложного падения статуса; также отображается underlay-маршрут (`via eth1`).
+     - Для **VPN-серверов** (`wg_role: server`, например `wg1` с `ListenPort` и узкими `/32`-пирами): исключается фиктивный пинг `1.1.1.1`, выводится статус `VPN Сервер` с активными пирами и возрастом handshake.
+   - **L1 → L7 Outage Triage & Kernel Health (`runOutageTriage`, `getIncidents`, `kernel_net`)**:
+     - Послойная диагностика по кнопке: **L1 Физика** (carrier/speed), **L2 Шлюз** (ARP + ping), **L3 Маршрут** (IPv4/IPv6 default + 3 первых хопа), **WAN Выход** (прямой выход 1.1.1.1), **MTU / DF** (проверка PMTUD blackhole 1472B/1280B), **DNS** (local/upstream задержка), **Proxy / VPN** (Clash API / активный узел / WG-туннель) и итоговый вердикт.
+     - Телеметрия сетевого стека ядра (`/proc/net/snmp`, `/proc/net/netstat`, `file-nr`, `tc -s qdisc`): TCP ретрансмиты (`retrans_pct`), таймауты, `SYN-retx`, `ListenDrops`, `InErrs`, заполнение `nf_conntrack`, файловые дескрипторы и **SQM / Qdisc** (`cake`, `fq_codel`, `htb`, `hfsc`, `tbf` — `dropped_delta`, `overlimits_delta`, `backlog_bytes`).
+     - **Лента инцидентов** (`getIncidents`): смены состояний аплинков/Clash/conntrack/TCP и отфильтрованные сетевые события `logread`.
+   - Отдельная **компактная таблица интерфейсов** со статусами (`up`, `down`, `lowerlayerdown`), скоростью линка строго с физического порта (`1G`/`2.5G`), **нормализованными направлениями `↓ / ↑`**, скрытием **DSA conduit (`eth0`)** по умолчанию (переключатель **`DSA / CPU`**), **разделением аппаратных ошибок** и безвредных дропов, а также телеметрией Wi-Fi радиомодулей (`2.4 ГГц ch9 HE20`, `5 ГГц ch48 HE160`, загруженность эфира `channel_busy_pct` и шум `noise_dbm` из `iw survey dump`).
+   - Топ активных клиентов и сервисов/протоколов с **разбивкой трафика каждого клиента по аплинкам** (WAN и VPN в `%` и `бит/с`), Wi-Fi метриками (`signal`, `rx_rate`/`tx_rate`, `retry_pct`, `tx_retries`, `tx_failed`), бейджем корреляции **`WG → wg1`**, **`VPN peer`**, **`DoH/DoT`** и кнопкой быстрого перехода к лимиту скорости.
+   - **История трафика (`1ч | 24ч | 7д | 30д`)** через RPC `getHistory`: интерактивная столбчатая диаграмма RX/TX и топы клиентов, аплинков и доменов за период с кольцевым буфером и периодическим атомарным сохранением на диск.
+2. **Топология и потоки**:
+   - **Карта сети L2/L3 (шасси роутера в стиле Auvik / NetBox)**:
+     - **Шасси роутера с динамической высотой**: верхние порты (`eth1`, `awg0`, `warp`), внутри `eth0 CPU (DSA)`, встроенный L3 SVI `br-lan` (`VLAN filtering`, `fdb_tool`), `wg1 Server` и плашка прокси (`sing-box` / `mihomo` / `podkop` / `homeproxy`).
+     - **Прямые физические и overlay-связи**: `ISP GW` к WAN-порту, удалённые VPN endpoint-ы с ортогональной маршрутизацией проводов (без наложения линий и узлов) и пунктирной overlay-связью `via eth1`.
+     - **Домен широковещания `br-lan`, проверка подсети и FDB-привязка**: члены моста и Wi-Fi AP (с `channel_busy_pct` и `noise_dbm`), строгая атрибуция Wi-Fi клиентов через `iwinfo`/`nl80211` (с различием `2.4 ГГц` и `5 ГГц`) и фильтр невалидных фантомных IP.
+     - **Семантика цветов, Wi-Fi ёмкость и авто-вписывание**: цвет линии отражает утилизацию, `down` — серым пунктиром, `ICMP filtered` и `⚠ HW Err` — бейджами; автоматический `fit-to-content` и кнопка **`«Вписать»`**.
+   - **Инспектор узла** (раздельный показ `WAN-транзита`, `локального трафика роутера` и `underlay`, детали прокси/Clash API/FakeIP) и быстрый переход **«Ограничить скорость»**.
+   - **Удобный просмотр на ПК и мобильных**: полноэкранный режим, масштабирование (`− / 100% / +` и **`«Вписать»`**), перетаскивание узлов, **pinch-to-zoom** двумя пальцами.
+   - **Потоки трафика и 4-колоночный Sankey** (`КЛИЕНТ → АПЛИНК → СЕРВИС → НАЗНАЧЕНИЕ`).
+3. **Connections (`SS` + Conntrack)**:
+   - Транзитные NAT-потоки (`/proc/net/nf_conntrack` через `nf_conntrack_acct=1`, обогащённые метаданными **Clash API**) и локальные сокеты роутера IPv4/IPv6; мгновенный разрыв соединения (`Kill`).
+4. **Proxy / Тунелирование**:
+   - Управление движком **Clash / Mihomo / Sing-box** напрямую через Clash API (`getProxyData`, `setProxyMode`, `selectProxyNode`, `testProxyDelay`, `closeProxyConn`, `getProxyRules`, `testProxyDomain`, `getProxyProviders`, `updateProxyProvider`, `getProxyLogs`) + **real-time поток `/traffic` 1 Гц** через WebSocket.
+5. **DNS Монитор**:
+   - Парсинг и корреляция логов `dnsmasq` (`log-queries=extra`) с точным временем до миллисекунд и резервной меткой из потока `syslog` / состояния кэша, KPI-карточки, график запросов по времени и RTT, топ-листы и фильтры.
+6. **Ограничения и расписание (`tc` HTB + `fq_codel`/`cake` и `nftables` + `cron`)**:
+   - Ограничение Download/Upload и блокировки (`block_internet`, `block_ports`, `block_domains`, `block_doh`), расписание по дням недели и часам через `/etc/crontabs/root`, кнопка быстрого перехода к установке недостающих модулей `tc`/`htb` в Настройках.
+7. **Настройки, темы и менеджер компонентов**:
+   - Темы оформления (**Классическая светлая**, **Тёмная**, **Midnight OLED**), настройка `dnsmasq` DNS-логов, `nf_conntrack_acct`, интервала опроса `poll_ms`, пути истории `history_path`, Clash API, алертов (`UI` / `Syslog` / `Webhook`) и **Менеджер компонентов роутера (`apk`/`opkg`)** для установки недостающих зависимостей (`tc`, `kmod-sched-core`, `ip-bridge`, `conntrack` и др.) прямо из UI.
+
+## Установка и удаление через пакеты `.apk` / `.ipk`
+
+Проект разделён на два независимых пакета без конфликта файлов:
+
+1. **`luci-app-observatory`** ([luci-app-observatory/Makefile](luci-app-observatory/Makefile), `LUCI_PKGARCH:=all`): фронтенд LuCI, `ucode`, `rpcd`, QoS (`tc`/`nftables`), ACL и базовый `/etc/config/observatory` (`conffiles`).
+2. **`observatory-daemon`** ([observatory-daemon/Makefile](observatory-daemon/Makefile)): нативный C++20 демон `/usr/sbin/observatory_d`, init-скрипт `/etc/init.d/observatory_d` и CGI-мост `/www/cgi-bin/observatory_api`.
+
+### OpenWrt 25.12+ (`.apk`)
+
+```sh
+# Узнать архитектуру роутера (например aarch64_cortex-a53 или x86_64):
+apk --print-arch
+
+# Установить оба пакета на роутере:
+apk add --allow-untrusted /tmp/luci-app-observatory-*.apk /tmp/observatory-daemon-*.apk
+
+# Полностью удалить через менеджер пакетов (с автоматической очисткой QoS/cron/dnsmasq):
+apk del luci-app-observatory observatory-daemon
+```
+
+### OpenWrt 24.10 (`.ipk`)
+
+```sh
+opkg update
+opkg install /tmp/luci-app-observatory_*.ipk /tmp/observatory-daemon_*.ipk
+
+# Удаление:
+opkg remove luci-app-observatory observatory-daemon
+```
+
+## Сборка `.apk` для всех популярных платформ через Docker / Podman
+
+В репозитории есть готовый мультиплатформенный сборщик [build_packages.sh](build_packages.sh) на базе официальных контейнеров `openwrt/sdk`.
+
+Поддерживаются 8 популярных архитектур:
+- `aarch64_cortex-a53` (`mediatek-filogic` — Flint 2, Xiaomi AX3000T/AX6000, Cudy WR3000, NanoPi R2S/R4S)
+- `aarch64_cortex-a72` (`bcm27xx-bcm2711` — Raspberry Pi 4/5, NanoPi R5S/R6S)
+- `aarch64_generic` (`armsr-armv8` — Generic ARM64 / VM)
+- `x86_64` (`x86-64` — Intel N100/J4125, Proxmox/KVM)
+- `mipsel_24kc` (`ramips-mt7621` — MT7621 роутеры)
+- `arm_cortex-a7_neon-vfpv4` (`ipq40xx-generic` — Qualcomm IPQ40xx)
+- `arm_cortex-a9_vfpv3-d16` (`mvebu-cortexa9` — Linksys WRT1900/3200)
+- `mips_24kc` (`ath79-generic` — Qualcomm Atheros ath79)
+
+```bash
+# Показать список всех поддерживаемых архитектур:
+./build_packages.sh --list
+
+# Собрать .apk под OpenWrt 25.12 для всех платформ (результат в ./dist/packages/):
+./build_packages.sh
+
+# Собрать только под конкретные архитектуры:
+./build_packages.sh --arch aarch64_cortex-a53,x86_64
+
+# Собрать для ветки snapshot (main) или OpenWrt 24.10 (.ipk):
+./build_packages.sh --tag main --arch aarch64_cortex-a53
+./build_packages.sh --tag openwrt-24.10 --arch aarch64_cortex-a53
+```
+
+Также доступен dev-образ [packaging/docker/Dockerfile.dev](packaging/docker/Dockerfile.dev) для локальных тестов C++20 (ASan+UBSan) и кросс-сборки `aarch64`.
+
+## Быстрая установка и удаление по SSH (без сборки `.apk`)
+
+### Установка / обновление на `aarch64` роутер
+
+```bash
+chmod +x install_to_router.sh
+./install_to_router.sh root@192.168.1.1
+```
+
+Скрипт собирает статический `aarch64` бинарник (`make -C luci-app-observatory/daemon aarch64`), проверяет контрольные суммы `md5sum`, автоматически мигрирует конфиг со старого `super_monitor` (если присутствовал), проверяет `ucode -c`, включает `nf_conntrack_acct=1`, запускает `observatory_d` и проверяет `ubus call luci.observatory`.
+
+### Полное удаление с роутера
+
+```bash
+./uninstall_from_router.sh root@192.168.1.1
+# С удалением логов DNS из UCI и остатков старого super_monitor:
+./uninstall_from_router.sh root@192.168.1.1 --disable-dns-log --purge-legacy -y
+```
+
+### Настройки демона в UCI (`/etc/config/observatory`, секция `settings`)
+
+| Опция | По умолчанию | Описание |
+| --- | --- | --- |
+| `daemon_enabled` | `1` | Включить (`1`) или отключить (`0`) запуск `observatory_d` через `procd`. |
+| `daemon_port` | `9095` | TCP-порт HTTP/WebSocket сервера демона (`1..65535`). |
+| `daemon_bind` | `0.0.0.0` | Адрес прослушивания (`0.0.0.0` или `::`; для `/cgi-bin/observatory_api` нужен wildcard). |
+| `daemon_auth` | `1` | Проверка авторизации LuCI (`1` — включена, `0` — `--no-auth`). |
+
+### Диагностика (`observatory_d` и `luci.observatory`)
+
+```sh
+/etc/init.d/observatory_d status
+logread -e observatory_d | tail -n 30
+uclient-fetch -qO- http://127.0.0.1:9095/api/health
+uclient-fetch -qO- 'http://127.0.0.1/cgi-bin/observatory_api?ep=health'
+ubus -v list luci.observatory
+```
+
+Откройте после установки: **Status → Observatory** (`/cgi-bin/luci/admin/status/observatory`) или Standalone Live UI `http://<router>:9095/`.
+
+## Локальный предпросмотр интерфейса (без роутера)
+
+```bash
+python3 -m http.server 8765
+```
+
+Откройте `http://localhost:8765/preview/index.html` — страница загружает `overview.js` с локальным RPC-shim, имитирующим методы `luci.observatory`.

@@ -1,0 +1,2483 @@
+#include "../src/alerts.hpp"
+#include "../src/collector.hpp"
+#include "../src/common.hpp"
+#include "../src/conntrack.hpp"
+#include "../src/ctnetlink.hpp"
+#include "../src/dns_log.hpp"
+#include "../src/ebpf_reader.hpp"
+#include "../src/history_store.hpp"
+#include "../src/http_ws.hpp"
+#include "../src/proc_net.hpp"
+#include "../src/proxy_api.hpp"
+#include "../src/ubus_client.hpp"
+
+#include <arpa/inet.h>
+#include <endian.h>
+#include <linux/netfilter/nfnetlink.h>
+#include <linux/netfilter/nfnetlink_conntrack.h>
+#include <linux/netlink.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <atomic>
+#include <cassert>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <vector>
+
+namespace {
+
+std::string http_exchange_close(uint16_t port, std::string_view req) {
+    sm::UniqueFd fd(::socket(AF_INET, SOCK_STREAM, 0));
+    assert(static_cast<bool>(fd));
+    sockaddr_in sa{};
+    sa.sin_family = AF_INET;
+    sa.sin_port = htons(port);
+    ::inet_pton(AF_INET, "127.0.0.1", &sa.sin_addr);
+    assert(::connect(fd.get(), reinterpret_cast<sockaddr*>(&sa), sizeof(sa)) == 0);
+    size_t sent = 0;
+    while (sent < req.size()) {
+        ssize_t n = ::send(fd.get(), req.data() + sent, req.size() - sent, 0);
+        assert(n > 0);
+        sent += static_cast<size_t>(n);
+    }
+    std::string resp;
+    char buf[4096];
+    for (;;) {
+        struct pollfd pfd{fd.get(), POLLIN, 0};
+        int pr = ::poll(&pfd, 1, 3000);
+        assert(pr > 0);
+        ssize_t n = ::recv(fd.get(), buf, sizeof(buf), 0);
+        if (n <= 0) break;
+        resp.append(buf, static_cast<size_t>(n));
+    }
+    return resp;
+}
+
+void ws_send_masked_text(int fd, std::string_view payload) {
+    std::string frame;
+    frame.reserve(payload.size() + 14);
+    frame.push_back(static_cast<char>(0x81));  // FIN + text
+    size_t n = payload.size();
+    if (n <= 125) {
+        frame.push_back(static_cast<char>(0x80u | n));
+    } else {
+        frame.push_back(static_cast<char>(0x80u | 126u));
+        frame.push_back(static_cast<char>((n >> 8) & 0xFF));
+        frame.push_back(static_cast<char>(n & 0xFF));
+    }
+    const uint8_t mask[4] = {0x12, 0x34, 0x56, 0x78};
+    frame.append(reinterpret_cast<const char*>(mask), 4);
+    for (size_t i = 0; i < n; ++i) {
+        frame.push_back(static_cast<char>(static_cast<uint8_t>(payload[i]) ^ mask[i % 4]));
+    }
+    size_t sent = 0;
+    while (sent < frame.size()) {
+        ssize_t w = ::send(fd, frame.data() + sent, frame.size() - sent, 0);
+        assert(w > 0);
+        sent += static_cast<size_t>(w);
+    }
+}
+
+bool ws_read_next_text_frame(int fd, std::string& rx_buf, std::string& payload_out, int timeout_ms) {
+    int64_t deadline = sm::now_steady_ms() + timeout_ms;
+    while (true) {
+        if (rx_buf.size() >= 2) {
+            uint8_t b0 = static_cast<uint8_t>(rx_buf[0]);
+            uint8_t b1 = static_cast<uint8_t>(rx_buf[1]);
+            uint8_t opcode = b0 & 0x0Fu;
+            uint64_t plen = b1 & 0x7Fu;
+            size_t hdr = 2;
+            if (plen == 126) {
+                if (rx_buf.size() >= 4) {
+                    plen = (static_cast<uint64_t>(static_cast<uint8_t>(rx_buf[2])) << 8) |
+                           static_cast<uint64_t>(static_cast<uint8_t>(rx_buf[3]));
+                    hdr = 4;
+                } else {
+                    hdr = SIZE_MAX;
+                }
+            } else if (plen == 127) {
+                if (rx_buf.size() >= 10) {
+                    plen = 0;
+                    for (int i = 0; i < 8; ++i) {
+                        plen = (plen << 8) | static_cast<uint8_t>(rx_buf[2 + i]);
+                    }
+                    hdr = 10;
+                } else {
+                    hdr = SIZE_MAX;
+                }
+            }
+            if (hdr != SIZE_MAX && rx_buf.size() >= hdr + plen) {
+                payload_out = rx_buf.substr(hdr, static_cast<size_t>(plen));
+                rx_buf.erase(0, hdr + static_cast<size_t>(plen));
+                if (opcode == 0x1 || opcode == 0x0) {
+                    return true;
+                }
+                if (opcode == 0x8) {
+                    return false;
+                }
+                continue;
+            }
+        }
+        int rem = static_cast<int>(deadline - sm::now_steady_ms());
+        if (rem <= 0) return false;
+        struct pollfd pfd{fd, POLLIN, 0};
+        int pr = ::poll(&pfd, 1, rem);
+        if (pr <= 0) return false;
+        char tmp[16384];
+        ssize_t r = ::recv(fd, tmp, sizeof(tmp), 0);
+        if (r <= 0) return false;
+        rx_buf.append(tmp, static_cast<size_t>(r));
+    }
+}
+
+class MockUbusPathGuard {
+public:
+    explicit MockUbusPathGuard(const std::string& allowed_sid, const std::string& readonly_sid = "") {
+        const char* old_p = ::getenv("PATH");
+        orig_path_ = old_p ? old_p : "";
+        dir_ = "/tmp/sm_mock_ubus_" + std::to_string(::getpid());
+        ::mkdir(dir_.c_str(), 0755);
+        bin_ = dir_ + "/ubus";
+        FILE* f = std::fopen(bin_.c_str(), "w");
+        assert(f != nullptr);
+        std::fprintf(f,
+            "#!/bin/sh\n"
+            "if [ \"$3\" = \"call\" ] && [ \"$4\" = \"session\" ] && [ \"$5\" = \"access\" ]; then\n"
+            "  case \"$6\" in\n"
+            "    *\"%s\"*) echo '{\"access\":true}'; exit 0 ;;\n",
+            allowed_sid.c_str());
+        if (!readonly_sid.empty()) {
+            std::fprintf(f,
+                "    *\"%s\"*)\n"
+                "      case \"$6\" in\n"
+                "        *\"\\\"function\\\":\\\"getSnapshot\\\"\"*) echo '{\"access\":true}'; exit 0 ;;\n"
+                "        *) echo '{\"access\":false}'; exit 0 ;;\n"
+                "      esac ;;\n",
+                readonly_sid.c_str());
+        }
+        std::fprintf(f,
+            "  esac\n"
+            "  echo '{\"access\":false}'; exit 0\n"
+            "fi\n"
+            "if [ \"$3\" = \"call\" ] && [ \"$4\" = \"luci.observatory\" ]; then\n"
+            "  echo '{}'; exit 0\n"
+            "fi\n"
+            "echo 'Not found' >&2\n"
+            "exit 4\n");
+        std::fclose(f);
+        ::chmod(bin_.c_str(), 0755);
+        std::string new_p = dir_ + ":" + orig_path_;
+        ::setenv("PATH", new_p.c_str(), 1);
+    }
+
+    ~MockUbusPathGuard() {
+        if (orig_path_.empty()) ::unsetenv("PATH");
+        else ::setenv("PATH", orig_path_.c_str(), 1);
+        ::unlink(bin_.c_str());
+        ::rmdir(dir_.c_str());
+    }
+
+    MockUbusPathGuard(const MockUbusPathGuard&) = delete;
+    MockUbusPathGuard& operator=(const MockUbusPathGuard&) = delete;
+
+private:
+    std::string orig_path_;
+    std::string dir_;
+    std::string bin_;
+};
+
+void test_common_and_json() {
+    assert(sm::is_valid_ipv4("192.168.1.1"));
+    assert(!sm::is_valid_ipv4("256.1.1.1"));
+    assert(sm::is_valid_ipv6("fe80::1"));
+    assert(sm::is_valid_ipv6("::1"));
+    assert(sm::is_private_or_local_ip("192.168.1.50"));
+    assert(sm::is_private_or_local_ip("10.0.0.1"));
+    assert(sm::is_private_or_local_ip("172.16.5.2"));
+    assert(!sm::is_private_or_local_ip("1.1.1.1"));
+    assert(sm::is_fake_ip_cidr("198.18.0.42", "198.18.0.0/15"));
+    assert(!sm::is_fake_ip_cidr("8.8.8.8", "198.18.0.0/15"));
+
+    sm::JsonWriter w;
+    w.begin_object();
+    w.kv_string("hello", "world\n\"quoted\"");
+    w.kv_int("n", -42);
+    w.kv_double("rate", 123.456, 2);
+    w.kv_bool("flag", true);
+    w.end_object();
+    std::string j = w.take();
+    assert(sm::json_extract_string_field(j, "hello") == "world\n\"quoted\"");
+    assert(sm::json_extract_int_field(j, "n") == -42);
+    std::printf("[PASS] test_common_and_json\n");
+}
+
+void test_proc_parsers() {
+    uint64_t tot = 0, idle = 0;
+    bool ok = sm::ProcNetCollector::parse_proc_stat_cpu(
+        "cpu  1000 10 200 5000 100 0 50 0 0 0\ncpu0 500 5 100 2500 50 0 25 0 0 0\n", tot, idle);
+    assert(ok);
+    assert(tot == 6360);
+    assert(idle == 5100);
+
+    uint64_t m_tot = 0, m_avail = 0;
+    double m_pct = 0.0;
+    sm::ProcNetCollector::parse_proc_meminfo(
+        "MemTotal:       1000000 kB\nMemFree:         200000 kB\nMemAvailable:    600000 kB\n",
+        m_tot, m_avail, m_pct);
+    assert(m_tot == 1000000);
+    assert(m_avail == 600000);
+    assert(std::fabs(m_pct - 40.0) < 0.01);
+
+    auto gws = sm::ProcNetCollector::parse_proc_net_route_gws(
+        "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n"
+        "eth1\t00000000\t0100A8C0\t0003\t0\t0\t0\t00000000\t0\t0\t0\n"
+        "br-lan\t0001A8C0\t00000000\t0001\t0\t0\t0\t00FFFFFF\t0\t0\t0\n");
+    assert(gws.count("eth1") == 1);
+    assert(gws.count("br-lan") == 0);
+
+    auto locs = sm::ProcNetCollector::parse_proc_fib_trie_local(
+        "  |-- 192.168.1.1\n     /32 host LOCAL\n  |-- 10.0.0.0\n     /24 link UNICAST\n");
+    assert(locs.count("192.168.1.1") == 1);
+    assert(locs.count("10.0.0.0") == 0);
+
+    // Subnet parsing & byte-order matching
+    const char* route_txt =
+        "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n"
+        "eth1\t00000000\t0100A8C0\t0003\t0\t0\t0\t00000000\t0\t0\t0\n"
+        "br-lan\t0001A8C0\t00000000\t0001\t0\t0\t0\t00FFFFFF\t0\t0\t0\n"
+        "wg0\t0000080A\t00000000\t0001\t0\t0\t0\t00FFFFFF\t0\t0\t0\n"
+        "br-guest\t0001A8C0\t0101A8C0\t0003\t0\t0\t0\t00FFFFFF\t0\t0\t0\n";
+    auto subs = sm::ProcNetCollector::parse_proc_net_route_subnets(route_txt);
+    assert(subs.size() == 2);
+    assert(sm::ProcNetCollector::match_subnet_iface("192.168.1.50", subs) == "br-lan");
+    assert(sm::ProcNetCollector::match_subnet_iface("10.8.0.12", subs) == "wg0");
+    assert(!sm::ProcNetCollector::match_subnet_iface("192.168.2.10", subs).has_value());
+    assert(!sm::ProcNetCollector::match_subnet_iface("8.8.8.8", subs).has_value());
+
+    // Idle mode fast collection should still populate router metrics (and ring if non-lo ifaces exist)
+    sm::ProcNetCollector pcol(16);
+    auto f1 = pcol.collect_fast(true, false);
+    assert(!f1.local_ips.empty());
+    assert(f1.router.mem_total_kb > 0);
+    ::usleep(30000);
+    auto f2 = pcol.collect_fast(false, true);
+    assert(f2.local_ips.empty());
+    assert(f2.dt_sec > 0.02);
+    assert(f2.router.mem_total_kb > 0);
+    if (!f1.interfaces.empty()) {
+        assert(pcol.get_ring().size() == 1);
+    }
+    std::printf("[PASS] test_proc_parsers\n");
+}
+
+void test_conntrack_and_dns_parsers() {
+    sm::ConntrackFlow f;
+    bool ok = sm::ConntrackCollector::parse_nf_conntrack_line(
+        "ipv4     2 tcp      6 431999 ESTABLISHED src=192.168.1.50 dst=1.1.1.1 sport=51234 dport=443 "
+        "packets=15 bytes=2400 src=1.1.1.1 dst=203.0.113.5 sport=443 dport=51234 packets=22 bytes=18900 "
+        "[ASSURED] [OFFLOAD] mark=0 use=2",
+        f);
+    assert(ok);
+    assert(f.proto == "tcp");
+    assert(f.state == "ESTABLISHED");
+    assert(f.orig_src == "192.168.1.50");
+    assert(f.orig_dst == "1.1.1.1");
+    assert(f.orig_sport == 51234);
+    assert(f.orig_dport == 443);
+    assert(f.up_bytes == 2400);
+    assert(f.down_bytes == 18900);
+    assert(f.assured);
+    assert(f.offloaded);
+
+    sm::DnsLogCollector dns;
+    dns.ingest_lines_for_test(
+        "Nov 15 12:00:01.100 dnsmasq[123]: 42 192.168.1.50/55123 query[A] api.github.com from 192.168.1.50\n"
+        "Nov 15 12:00:01.105 dnsmasq[123]: 42 192.168.1.50/55123 forwarded api.github.com to 1.1.1.1\n"
+        "Nov 15 12:00:01.125 dnsmasq[123]: 42 192.168.1.50/55123 reply api.github.com is 140.82.121.6\n"
+        "Nov 15 12:00:02.000 dnsmasq[123]: query[A] ads.example.com from 192.168.1.50\n"
+        "Nov 15 12:00:02.000 dnsmasq[123]: cached ads.example.com is 0.0.0.0\n",
+        1700000000);
+
+    auto rec = dns.lookup_ip_dns("140.82.121.6");
+    assert(rec.has_value());
+    assert(rec->domain == "api.github.com");
+
+    auto dsnap = dns.poll_and_snapshot();
+    assert(dsnap.total_queries == 2);
+    assert(dsnap.blocked_queries == 1);
+    assert(dsnap.forwarded_queries == 1);
+    assert(dsnap.rtt_sample_count == 1);
+    assert(std::fabs(dsnap.avg_log_rtt_ms - 25.0) < 0.01);
+    assert(dsnap.has_subsec_timing);
+    assert(!dsnap.queries.empty());
+    assert(dsnap.queries.back().domain == "api.github.com");
+    assert(dsnap.queries.back().status == "RESOLVED");
+    assert(dsnap.queries.back().duration_ms == 25);
+    assert(dsnap.queries.back().duration_precise);
+
+    sm::JsonWriter djw;
+    sm::DnsLogCollector::write_dns_json(djw, dsnap);
+    assert(djw.view().find("\"time\":\"12:00:01\"") != std::string_view::npos);
+    assert(djw.view().find("\"time_str\":\"12:00:01\"") != std::string_view::npos);
+
+    // Stress serial_to_hist_idx_ pruning (>1200 entries) & std::lower_bound lookup
+    sm::DnsLogCollector dns_many;
+    std::string bulk;
+    bulk.reserve(260000);
+    for (int i = 1; i <= 1300; ++i) {
+        char line[256];
+        std::snprintf(line, sizeof(line),
+            "Nov 15 12:00:05.100 dnsmasq[123]: %d 192.168.1.50/55123 query[A] host%d.example.net from 192.168.1.50\n"
+            "Nov 15 12:00:05.115 dnsmasq[123]: %d 192.168.1.50/55123 reply host%d.example.net is 93.184.216.%d\n",
+            i, i, i, i, (i % 200) + 1);
+        bulk.append(line);
+    }
+    dns_many.ingest_lines_for_test(bulk, 1700000010);
+    auto msnap = dns_many.poll_and_snapshot(10, 10);
+    assert(!msnap.queries.empty());
+    assert(msnap.queries.front().domain == "host1300.example.net");
+    assert(msnap.queries.front().status == "RESOLVED");
+    assert(msnap.queries.front().duration_ms == 15);
+    std::printf("[PASS] test_conntrack_and_dns_parsers\n");
+}
+
+void test_flow_classification_and_underlay() {
+    sm::FastSnapshot fast;
+    fast.router.hostname = "OpenWrt";
+    fast.local_ips = {"192.168.1.1", "203.0.113.5", "10.8.0.1", "127.0.0.1"};
+    fast.wan_iface = "eth1";
+    fast.wan_ifaces = {"eth1"};
+    fast.vpn_ifaces = {"wg0", "awg0"};
+    fast.lan_subnets = sm::ProcNetCollector::parse_proc_net_route_subnets(
+        "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n"
+        "br-lan\t0001A8C0\t00000000\t0001\t0\t0\t0\t00FFFFFF\t0\t0\t0\n");
+    fast.vpn_subnets = sm::ProcNetCollector::parse_proc_net_route_subnets(
+        "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n"
+        "wg0\t0000080A\t00000000\t0001\t0\t0\t0\t00FFFFFF\t0\t0\t0\n");
+    fast.wan_subnets = sm::ProcNetCollector::parse_proc_net_route_subnets(
+        "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n"
+        "eth1\t007100CB\t00000000\t0001\t0\t0\t0\t00FFFFFF\t0\t0\t0\n");
+
+    auto eps = sm::ConntrackCollector::parse_uci_tunnel_endpoints(
+        "config interface 'awg0'\n"
+        "    option proto 'amneziawg'\n"
+        "config amneziawg_awg0 'peer_warp'\n"
+        "    option endpoint_host '162.159.192.1'\n"
+        "    option endpoint_port '2408'\n");
+    assert(eps.size() == 1);
+    assert(eps[0].dev == "awg0");
+    assert(eps[0].host == "162.159.192.1");
+    assert(eps[0].port == 2408);
+
+    std::unordered_map<std::string, sm::ConntrackCollector::HostIdentity> ids;
+    ids["192.168.1.50"] = sm::ConntrackCollector::HostIdentity{"192.168.1.50", "aa:bb:cc:dd:ee:01", "laptop", "br-lan", true, true};
+    ids["172.16.99.2"] = sm::ConntrackCollector::HostIdentity{"172.16.99.2", "", "awg-peer", "awg0", true, false};
+
+    // 1) Ordinary router HTTPS flow (1.1.1.1:443) MUST NOT be marked underlay
+    {
+        sm::ConntrackFlow f;
+        assert(sm::ConntrackCollector::parse_nf_conntrack_line(
+            "ipv4     2 tcp      6 431999 ESTABLISHED src=203.0.113.5 dst=1.1.1.1 sport=44111 dport=443 "
+            "packets=10 bytes=1200 src=1.1.1.1 dst=203.0.113.5 sport=443 dport=44111 packets=12 bytes=8400 [ASSURED]",
+            f));
+        sm::ConntrackCollector::classify_and_enrich_flow(f, fast, ids, eps, nullptr, nullptr);
+        assert(!f.is_underlay);
+        assert(f.underlay_for.empty());
+        assert(f.egress_dev == "eth1");
+    }
+
+    // 2) Router UDP :51820 flow MUST be marked underlay
+    {
+        sm::ConntrackFlow f;
+        assert(sm::ConntrackCollector::parse_nf_conntrack_line(
+            "ipv4     2 udp      17 179 src=203.0.113.5 dst=198.51.100.2 sport=51820 dport=51820 "
+            "packets=20 bytes=3000 src=198.51.100.2 dst=203.0.113.5 sport=51820 dport=51820 packets=20 bytes=3200 [ASSURED]",
+            f));
+        sm::ConntrackCollector::classify_and_enrich_flow(f, fast, ids, eps, nullptr, nullptr);
+        assert(f.is_underlay);
+        assert(f.egress_dev == "eth1");
+    }
+
+    // 3) Router UDP flow to configured tunnel endpoint MUST be underlay with underlay_for == "awg0"
+    {
+        sm::ConntrackFlow f;
+        assert(sm::ConntrackCollector::parse_nf_conntrack_line(
+            "ipv4     2 udp      17 179 src=203.0.113.5 dst=162.159.192.1 sport=39000 dport=2408 "
+            "packets=30 bytes=4000 src=162.159.192.1 dst=203.0.113.5 sport=2408 dport=39000 packets=28 bytes=5000 [ASSURED]",
+            f));
+        sm::ConntrackCollector::classify_and_enrich_flow(f, fast, ids, eps, nullptr, nullptr);
+        assert(f.is_underlay);
+        assert(f.underlay_for == "awg0");
+        assert(f.egress_dev == "eth1");
+    }
+
+    // 4) VPN peer subnet IP + proxied unknown egress + JSON emission via collect_with_inputs
+    {
+        sm::DnsLogCollector dns;
+        std::vector<sm::ConntrackCollector::ClashConn> ccs;
+        sm::ConntrackCollector::ClashConn cc;
+        cc.id = "clash-1";
+        cc.src_ip = "192.168.1.50";
+        cc.dst_ip = "198.18.0.10";
+        cc.src_port = 50001;
+        cc.dst_port = 443;
+        cc.host = "example.org";
+        cc.chain = "Proxy-JP";
+        cc.rule = "MATCH";
+        ccs.push_back(cc);
+
+        const char* ct_raw =
+            "ipv4     2 tcp      6 431999 ESTABLISHED src=10.8.0.5 dst=8.8.8.8 sport=41234 dport=443 "
+            "packets=10 bytes=1000 src=8.8.8.8 dst=203.0.113.5 sport=443 dport=41234 packets=12 bytes=5000 [ASSURED]\n"
+            "ipv4     2 tcp      6 431999 ESTABLISHED src=192.168.1.50 dst=198.18.0.10 sport=50001 dport=443 "
+            "packets=15 bytes=2400 src=198.18.0.10 dst=192.168.1.50 sport=443 dport=50001 packets=22 bytes=18900 [ASSURED]\n";
+
+        auto snap = sm::ConntrackCollector::collect_with_inputs(
+            ct_raw, fast, dns, ids, eps, ccs, true, "127.0.0.1", 9090, 0.0, 0.0, 1000, 1000, 0.0);
+
+        bool saw_vpn_peer = false;
+        bool saw_awg_peer = false;
+        bool saw_lan = false;
+        for (const auto& c : snap.clients) {
+            if (c.ip == "10.8.0.5") {
+                saw_vpn_peer = true;
+                assert(c.entity_type == "vpn_peer");
+                assert(c.dev == "wg0");
+            } else if (c.ip == "172.16.99.2") {
+                saw_awg_peer = true;
+                assert(c.entity_type == "vpn_peer");
+                assert(c.dev == "awg0");
+            } else if (c.ip == "192.168.1.50") {
+                saw_lan = true;
+                assert(c.entity_type == "lan");
+                assert(c.dev == "br-lan");
+            }
+        }
+        assert(saw_vpn_peer);
+        assert(saw_awg_peer);
+        assert(saw_lan);
+
+        bool saw_proxied = false;
+        for (const auto& fl : snap.flows) {
+            if (fl.orig_src == "192.168.1.50" && fl.orig_dst == "198.18.0.10") {
+                saw_proxied = true;
+                assert(fl.is_clash_proxied);
+                assert(fl.clash_chain == "Proxy-JP");
+                assert(fl.proxy_chain == "Proxy-JP");
+                assert(fl.egress_dev.empty());  // Must NOT fall back to eth1!
+            }
+        }
+        assert(saw_proxied);
+
+        sm::JsonWriter jw;
+        sm::ConntrackCollector::write_conntrack_json(jw, snap);
+        std::string js = jw.take();
+        assert(js.find("\"proxy_chain\":\"Proxy-JP\"") != std::string::npos);
+        assert(js.find("\"clash_chain\":\"Proxy-JP\"") != std::string::npos);
+        assert(js.find("\"entity_type\":\"vpn_peer\"") != std::string::npos);
+        assert(js.find("\"reply_dst\"") != std::string::npos);
+        assert(js.find("\"egress_dev\"") != std::string::npos);
+
+        // Verify partial_sort capping with max_flows = 1
+        auto capped = sm::ConntrackCollector::collect_with_inputs(
+            ct_raw, fast, dns, ids, eps, ccs, true, "127.0.0.1", 9090, 0.0, 0.0, 1000, 1000, 0.0, nullptr, 1);
+        assert(capped.summary.total_flows == 2);
+        assert(capped.flows.size() == 1);
+        assert(capped.flows[0].orig_src == "192.168.1.50");
+    }
+
+    // 5) Proxied flow resolving directly to vpn interface or DIRECT
+    {
+        sm::ConntrackFlow f1;
+        assert(sm::ConntrackCollector::parse_nf_conntrack_line(
+            "ipv4     2 tcp      6 431999 ESTABLISHED src=192.168.1.50 dst=198.18.0.11 sport=50002 dport=443 "
+            "packets=5 bytes=500 src=198.18.0.11 dst=192.168.1.50 sport=443 dport=50002 packets=5 bytes=500 [ASSURED]",
+            f1));
+        sm::ConntrackCollector::ClashConn cc_vpn;
+        cc_vpn.chain = "awg0";
+        sm::ConntrackCollector::classify_and_enrich_flow(f1, fast, ids, eps, &cc_vpn, nullptr);
+        assert(f1.egress_dev == "awg0");
+
+        sm::ConntrackCollector::ClashConn cc_dir;
+        cc_dir.chain = "DIRECT";
+        sm::ConntrackCollector::classify_and_enrich_flow(f1, fast, ids, eps, &cc_dir, nullptr);
+        assert(f1.egress_dev == "eth1");
+    }
+
+    std::printf("[PASS] test_flow_classification_and_underlay\n");
+}
+
+void test_http_and_ws_loopback() {
+    sm::HttpWsServer srv("127.0.0.1", 0, "/tmp");
+    sm::CollectorEngine eng(srv);
+    eng.set_require_auth(false);
+    eng.set_poll_ms(250);
+    assert(srv.start());
+    uint16_t port = srv.bound_port();
+    assert(port != 0);
+    eng.start();
+
+    std::thread srv_thread([&]() { srv.run_loop(); });
+
+    // 1) HTTP GET /api/health & /api/snapshot
+    auto h = sm::http_local_request("127.0.0.1", port, "GET", "/api/health", "", "", 1500);
+    assert(h.ok());
+    assert(h.status == 200);
+    assert(h.body.find("observatory_d") != std::string::npos);
+
+    auto s = sm::http_local_request("127.0.0.1", port, "GET", "/api/snapshot", "", "", 1500);
+    assert(s.ok());
+    assert(s.status == 200);
+    assert(s.body.find("\"fast\"") != std::string::npos);
+    assert(s.body.find("\"perf\"") != std::string::npos);
+
+    auto lf = sm::http_local_request("127.0.0.1", port, "GET", "/api/luci/fast?include_ring=1", "", "", 1500);
+    assert(lf.ok());
+    assert(lf.status == 200);
+    assert(lf.body.find("\"interfaces\"") != std::string::npos);
+    assert(lf.body.find("\"ring\"") != std::string::npos);
+
+    auto ls = sm::http_local_request("127.0.0.1", port, "GET", "/api/luci/snapshot", "", "", 1500);
+    assert(ls.ok());
+    assert(ls.status == 200);
+    assert(ls.body.find("\"fast\"") != std::string::npos);
+    assert(ls.body.find("\"perf\"") != std::string::npos);
+
+    // 1b) Strict CORS preflight & API requests (same-origin allowed, cross-origin NOT reflected with credentials)
+    {
+        std::string opt_same = http_exchange_close(port,
+            "OPTIONS /api/luci/fast HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\n"
+            "Origin: http://localhost\r\n"
+            "Access-Control-Request-Method: GET\r\n"
+            "Access-Control-Request-Headers: X-Session-Id\r\n"
+            "Connection: close\r\n\r\n");
+        assert(opt_same.find("204 No Content") != std::string::npos);
+        assert(opt_same.find("Access-Control-Allow-Origin: http://localhost") != std::string::npos);
+        assert(opt_same.find("Access-Control-Allow-Credentials: true") != std::string::npos);
+
+        std::string opt_cross = http_exchange_close(port,
+            "OPTIONS /api/luci/fast HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\n"
+            "Origin: http://evil.example\r\n"
+            "Access-Control-Request-Method: GET\r\n"
+            "Connection: close\r\n\r\n");
+        assert(opt_cross.find("Access-Control-Allow-Origin") == std::string::npos);
+        assert(opt_cross.find("Access-Control-Allow-Credentials") == std::string::npos);
+
+        std::string api_cross = http_exchange_close(port,
+            "GET /api/health HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\n"
+            "Origin: http://evil.example\r\n"
+            "Connection: close\r\n\r\n");
+        assert(api_cross.find("200 OK") != std::string::npos);
+        assert(api_cross.find("Access-Control-Allow-Origin") == std::string::npos);
+        assert(api_cross.find("Access-Control-Allow-Credentials") == std::string::npos);
+    }
+
+    // 1c) WS cross-origin Origin: http://evil.example must be rejected with 403 Forbidden
+    {
+        std::string ws_evil = http_exchange_close(port,
+            "GET /ws HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\n"
+            "Origin: http://evil.example\r\n"
+            "Upgrade: websocket\r\n"
+            "Connection: Upgrade\r\n"
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+            "Sec-WebSocket-Version: 13\r\n\r\n");
+        assert(ws_evil.find("403 Forbidden") != std::string::npos);
+        assert(ws_evil.find("101 Switching Protocols") == std::string::npos);
+    }
+
+    // 2) WebSocket handshake & receive initial "hello" + live "fast" frame
+    int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    assert(fd >= 0);
+    sockaddr_in sa{};
+    sa.sin_family = AF_INET;
+    sa.sin_port = htons(port);
+    ::inet_pton(AF_INET, "127.0.0.1", &sa.sin_addr);
+    assert(::connect(fd, reinterpret_cast<sockaddr*>(&sa), sizeof(sa)) == 0);
+
+    const char* ws_req =
+        "GET /ws HTTP/1.1\r\n"
+        "Host: 127.0.0.1\r\n"
+        "Upgrade: websocket\r\n"
+        "Connection: Upgrade\r\n"
+        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+        "Sec-WebSocket-Version: 13\r\n\r\n";
+    ssize_t wr = ::send(fd, ws_req, std::strlen(ws_req), 0);
+    assert(wr > 0);
+
+    char rbuf[65536];
+    std::string recv_acc;
+    for (int attempt = 0; attempt < 20; ++attempt) {
+        struct pollfd pfd{fd, POLLIN, 0};
+        if (::poll(&pfd, 1, 200) > 0) {
+            ssize_t n = ::recv(fd, rbuf, sizeof(rbuf), 0);
+            if (n > 0) recv_acc.append(rbuf, static_cast<size_t>(n));
+            if (recv_acc.find("\"type\":\"hello\"") != std::string::npos) break;
+        }
+    }
+    assert(recv_acc.find("101 Switching Protocols") != std::string::npos);
+    assert(recv_acc.find("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=") != std::string::npos);
+    assert(recv_acc.find("\"type\":\"hello\"") != std::string::npos);
+    ::close(fd);
+
+    eng.stop();
+    srv.stop();
+    srv_thread.join();
+    std::printf("[PASS] test_http_and_ws_loopback\n");
+}
+
+void test_auth_and_session_flow() {
+    sm::HttpWsServer srv("127.0.0.1", 0, "/tmp");
+    sm::CollectorEngine eng(srv);
+    eng.set_require_auth(true);
+    eng.set_poll_ms(250);
+    assert(srv.start());
+    uint16_t port = srv.bound_port();
+    assert(port != 0);
+    eng.start();
+
+    std::thread srv_thread([&]() { srv.run_loop(); });
+
+    std::string test_sid = "a1b2c3d4e5f60718293a4b5c6d7e8f90";
+    std::string session_dir = "/tmp/luci-sessions";
+    ::mkdir(session_dir.c_str(), 0755);
+    std::string session_file = session_dir + "/" + test_sid;
+    FILE* f = std::fopen(session_file.c_str(), "w");
+    assert(f != nullptr);
+    std::fclose(f);
+    ::chmod(session_file.c_str(), 0600);
+
+    // 1) Request without credentials must fail with 401
+    auto r_no_auth = sm::http_local_request("127.0.0.1", port, "GET", "/api/luci/fast", "", "", 1500);
+    assert(r_no_auth.status == 401);
+
+    // 2) Request with invalid credentials must fail with 401
+    {
+        std::string resp = http_exchange_close(port,
+            "GET /api/luci/fast HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\n"
+            "X-Session-Id: deadbeefbadcafe00000000000000000\r\n"
+            "Connection: close\r\n\r\n");
+        assert(resp.find("401 Unauthorized") != std::string::npos);
+    }
+
+    // 3) Request with valid X-Session-Id must succeed with 200 OK
+    {
+        std::string ok_req =
+            "GET /api/luci/fast HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\n"
+            "X-Session-Id: " + test_sid + "\r\n"
+            "Connection: close\r\n\r\n";
+        std::string resp = http_exchange_close(port, ok_req);
+        assert(resp.find("200 OK") != std::string::npos);
+        assert(resp.find("\"router\"") != std::string::npos);
+    }
+
+    // 4) WebSocket handshake with valid session in query param must upgrade to 101
+    {
+        sm::UniqueFd fd(::socket(AF_INET, SOCK_STREAM, 0));
+        assert(static_cast<bool>(fd));
+        sockaddr_in sa{};
+        sa.sin_family = AF_INET;
+        sa.sin_port = htons(port);
+        ::inet_pton(AF_INET, "127.0.0.1", &sa.sin_addr);
+        assert(::connect(fd.get(), reinterpret_cast<sockaddr*>(&sa), sizeof(sa)) == 0);
+        std::string ws_ok =
+            "GET /ws?session=" + test_sid + " HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\n"
+            "Upgrade: websocket\r\n"
+            "Connection: Upgrade\r\n"
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+            "Sec-WebSocket-Version: 13\r\n\r\n";
+        assert(::send(fd.get(), ws_ok.c_str(), ws_ok.size(), 0) > 0);
+        char buf[4096]{};
+        struct pollfd pfd{fd.get(), POLLIN, 0};
+        assert(::poll(&pfd, 1, 2000) > 0);
+        ssize_t n = ::recv(fd.get(), buf, sizeof(buf) - 1, 0);
+        assert(n > 0);
+        assert(std::string_view(buf).find("101 Switching Protocols") != std::string_view::npos);
+    }
+
+    // 5) WebSocket handshake with invalid session must be rejected with 401
+    {
+        std::string ws_bad = http_exchange_close(port,
+            "GET /ws?session=bad00000000000000000000000000000 HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\n"
+            "Upgrade: websocket\r\n"
+            "Connection: Upgrade\r\n"
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+            "Sec-WebSocket-Version: 13\r\n\r\n");
+        assert(ws_bad.find("401 Unauthorized") != std::string::npos);
+    }
+
+    // 6) POST /api/ws-ticket issuance & single-use WS upgrade
+    {
+        std::string t_unauth = http_exchange_close(port,
+            "POST /api/ws-ticket HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\n"
+            "Content-Length: 0\r\n"
+            "Connection: close\r\n\r\n");
+        assert(t_unauth.find("401 Unauthorized") != std::string::npos);
+
+        std::string t_wrong_method = http_exchange_close(port,
+            "GET /api/ws-ticket HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\n"
+            "X-Session-Id: " + test_sid + "\r\n"
+            "Connection: close\r\n\r\n");
+        assert(t_wrong_method.find("405 Method Not Allowed") != std::string::npos);
+
+        std::string t_ok = http_exchange_close(port,
+            "POST /api/ws-ticket HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\n"
+            "X-Session-Id: " + test_sid + "\r\n"
+            "Content-Length: 0\r\n"
+            "Connection: close\r\n\r\n");
+        assert(t_ok.find("200 OK") != std::string::npos);
+        size_t body_pos = t_ok.find("\r\n\r\n");
+        assert(body_pos != std::string::npos);
+        std::string t_body = t_ok.substr(body_pos + 4);
+        auto ticket = sm::json_extract_string_field(t_body, "ticket");
+        assert(ticket.has_value());
+        assert(ticket->size() == 32);
+        assert(sm::json_extract_int_field(t_body, "ttl_ms") == 30000);
+
+        // Ticket must NOT grant access to HTTP API endpoints
+        std::string http_with_ticket = http_exchange_close(port,
+            "GET /api/luci/fast?ticket=" + *ticket + " HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\n"
+            "Connection: close\r\n\r\n");
+        assert(http_with_ticket.find("401 Unauthorized") != std::string::npos);
+
+        // First WS upgrade with ticket succeeds
+        {
+            sm::UniqueFd fd(::socket(AF_INET, SOCK_STREAM, 0));
+            assert(static_cast<bool>(fd));
+            sockaddr_in sa{};
+            sa.sin_family = AF_INET;
+            sa.sin_port = htons(port);
+            ::inet_pton(AF_INET, "127.0.0.1", &sa.sin_addr);
+            assert(::connect(fd.get(), reinterpret_cast<sockaddr*>(&sa), sizeof(sa)) == 0);
+            std::string ws_t1 =
+                "GET /ws?ticket=" + *ticket + " HTTP/1.1\r\n"
+                "Host: 127.0.0.1\r\n"
+                "Upgrade: websocket\r\n"
+                "Connection: Upgrade\r\n"
+                "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+                "Sec-WebSocket-Version: 13\r\n\r\n";
+            assert(::send(fd.get(), ws_t1.c_str(), ws_t1.size(), 0) > 0);
+            std::string acc;
+            char buf[8192];
+            for (int i = 0; i < 20; ++i) {
+                struct pollfd pfd{fd.get(), POLLIN, 0};
+                if (::poll(&pfd, 1, 200) > 0) {
+                    ssize_t n = ::recv(fd.get(), buf, sizeof(buf), 0);
+                    if (n > 0) acc.append(buf, static_cast<size_t>(n));
+                    if (acc.find("\"type\":\"hello\"") != std::string::npos) break;
+                }
+            }
+            assert(acc.find("101 Switching Protocols") != std::string::npos);
+            assert(acc.find("\"type\":\"hello\"") != std::string::npos);
+
+            // Read-only WS ticket must NOT be able to mutate global poll_ms via set_poll_ms
+            ws_send_masked_text(fd.get(), R"({"cmd":"set_poll_ms","poll_ms":900})");
+            ::usleep(50000);
+            assert(eng.poll_ms() == 250);
+        }
+
+        // Second WS upgrade with same ticket must fail with 401 (single-use)
+        std::string ws_t2 = http_exchange_close(port,
+            "GET /ws?ticket=" + *ticket + " HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\n"
+            "Upgrade: websocket\r\n"
+            "Connection: Upgrade\r\n"
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+            "Sec-WebSocket-Version: 13\r\n\r\n");
+        assert(ws_t2.find("401 Unauthorized") != std::string::npos);
+    }
+
+    // 7) Filesystem /tmp/luci-sessions/<sid> must NEVER grant write ACL
+    {
+        std::string r_ack = http_exchange_close(port,
+            "POST /api/alerts/ack HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\n"
+            "X-Session-Id: " + test_sid + "\r\n"
+            "Content-Type: application/json\r\nContent-Length: 8\r\nConnection: close\r\n\r\n{\"id\":1}");
+        assert(r_ack.find("401 Unauthorized") != std::string::npos);
+
+        std::string r_perf = http_exchange_close(port,
+            "POST /api/perf/reset HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\n"
+            "X-Session-Id: " + test_sid + "\r\n"
+            "Content-Length: 0\r\nConnection: close\r\n\r\n");
+        assert(r_perf.find("401 Unauthorized") != std::string::npos);
+    }
+
+    ::unlink(session_file.c_str());
+
+    eng.stop();
+    srv.stop();
+    srv_thread.join();
+    std::printf("[PASS] test_auth_and_session_flow\n");
+}
+
+void test_ws_subscribe_channels() {
+    sm::HttpWsServer srv("127.0.0.1", 0, "/tmp");
+    sm::CollectorEngine eng(srv);
+    eng.set_require_auth(false);
+    eng.set_poll_ms(250);
+    assert(srv.start());
+    uint16_t port = srv.bound_port();
+    assert(port != 0);
+    eng.start();
+    std::thread srv_thread([&]() { srv.run_loop(); });
+
+    sm::UniqueFd fd(::socket(AF_INET, SOCK_STREAM, 0));
+    assert(static_cast<bool>(fd));
+    sockaddr_in sa{};
+    sa.sin_family = AF_INET;
+    sa.sin_port = htons(port);
+    ::inet_pton(AF_INET, "127.0.0.1", &sa.sin_addr);
+    assert(::connect(fd.get(), reinterpret_cast<sockaddr*>(&sa), sizeof(sa)) == 0);
+
+    const char* ws_req =
+        "GET /ws HTTP/1.1\r\n"
+        "Host: 127.0.0.1\r\n"
+        "Upgrade: websocket\r\n"
+        "Connection: Upgrade\r\n"
+        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+        "Sec-WebSocket-Version: 13\r\n\r\n";
+    assert(::send(fd.get(), ws_req, std::strlen(ws_req), 0) > 0);
+
+    std::string rx_buf;
+    int64_t hs_deadline = sm::now_steady_ms() + 2000;
+    size_t hdr_end = std::string::npos;
+    while (sm::now_steady_ms() < hs_deadline) {
+        hdr_end = rx_buf.find("\r\n\r\n");
+        if (hdr_end != std::string::npos) break;
+        struct pollfd pfd{fd.get(), POLLIN, 0};
+        if (::poll(&pfd, 1, 200) > 0) {
+            char buf[8192];
+            ssize_t n = ::recv(fd.get(), buf, sizeof(buf), 0);
+            assert(n > 0);
+            rx_buf.append(buf, static_cast<size_t>(n));
+        }
+    }
+    assert(hdr_end != std::string::npos);
+    assert(rx_buf.substr(0, hdr_end).find("101 Switching Protocols") != std::string::npos);
+    rx_buf.erase(0, hdr_end + 4);
+
+    // Read initial hello frame
+    std::string frame_payload;
+    assert(ws_read_next_text_frame(fd.get(), rx_buf, frame_payload, 2000));
+    assert(frame_payload.find("\"type\":\"hello\"") != std::string::npos);
+
+    // Subscribe to ["dns"] only
+    ws_send_masked_text(fd.get(), R"({"cmd":"subscribe","channels":["dns"]})");
+    for (int i = 0; i < 40 && srv.active_ws_channels() != sm::WS_CH_DNS; ++i) {
+        ::usleep(25000);
+    }
+    assert(srv.active_ws_channels() == sm::WS_CH_DNS);
+
+    // Drain any fast/slow frames queued before subscribe took effect
+    while (ws_read_next_text_frame(fd.get(), rx_buf, frame_payload, 40)) {}
+
+    // Broadcast both WS_CH_FAST and WS_CH_DNS messages; only WS_CH_DNS must arrive
+    srv.broadcast_channel(sm::WS_CH_FAST, R"({"type":"probe_fast_filtered"})");
+    srv.broadcast_channel(sm::WS_CH_DNS, R"({"type":"probe_dns_allowed"})");
+
+    bool saw_dns_probe = false;
+    bool saw_fast_probe = false;
+    bool saw_fast_tick = false;
+    int64_t listen_until = sm::now_steady_ms() + 600;
+    while (sm::now_steady_ms() < listen_until) {
+        int rem = static_cast<int>(listen_until - sm::now_steady_ms());
+        if (rem <= 0) break;
+        if (!ws_read_next_text_frame(fd.get(), rx_buf, frame_payload, std::min(rem, 100))) {
+            continue;
+        }
+        if (frame_payload.find("probe_dns_allowed") != std::string::npos) saw_dns_probe = true;
+        if (frame_payload.find("probe_fast_filtered") != std::string::npos) saw_fast_probe = true;
+        if (frame_payload.find("\"type\":\"fast\"") != std::string::npos) saw_fast_tick = true;
+    }
+    assert(saw_dns_probe);
+    assert(!saw_fast_probe);
+    assert(!saw_fast_tick);
+
+    // Switch subscription to ["fast","conntrack"]
+    ws_send_masked_text(fd.get(), R"({"cmd":"subscribe","channels":["fast","conntrack"]})");
+    for (int i = 0; i < 40 && srv.active_ws_channels() != (sm::WS_CH_FAST | sm::WS_CH_CONNTRACK); ++i) {
+        ::usleep(25000);
+    }
+    assert(srv.active_ws_channels() == (sm::WS_CH_FAST | sm::WS_CH_CONNTRACK));
+
+    bool saw_fast_after_resub = false;
+    int64_t fast_until = sm::now_steady_ms() + 1000;
+    while (sm::now_steady_ms() < fast_until) {
+        if (ws_read_next_text_frame(fd.get(), rx_buf, frame_payload, 200)) {
+            if (frame_payload.find("\"type\":\"fast\"") != std::string::npos) {
+                saw_fast_after_resub = true;
+                break;
+            }
+        }
+    }
+    assert(saw_fast_after_resub);
+
+    fd.reset();
+    for (int i = 0; i < 40 && srv.active_ws_channels() != 0; ++i) {
+        ::usleep(25000);
+    }
+    assert(srv.active_ws_channels() == 0);
+
+    eng.stop();
+    srv.stop();
+    srv_thread.join();
+    std::printf("[PASS] test_ws_subscribe_channels\n");
+}
+
+void test_multithreaded_run_exec_capture() {
+    std::atomic<bool> stop_alloc{false};
+    std::thread alloc_thr([&]() {
+        while (!stop_alloc.load(std::memory_order_relaxed)) {
+            std::vector<std::string> churn;
+            churn.reserve(32);
+            for (int i = 0; i < 32; ++i) {
+                churn.emplace_back(64, static_cast<char>('a' + (i % 26)));
+            }
+        }
+    });
+
+    std::vector<std::thread> workers;
+    workers.reserve(6);
+    for (int t = 0; t < 6; ++t) {
+        workers.emplace_back([t]() {
+            for (int iter = 0; iter < 15; ++iter) {
+                if ((iter + t) % 5 == 0) {
+                    auto tr = sm::run_exec_capture({"/bin/sh", "-c", "sleep 0.2"}, 40, 1024);
+                    assert(tr.timed_out);
+                } else if ((iter + t) % 3 == 0) {
+                    auto pr = sm::run_exec_capture({"echo", "path_ok"}, 1500, 1024);
+                    assert(pr.exit_code == 0);
+                    assert(!pr.timed_out);
+                    assert(pr.stdout_data.find("path_ok") != std::string::npos);
+                } else {
+                    auto sr = sm::run_exec_capture({"/bin/sh", "-c", "echo mt_ok"}, 1500, 1024);
+                    assert(sr.exit_code == 0);
+                    assert(!sr.timed_out);
+                    assert(sr.stdout_data.find("mt_ok") != std::string::npos);
+                }
+            }
+        });
+    }
+    for (auto& w : workers) w.join();
+    stop_alloc.store(true, std::memory_order_relaxed);
+    alloc_thr.join();
+    std::printf("[PASS] test_multithreaded_run_exec_capture\n");
+}
+
+void append_nla(std::vector<uint8_t>& dst, uint16_t type, const void* payload, size_t plen) {
+    struct nlattr hdr{};
+    hdr.nla_len = static_cast<uint16_t>(NLA_HDRLEN + plen);
+    hdr.nla_type = type;
+    size_t start = dst.size();
+    dst.resize(start + NLA_ALIGN(hdr.nla_len), 0);
+    std::memcpy(dst.data() + start, &hdr, sizeof(hdr));
+    if (plen > 0 && payload) {
+        std::memcpy(dst.data() + start + NLA_HDRLEN, payload, plen);
+    }
+}
+
+std::vector<uint8_t> build_nl_ct_packet(uint8_t family, const std::vector<uint8_t>& attrs) {
+    std::vector<uint8_t> pkt(NLMSG_HDRLEN + sizeof(struct nfgenmsg) + attrs.size(), 0);
+    struct nlmsghdr nlh{};
+    nlh.nlmsg_len = static_cast<uint32_t>(pkt.size());
+    nlh.nlmsg_type = static_cast<uint16_t>((NFNL_SUBSYS_CTNETLINK << 8) | IPCTNL_MSG_CT_DELETE);
+    struct nfgenmsg nf{};
+    nf.nfgen_family = family;
+    nf.version = NFNETLINK_V0;
+    std::memcpy(pkt.data(), &nlh, sizeof(nlh));
+    std::memcpy(pkt.data() + NLMSG_HDRLEN, &nf, sizeof(nf));
+    if (!attrs.empty()) {
+        std::memcpy(pkt.data() + NLMSG_HDRLEN + sizeof(struct nfgenmsg), attrs.data(), attrs.size());
+    }
+    return pkt;
+}
+
+void test_ctnetlink_parser() {
+    sm::ClosedFlowEvent ev;
+    uint8_t tiny[8]{};
+    assert(!sm::CtNetlinkMonitor::parse_ctnetlink_msg(tiny, sizeof(tiny), ev));
+
+    // 1) IPv4 TCP packet with orig/reply tuples, 64-bit counters, and CTA_MARK
+    {
+        std::vector<uint8_t> ip_attrs;
+        struct in_addr src4{}, dst4{};
+        ::inet_pton(AF_INET, "192.168.1.77", &src4);
+        ::inet_pton(AF_INET, "1.1.1.1", &dst4);
+        append_nla(ip_attrs, CTA_IP_V4_SRC, &src4, 4);
+        append_nla(ip_attrs, CTA_IP_V4_DST, &dst4, 4);
+
+        std::vector<uint8_t> proto_attrs;
+        uint8_t pnum = 6;
+        uint16_t sp_be = htons(54321);
+        uint16_t dp_be = htons(443);
+        append_nla(proto_attrs, CTA_PROTO_NUM, &pnum, 1);
+        append_nla(proto_attrs, CTA_PROTO_SRC_PORT, &sp_be, 2);
+        append_nla(proto_attrs, CTA_PROTO_DST_PORT, &dp_be, 2);
+
+        std::vector<uint8_t> tuple_orig;
+        append_nla(tuple_orig, CTA_TUPLE_IP | NLA_F_NESTED, ip_attrs.data(), ip_attrs.size());
+        append_nla(tuple_orig, CTA_TUPLE_PROTO | NLA_F_NESTED, proto_attrs.data(), proto_attrs.size());
+
+        std::vector<uint8_t> rip_attrs;
+        struct in_addr rsrc4{}, rdst4{};
+        ::inet_pton(AF_INET, "1.1.1.1", &rsrc4);
+        ::inet_pton(AF_INET, "203.0.113.5", &rdst4);
+        append_nla(rip_attrs, CTA_IP_V4_SRC, &rsrc4, 4);
+        append_nla(rip_attrs, CTA_IP_V4_DST, &rdst4, 4);
+
+        std::vector<uint8_t> rproto_attrs;
+        uint16_t rsp_be = htons(443);
+        uint16_t rdp_be = htons(54321);
+        append_nla(rproto_attrs, CTA_PROTO_NUM, &pnum, 1);
+        append_nla(rproto_attrs, CTA_PROTO_SRC_PORT, &rsp_be, 2);
+        append_nla(rproto_attrs, CTA_PROTO_DST_PORT, &rdp_be, 2);
+
+        std::vector<uint8_t> tuple_reply;
+        append_nla(tuple_reply, CTA_TUPLE_IP | NLA_F_NESTED, rip_attrs.data(), rip_attrs.size());
+        append_nla(tuple_reply, CTA_TUPLE_PROTO | NLA_F_NESTED, rproto_attrs.data(), rproto_attrs.size());
+
+        std::vector<uint8_t> cnt_orig, cnt_reply;
+        uint64_t opkts = htobe64(12), obytes = htobe64(2400);
+        uint64_t rpkts = htobe64(18), rbytes = htobe64(19200);
+        append_nla(cnt_orig, CTA_COUNTERS_PACKETS, &opkts, 8);
+        append_nla(cnt_orig, CTA_COUNTERS_BYTES, &obytes, 8);
+        append_nla(cnt_reply, CTA_COUNTERS_PACKETS, &rpkts, 8);
+        append_nla(cnt_reply, CTA_COUNTERS_BYTES, &rbytes, 8);
+
+        uint32_t mark_be = htonl(0x00030000u);
+
+        std::vector<uint8_t> top;
+        append_nla(top, CTA_TUPLE_ORIG | NLA_F_NESTED, tuple_orig.data(), tuple_orig.size());
+        append_nla(top, CTA_TUPLE_REPLY | NLA_F_NESTED, tuple_reply.data(), tuple_reply.size());
+        append_nla(top, CTA_COUNTERS_ORIG | NLA_F_NESTED, cnt_orig.data(), cnt_orig.size());
+        append_nla(top, CTA_COUNTERS_REPLY | NLA_F_NESTED, cnt_reply.data(), cnt_reply.size());
+        append_nla(top, CTA_MARK, &mark_be, 4);
+
+        auto pkt = build_nl_ct_packet(AF_INET, top);
+        assert(sm::CtNetlinkMonitor::parse_ctnetlink_msg(pkt.data(), pkt.size(), ev));
+        assert(ev.l3 == "ipv4");
+        assert(ev.proto == "tcp");
+        assert(ev.orig_src == "192.168.1.77");
+        assert(ev.orig_dst == "1.1.1.1");
+        assert(ev.orig_sport == 54321);
+        assert(ev.orig_dport == 443);
+        assert(ev.reply_src == "1.1.1.1");
+        assert(ev.reply_dst == "203.0.113.5");
+        assert(ev.orig_packets == 12);
+        assert(ev.orig_bytes == 2400);
+        assert(ev.reply_packets == 18);
+        assert(ev.reply_bytes == 19200);
+        assert(ev.mark == 0x00030000u);
+    }
+
+    // 2) IPv6 UDP packet
+    {
+        std::vector<uint8_t> ip_attrs;
+        struct in6_addr src6{}, dst6{};
+        ::inet_pton(AF_INET6, "fd00::10", &src6);
+        ::inet_pton(AF_INET6, "2606:4700:4700::1111", &dst6);
+        append_nla(ip_attrs, CTA_IP_V6_SRC, &src6, 16);
+        append_nla(ip_attrs, CTA_IP_V6_DST, &dst6, 16);
+
+        std::vector<uint8_t> proto_attrs;
+        uint8_t pnum = 17;
+        uint16_t sp_be = htons(41111), dp_be = htons(53);
+        append_nla(proto_attrs, CTA_PROTO_NUM, &pnum, 1);
+        append_nla(proto_attrs, CTA_PROTO_SRC_PORT, &sp_be, 2);
+        append_nla(proto_attrs, CTA_PROTO_DST_PORT, &dp_be, 2);
+
+        std::vector<uint8_t> tuple_orig;
+        append_nla(tuple_orig, CTA_TUPLE_IP | NLA_F_NESTED, ip_attrs.data(), ip_attrs.size());
+        append_nla(tuple_orig, CTA_TUPLE_PROTO | NLA_F_NESTED, proto_attrs.data(), proto_attrs.size());
+
+        std::vector<uint8_t> top;
+        append_nla(top, CTA_TUPLE_ORIG | NLA_F_NESTED, tuple_orig.data(), tuple_orig.size());
+        auto pkt = build_nl_ct_packet(AF_INET6, top);
+        assert(sm::CtNetlinkMonitor::parse_ctnetlink_msg(pkt.data(), pkt.size(), ev));
+        assert(ev.l3 == "ipv6");
+        assert(ev.proto == "udp");
+        assert(ev.orig_src == "fd00::10");
+        assert(ev.orig_dst == "2606:4700:4700::1111");
+        assert(ev.orig_sport == 41111);
+        assert(ev.orig_dport == 53);
+    }
+
+    std::printf("[PASS] test_ctnetlink_parser\n");
+}
+
+void test_history_store() {
+    assert(sm::CollectorEngine::map_history_bin_path("/tmp/observatory_history.json") == "/tmp/observatory_history.bin");
+    assert(sm::CollectorEngine::map_history_bin_path("/etc/sm_hist.bin") == "/etc/sm_hist.bin");
+    assert(sm::CollectorEngine::map_history_bin_path("/var/bad/../hist.json") == "/tmp/observatory_history.bin");
+
+    std::string bin_path = "/tmp/sm_test_hist_" + std::to_string(::getpid()) + ".bin";
+    ::unlink(bin_path.c_str());
+
+    const int64_t base_sec = 1700000400;  // aligned to 300s
+    {
+        sm::HistoryStore hs(bin_path);
+        sm::ClientEntry ce;
+        ce.ip = "192.168.1.50";
+        ce.name = "workstation";
+        ce.down_bytes = 8000;
+        ce.up_bytes = 2000;
+
+        sm::ConntrackFlow fl;
+        fl.id = "tcp:192.168.1.50:50001->1.1.1.1:443";
+        fl.client_ip = "192.168.1.50";
+        fl.client_name = "workstation";
+        fl.egress_dev = "eth1";
+        fl.domain = "example.com";
+        fl.down_bytes = 8000;
+        fl.up_bytes = 2000;
+
+        hs.record_sample(base_sec, 10000, 2500, {ce}, {fl});
+        assert(hs.flush_if_due(base_sec, true));
+    }
+
+    // Load back from binary file and verify JSON schema v2
+    {
+        sm::HistoryStore hs_load(bin_path);
+        assert(hs_load.load());
+        std::string j = hs_load.build_history_json("1h", base_sec + 10);
+        assert(j.find("\"schema_version\":2") != std::string::npos);
+        assert(j.find("\"storage\":\"daemon_bin_ring\"") != std::string::npos);
+        assert(j.find("\"total_rx_bytes\":10000") != std::string::npos);
+        assert(j.find("\"total_tx_bytes\":2500") != std::string::npos);
+        assert(j.find("example.com") != std::string::npos);
+        assert(j.find("workstation") != std::string::npos);
+        assert(j.find("eth1") != std::string::npos);
+    }
+
+    // Wrap-around past kMaxBuckets5m (288) & range cutoffs (1h / 24h / 7d)
+    {
+        sm::HistoryStore hs_wrap(bin_path);
+        for (int i = 0; i < 310; ++i) {
+            hs_wrap.record_sample(base_sec + static_cast<int64_t>(i) * 300, 100, 50, {}, {});
+        }
+        assert(hs_wrap.flush_if_due(base_sec + 310 * 300, true));
+        const int64_t last_ts = base_sec + 309 * 300;
+        std::string j1h = hs_wrap.build_history_json("1h", last_ts);
+        std::string j24 = hs_wrap.build_history_json("24h", last_ts);
+        std::string j7d = hs_wrap.build_history_json("7d", last_ts);
+        assert(j1h.find("\"total_rx_bytes\":1200") != std::string::npos);   // 12 x 5m buckets
+        assert(j24.find("\"bucket_sec\":3600") != std::string::npos);
+        assert(j7d.find("\"total_rx_bytes\":31000") != std::string::npos);  // all 310 samples in 1d ring
+    }
+
+    // CRC corruption fallback must recover gracefully
+    {
+        FILE* f = std::fopen(bin_path.c_str(), "r+b");
+        assert(f != nullptr);
+        assert(std::fseek(f, 20, SEEK_SET) == 0);
+        int ch = std::fgetc(f);
+        assert(ch != EOF);
+        assert(std::fseek(f, 20, SEEK_SET) == 0);
+        std::fputc(ch ^ 0xFF, f);
+        std::fclose(f);
+
+        sm::HistoryStore hs_bad(bin_path);
+        assert(!hs_bad.load());
+        std::string j_empty = hs_bad.build_history_json("1h", base_sec);
+        assert(j_empty.find("\"total_rx_bytes\":0") != std::string::npos);
+    }
+
+    ::unlink(bin_path.c_str());
+    std::printf("[PASS] test_history_store\n");
+}
+
+void test_alert_engine() {
+    sm::AlertEngine ae;
+    sm::AlertConfig cfg;
+    cfg.enabled = true;
+    cfg.syslog_enabled = false;
+    cfg.webhook_url = "";
+    cfg.wan_down = true;
+    cfg.new_client = true;
+    cfg.doh_threshold = 3;
+    cfg.rtt_threshold_ms = 100;
+    cfg.ct_pct_threshold = 80;
+    cfg.cooldown_sec = 60;
+    ae.configure(cfg);
+
+    sm::FastSnapshot fast;
+    fast.wan_iface = "eth1";
+    sm::IfaceFastStats wan;
+    wan.name = "eth1";
+    wan.role = "wan";
+    wan.state = "up";
+    fast.interfaces.push_back(wan);
+    fast.router.conntrack_count = 10;
+    fast.router.conntrack_max = 100;
+
+    sm::ConntrackSnapshot ct;
+    sm::ClientEntry c1;
+    c1.ip = "192.168.1.50";
+    c1.mac = "aa:bb:cc:dd:ee:01";
+    c1.name = "laptop";
+    ct.clients.push_back(c1);
+
+    // Tick 1: baseline (no alerts)
+    auto e1 = ae.evaluate(1000000, fast, ct, 20.0);
+    assert(e1.empty());
+
+    // Tick 2: trigger all 5 rules simultaneously
+    fast.interfaces[0].state = "down";
+    fast.router.conntrack_count = 85;
+    ct.summary.dot_doh_flows = 2;
+    ct.summary.ext_dns53_flows = 1;
+    sm::ClientEntry c2;
+    c2.ip = "192.168.1.51";
+    c2.mac = "aa:bb:cc:dd:ee:02";
+    c2.name = "phone";
+    ct.clients.push_back(c2);
+
+    auto e2 = ae.evaluate(1005000, fast, ct, 180.0);
+    assert(e2.size() == 5);
+    assert(ae.active_unacked_count() == 5);
+
+    // Tick 3: recover and immediately re-trigger within cooldown -> must be suppressed
+    fast.interfaces[0].state = "up";
+    fast.router.conntrack_count = 10;
+    ct.summary.dot_doh_flows = 0;
+    ct.summary.ext_dns53_flows = 0;
+    assert(ae.evaluate(1006000, fast, ct, 10.0).empty());
+
+    fast.interfaces[0].state = "down";
+    fast.router.conntrack_count = 90;
+    ct.summary.dot_doh_flows = 4;
+    assert(ae.evaluate(1007000, fast, ct, 200.0).empty());
+
+    // Ack one alert & check JSON (and verify zero Telegram)
+    uint64_t first_id = e2.front().id;
+    assert(ae.ack(first_id));
+    assert(ae.active_unacked_count() == 4);
+    std::string aj = ae.build_alerts_json();
+    assert(aj.find("\"schema_version\":2") != std::string::npos);
+    assert(aj.find("\"unacked\":4") != std::string::npos);
+    std::string aj_low = sm::to_lower_ascii(aj);
+    assert(aj_low.find("telegram") == std::string::npos);
+
+    ae.clear();
+    assert(ae.active_unacked_count() == 0);
+    std::printf("[PASS] test_alert_engine\n");
+}
+
+void test_ebpf_and_netlink_enrichment() {
+    sm::EbpfReader ebpf("/nonexistent/sm_bpf_test_dir");
+    assert(!ebpf.probe());
+    assert(!ebpf.available());
+
+    ebpf.inject_mock_for_test(
+        {sm::EbpfMacCounter{"aa:bb:cc:dd:ee:01", 50000, 12000, 50, 20}},
+        {sm::EbpfSniEntry{"192.168.1.50", "93.184.216.34", 443, "sni.example.org"}},
+        sm::EbpfDnsStats{10, 2, 5000000, 5});
+    assert(ebpf.available());
+    assert(ebpf.read_mac_counters().size() == 1);
+    assert(ebpf.read_sni_entries().size() == 1);
+    assert(ebpf.read_dns_stats().has_value());
+
+    sm::FastSnapshot fast;
+    fast.local_ips = {"192.168.1.1", "203.0.113.5", "127.0.0.1"};
+    fast.wan_iface = "eth1";
+    fast.wan_ifaces = {"eth1"};
+    fast.lan_subnets = sm::ProcNetCollector::parse_proc_net_route_subnets(
+        "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n"
+        "br-lan\t0001A8C0\t00000000\t0001\t0\t0\t0\t00FFFFFF\t0\t0\t0\n");
+
+    std::unordered_map<std::string, sm::ConntrackCollector::HostIdentity> ids;
+    ids["192.168.1.50"] = sm::ConntrackCollector::HostIdentity{"192.168.1.50", "aa:bb:cc:dd:ee:01", "laptop", "br-lan", true, true};
+
+    sm::DnsLogCollector dns;
+    const char* ct_raw =
+        "ipv4     2 tcp      6 431999 ESTABLISHED src=192.168.1.50 dst=93.184.216.34 sport=55555 dport=443 "
+        "packets=10 bytes=1000 src=93.184.216.34 dst=203.0.113.5 sport=443 dport=55555 packets=12 bytes=4000 [ASSURED]\n";
+
+    auto snap = sm::ConntrackCollector::collect_with_inputs(
+        ct_raw, fast, dns, ids, {}, {}, false, "", 0, 0.0, 0.0, 1000, 1000, 1.0);
+    snap.summary.ctnetlink_active = true;
+    snap.summary.ctnetlink_events = 7;
+    snap.summary.ebpf_active = true;
+
+    sm::ClosedFlowEvent closed;
+    closed.ts_ms = 1000;
+    closed.l3 = "ipv4";
+    closed.proto = "udp";
+    closed.orig_src = "192.168.1.50";
+    closed.orig_dst = "1.1.1.1";
+    closed.orig_sport = 55556;
+    closed.orig_dport = 443;
+    closed.orig_bytes = 1234;
+    closed.reply_bytes = 5678;
+
+    std::unordered_map<std::string, sm::ConntrackCollector::FlowPrev> prev_macs;
+    sm::ConntrackCollector::merge_netlink_and_ebpf(
+        snap, fast, dns, ids, {}, {closed},
+        ebpf.read_mac_counters(), ebpf.read_sni_entries(),
+        1.0, nullptr, &prev_macs, 250);
+
+    bool saw_sni = false;
+    bool saw_closed = false;
+    for (const auto& f : snap.flows) {
+        if (f.orig_dst == "93.184.216.34") {
+            assert(f.domain == "sni.example.org");
+            assert(f.attr_source == "ebpf_sni");
+            saw_sni = true;
+        }
+        if (f.orig_dst == "1.1.1.1" && f.state == "CLOSED") {
+            saw_closed = true;
+        }
+    }
+    assert(saw_sni);
+    assert(saw_closed);
+
+    sm::JsonWriter jw;
+    sm::ConntrackCollector::write_conntrack_json(jw, snap);
+    std::string cj = jw.take();
+    assert(cj.find("\"schema_version\":2") != std::string::npos);
+    assert(cj.find("\"ctnetlink_active\":true") != std::string::npos);
+    assert(cj.find("\"ebpf_active\":true") != std::string::npos);
+    std::printf("[PASS] test_ebpf_and_netlink_enrichment\n");
+}
+
+void test_v2_http_and_ws_alerts() {
+    assert(std::string_view(sm::UbusClient::backend_name()) == "cli");
+
+    std::string test_sid = "b1b2c3d4e5f60718293a4b5c6d7e8f91";
+    MockUbusPathGuard ubus_guard(test_sid);
+
+    sm::HttpWsServer srv("127.0.0.1", 0, "/tmp");
+    sm::CollectorEngine eng(srv);
+    std::string hist_tmp = "/tmp/sm_test_v2_hist_" + std::to_string(::getpid()) + ".bin";
+    ::unlink(hist_tmp.c_str());
+    eng.history_store().set_path(hist_tmp);
+    eng.set_require_auth(true);
+    eng.set_poll_ms(250);
+    assert(srv.start());
+    uint16_t port = srv.bound_port();
+    assert(port != 0);
+    eng.start();
+    std::thread srv_thread([&]() { srv.run_loop(); });
+
+    // 1) /api/health reports schema_version 2 & engine capabilities
+    auto h = sm::http_local_request("127.0.0.1", port, "GET", "/api/health", "", "", 1500);
+    assert(h.status == 200);
+    assert(h.body.find("\"schema_version\":2") != std::string::npos);
+    assert(h.body.find("\"ubus_backend\":\"cli\"") != std::string::npos);
+    assert(h.body.find("\"history_backend\":\"daemon_bin_ring\"") != std::string::npos);
+
+    // 2) /api/history & /api/alerts require auth (401)
+    assert(sm::http_local_request("127.0.0.1", port, "GET", "/api/history?range=1h", "", "", 1500).status == 401);
+    assert(sm::http_local_request("127.0.0.1", port, "GET", "/api/alerts", "", "", 1500).status == 401);
+
+    // 3) Authenticated /api/history, /api/alerts, /api/alerts/ack, /api/alerts/clear, /api/history/clear
+    std::string hr = http_exchange_close(port,
+        "GET /api/history?range=1h HTTP/1.1\r\n"
+        "Host: 127.0.0.1\r\n"
+        "X-Session-Id: " + test_sid + "\r\n"
+        "Connection: close\r\n\r\n");
+    assert(hr.find("200 OK") != std::string::npos);
+    assert(hr.find("\"schema_version\":2") != std::string::npos);
+    assert(hr.find("\"storage\":\"daemon_bin_ring\"") != std::string::npos);
+
+    std::string ar = http_exchange_close(port,
+        "GET /api/alerts HTTP/1.1\r\n"
+        "Host: 127.0.0.1\r\n"
+        "X-Session-Id: " + test_sid + "\r\n"
+        "Connection: close\r\n\r\n");
+    assert(ar.find("200 OK") != std::string::npos);
+    assert(ar.find("\"schema_version\":2") != std::string::npos);
+    assert(ar.find("\"alerts\":[") != std::string::npos);
+
+    std::string ack_bad = http_exchange_close(port,
+        "POST /api/alerts/ack HTTP/1.1\r\n"
+        "Host: 127.0.0.1\r\n"
+        "X-Session-Id: " + test_sid + "\r\n"
+        "Content-Type: application/json\r\n"
+        "Content-Length: 2\r\n"
+        "Connection: close\r\n\r\n{}");
+    assert(ack_bad.find("400 Bad Request") != std::string::npos);
+
+    std::string ack_ok = http_exchange_close(port,
+        "POST /api/alerts/ack HTTP/1.1\r\n"
+        "Host: 127.0.0.1\r\n"
+        "X-Session-Id: " + test_sid + "\r\n"
+        "Content-Type: application/json\r\n"
+        "Content-Length: 8\r\n"
+        "Connection: close\r\n\r\n{\"id\":1}");
+    assert(ack_ok.find("200 OK") != std::string::npos);
+    assert(ack_ok.find("\"schema_version\":2") != std::string::npos);
+
+    std::string a_clr = http_exchange_close(port,
+        "POST /api/alerts/clear HTTP/1.1\r\n"
+        "Host: 127.0.0.1\r\n"
+        "X-Session-Id: " + test_sid + "\r\n"
+        "Content-Length: 0\r\n"
+        "Connection: close\r\n\r\n");
+    assert(a_clr.find("200 OK") != std::string::npos);
+
+    std::string h_clr = http_exchange_close(port,
+        "POST /api/history/clear HTTP/1.1\r\n"
+        "Host: 127.0.0.1\r\n"
+        "X-Session-Id: " + test_sid + "\r\n"
+        "Content-Length: 0\r\n"
+        "Connection: close\r\n\r\n");
+    assert(h_clr.find("200 OK") != std::string::npos);
+
+    // 3b) /api/rpc whitelist & auth checks for getFirewallData / toggleFirewallRule
+    {
+        auto rpc_post = [&](const std::string& body, bool with_auth) {
+            std::string req = "POST /api/rpc HTTP/1.1\r\nHost: 127.0.0.1\r\n";
+            if (with_auth) req += "X-Session-Id: " + test_sid + "\r\n";
+            req += "Content-Type: application/json\r\nContent-Length: " + std::to_string(body.size()) +
+                   "\r\nConnection: close\r\n\r\n" + body;
+            return http_exchange_close(port, req);
+        };
+
+        std::string r_unauth_get = rpc_post(R"({"method":"getFirewallData","params":{}})", false);
+        assert(r_unauth_get.find("401 Unauthorized") != std::string::npos);
+
+        std::string r_unauth_toggle = rpc_post(R"({"method":"toggleFirewallRule","params":{"id":"cfg1","enabled":false}})", false);
+        assert(r_unauth_toggle.find("401 Unauthorized") != std::string::npos);
+
+        std::string r_disallowed = rpc_post(R"({"method":"nonExistentMethod","params":{}})", true);
+        assert(r_disallowed.find("400 Bad Request") != std::string::npos);
+        assert(r_disallowed.find("invalid_rpc_method") != std::string::npos);
+
+        std::string r_fw_get = rpc_post(R"({"method":"getFirewallData","params":{}})", true);
+        assert(r_fw_get.find("400 Bad Request") == std::string::npos);
+        assert(r_fw_get.find("invalid_rpc_method") == std::string::npos);
+        assert(r_fw_get.find("401 Unauthorized") == std::string::npos);
+
+        std::string r_fw_toggle = rpc_post(R"({"method":"toggleFirewallRule","params":{"id":"cfg1","enabled":false}})", true);
+        assert(r_fw_toggle.find("400 Bad Request") == std::string::npos);
+        assert(r_fw_toggle.find("invalid_rpc_method") == std::string::npos);
+        assert(r_fw_toggle.find("401 Unauthorized") == std::string::npos);
+    }
+
+    // 4) WS subscribe(["alerts"]) delivers WS_CH_ALERTS while filtering WS_CH_FAST
+    {
+        sm::UniqueFd fd(::socket(AF_INET, SOCK_STREAM, 0));
+        assert(static_cast<bool>(fd));
+        sockaddr_in sa{};
+        sa.sin_family = AF_INET;
+        sa.sin_port = htons(port);
+        ::inet_pton(AF_INET, "127.0.0.1", &sa.sin_addr);
+        assert(::connect(fd.get(), reinterpret_cast<sockaddr*>(&sa), sizeof(sa)) == 0);
+
+        std::string ws_req =
+            "GET /ws?session=" + test_sid + " HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\n"
+            "Upgrade: websocket\r\n"
+            "Connection: Upgrade\r\n"
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+            "Sec-WebSocket-Version: 13\r\n\r\n";
+        assert(::send(fd.get(), ws_req.c_str(), ws_req.size(), 0) > 0);
+
+        std::string rx_buf;
+        size_t hdr_end = std::string::npos;
+        int64_t dl = sm::now_steady_ms() + 2000;
+        while (sm::now_steady_ms() < dl) {
+            hdr_end = rx_buf.find("\r\n\r\n");
+            if (hdr_end != std::string::npos) break;
+            struct pollfd pfd{fd.get(), POLLIN, 0};
+            if (::poll(&pfd, 1, 200) > 0) {
+                char buf[8192];
+                ssize_t n = ::recv(fd.get(), buf, sizeof(buf), 0);
+                if (n > 0) rx_buf.append(buf, static_cast<size_t>(n));
+            }
+        }
+        assert(hdr_end != std::string::npos);
+        rx_buf.erase(0, hdr_end + 4);
+
+        std::string payload;
+        assert(ws_read_next_text_frame(fd.get(), rx_buf, payload, 2000));
+        assert(payload.find("\"type\":\"hello\"") != std::string::npos);
+        assert(payload.find("\"schema_version\":2") != std::string::npos);
+
+        ws_send_masked_text(fd.get(), R"({"cmd":"subscribe","channels":["alerts"]})");
+        for (int i = 0; i < 40 && srv.active_ws_channels() != sm::WS_CH_ALERTS; ++i) {
+            ::usleep(25000);
+        }
+        assert(srv.active_ws_channels() == sm::WS_CH_ALERTS);
+
+        while (ws_read_next_text_frame(fd.get(), rx_buf, payload, 40)) {}
+        srv.broadcast_channel(sm::WS_CH_FAST, R"({"type":"fast_drop_me"})");
+        srv.broadcast_channel(sm::WS_CH_ALERTS, R"({"type":"alerts","schema_version":2,"unacked":1,"alerts":[]})");
+
+        bool saw_alert = false;
+        bool saw_fast = false;
+        int64_t wait_until = sm::now_steady_ms() + 500;
+        while (sm::now_steady_ms() < wait_until) {
+            if (!ws_read_next_text_frame(fd.get(), rx_buf, payload, 100)) continue;
+            if (payload.find("\"type\":\"alerts\"") != std::string::npos) saw_alert = true;
+            if (payload.find("fast_drop_me") != std::string::npos) saw_fast = true;
+        }
+        assert(saw_alert);
+        assert(!saw_fast);
+    }
+
+    eng.stop();
+    srv.stop();
+    srv_thread.join();
+    ::unlink(hist_tmp.c_str());
+    std::printf("[PASS] test_v2_http_and_ws_alerts\n");
+}
+
+void test_proxy_api_and_ws_channel() {
+    // Pure CIDR, URL-encode & WS_CH_PROXY mask checks
+    assert(sm::WS_CH_PROXY == (1u << 5));
+    assert(sm::WS_CH_ALL == 0x3Fu);
+    assert(sm::parse_ws_channel_mask(R"(["proxy"])") == sm::WS_CH_PROXY);
+    assert(sm::parse_ws_channel_mask(R"(["all"])") == sm::WS_CH_ALL);
+    assert(sm::ProxyApiClient::match_cidr_v4("10.20.30.40", "10.20.0.0/16,no-resolve"));
+    assert(!sm::ProxyApiClient::match_cidr_v4("10.21.0.1", "10.20.0.0/16"));
+    assert(sm::ProxyApiClient::match_cidr_v4("1.2.3.4", "0.0.0.0/0"));
+    assert(sm::ProxyApiClient::match_cidr_v6("2001:db8::1", "2001:db8::/32"));
+    assert(!sm::ProxyApiClient::match_cidr_v6("2001:db9::1", "2001:db8::/32"));
+    assert(sm::ProxyApiClient::url_encode("HK Group/1") == "HK%20Group%2F1");
+
+    // Ephemeral loopback mock Clash HTTP server
+    sm::UniqueFd lfd(::socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0));
+    assert(static_cast<bool>(lfd));
+    int one = 1;
+    ::setsockopt(lfd.get(), SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    sockaddr_in msa{};
+    msa.sin_family = AF_INET;
+    msa.sin_port = 0;
+    ::inet_pton(AF_INET, "127.0.0.1", &msa.sin_addr);
+    assert(::bind(lfd.get(), reinterpret_cast<sockaddr*>(&msa), sizeof(msa)) == 0);
+    assert(::listen(lfd.get(), 32) == 0);
+    socklen_t mlen = sizeof(msa);
+    assert(::getsockname(lfd.get(), reinterpret_cast<sockaddr*>(&msa), &mlen) == 0);
+    const uint16_t clash_port = ntohs(msa.sin_port);
+    assert(clash_port != 0);
+
+    std::atomic<bool> mock_stop{false};
+    std::atomic<int> conn_polls{0};
+    std::atomic<bool> providers_404_mode{false};
+    std::atomic<bool> logs_404_mode{false};
+    std::vector<std::string> seen_requests;
+    std::mutex req_mu;
+
+    std::thread mock_thr([&]() {
+        std::vector<std::thread> conns;
+        while (!mock_stop.load(std::memory_order_acquire)) {
+            struct pollfd pfd{lfd.get(), POLLIN, 0};
+            if (::poll(&pfd, 1, 50) <= 0) continue;
+            int cfd = ::accept4(lfd.get(), nullptr, nullptr, SOCK_CLOEXEC);
+            if (cfd < 0) continue;
+            conns.emplace_back([&, cfd]() {
+                sm::UniqueFd c(cfd);
+                std::string raw;
+                char buf[4096];
+                int64_t dl = sm::now_steady_ms() + 1000;
+                size_t hdr_end = std::string::npos;
+                size_t clen = 0;
+                while (sm::now_steady_ms() < dl) {
+                    struct pollfd cp{c.get(), POLLIN, 0};
+                    if (::poll(&cp, 1, 50) <= 0) continue;
+                    ssize_t r = ::recv(c.get(), buf, sizeof(buf), 0);
+                    if (r <= 0) break;
+                    raw.append(buf, static_cast<size_t>(r));
+                    if (hdr_end == std::string::npos) {
+                        hdr_end = raw.find("\r\n\r\n");
+                        if (hdr_end != std::string::npos) {
+                            std::string low_h = sm::to_lower_ascii(std::string_view(raw.data(), hdr_end));
+                            size_t cp_pos = low_h.find("content-length:");
+                            if (cp_pos != std::string::npos) {
+                                size_t eol = low_h.find("\r\n", cp_pos);
+                                if (auto v = sm::parse_u64(low_h.substr(cp_pos + 15, eol - cp_pos - 15))) {
+                                    clen = static_cast<size_t>(*v);
+                                }
+                            }
+                        }
+                    }
+                    if (hdr_end != std::string::npos && raw.size() >= hdr_end + 4 + clen) break;
+                }
+                if (hdr_end == std::string::npos) return;
+                std::string_view hdr(raw.data(), hdr_end);
+                size_t le = hdr.find("\r\n");
+                std::string_view rline = (le == std::string::npos) ? hdr : hdr.substr(0, le);
+                size_t sp1 = rline.find(' ');
+                size_t sp2 = (sp1 != std::string_view::npos) ? rline.find(' ', sp1 + 1) : std::string_view::npos;
+                if (sp1 == std::string_view::npos || sp2 == std::string_view::npos) return;
+                std::string method(rline.substr(0, sp1));
+                std::string target(rline.substr(sp1 + 1, sp2 - sp1 - 1));
+                std::string body = raw.substr(hdr_end + 4, clen);
+
+                {
+                    std::lock_guard<std::mutex> lk(req_mu);
+                    seen_requests.push_back(method + " " + target + (body.empty() ? "" : (" " + body)));
+                }
+
+                auto send_all = [&](std::string_view s) {
+                    size_t off = 0;
+                    while (off < s.size()) {
+                        ssize_t w = ::send(c.get(), s.data() + off, s.size() - off, MSG_NOSIGNAL);
+                        if (w <= 0) break;
+                        off += static_cast<size_t>(w);
+                    }
+                };
+                auto reply = [&](int st, const char* reason, std::string_view rbody) {
+                    std::string out = "HTTP/1.1 " + std::to_string(st) + " " + reason +
+                        "\r\nContent-Type: application/json\r\nContent-Length: " +
+                        std::to_string(rbody.size()) + "\r\nConnection: close\r\n\r\n";
+                    out.append(rbody);
+                    send_all(out);
+                };
+
+                if (hdr.find("Authorization: Bearer test_secret_123") == std::string_view::npos) {
+                    reply(401, "Unauthorized", R"({"message":"unauthorized"})");
+                    return;
+                }
+
+                if (method == "GET" && target == "/rules") {
+                    reply(200, "OK",
+                        R"({"rules":[)"
+                        R"({"type":"DOMAIN","payload":"exact.example.com","proxy":"Proxy-Exact"},)"
+                        R"({"type":"DOMAIN-SUFFIX","payload":"example.org","proxy":"Proxy-JP"},)"
+                        R"({"type":"DOMAIN-KEYWORD","payload":"streaming","proxy":"Proxy-Stream"},)"
+                        R"({"type":"RULE-SET","payload":"category-ads","proxy":"REJECT"},)"
+                        R"({"type":"IP-CIDR","payload":"10.20.0.0/16,no-resolve","proxy":"DIRECT"},)"
+                        R"({"type":"IP-CIDR6","payload":"2001:db8::/32","proxy":"Proxy-V6"},)"
+                        R"({"type":"MATCH","payload":"","proxy":"Proxy-Default"})"
+                        R"(]})");
+                } else if (method == "GET" && target.starts_with("/dns/query")) {
+                    if (target.find("name=sub.example.org") != std::string::npos) {
+                        reply(200, "OK",
+                            R"({"Status":0,"Answer":[{"name":"sub.example.org.","type":1,"TTL":60,"data":"198.18.0.42"}]})");
+                    } else {
+                        reply(200, "OK",
+                            R"({"Status":0,"Answer":[{"name":"clean.test.","type":1,"TTL":60,"data":"93.184.216.34"}]})");
+                    }
+                } else if (method == "GET" && target == "/providers/proxies") {
+                    if (providers_404_mode.load()) {
+                        reply(404, "Not Found", R"({"message":"not supported"})");
+                    } else {
+                        reply(200, "OK",
+                            R"({"providers":{"SubOne":{"name":"SubOne","vehicleType":"HTTP","proxies":[{"name":"JP-1"},{"name":"SG-1"}],"updatedAt":"2026-11-19T12:00:00Z","subscriptionInfo":{"Upload":1024,"Download":2048,"Total":10240,"Expire":1800000000}},"LocalFile":{"name":"LocalFile","vehicleType":"File","proxies":[{"name":"Direct"}],"updatedAt":"2026-11-19T11:00:00Z"}}})");
+                    }
+                } else if (method == "GET" && target == "/providers/rules") {
+                    if (providers_404_mode.load()) {
+                        reply(404, "Not Found", R"({"message":"not supported"})");
+                    } else {
+                        reply(200, "OK",
+                            R"({"providers":{"ads":{"name":"ads","vehicleType":"HTTP","behavior":"domain","ruleCount":555,"updatedAt":"2026-11-19T12:00:00Z"}}})");
+                    }
+                } else if (method == "PUT" && target.starts_with("/providers/")) {
+                    reply(204, "No Content", "");
+                } else if (method == "POST" && (target == "/cache/fakeip/flush" || target == "/cache/dns/flush")) {
+                    reply(204, "No Content", "");
+                } else if (method == "PUT" && target == "/configs?force=true") {
+                    reply(204, "No Content", "");
+                } else if (method == "PATCH" && target == "/configs") {
+                    reply(204, "No Content", "");
+                } else if (method == "PUT" && target.starts_with("/proxies/")) {
+                    reply(204, "No Content", "");
+                } else if (method == "GET" && target.starts_with("/proxies/") && target.find("/delay") != std::string::npos) {
+                    reply(200, "OK", R"({"delay":42})");
+                } else if (method == "DELETE" && target.starts_with("/connections")) {
+                    reply(204, "No Content", "");
+                } else if (method == "GET" && target == "/connections") {
+                    int n = conn_polls.fetch_add(1);
+                    if (n == 0) {
+                        reply(200, "OK", R"({"downloadTotal":10000,"uploadTotal":2000,"connections":[{"id":"c1"},{"id":"c2"}]})");
+                    } else {
+                        uint64_t dl = 10000 + static_cast<uint64_t>(n) * 100000;
+                        uint64_t ul = 2000 + static_cast<uint64_t>(n) * 20000;
+                        reply(200, "OK",
+                            "{\"downloadTotal\":" + std::to_string(dl) +
+                            ",\"uploadTotal\":" + std::to_string(ul) +
+                            ",\"connections\":[{\"id\":\"c1\"}]}");
+                    }
+                } else if (method == "GET" && target.starts_with("/logs")) {
+                    if (logs_404_mode.load()) {
+                        reply(404, "Not Found", R"({"message":"not found"})");
+                    } else {
+                        std::string l1 = R"({"type":"info","payload":"[TCP] 192.168.1.50 -> example.org via Proxy-JP"})" "\n";
+                        std::string l2 = R"({"type":"error","payload":"[DNS] upstream timeout"})" "\n";
+                        auto chunk = [](std::string_view p) {
+                            char hex[32];
+                            std::snprintf(hex, sizeof(hex), "%zx\r\n", p.size());
+                            std::string out(hex);
+                            out.append(p);
+                            out.append("\r\n");
+                            return out;
+                        };
+                        std::string stream = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n";
+                        stream += chunk(l1);
+                        stream += chunk(l2);
+                        send_all(stream);
+                        // Hold stream open briefly to prove 250ms bounded peek never blocks indefinitely
+                        for (int i = 0; i < 6 && !mock_stop.load(); ++i) ::usleep(40000);
+                    }
+                } else {
+                    reply(404, "Not Found", R"({"message":"unknown"})");
+                }
+            });
+        }
+        for (auto& t : conns) {
+            if (t.joinable()) t.join();
+        }
+    });
+
+    std::string test_sid = "c1b2c3d4e5f60718293a4b5c6d7e8f92";
+    MockUbusPathGuard ubus_guard(test_sid);
+
+    sm::HttpWsServer srv("127.0.0.1", 0, "/tmp");
+    sm::CollectorEngine eng(srv);
+    std::string hist_tmp = "/tmp/sm_test_proxy_hist_" + std::to_string(::getpid()) + ".bin";
+    ::unlink(hist_tmp.c_str());
+    eng.history_store().set_path(hist_tmp);
+    eng.proxy_api().configure("http://127.0.0.1:" + std::to_string(clash_port), "test_secret_123");
+    eng.set_require_auth(true);
+    eng.set_poll_ms(250);
+    assert(srv.start());
+    const uint16_t srv_port = srv.bound_port();
+    assert(srv_port != 0);
+    eng.start();
+    std::thread srv_thread([&]() { srv.run_loop(); });
+
+    auto http_auth_get = [&](const std::string& path) {
+        return http_exchange_close(srv_port,
+            "GET " + path + " HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Session-Id: " + test_sid + "\r\nConnection: close\r\n\r\n");
+    };
+    auto http_auth_post = [&](const std::string& path, const std::string& body) {
+        return http_exchange_close(srv_port,
+            "POST " + path + " HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Session-Id: " + test_sid +
+            "\r\nContent-Type: application/json\r\nContent-Length: " + std::to_string(body.size()) +
+            "\r\nConnection: close\r\n\r\n" + body);
+    };
+
+    // 1) Auth gate checks (unauthenticated must return 401)
+    assert(sm::http_local_request("127.0.0.1", srv_port, "GET", "/api/proxy/rules", "", "", 1500).status == 401);
+    assert(sm::http_local_request("127.0.0.1", srv_port, "POST", "/api/proxy/mode", "", R"({"mode":"rule"})", 1500).status == 401);
+
+    // 2) GET /api/proxy/rules
+    {
+        std::string r = http_auth_get("/api/proxy/rules");
+        assert(r.find("200 OK") != std::string::npos);
+        assert(r.find("\"ok\":true") != std::string::npos);
+        assert(r.find("\"total\":7") != std::string::npos);
+        assert(r.find("Proxy-Exact") != std::string::npos);
+    }
+
+    // 3) POST /api/proxy/test-domain: DOMAIN-SUFFIX + FakeIP, IP-CIDR, IP-CIDR6, RULE-SET + MATCH
+    {
+        std::string r1 = http_auth_post("/api/proxy/test-domain", R"({"target":"sub.example.org","qtype":"A"})");
+        assert(r1.find("200 OK") != std::string::npos);
+        assert(r1.find("\"match_note\":\"exact\"") != std::string::npos);
+        assert(r1.find("Proxy-JP") != std::string::npos);
+        assert(r1.find("\"has_fake_ip\":true") != std::string::npos);
+        assert(r1.find("198.18.0.42") != std::string::npos);
+
+        std::string r2 = http_auth_post("/api/proxy/test-domain", R"({"target":"10.20.30.40","qtype":"A"})");
+        assert(r2.find("\"match_note\":\"exact\"") != std::string::npos);
+        assert(r2.find("\"type\":\"IP-CIDR\"") != std::string::npos);
+        assert(r2.find("\"status\":\"skipped_ip\"") != std::string::npos);
+
+        std::string r3 = http_auth_post("/api/proxy/test-domain", R"({"target":"2001:db8::99","qtype":"AAAA"})");
+        assert(r3.find("\"type\":\"IP-CIDR6\"") != std::string::npos);
+        assert(r3.find("Proxy-V6") != std::string::npos);
+
+        std::string r4 = http_auth_post("/api/proxy/test-domain", R"({"target":"clean.test","qtype":"A"})");
+        assert(r4.find("\"match_note\":\"ruleset_possible\"") != std::string::npos);
+        assert(r4.find("\"possible_rulesets\":[\"category-ads\"]") != std::string::npos);
+        assert(r4.find("\"type\":\"MATCH\"") != std::string::npos);
+        assert(r4.find("\"has_fake_ip\":false") != std::string::npos);
+        assert(r4.find("93.184.216.34") != std::string::npos);
+
+        std::string r5 = http_auth_post("/api/proxy/test-domain", R"({"target":"exact.example.com","qtype":"A"})");
+        assert(r5.find("\"type\":\"DOMAIN\"") != std::string::npos);
+        assert(r5.find("Proxy-Exact") != std::string::npos);
+
+        std::string r6 = http_auth_post("/api/proxy/test-domain", R"({"target":"my-streaming-app.net","qtype":"A"})");
+        assert(r6.find("\"type\":\"DOMAIN-KEYWORD\"") != std::string::npos);
+        assert(r6.find("Proxy-Stream") != std::string::npos);
+    }
+
+    // 4) GET /api/proxy/providers (+ 404 graceful support)
+    {
+        std::string r = http_auth_get("/api/proxy/providers");
+        assert(r.find("200 OK") != std::string::npos);
+        assert(r.find("\"proxy_providers_supported\":true") != std::string::npos);
+        assert(r.find("\"rule_providers_supported\":true") != std::string::npos);
+        assert(r.find("\"SubOne\"") != std::string::npos);
+        assert(r.find("\"total\":10240") != std::string::npos);
+        assert(r.find("\"rule_count\":555") != std::string::npos);
+
+        providers_404_mode.store(true);
+        std::string r404 = http_auth_get("/api/proxy/providers");
+        assert(r404.find("\"ok\":true") != std::string::npos);
+        assert(r404.find("\"proxy_providers_supported\":false") != std::string::npos);
+        assert(r404.find("\"rule_providers_supported\":false") != std::string::npos);
+        providers_404_mode.store(false);
+    }
+
+    // 5) POST /api/proxy/provider/update (all -> only HTTP providers updated, not File)
+    {
+        std::string r = http_auth_post("/api/proxy/provider/update", R"({"kind":"proxies","name":"all"})");
+        assert(r.find("200 OK") != std::string::npos);
+        assert(r.find("\"ok\":true") != std::string::npos);
+        assert(r.find("\"updated\":1") != std::string::npos);
+        std::lock_guard<std::mutex> lk(req_mu);
+        bool saw_subone = false, saw_local = false;
+        for (const auto& s : seen_requests) {
+            if (s.find("PUT /providers/proxies/SubOne") != std::string::npos) saw_subone = true;
+            if (s.find("PUT /providers/proxies/LocalFile") != std::string::npos) saw_local = true;
+        }
+        assert(saw_subone);
+        assert(!saw_local);
+    }
+
+    // 6) POST /api/proxy/maintenance
+    {
+        std::string r1 = http_auth_post("/api/proxy/maintenance", R"({"action":"flush_fakeip"})");
+        assert(r1.find("\"ok\":true") != std::string::npos);
+        std::string r2 = http_auth_post("/api/proxy/maintenance", R"({"action":"flush_dns"})");
+        assert(r2.find("\"ok\":true") != std::string::npos);
+        std::string r3 = http_auth_post("/api/proxy/maintenance", R"({"action":"reload_config"})");
+        assert(r3.find("\"ok\":true") != std::string::npos);
+    }
+
+    // 7) POST /api/proxy/close-batch + accelerated wrappers (mode/select/delay/close)
+    {
+        std::string rb = http_auth_post("/api/proxy/close-batch", R"({"ids":["c1","bad/id","c2"]})");
+        assert(rb.find("\"ok\":true") != std::string::npos);
+        assert(rb.find("\"closed\":2") != std::string::npos);
+        assert(rb.find("\"failed\":1") != std::string::npos);
+        assert(rb.find("\"total\":3") != std::string::npos);
+
+        std::string rm = http_auth_post("/api/proxy/mode", R"({"mode":"global"})");
+        assert(rm.find("\"status\":\"ok\"") != std::string::npos);
+        std::string rs = http_auth_post("/api/proxy/select", R"({"group":"Proxy Group","node":"JP-1"})");
+        assert(rs.find("\"status\":\"ok\"") != std::string::npos);
+        std::string rd = http_auth_post("/api/proxy/delay", R"({"name":"JP-1","timeout":2000})");
+        assert(rd.find("\"status\":\"ok\"") != std::string::npos);
+        assert(rd.find("\"delay\":42") != std::string::npos);
+        std::string rc = http_auth_post("/api/proxy/close", R"({"id":"c1"})");
+        assert(rc.find("\"status\":\"ok\"") != std::string::npos);
+    }
+
+    // 8) GET /api/proxy/logs (bounded 250ms Clash stream + logread fallback)
+    {
+        int64_t t0 = sm::now_steady_ms();
+        std::string rl = http_auth_get("/api/proxy/logs?level=info&limit=50");
+        int64_t dt = sm::now_steady_ms() - t0;
+        assert(dt < 1000);
+        assert(rl.find("200 OK") != std::string::npos);
+        assert(rl.find("\"source\":\"clash_api\"") != std::string::npos);
+        assert(rl.find("example.org via Proxy-JP") != std::string::npos);
+
+        logs_404_mode.store(true);
+        std::string rfb = http_auth_get("/api/proxy/logs?level=warning&limit=50");
+        assert(rfb.find("200 OK") != std::string::npos);
+        assert(rfb.find("\"source\":\"logread\"") != std::string::npos);
+        logs_404_mode.store(false);
+    }
+
+    // 9) GET /api/proxy/live & localhost configure path
+    {
+        std::string l1 = http_auth_get("/api/proxy/live");
+        assert(l1.find("\"ok\":true") != std::string::npos);
+        assert(l1.find("\"total_dl_bytes\":10000") != std::string::npos);
+        ::usleep(60000);
+        std::string l2 = http_auth_get("/api/proxy/live");
+        assert(l2.find("\"ok\":true") != std::string::npos);
+        assert(l2.find("\"total_dl_bytes\":110000") != std::string::npos);
+        assert(l2.find("\"active_connections\":1") != std::string::npos);
+        assert(l2.find("\"dl_bps\":0.0") == std::string::npos);
+
+        ::usleep(60000);
+        std::string l3 = http_auth_get("/api/proxy/live?include_ring=1");
+        assert(l3.find("\"ok\":true") != std::string::npos);
+        assert(l3.find("\"ring\":[") != std::string::npos);
+        size_t ring_pos = l3.find("\"ring\":[");
+        assert(l3.substr(0, ring_pos).find("\"dl_bps\":0.0") == std::string::npos);
+
+        // Verify localhost works cleanly too
+        sm::ProxyApiClient local_cli;
+        local_cli.configure("http://localhost:" + std::to_string(clash_port), "test_secret_123");
+        std::string lr = local_cli.get_rules_json();
+        assert(lr.find("\"ok\":true") != std::string::npos);
+    }
+
+    // 10) WS_CH_PROXY subscription pushes live proxy_live frames quickly even when poll_ms = 2000
+    eng.set_poll_ms(2000);
+    {
+        sm::UniqueFd fd(::socket(AF_INET, SOCK_STREAM, 0));
+        assert(static_cast<bool>(fd));
+        sockaddr_in sa{};
+        sa.sin_family = AF_INET;
+        sa.sin_port = htons(srv_port);
+        ::inet_pton(AF_INET, "127.0.0.1", &sa.sin_addr);
+        assert(::connect(fd.get(), reinterpret_cast<sockaddr*>(&sa), sizeof(sa)) == 0);
+
+        std::string ws_req =
+            "GET /ws?session=" + test_sid + " HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\n"
+            "Upgrade: websocket\r\n"
+            "Connection: Upgrade\r\n"
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+            "Sec-WebSocket-Version: 13\r\n\r\n";
+        assert(::send(fd.get(), ws_req.c_str(), ws_req.size(), 0) > 0);
+
+        std::string rx_buf;
+        size_t hdr_end = std::string::npos;
+        int64_t dl = sm::now_steady_ms() + 2000;
+        while (sm::now_steady_ms() < dl) {
+            hdr_end = rx_buf.find("\r\n\r\n");
+            if (hdr_end != std::string::npos) break;
+            struct pollfd pfd{fd.get(), POLLIN, 0};
+            if (::poll(&pfd, 1, 100) > 0) {
+                char buf[8192];
+                ssize_t n = ::recv(fd.get(), buf, sizeof(buf), 0);
+                if (n > 0) rx_buf.append(buf, static_cast<size_t>(n));
+            }
+        }
+        assert(hdr_end != std::string::npos);
+        rx_buf.erase(0, hdr_end + 4);
+
+        std::string payload;
+        assert(ws_read_next_text_frame(fd.get(), rx_buf, payload, 2000));
+        assert(payload.find("\"type\":\"hello\"") != std::string::npos);
+
+        ws_send_masked_text(fd.get(), R"({"cmd":"subscribe","channels":["proxy"]})");
+        for (int i = 0; i < 40 && srv.active_ws_channels() != sm::WS_CH_PROXY; ++i) {
+            ::usleep(25000);
+        }
+        assert(srv.active_ws_channels() == sm::WS_CH_PROXY);
+
+        bool saw_proxy_live = false;
+        int64_t sub_ms = sm::now_steady_ms();
+        int64_t wait_until = sub_ms + 1200;
+        while (sm::now_steady_ms() < wait_until) {
+            if (!ws_read_next_text_frame(fd.get(), rx_buf, payload, 200)) continue;
+            if (payload.find("\"type\":\"proxy_live\"") != std::string::npos &&
+                payload.find("\"ok\":true") != std::string::npos) {
+                saw_proxy_live = true;
+                break;
+            }
+        }
+        assert(saw_proxy_live);
+    }
+
+    eng.stop();
+    srv.stop();
+    srv_thread.join();
+    ::unlink(hist_tmp.c_str());
+    mock_stop.store(true, std::memory_order_release);
+    mock_thr.join();
+    std::printf("[PASS] test_proxy_api_and_ws_channel\n");
+}
+
+void test_five_bug_fixes_regression() {
+    // 1) Bug 2: ConntrackCollector excludes router self, WAN neighbors, multicast/FakeIP, and UNREPLIED phantom scans
+    {
+        sm::FastSnapshot fast;
+        fast.wan_iface = "eth1";
+        fast.wan_ifaces.insert("eth1");
+        fast.local_ips.insert("192.168.1.1");
+        fast.local_ips.insert("203.0.113.10");
+        fast.lan_subnets.push_back(sm::Ipv4Subnet{htonl(0xC0A80100u), htonl(0xFFFFFF00u), "br-lan"});  // 192.168.1.0/24
+
+        std::unordered_map<std::string, sm::ConntrackCollector::HostIdentity> ids;
+        ids["192.168.1.50"] = sm::ConntrackCollector::HostIdentity{"192.168.1.50", "aa:bb:cc:dd:ee:50", "darya", "br-lan", true, true};
+        ids["203.0.113.1"] = sm::ConntrackCollector::HostIdentity{"203.0.113.1", "11:22:33:44:55:66", "", "eth1", true, false};
+        ids["192.168.1.1"] = sm::ConntrackCollector::HostIdentity{"192.168.1.1", "00:11:22:33:44:55", "router", "br-lan", true, false};
+
+        std::string ct_raw =
+            "ipv4     2 tcp      6 431999 ESTABLISHED src=192.168.1.50 dst=1.1.1.1 sport=51000 dport=443 packets=10 bytes=1200 src=1.1.1.1 dst=203.0.113.10 sport=443 dport=51000 packets=15 bytes=9000 [ASSURED]\n"
+            "ipv4     2 tcp      6 119 SYN_SENT src=192.168.1.222 dst=8.8.8.8 sport=42000 dport=443 packets=1 bytes=60 [UNREPLIED] src=8.8.8.8 dst=203.0.113.10 sport=443 dport=42000 packets=0 bytes=0\n"
+            "ipv4     2 udp      17 30 src=192.168.1.50 dst=224.0.0.251 sport=5353 dport=5353 packets=2 bytes=200 [UNREPLIED] src=224.0.0.251 dst=192.168.1.50 sport=5353 dport=5353 packets=0 bytes=0\n"
+            "ipv4     2 tcp      6 431999 ESTABLISHED src=192.168.1.1 dst=1.1.1.1 sport=40000 dport=443 packets=5 bytes=500 src=1.1.1.1 dst=203.0.113.10 sport=443 dport=40000 packets=5 bytes=500 [ASSURED]\n";
+
+        sm::DnsLogCollector dns;
+        auto snap = sm::ConntrackCollector::collect_with_inputs(
+            ct_raw, fast, dns, ids, {}, {}, false, "", 0, 0.0, 0.0, 1700000000000LL, 10000, 1.0, nullptr, 100);
+
+        bool found_darya = false;
+        for (const auto& c : snap.clients) {
+            if (c.ip == "192.168.1.50") found_darya = true;
+            assert(c.ip != "192.168.1.222");  // UNREPLIED phantom scan must NOT appear
+            assert(c.ip != "203.0.113.1");    // WAN neighbor must NOT appear
+            assert(c.ip != "224.0.0.251");    // Multicast must NOT appear
+            assert(c.ip != "192.168.1.1");    // Router self must NOT appear as client
+            assert(!c.is_router);
+        }
+        assert(found_darya);
+    }
+
+    // 2) Bug 4: DnsLogCollector emits queries_per_min, ip_map_size, noise_count, unique_clients, error_count, dnsmasq_log_precision
+    {
+        sm::DnsLogCollector dns;
+        const int64_t now_s = static_cast<int64_t>(std::time(nullptr));
+        struct tm lt{};
+        std::time_t tt = static_cast<std::time_t>(now_s);
+        ::localtime_r(&tt, &lt);
+        char tbuf[16]{};
+        std::snprintf(tbuf, sizeof(tbuf), "%02d:%02d:%02d", lt.tm_hour, lt.tm_min, lt.tm_sec);
+        std::string ts(tbuf);
+        std::string sample =
+            "Mon Nov 25 " + ts + " 2026 daemon.info dnsmasq[1234]: 1 192.168.1.50/53001 query[A] example.com from 192.168.1.50\n"
+            "Mon Nov 25 " + ts + " 2026 daemon.info dnsmasq[1234]: 1 192.168.1.50/53001 forwarded example.com to 1.1.1.1\n"
+            "Mon Nov 25 " + ts + " 2026 daemon.info dnsmasq[1234]: 1 192.168.1.50/53001 reply example.com is 93.184.216.34\n"
+            "Mon Nov 25 " + ts + " 2026 daemon.info dnsmasq[1234]: 2 192.168.1.51/53002 query[A] no-such.invalid from 192.168.1.51\n"
+            "Mon Nov 25 " + ts + " 2026 daemon.info dnsmasq[1234]: 2 192.168.1.51/53002 reply no-such.invalid is NXDOMAIN\n"
+            "Mon Nov 25 " + ts + " 2026 daemon.info dnsmasq[1234]: 3 192.168.1.50/53003 query[A] cached.example.com from 192.168.1.50\n"
+            "Mon Nov 25 " + ts + " 2026 daemon.info dnsmasq[1234]: 3 192.168.1.50/53003 cached cached.example.com is 93.184.216.35\n"
+            "Mon Nov 25 " + ts + " 2026 daemon.info dnsmasq[1234]: 4 127.0.0.1/53004 query[A] localhost from 127.0.0.1\n";
+        dns.ingest_lines_for_test(sample, now_s);
+        auto dsnap = dns.poll_and_snapshot();
+        assert(dsnap.total_queries == 3);
+        assert(dsnap.noise_count == 1);
+        assert(dsnap.queries_per_min == 3);
+        assert(dsnap.unique_clients == 2);
+        assert(dsnap.ip_map_size >= 2);
+        assert(dsnap.cached_queries == 1);
+        assert(dsnap.nxdomain_queries == 1);
+        assert(dsnap.error_count == 1);
+        assert(dsnap.dnsmasq_log_precision == "1s");
+        sm::JsonWriter jw;
+        sm::DnsLogCollector::write_dns_json(jw, dsnap);
+        std::string js = jw.take();
+        assert(js.find("\"queries_per_min\":3") != std::string::npos);
+        assert(js.find("\"error_count\":1") != std::string::npos);
+        assert(js.find("\"ip_map_size\":2") != std::string::npos);
+        assert(js.find("\"dnsmasq_log_precision\":\"1s\"") != std::string::npos);
+    }
+
+    // 3) Bug 3: ProxyApiClient::stream_traffic_live() parses chunked 1Hz /traffic stream and updates live_ring_
+    {
+        sm::UniqueFd listen_fd(::socket(AF_INET, SOCK_STREAM, 0));
+        assert(static_cast<bool>(listen_fd));
+        int yes = 1;
+        ::setsockopt(listen_fd.get(), SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        addr.sin_port = 0;
+        assert(::bind(listen_fd.get(), reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0);
+        assert(::listen(listen_fd.get(), 4) == 0);
+        socklen_t alen = sizeof(addr);
+        assert(::getsockname(listen_fd.get(), reinterpret_cast<sockaddr*>(&addr), &alen) == 0);
+        uint16_t port = ntohs(addr.sin_port);
+
+        std::atomic<bool> stop_srv{false};
+        std::thread srv_thr([&]() {
+            while (!stop_srv.load(std::memory_order_acquire)) {
+                struct pollfd pfd{listen_fd.get(), POLLIN, 0};
+                if (::poll(&pfd, 1, 50) <= 0) continue;
+                int cfd = ::accept(listen_fd.get(), nullptr, nullptr);
+                if (cfd < 0) continue;
+                char rbuf[2048]{};
+                ssize_t n = ::recv(cfd, rbuf, sizeof(rbuf) - 1, 0);
+                std::string req(rbuf, n > 0 ? static_cast<size_t>(n) : 0);
+                if (req.find("GET /traffic") != std::string::npos) {
+                    const char* hdr =
+                        "HTTP/1.1 200 OK\r\n"
+                        "Content-Type: application/json\r\n"
+                        "Transfer-Encoding: chunked\r\n\r\n";
+                    (void)::send(cfd, hdr, std::strlen(hdr), MSG_NOSIGNAL);
+                    std::string line1 = "{\"up\":125000,\"down\":2500000}\n";
+                    char ch1[32]{};
+                    std::snprintf(ch1, sizeof(ch1), "%zx\r\n", line1.size());
+                    std::string f1 = std::string(ch1) + line1 + "\r\n";
+                    (void)::send(cfd, f1.data(), f1.size(), MSG_NOSIGNAL);
+                    ::usleep(60000);
+                    std::string line2 = "{\"up\":250000,\"down\":5000000}\n";
+                    char ch2[32]{};
+                    std::snprintf(ch2, sizeof(ch2), "%zx\r\n", line2.size());
+                    std::string f2 = std::string(ch2) + line2 + "\r\n0\r\n\r\n";
+                    (void)::send(cfd, f2.data(), f2.size(), MSG_NOSIGNAL);
+                } else if (req.find("GET /connections") != std::string::npos) {
+                    std::string body = R"({"downloadTotal":9000000,"uploadTotal":1000000,"connections":[{"id":"c1"}]})";
+                    std::string resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
+                                       std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
+                    (void)::send(cfd, resp.data(), resp.size(), MSG_NOSIGNAL);
+                }
+                ::close(cfd);
+            }
+        });
+
+        sm::ProxyApiClient pcli;
+        pcli.set_discovered_hint("http://127.0.0.1:" + std::to_string(port));
+        std::vector<std::string> frames;
+        std::stop_source ss;
+        auto st_stream = pcli.stream_traffic_live(ss.get_token(), [&](std::string&& frame) {
+            frames.push_back(std::move(frame));
+            if (frames.size() >= 2) ss.request_stop();
+        });
+        stop_srv.store(true, std::memory_order_release);
+        srv_thr.join();
+
+        assert(st_stream == sm::ProxyApiClient::TrafficStreamStatus::Stopped ||
+               st_stream == sm::ProxyApiClient::TrafficStreamStatus::StalledOrEnded);
+        assert(frames.size() >= 2);
+        assert(frames[0].find("\"dl_bps\":2500000.0") != std::string::npos);
+        assert(frames[0].find("\"ul_bps\":125000.0") != std::string::npos);
+        assert(frames[1].find("\"dl_bps\":5000000.0") != std::string::npos);
+
+        // Fresh live_ring_ sample should be served directly by collect_live_json() without double-polling
+        bool ok_live = false;
+        std::string cached_live = pcli.collect_live_json(&ok_live, true);
+        assert(ok_live);
+        assert(cached_live.find("\"dl_bps\":5000000.0") != std::string::npos);
+        assert(cached_live.find("\"ring\":[") != std::string::npos);
+    }
+
+    std::printf("[PASS] test_five_bug_fixes_regression\n");
+}
+
+void test_static_fonts_serving() {
+    std::string base = "/tmp/sm_fonts_test_" + std::to_string(::getpid());
+    std::string obs_dir = base + "/observatory";
+    std::string luci_dir = base + "/luci-static";
+    std::string res_dir = luci_dir + "/resources";
+    std::string res_obs_dir = res_dir + "/observatory";
+    std::string fonts_dir = res_obs_dir + "/fonts";
+
+    ::mkdir(base.c_str(), 0755);
+    ::mkdir(obs_dir.c_str(), 0755);
+    ::mkdir(luci_dir.c_str(), 0755);
+    ::mkdir(res_dir.c_str(), 0755);
+    ::mkdir(res_obs_dir.c_str(), 0755);
+    ::mkdir(fonts_dir.c_str(), 0755);
+
+    std::string index_file = obs_dir + "/index.html";
+    std::string font_file = fonts_dir + "/InterVariable.woff2";
+    std::string secret_file = base + "/secret.woff2";
+    std::string escape_link = fonts_dir + "/escape.woff2";
+
+    {
+        FILE* f = std::fopen(index_file.c_str(), "wb");
+        assert(f != nullptr);
+        std::fwrite("<html>ok</html>", 1, 15, f);
+        std::fclose(f);
+    }
+    {
+        FILE* f = std::fopen(font_file.c_str(), "wb");
+        assert(f != nullptr);
+        std::fwrite("wOF2dummyfont", 1, 13, f);
+        std::fclose(f);
+    }
+    {
+        FILE* f = std::fopen(secret_file.c_str(), "wb");
+        assert(f != nullptr);
+        std::fwrite("secret", 1, 6, f);
+        std::fclose(f);
+    }
+    ::unlink(escape_link.c_str());
+    assert(::symlink(secret_file.c_str(), escape_link.c_str()) == 0);
+
+    // Test with trailing slash on www_root as well
+    sm::HttpWsServer srv("127.0.0.1", 0, obs_dir + "/");
+    assert(srv.start());
+    uint16_t port = srv.bound_port();
+    assert(port != 0);
+    std::thread srv_thread([&]() { srv.run_loop(); });
+
+    // 1) Valid .woff2 served with Content-Type: font/woff2
+    {
+        std::string resp = http_exchange_close(port,
+            "GET /luci-static/resources/observatory/fonts/InterVariable.woff2 HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\n"
+            "Connection: close\r\n\r\n");
+        assert(resp.find("200 OK") != std::string::npos);
+        assert(resp.find("Content-Type: font/woff2\r\n") != std::string::npos);
+        size_t body_pos = resp.find("\r\n\r\n");
+        assert(body_pos != std::string::npos);
+        assert(resp.substr(body_pos + 4) == "wOF2dummyfont");
+    }
+
+    // 2) Missing font file returns 404
+    {
+        std::string resp = http_exchange_close(port,
+            "GET /luci-static/resources/observatory/fonts/missing.woff2 HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\n"
+            "Connection: close\r\n\r\n");
+        assert(resp.find("404 Not Found") != std::string::npos);
+    }
+
+    // 3) Empty filename / directory request returns 404
+    {
+        std::string resp = http_exchange_close(port,
+            "GET /luci-static/resources/observatory/fonts/ HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\n"
+            "Connection: close\r\n\r\n");
+        assert(resp.find("404 Not Found") != std::string::npos);
+    }
+
+    // 4) Path traversal / nested path / backslash / symlink escape rejected with 403
+    {
+        std::string r_dotdot = http_exchange_close(port,
+            "GET /luci-static/resources/observatory/fonts/../../secret.woff2 HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\n"
+            "Connection: close\r\n\r\n");
+        assert(r_dotdot.find("403 Forbidden") != std::string::npos);
+
+        std::string r_sub = http_exchange_close(port,
+            "GET /luci-static/resources/observatory/fonts/sub/InterVariable.woff2 HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\n"
+            "Connection: close\r\n\r\n");
+        assert(r_sub.find("403 Forbidden") != std::string::npos);
+
+        std::string r_bs = http_exchange_close(port,
+            "GET /luci-static/resources/observatory/fonts/foo\\bar.woff2 HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\n"
+            "Connection: close\r\n\r\n");
+        assert(r_bs.find("403 Forbidden") != std::string::npos);
+
+        std::string r_sym = http_exchange_close(port,
+            "GET /luci-static/resources/observatory/fonts/escape.woff2 HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\n"
+            "Connection: close\r\n\r\n");
+        assert(r_sym.find("403 Forbidden") != std::string::npos);
+    }
+
+    // 5) Regular www_root asset still works
+    {
+        std::string resp = http_exchange_close(port,
+            "GET / HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\n"
+            "Connection: close\r\n\r\n");
+        assert(resp.find("200 OK") != std::string::npos);
+        assert(resp.find("<html>ok</html>") != std::string::npos);
+    }
+
+    srv.stop();
+    srv_thread.join();
+
+    ::unlink(escape_link.c_str());
+    ::unlink(font_file.c_str());
+    ::unlink(index_file.c_str());
+    ::unlink(secret_file.c_str());
+    ::rmdir(fonts_dir.c_str());
+    ::rmdir(res_obs_dir.c_str());
+    ::rmdir(res_dir.c_str());
+    ::rmdir(luci_dir.c_str());
+    ::rmdir(obs_dir.c_str());
+    ::rmdir(base.c_str());
+
+    std::printf("[PASS] test_static_fonts_serving\n");
+}
+
+void test_p0_security_and_bugfixes() {
+    // 1) JsonWriter::val_f64(1e100) must not over-read stack buffer and must emit valid JSON
+    {
+        sm::JsonWriter w;
+        w.begin_object();
+        w.kv_double("big", 1e100, 2);
+        w.kv_double("neg_big", -1e100, 2);
+        w.kv_double("nan", std::nan(""), 2);
+        w.kv_double("normal", 12.345, 2);
+        w.end_object();
+        std::string j = w.take();
+        assert(j.find("\"big\":1e+100") != std::string::npos);
+        assert(j.find("\"neg_big\":-1e+100") != std::string::npos);
+        assert(j.find("\"nan\":null") != std::string::npos);
+        assert(j.find("\"normal\":12.35") != std::string::npos);
+    }
+
+    // 2) is_valid_webhook_url SSRF blocking
+    {
+        assert(!sm::AlertEngine::is_valid_webhook_url("http://127.0.0.1:8080/hook"));
+        assert(!sm::AlertEngine::is_valid_webhook_url("http://127.1.2.3/hook"));
+        assert(!sm::AlertEngine::is_valid_webhook_url("http://localhost:9095/hook"));
+        assert(!sm::AlertEngine::is_valid_webhook_url("http://[::1]:8080/hook"));
+        assert(!sm::AlertEngine::is_valid_webhook_url("http://0.0.0.0/hook"));
+        assert(!sm::AlertEngine::is_valid_webhook_url("http://169.254.169.254/latest/meta-data/"));
+        assert(!sm::AlertEngine::is_valid_webhook_url("https://[fe80::1]/hook"));
+        assert(sm::AlertEngine::is_valid_webhook_url("https://hooks.example.com/alert"));
+        assert(sm::AlertEngine::is_valid_webhook_url("http://192.168.1.10:8080/hook"));
+    }
+
+    // 3) CRLF rejection in bearer token & https:// rejection in ProxyApiClient
+    {
+        auto r = sm::http_local_request("127.0.0.1", 1, "GET", "/", "bad\r\nX-Injected: yes", "", 200);
+        assert(r.status == 0);
+
+        sm::ProxyApiClient pcli;
+        pcli.configure("http://127.0.0.1:9090", "good_secret");
+        assert(pcli.has_endpoint());
+        assert(pcli.configured_secret() == "good_secret");
+
+        pcli.configure("http://127.0.0.1:9090", "evil\r\nX-Evil: 1");
+        assert(pcli.configured_secret().empty());
+
+        pcli.configure("https://127.0.0.1:9090", "sec");
+        assert(!pcli.has_endpoint());
+    }
+
+    // 4) run_exec_capture enforces deadline when stdout hits max_bytes
+    {
+        int64_t t0 = sm::now_steady_ms();
+        auto res = sm::run_exec_capture(
+            {"/bin/sh", "-c", "trap '' PIPE; yes AAAA | head -c 4096; sleep 5"},
+            180, 1024);
+        int64_t elapsed = sm::now_steady_ms() - t0;
+        assert(res.timed_out);
+        assert(res.stdout_data.size() == 1024);
+        assert(elapsed < 2000);
+    }
+
+    // 5) Write-ACL enforcement, handle_perf_reset GET rejection, ws set_poll_ms write-ACL,
+    //    apply_set_config_json clash_secret preservation, and login rate-limiting
+    {
+        const std::string write_sid = "d1b2c3d4e5f60718293a4b5c6d7e8f93";
+        const std::string ro_sid    = "e1b2c3d4e5f60718293a4b5c6d7e8f94";
+        MockUbusPathGuard ubus_guard(write_sid, ro_sid);
+
+        // Even if a /tmp/luci-sessions/<ro_sid> file exists, ubus access:false must deny writes
+        ::mkdir("/tmp/luci-sessions", 0755);
+        std::string ro_file = "/tmp/luci-sessions/" + ro_sid;
+        if (FILE* f = std::fopen(ro_file.c_str(), "w")) {
+            std::fclose(f);
+            ::chmod(ro_file.c_str(), 0600);
+        }
+
+        sm::HttpWsServer srv("127.0.0.1", 0, "/tmp");
+        sm::CollectorEngine eng(srv);
+        eng.set_require_auth(true);
+        eng.set_poll_ms(250);
+        assert(srv.start());
+        const uint16_t port = srv.bound_port();
+        assert(port != 0);
+        eng.start();
+        std::thread srv_thread([&]() { srv.run_loop(); });
+
+        // apply_set_config_json preserves clash_secret unless clear_clash_secret=true
+        eng.apply_set_config_json(R"({"clash_api_url":"http://127.0.0.1:9090","clash_secret":"s3cr3t"})");
+        assert(eng.proxy_api().configured_url() == "http://127.0.0.1:9090");
+        assert(eng.proxy_api().configured_secret() == "s3cr3t");
+
+        eng.apply_set_config_json(R"({"clash_api_url":"http://127.0.0.1:9091"})");
+        assert(eng.proxy_api().configured_url() == "http://127.0.0.1:9091");
+        assert(eng.proxy_api().configured_secret() == "s3cr3t");
+
+        eng.apply_set_config_json(R"({"clash_api_url":"http://127.0.0.1:9092","clash_secret":""})");
+        assert(eng.proxy_api().configured_url() == "http://127.0.0.1:9092");
+        assert(eng.proxy_api().configured_secret() == "s3cr3t");
+
+        eng.apply_set_config_json(R"({"clash_secret":"s3cr3t_2"})");
+        assert(eng.proxy_api().configured_url() == "http://127.0.0.1:9092");
+        assert(eng.proxy_api().configured_secret() == "s3cr3t_2");
+
+        eng.apply_set_config_json(R"({"clear_clash_secret":true})");
+        assert(eng.proxy_api().configured_url() == "http://127.0.0.1:9092");
+        assert(eng.proxy_api().configured_secret().empty());
+
+        // Read-only session can read /api/luci/fast, but CANNOT write /api/perf/reset or /api/alerts/ack
+        std::string ro_fast = http_exchange_close(port,
+            "GET /api/luci/fast HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Session-Id: " + ro_sid + "\r\nConnection: close\r\n\r\n");
+        assert(ro_fast.find("200 OK") != std::string::npos);
+
+        std::string ro_perf = http_exchange_close(port,
+            "POST /api/perf/reset HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Session-Id: " + ro_sid + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        assert(ro_perf.find("401 Unauthorized") != std::string::npos);
+
+        // handle_perf_reset rejects GET (405) with write session, accepts POST (200)
+        std::string wr_perf_get = http_exchange_close(port,
+            "GET /api/perf/reset HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Session-Id: " + write_sid + "\r\nConnection: close\r\n\r\n");
+        assert(wr_perf_get.find("405 Method Not Allowed") != std::string::npos);
+
+        std::string wr_perf_post = http_exchange_close(port,
+            "POST /api/perf/reset HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Session-Id: " + write_sid + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        assert(wr_perf_post.find("200 OK") != std::string::npos);
+
+        // WS with write_sid CAN mutate poll_ms via set_poll_ms
+        {
+            sm::UniqueFd fd(::socket(AF_INET, SOCK_STREAM, 0));
+            assert(static_cast<bool>(fd));
+            sockaddr_in sa{};
+            sa.sin_family = AF_INET;
+            sa.sin_port = htons(port);
+            ::inet_pton(AF_INET, "127.0.0.1", &sa.sin_addr);
+            assert(::connect(fd.get(), reinterpret_cast<sockaddr*>(&sa), sizeof(sa)) == 0);
+            std::string ws_req =
+                "GET /ws?session=" + write_sid + " HTTP/1.1\r\n"
+                "Host: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n";
+            assert(::send(fd.get(), ws_req.c_str(), ws_req.size(), 0) > 0);
+            std::string rx_buf;
+            char buf[8192];
+            for (int i = 0; i < 20; ++i) {
+                struct pollfd pfd{fd.get(), POLLIN, 0};
+                if (::poll(&pfd, 1, 100) > 0) {
+                    ssize_t n = ::recv(fd.get(), buf, sizeof(buf), 0);
+                    if (n > 0) rx_buf.append(buf, static_cast<size_t>(n));
+                    if (rx_buf.find("\"type\":\"hello\"") != std::string::npos) break;
+                }
+            }
+            assert(rx_buf.find("101 Switching Protocols") != std::string::npos);
+            ws_send_masked_text(fd.get(), R"({"cmd":"set_poll_ms","poll_ms":600})");
+            for (int i = 0; i < 20 && eng.poll_ms() != 600; ++i) {
+                ::usleep(20000);
+            }
+            assert(eng.poll_ms() == 600);
+        }
+
+        // Login brute-force rate limiter: 10 failed attempts -> 11th returns 429
+        for (int i = 0; i < 10; ++i) {
+            auto lr = sm::http_local_request("127.0.0.1", port, "POST", "/api/login", "",
+                R"({"username":"root","password":"wrong"})", 1500);
+            assert(lr.status == 401);
+        }
+        auto lr_429 = sm::http_local_request("127.0.0.1", port, "POST", "/api/login", "",
+            R"({"username":"root","password":"wrong"})", 1500);
+        assert(lr_429.status == 429);
+
+        eng.stop();
+        srv.stop();
+        srv_thread.join();
+        ::unlink(ro_file.c_str());
+    }
+
+    std::printf("[PASS] test_p0_security_and_bugfixes\n");
+}
+
+}  // namespace
+
+int main() {
+    test_common_and_json();
+    test_proc_parsers();
+    test_conntrack_and_dns_parsers();
+    test_flow_classification_and_underlay();
+    test_http_and_ws_loopback();
+    test_auth_and_session_flow();
+    test_ws_subscribe_channels();
+    test_multithreaded_run_exec_capture();
+    test_ctnetlink_parser();
+    test_history_store();
+    test_alert_engine();
+    test_ebpf_and_netlink_enrichment();
+    test_v2_http_and_ws_alerts();
+    test_proxy_api_and_ws_channel();
+    test_five_bug_fixes_regression();
+    test_static_fonts_serving();
+    test_p0_security_and_bugfixes();
+    std::printf("ALL C++ DAEMON TESTS PASSED!\n");
+    return 0;
+}

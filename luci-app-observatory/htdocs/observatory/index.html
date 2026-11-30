@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Observatory — Live Router Telemetry</title>
+  <link rel="stylesheet" href="/app.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <aside id="sidebar" class="sidebar">
+      <div class="brand">
+        <div class="brand-logo">OB</div>
+        <div class="brand-meta">
+          <div class="brand-title">Observatory</div>
+          <div id="brand-model" class="brand-sub">OpenWrt Daemon</div>
+        </div>
+      </div>
+
+      <nav class="nav-list" id="nav-list" aria-label="Навигация">
+        <button class="nav-item active" data-tab="overview">
+          <span class="nav-icon"><svg class="lite-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg></span><span>Обзор</span>
+        </button>
+        <button class="nav-item" data-tab="interfaces">
+          <span class="nav-icon"><svg class="lite-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 20V4"/><polyline points="3 8 7 4 11 8"/><path d="M17 4v16"/><polyline points="13 16 17 20 21 16"/></svg></span><span>Интерфейсы</span>
+          <span id="badge-ifaces" class="nav-badge">0</span>
+        </button>
+        <button class="nav-item" data-tab="clients">
+          <span class="nav-icon"><svg class="lite-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span><span>Клиенты</span>
+          <span id="badge-clients" class="nav-badge">0</span>
+        </button>
+        <button class="nav-item" data-tab="connections">
+          <span class="nav-icon"><svg class="lite-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h16"/><polyline points="16 4 20 8 16 12"/><path d="M20 16H4"/><polyline points="8 12 4 16 8 20"/></svg></span><span>Соединения</span>
+          <span id="badge-conns" class="nav-badge">0</span>
+        </button>
+        <button class="nav-item" data-tab="dns">
+          <span class="nav-icon"><svg class="lite-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg></span><span>DNS и обход</span>
+          <span id="badge-dns" class="nav-badge">0</span>
+        </button>
+        <button class="nav-item" data-tab="proxy">
+          <span class="nav-icon"><svg class="lite-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg></span><span>Прокси / Clash</span>
+        </button>
+        <button class="nav-item" data-tab="topology">
+          <span class="nav-icon"><svg class="lite-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg></span><span>Топология</span>
+        </button>
+        <button class="nav-item" data-tab="limits">
+          <span class="nav-icon"><svg class="lite-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/></svg></span><span>Лимиты / QoS</span>
+        </button>
+        <button class="nav-item" data-tab="settings">
+          <span class="nav-icon"><svg class="lite-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></span><span>Настройки</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="router-quick">
+          <div class="rq-row"><span>Uptime</span><strong id="side-uptime">—</strong></div>
+          <div class="rq-row"><span>Load</span><strong id="side-load">—</strong></div>
+          <div class="rq-row"><span>Conntrack</span><strong id="side-ct">—</strong></div>
+        </div>
+        <a id="luci-fallback-link" href="/cgi-bin/luci/admin/status/observatory?classic=1" class="btn btn-ghost btn-sm full-w">
+          ← Классический LuCI
+        </a>
+      </div>
+    </aside>
+
+    <div class="main-wrap">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="btn-menu" class="icon-btn mobile-only" title="Меню" aria-label="Открыть меню"><svg class="lite-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg></button>
+          <div id="ws-pill" class="status-pill connecting">
+            <span class="dot"></span>
+            <span id="ws-status-text">Подключение…</span>
+          </div>
+          <div class="search-box">
+            <span class="search-icon"><svg class="lite-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></span>
+            <input id="global-search" type="search" placeholder="Поиск: IP, домен, клиент, порт, правило… (/)" />
+          </div>
+        </div>
+        <div class="topbar-right">
+          <label class="poll-select-wrap" title="Интервал быстрого потока">
+            <span>Частота</span>
+            <select id="poll-select">
+              <option value="250">250 мс</option>
+              <option value="500">500 мс</option>
+              <option value="1000" selected>1 сек</option>
+              <option value="2000">2 сек</option>
+            </select>
+          </label>
+          <a id="luci-header-pill" href="/cgi-bin/luci/admin/status/observatory" class="pill-btn" style="text-decoration:none;color:inherit;" title="Открыть полную панель LuCI">Lite UI · Полная панель LuCI ↗</a>
+          <button id="btn-perf" class="pill-btn" title="Профиль производительности">
+            <svg class="lite-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+            <span id="perf-pill-text">—</span>
+          </button>
+          <button id="btn-theme" class="icon-btn" title="Переключить тему" aria-label="Переключить тему"><svg class="lite-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 18a6 6 0 0 0 0-12v12z"/></svg></button>
+        </div>
+      </header>
+
+      <div id="warnings-banner" class="warnings-banner hidden"></div>
+
+      <main id="content" class="content"></main>
+    </div>
+  </div>
+
+  <!-- Perf Modal -->
+  <div id="perf-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="perf-modal-title">
+    <div class="modal-card modal-lg">
+      <div class="modal-head">
+        <h3 id="perf-modal-title">Профиль производительности (p50 / P95 / max)</h3>
+        <div class="modal-actions">
+          <button id="btn-perf-reset" class="btn btn-ghost btn-sm">Сбросить</button>
+          <button id="btn-perf-close" class="icon-btn" aria-label="Закрыть" title="Закрыть"><svg class="lite-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+        </div>
+      </div>
+      <div id="perf-modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Login Modal -->
+  <div id="login-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="login-modal-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="login-modal-title">Вход OpenWrt (rpcd session)</h3>
+      </div>
+      <form id="login-form" class="modal-body form-stack">
+        <p class="muted">Для доступа к телеметрии и управлению роутером войдите учётной записью OpenWrt.</p>
+        <label class="field">
+          <span>Пользователь</span>
+          <input id="login-user" type="text" value="root" autocomplete="username" required />
+        </label>
+        <label class="field">
+          <span>Пароль</span>
+          <input id="login-pass" type="password" autocomplete="current-password" placeholder="Пароль root" />
+        </label>
+        <div id="login-error" class="form-error hidden"></div>
+        <button type="submit" class="btn btn-primary full-w">Войти</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast container -->
+  <div id="toasts" class="toasts"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
