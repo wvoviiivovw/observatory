@@ -208,7 +208,7 @@ function buildQuickPasteCard(ctx, helpers) {
 
 		truba_api.parseUri(raw).then(function(res) {
 			state.trubaUriParsing = false;
-			if (!res || res.ok === false) {
+			if (!res || res.ok !== true) {
 				state.trubaUriPreview = { ok: false, error: (res && res.error) ? res.error : 'Не удалось разобрать URI' };
 				if (helpers && typeof helpers.renderSubTabPanel === 'function')
 					helpers.renderSubTabPanel();
@@ -861,7 +861,7 @@ function buildProxyNodesPanel(ctx, helpers) {
 					detourSel.disabled = true;
 					truba_api.saveOutbound(copy).then(function(res) {
 						detourSel.disabled = false;
-						if (!res || res.ok === false) {
+						if (!res || res.ok !== true) {
 							detourSel.value = prevVal;
 							ui.addNotification(null, E('p', 'Ошибка смены Detour: ' + ((res && (res.error || res.message)) || 'некорректный ответ')), 'danger');
 							return;
@@ -923,7 +923,7 @@ function buildProxyNodesPanel(ctx, helpers) {
 					var copy = Object.assign({}, ob, { id: oid, enabled: next ? '1' : '0' });
 					truba_api.saveOutbound(copy).then(function(res) {
 						btn.disabled = false;
-						if (!res || res.ok === false) {
+						if (!res || res.ok !== true) {
 							setSwitchState(btn, isEn, btn._smOnLabel, btn._smOffLabel);
 							ui.addNotification(null, E('p', 'Ошибка переключения узла: ' + ((res && (res.error || res.message)) || 'некорректный ответ')), 'danger');
 							return;
@@ -939,7 +939,7 @@ function buildProxyNodesPanel(ctx, helpers) {
 
 			function doDeleteOutbound() {
 				truba_api.deleteOutbound(oid).then(function(res) {
-					if (!res || res.ok === false) {
+					if (!res || res.ok !== true) {
 						ui.addNotification(null, E('p', 'Ошибка удаления узла: ' + ((res && (res.error || res.message)) || 'некорректный ответ')), 'danger');
 						return;
 					}
@@ -1082,7 +1082,7 @@ function buildProxyNodesPanel(ctx, helpers) {
 					if (typeof h.renderSubTabPanel === 'function') h.renderSubTabPanel();
 					truba_api.refreshSubscription(sid).then(function(res) {
 						delete state.trubaSubRefreshing[sid];
-						if (!res || res.ok === false) {
+						if (!res || res.ok !== true) {
 							ui.addNotification(null, E('p', 'Ошибка обновления подписки: ' + ((res && (res.error || res.message)) || 'некорректный ответ')), 'warning');
 						} else {
 							ui.addNotification(null, E('p', 'Подписка «' + (sub.name || sid) + '» обновлена'), 'info');
@@ -1098,7 +1098,7 @@ function buildProxyNodesPanel(ctx, helpers) {
 
 			function doDeleteSub() {
 				truba_api.deleteSubscription(sid).then(function(res) {
-					if (!res || res.ok === false) {
+					if (!res || res.ok !== true) {
 						ui.addNotification(null, E('p', 'Ошибка удаления подписки: ' + ((res && (res.error || res.message)) || 'некорректный ответ')), 'danger');
 						return;
 					}

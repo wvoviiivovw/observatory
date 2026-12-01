@@ -856,14 +856,19 @@ function cmd_apply() {
 
 // ---------- updates & geo ----------
 
-function http_fetch_with_headers(url, body_out, hdr_out, ua) {
+function http_fetch_with_headers(url, body_out, hdr_out, ua, timeout_sec) {
 	let curl = find_bin(['/usr/bin/curl']);
 	let user_agent = (type(ua) == 'string' && ua != '') ? ua : 'sing-box';
+	let t = int(timeout_sec || 60);
 	if (curl) {
-		let rc = run_cmd_status(sh_quote(curl) + ' -fsSL --max-time 30 -A ' + sh_quote(user_agent) + ' -D ' + sh_quote(hdr_out) + ' -o ' + sh_quote(body_out) + ' ' + sh_quote(url) + ' >/dev/null 2>&1');
+		let common = ' -fsSL --retry 2 --retry-delay 1 --retry-all-errors --connect-timeout 15 --max-time ' + t +
+			' -A ' + sh_quote(user_agent) + ' -D ' + sh_quote(hdr_out) + ' -o ' + sh_quote(body_out) + ' ' + sh_quote(url) + ' >/dev/null 2>&1';
+		let rc = run_cmd_status(sh_quote(curl) + ' -4' + common);
+		if (rc != 0)
+			rc = run_cmd_status(sh_quote(curl) + common);
 		return rc == 0;
 	}
-	let rc = run_cmd_status('uclient-fetch -q -T 30 -O ' + sh_quote(body_out) + ' ' + sh_quote(url) + ' >/dev/null 2>&1');
+	let rc = run_cmd_status('uclient-fetch -q -T ' + t + ' -O ' + sh_quote(body_out) + ' ' + sh_quote(url) + ' >/dev/null 2>&1');
 	return rc == 0;
 }
 
@@ -997,7 +1002,7 @@ function do_update_geo(target_id, respect_interval) {
 		let dir = slash > 0 ? substr(dest, 0, slash) : (RUN_DIR + '/geo');
 		ensure_dir(dir);
 		let tmp = dest + '.dl';
-		let ok = http_fetch_with_headers(a.url, tmp, dest + '.hdr');
+		let ok = http_fetch_with_headers(a.url, tmp, dest + '.hdr', null, 120);
 		try { fs.unlink(dest + '.hdr'); } catch (e) {}
 		let r = { id: a.id, path: dest, ok: false };
 		if (!ok) {
@@ -1360,8 +1365,12 @@ function http_download_file(url, out_path, timeout_sec) {
 	let t = int(timeout_sec || 120);
 	let curl = find_bin(['/usr/bin/curl']);
 	if (curl) {
-		return run_cmd_status(sh_quote(curl) + ' -fsSL --retry 2 --retry-delay 1 --connect-timeout 15 --max-time ' + t +
-			' -A ' + sh_quote('truba-proxy/1.0') + ' -o ' + sh_quote(out_path) + ' ' + sh_quote(url) + ' >/dev/null 2>&1') == 0;
+		let common = ' -fsSL --retry 2 --retry-delay 1 --retry-all-errors --connect-timeout 15 --max-time ' + t +
+			' -A ' + sh_quote('truba-proxy/1.0') + ' -o ' + sh_quote(out_path) + ' ' + sh_quote(url) + ' >/dev/null 2>&1';
+		let rc = run_cmd_status(sh_quote(curl) + ' -4' + common);
+		if (rc != 0)
+			rc = run_cmd_status(sh_quote(curl) + common);
+		return rc == 0;
 	}
 	return run_cmd_status('uclient-fetch -q -T ' + t + ' -O ' + sh_quote(out_path) + ' ' + sh_quote(url) + ' >/dev/null 2>&1') == 0;
 }

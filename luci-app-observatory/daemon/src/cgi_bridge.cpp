@@ -317,7 +317,7 @@ int run_cgi_bridge() {
 		const char* cl_env = std::getenv("CONTENT_LENGTH");
 		if (cl_env && !trim_sv(cl_env).empty()) {
 			auto cl = parse_u64(cl_env);
-			uint64_t max_body = (ep == "proxy_geo_upload") ? (32ull * 1024ull * 1024ull) : 65536ull;
+			uint64_t max_body = (ep == "proxy_geo_upload") ? (128ull * 1024ull * 1024ull) : 65536ull;
 			if (!cl || *cl > max_body) {
 				write_cgi_error(400, "invalid_content_length");
 				return 0;

@@ -2683,7 +2683,7 @@ HttpResponse CollectorEngine::handle_proxy_geo_upload(const HttpRequest& req) {
     if (req.body.empty()) {
         return HttpResponse{400, "application/json; charset=utf-8", R"({"ok":false,"error":"empty_body"})", {}};
     }
-    if (req.body.size() > 32u * 1024u * 1024u) {
+    if (req.body.size() > 128u * 1024u * 1024u) {
         return HttpResponse{413, "application/json; charset=utf-8", R"({"ok":false,"error":"payload_too_large"})", {}};
     }
 

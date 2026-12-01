@@ -390,9 +390,22 @@ function find_section(all, id) {
 	return all[id];
 }
 
+function rand_u16() {
+	try {
+		let f = fs.open('/dev/urandom', 'r');
+		if (f) {
+			let b = f.read(2);
+			f.close();
+			if (type(b) == 'string' && length(b) == 2)
+				return ((ord(b, 0) << 8) | ord(b, 1)) & 0xfff;
+		}
+	} catch (e) {}
+	return int(now_ms() % 4096);
+}
+
 function gen_id(all, typ) {
 	for (let n = 0; n < 50; n++) {
-		let id = ID_PREFIX[typ] + sprintf('%x%x', time(), rand() % 4096);
+		let id = ID_PREFIX[typ] + sprintf('%x%03x', time(), (rand_u16() + n) % 4096);
 		if (!all[id])
 			return id;
 	}

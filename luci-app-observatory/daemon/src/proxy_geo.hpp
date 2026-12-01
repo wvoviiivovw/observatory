@@ -9,7 +9,7 @@
 
 namespace sm::proxy_geo {
 
-constexpr std::size_t kMaxGeoFileBytes = 64u * 1024u * 1024u;
+constexpr std::size_t kMaxGeoFileBytes = 192u * 1024u * 1024u;
 constexpr int kMaxGeoDepth = 8;
 
 enum class GeoKind { Auto, GeoSite, GeoIP };

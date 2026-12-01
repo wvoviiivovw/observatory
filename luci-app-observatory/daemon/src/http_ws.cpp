@@ -1108,7 +1108,7 @@ void HttpWsServer::handle_io(int fd, uint32_t events) {
 						std::min<size_t>(c.in_buf.size() - c.in_offset, 64));
 					if (unread_hdr.rfind("POST /api/proxy/geo/upload?", 0) == 0 ||
 					    unread_hdr.rfind("POST /api/proxy/geo/upload ", 0) == 0) {
-						max_in_buf = 32u * 1024u * 1024u + 65536u;
+						max_in_buf = 128u * 1024u * 1024u + 65536u;
 					}
 				}
 				if (c.in_buf.size() - c.in_offset > max_in_buf) {
@@ -1217,7 +1217,7 @@ bool HttpWsServer::process_http_conn(Conn& c) {
 		if (auto cl_str = req.header("content-length"); !cl_str.empty()) {
 			auto cl_opt = parse_u64(cl_str);
 			const size_t max_body = (req.method == "POST" && req.path == "/api/proxy/geo/upload")
-				? (32u * 1024u * 1024u)
+				? (128u * 1024u * 1024u)
 				: (1024u * 1024u);
 			if (!cl_opt || *cl_opt > max_body) return false;
 			content_len = static_cast<size_t>(*cl_opt);

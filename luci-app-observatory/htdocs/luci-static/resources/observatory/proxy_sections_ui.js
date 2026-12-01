@@ -325,7 +325,7 @@ function buildSectionEditorEl(ctx, helpers, editItem, onClose) {
 			};
 			truba_api.saveSection(payload).then(function(res) {
 				saveBtn.disabled = false;
-				if (!res || res.ok === false) {
+				if (!res || res.ok !== true) {
 					ui.addNotification(null, E('p', 'Ошибка сохранения секции: ' + ((res && (res.error || res.message)) || 'некорректный ответ')), 'danger');
 					return;
 				}
@@ -574,7 +574,7 @@ function buildPortRuleEditorEl(ctx, helpers, editRule, onClose) {
 			};
 			truba_api.savePortRule(payload).then(function(res) {
 				saveBtn.disabled = false;
-				if (!res || res.ok === false) {
+				if (!res || res.ok !== true) {
 					ui.addNotification(null, E('p', 'Ошибка сохранения правила портов: ' + ((res && (res.error || res.message)) || 'некорректный ответ')), 'danger');
 					return;
 				}
@@ -760,7 +760,7 @@ function buildProxySectionsPanel(ctx, helpers) {
 					var copy = Object.assign({}, sec, { id: sid, enabled: next ? '1' : '0' });
 					truba_api.saveSection(copy).then(function(res) {
 						btn.disabled = false;
-						if (!res || res.ok === false) {
+						if (!res || res.ok !== true) {
 							setSwitchState(btn, isEn, btn._smOnLabel, btn._smOffLabel);
 							ui.addNotification(null, E('p', 'Ошибка переключения секции: ' + ((res && (res.error || res.message)) || 'некорректный ответ')), 'danger');
 							return;
@@ -785,7 +785,7 @@ function buildProxySectionsPanel(ctx, helpers) {
 
 			function doDeleteSection() {
 				truba_api.deleteSection(sid).then(function(res) {
-					if (!res || res.ok === false) {
+					if (!res || res.ok !== true) {
 						ui.addNotification(null, E('p', 'Ошибка удаления секции: ' + ((res && (res.error || res.message)) || 'некорректный ответ')), 'danger');
 						return;
 					}
@@ -894,7 +894,7 @@ function buildProxySectionsPanel(ctx, helpers) {
 
 			function doDeletePortRule() {
 				truba_api.deletePortRule(pid).then(function(res) {
-					if (!res || res.ok === false) {
+					if (!res || res.ok !== true) {
 						ui.addNotification(null, E('p', 'Ошибка удаления правила портов: ' + ((res && (res.error || res.message)) || 'некорректный ответ')), 'danger');
 						return;
 					}

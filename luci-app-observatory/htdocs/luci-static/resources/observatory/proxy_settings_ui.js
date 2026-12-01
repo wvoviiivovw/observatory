@@ -209,7 +209,7 @@ function buildProxyDevicesPanel(ctx, helpers) {
 		if (dec.mode === 'default') {
 			if (!existingId) return;
 			truba_api.deleteClientPolicy(existingId).then(function(res) {
-				if (!res || res.ok === false) {
+				if (!res || res.ok !== true) {
 					ui.addNotification(null, E('p', 'Ошибка сброса политики: ' + ((res && (res.error || res.message)) || 'некорректный ответ')), 'danger');
 					return;
 				}
@@ -227,7 +227,7 @@ function buildProxyDevicesPanel(ctx, helpers) {
 			section_id: dec.section_id || '',
 			comment: commentStr || ''
 		}).then(function(res) {
-			if (!res || res.ok === false) {
+			if (!res || res.ok !== true) {
 				ui.addNotification(null, E('p', 'Ошибка сохранения политики устройства: ' + ((res && (res.error || res.message)) || 'некорректный ответ')), 'danger');
 				return;
 			}
@@ -350,7 +350,7 @@ function buildProxyDevicesPanel(ctx, helpers) {
 
 		function doDeletePol() {
 			truba_api.deleteClientPolicy(pid).then(function(res) {
-				if (!res || res.ok === false) {
+				if (!res || res.ok !== true) {
 					ui.addNotification(null, E('p', 'Ошибка удаления политики: ' + ((res && (res.error || res.message)) || 'некорректный ответ')), 'danger');
 					return;
 				}
@@ -887,7 +887,7 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 						if (btn) btn.disabled = true;
 						truba_api.stopConflictingService(c.service).then(function(res) {
 							if (btn) btn.disabled = false;
-							if (!res || res.ok === false) {
+							if (!res || res.ok !== true) {
 								ui.addNotification(null, E('p', 'Не удалось остановить ' + c.service + ': ' + ((res && (res.error || res.message)) || 'некорректный ответ')), 'warning');
 							} else {
 								ui.addNotification(null, E('p', 'Сервис ' + c.service + ' остановлен'), 'info');
@@ -1100,7 +1100,7 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 		state.trubaEngineInstall = { state: 'running', target: target, step: 'Запуск установки ' + target + '...' };
 		renderEngineStatus();
 		truba_api.installEngine(target).then(function(res) {
-			if (!res || res.ok === false) {
+			if (!res || res.ok !== true) {
 				state.trubaEngineInstalling = false;
 				state.trubaEngineInstall = res || { state: 'error' };
 				ui.addNotification(null, E('p', 'Не удалось запустить установку ' + target + ': ' + ((res && (res.detail || res.error)) || 'ошибка RPC')), 'danger');
@@ -1479,7 +1479,7 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 			saveGlobalBtn.disabled = true;
 			truba_api.saveGlobal(draft).then(function(res) {
 				saveGlobalBtn.disabled = false;
-				if (!res || res.ok === false) {
+				if (!res || res.ok !== true) {
 					ui.addNotification(null, E('p', 'Ошибка сохранения настроек: ' + ((res && (res.error || res.message)) || 'некорректный ответ')), 'danger');
 					return;
 				}
@@ -1502,13 +1502,13 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 			state.trubaApplying = true;
 			if (typeof h.renderSubTabPanel === 'function') h.renderSubTabPanel();
 			truba_api.saveGlobal(draft).then(function(saveRes) {
-				if (!saveRes || saveRes.ok === false) {
+				if (!saveRes || saveRes.ok !== true) {
 					throw new Error('Сохранение настроек не выполнено: ' + ((saveRes && (saveRes.error || saveRes.message)) || 'некорректный ответ saveGlobal'));
 				}
 				return truba_api.applyConfig();
 			}).then(function(res) {
 				state.trubaApplying = false;
-				if (!res || res.ok === false) {
+				if (!res || res.ok !== true) {
 					var errMsg = (res && (res.error || res.message)) || 'Проверка не пройдена (выполнен автоматический откат к last_good)';
 					ui.addNotification(null, E('p', 'Ошибка применения конфига: ' + errMsg), 'danger');
 				} else {
@@ -1594,7 +1594,7 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 				return;
 			}
 			truba_api.importBackup(parsed).then(function(res) {
-				if (!res || res.ok === false) {
+				if (!res || res.ok !== true) {
 					ui.addNotification(null, E('p', 'Ошибка импорта бэкапа: ' + ((res && (res.error || res.message)) || 'некорректный ответ')), 'danger');
 					return;
 				}

@@ -154,7 +154,7 @@ function buildCatalogBrowserEl(ctx, helpers) {
 				port_proto: 'udp'
 			};
 			truba_api.saveSection(newSec).then(function(res) {
-				if (!res || res.ok === false) {
+				if (!res || res.ok !== true) {
 					ui.addNotification(null, E('p', 'Ошибка создания секции: ' + ((res && (res.error || res.message)) || 'некорректный ответ')), 'danger');
 					return;
 				}
@@ -185,7 +185,7 @@ function buildCatalogBrowserEl(ctx, helpers) {
 			rulesets: curList
 		});
 		truba_api.saveSection(copy).then(function(res) {
-			if (!res || res.ok === false) {
+			if (!res || res.ok !== true) {
 				ui.addNotification(null, E('p', 'Ошибка обновления секции: ' + ((res && (res.error || res.message)) || 'некорректный ответ')), 'danger');
 				return;
 			}
@@ -374,7 +374,7 @@ function buildGeoAssetsAndInspectorEl(ctx, helpers) {
 						source_type: 'upload',
 						local_path: uploadedPath
 					}).then(function(saved) {
-						if (!saved || saved.ok === false) {
+						if (!saved || saved.ok !== true) {
 							throw new Error((saved && (saved.error || saved.message)) || 'Не удалось сохранить Geo Asset');
 						}
 						var aid = (saved && saved.id) || '';
@@ -394,7 +394,7 @@ function buildGeoAssetsAndInspectorEl(ctx, helpers) {
 					local_path: uploadedPath,
 					format: crFmt
 				}).then(function(savedCr) {
-					if (!savedCr || savedCr.ok === false) {
+					if (!savedCr || savedCr.ok !== true) {
 						throw new Error((savedCr && (savedCr.error || savedCr.message)) || 'Не удалось сохранить пользовательский набор правил');
 					}
 					ui.addNotification(null, E('p', 'Файл «' + f.name + '» добавлен в Пользовательские наборы правил (' + crType + ')'), 'info');
@@ -456,11 +456,20 @@ function buildGeoAssetsAndInspectorEl(ctx, helpers) {
 				update_interval_h: '24'
 			}).then(function(res) {
 				addUrlAssetBtn.disabled = false;
-				if (!res || res.ok === false) {
-					ui.addNotification(null, E('p', 'Ошибка добавления Geo-базы: ' + ((res && (res.error || res.message)) || 'некорректный ответ')), 'danger');
+				if (!res || res.ok !== true) {
+					ui.addNotification(null, E('p', 'Ошибка добавления Geo-базы: ' + ((res && (res.error || res.message)) || 'некорректный ответ RPC')), 'danger');
 					return;
 				}
-				ui.addNotification(null, E('p', 'Geo-база «' + nm + '» добавлена'), 'info');
+				var dl = res.download;
+				var dlItem = (dl && Array.isArray(dl.results) && dl.results[0]) ? dl.results[0] : null;
+				if (dl && dl.ok === false) {
+					var dlErr = (dlItem && dlItem.error) || dl.error || 'download_failed';
+					ui.addNotification(null, E('p', 'Geo-база «' + nm + '» сохранена, но скачать файл не удалось (' + dlErr + ')'), 'warning');
+				} else if (dlItem && dlItem.size) {
+					ui.addNotification(null, E('p', 'Geo-база «' + nm + '» добавлена и скачана (' + utils.fmtBytes(dlItem.size) + ')'), 'info');
+				} else {
+					ui.addNotification(null, E('p', 'Geo-база «' + nm + '» добавлена'), 'info');
+				}
 				state.trubaGeoUrlName = '';
 				state.trubaGeoUrlVal = '';
 				if (typeof h.fetchTrubaConfig === 'function') h.fetchTrubaConfig(true);
@@ -484,7 +493,7 @@ function buildGeoAssetsAndInspectorEl(ctx, helpers) {
 
 			function doDeleteAsset() {
 				truba_api.deleteGeoAsset(gid).then(function(res) {
-					if (!res || res.ok === false) {
+					if (!res || res.ok !== true) {
 						ui.addNotification(null, E('p', 'Ошибка удаления Geo-базы: ' + ((res && (res.error || res.message)) || 'некорректный ответ')), 'danger');
 						return;
 					}
@@ -622,7 +631,7 @@ function buildGeoAssetsAndInspectorEl(ctx, helpers) {
 						local_path: state.trubaInspectingPath,
 						geo_tags: selectedTags
 					}).then(function(res) {
-						if (!res || res.ok === false) {
+						if (!res || res.ok !== true) {
 							throw new Error((res && (res.error || res.message)) || 'RPC saveCustomRuleset вернул ошибку');
 						}
 						var createdId = (res && res.id) || '';
@@ -639,7 +648,7 @@ function buildGeoAssetsAndInspectorEl(ctx, helpers) {
 									id: targetSec.id || targetSec['.name'],
 									custom_rulesets: crs
 								})).then(function(secRes) {
-									if (!secRes || secRes.ok === false) {
+									if (!secRes || secRes.ok !== true) {
 										throw new Error('Набор создан, но привязка к секции не удалась: ' + ((secRes && (secRes.error || secRes.message)) || 'ошибка RPC'));
 									}
 									ui.addNotification(null, E('p', 'Набор привязан к секции «' + (targetSec.name || targetSec.id || state.trubaInspectorBindSec) + '»'), 'info');
@@ -843,7 +852,7 @@ function buildCustomRulesetsPanelEl(ctx, helpers) {
 				format: 'auto'
 			}).then(function(res) {
 				addCrBtn.disabled = false;
-				if (!res || res.ok === false) {
+				if (!res || res.ok !== true) {
 					ui.addNotification(null, E('p', 'Ошибка сохранения списка: ' + ((res && (res.error || res.message)) || 'некорректный ответ')), 'danger');
 					return;
 				}
@@ -872,7 +881,7 @@ function buildCustomRulesetsPanelEl(ctx, helpers) {
 
 			function doDeleteCr() {
 				truba_api.deleteCustomRuleset(cid).then(function(res) {
-					if (!res || res.ok === false) {
+					if (!res || res.ok !== true) {
 						ui.addNotification(null, E('p', 'Ошибка удаления списка: ' + ((res && (res.error || res.message)) || 'некорректный ответ')), 'danger');
 						return;
 					}
