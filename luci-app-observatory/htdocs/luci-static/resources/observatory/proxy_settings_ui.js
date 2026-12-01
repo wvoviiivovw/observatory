@@ -1,5 +1,6 @@
 'use strict';
 'require baseclass';
+'require dom';
 'require ui';
 'require observatory.api as api';
 'require observatory.truba_api as truba_api';
@@ -66,6 +67,35 @@ function makeSettingRow(title, desc, controlEl, opts) {
 		infoEl,
 		E('div', { 'class': 'obs-set-ctrl' }, Array.isArray(controlEl) ? controlEl : [controlEl])
 	]);
+}
+
+function isValidTcpPort(value) {
+	var s = String(value == null ? '' : value).trim();
+	return /^\d+$/.test(s) && Number(s) >= 1 && Number(s) <= 65535;
+}
+
+function isValidHostPort(value) {
+	var m = String(value == null ? '' : value).trim().match(/^(?:\[([0-9A-Fa-f:.]+)\]|([A-Za-z0-9_.-]+)):(\d+)$/);
+	if (!m || !isValidTcpPort(m[3])) return false;
+	var host = m[1] || m[2] || '';
+	if (m[1]) return host.indexOf(':') >= 0;
+	if (/^\d+(?:\.\d+){3}$/.test(host))
+		return host.split('.').every(function(part) { return Number(part) >= 0 && Number(part) <= 255; });
+	return !/^\d+(?:\.\d+)+$/.test(host);
+}
+
+function isValidIPv4Cidr(value) {
+	var m = String(value == null ? '' : value).trim().match(/^(\d+\.\d+\.\d+\.\d+)\/(\d{1,2})$/);
+	return !!m && m[1].split('.').every(function(part) {
+		return /^\d{1,3}$/.test(part) && Number(part) >= 0 && Number(part) <= 255;
+	}) && Number(m[2]) >= 0 && Number(m[2]) <= 32;
+}
+
+function isValidCron(value) {
+	var s = String(value == null ? '' : value).trim();
+	if (!s) return true;
+	var fields = s.split(/\s+/);
+	return fields.length === 5 && fields.every(function(field) { return /^[A-Za-z0-9*\/,\-]+$/.test(field); });
 }
 
 var DNS_PRESETS = {
@@ -634,10 +664,14 @@ function buildObservatoryProxyPanel(ctx, helpers) {
 	var showSecretBtn = E('button', {
 		'type': 'button',
 		'class': 'obs-chip',
+		'aria-pressed': 'false',
+		'aria-label': 'Показать сохраняемый Clash API Secret',
 		'click': function() {
 			var show = secretIn.type === 'password';
 			secretIn.type = show ? 'text' : 'password';
 			showSecretBtn.textContent = show ? 'Скрыть' : 'Показать';
+			showSecretBtn.setAttribute('aria-pressed', show ? 'true' : 'false');
+			showSecretBtn.setAttribute('aria-label', show ? 'Скрыть Clash API Secret' : 'Показать Clash API Secret');
 		}
 	}, 'Показать');
 
@@ -817,6 +851,18 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 
 	var draft = state.trubaGlobalDraft;
 
+	function setCoreFieldError(input, errorEl, message) {
+		var msg = String(message || '');
+		errorEl.textContent = msg;
+		errorEl.hidden = !msg;
+		if (msg) input.setAttribute('aria-invalid', 'true');
+		else input.removeAttribute('aria-invalid');
+	}
+
+	function wrapCoreControl(input, errorEl, hintEl) {
+		return E('div', { 'class': 'obs-px-field obs-px-validated-field' }, utils.notNull([input, hintEl, errorEl]));
+	}
+
 	// Show Primary Setup Wizard if external & no outbounds/subs/sections yet
 	if ((g.mode || 'external') === 'external' && outs.length === 0 && subs.length === 0 && secs.length === 0) {
 		container.appendChild(buildSetupWizardEl(ctx, h));
@@ -865,6 +911,8 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 		var act = draft.mode === m.id;
 		return E('button', {
 			'type': 'button',
+			'id': 'sm-truba-mode-' + m.id,
+			'data-focus-key': 'truba-mode-' + m.id,
 			'class': 'obs-chip',
 			'aria-pressed': act ? 'true' : 'false',
 			'click': function() {
@@ -905,20 +953,180 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 
 	var tproxyPortIn = E('input', {
 		'type': 'number',
-		'class': 'obs-inp obs-mono',
-		'min': '1024',
+		'id': 'sm-proxy-tproxy-port',
+		'data-focus-key': 'proxy-tproxy-port',
+		'class': 'obs-inp obs-px-input obs-px-mono',
+		'min': '1',
 		'max': '65535',
+		'aria-describedby': 'sm-proxy-tproxy-port-error',
 		'value': draft.tproxy_port
 	});
-	tproxyPortIn.addEventListener('input', function() { draft.tproxy_port = tproxyPortIn.value; });
+	var tproxyPortError = E('div', { 'id': 'sm-proxy-tproxy-port-error', 'class': 'obs-px-field-error', 'role': 'alert', 'hidden': 'hidden' });
+	tproxyPortIn.addEventListener('input', function() {
+		draft.tproxy_port = tproxyPortIn.value;
+		if (tproxyPortIn.getAttribute('aria-invalid') === 'true')
+			setCoreFieldError(tproxyPortIn, tproxyPortError, isValidTcpPort(draft.tproxy_port) ? '' : 'Укажите целый порт от 1 до 65535.');
+	});
 
-	var engineSel = E('select', { 'class': 'obs-inp obs-set-select' }, [
+	var hasEngineInfo = !!(st.engine && typeof st.engine === 'object');
+	var engInfo = hasEngineInfo ? st.engine : {};
+	var engVersion = engInfo.version ? String(engInfo.version).trim() : '';
+	var engVersionLabel = engVersion ? (/^v/i.test(engVersion) ? engVersion : 'v' + engVersion) : '';
+	var engVariant = String(engInfo.engine_variant || 'sing-box');
+	var engPath = String(engInfo.path || '');
+	function engineOptionLabel(value, label) {
+		return label + (engInfo.found && engVariant === value ? (' · установлен' + (engVersionLabel ? ' ' + engVersionLabel : '')) : '');
+	}
+
+	var engineSel = E('select', {
+		'id': 'sm-proxy-engine',
+		'data-focus-key': 'proxy-engine',
+		'class': 'obs-inp obs-px-select obs-set-select'
+	}, [
 		E('option', { 'value': 'auto', 'selected': draft.engine === 'auto' ? 'selected' : null }, 'Автовыбор (sing-box-extended / podkop → sing-box)'),
-		E('option', { 'value': 'sing-box-extended', 'selected': draft.engine === 'sing-box-extended' ? 'selected' : null }, 'sing-box-extended (XHTTP, REALITY, AmneziaWG)'),
-		E('option', { 'value': 'podkop-engine', 'selected': draft.engine === 'podkop-engine' ? 'selected' : null }, 'podkop-engine'),
-		E('option', { 'value': 'sing-box', 'selected': draft.engine === 'sing-box' ? 'selected' : null }, 'Стоковый sing-box (OpenWrt packages)')
+		E('option', { 'value': 'sing-box-extended', 'selected': draft.engine === 'sing-box-extended' ? 'selected' : null }, engineOptionLabel('sing-box-extended', 'sing-box-extended (XHTTP, REALITY, AmneziaWG)')),
+		E('option', { 'value': 'podkop-engine', 'selected': draft.engine === 'podkop-engine' ? 'selected' : null }, engineOptionLabel('podkop-engine', 'podkop-engine')),
+		E('option', { 'value': 'sing-box', 'selected': draft.engine === 'sing-box' ? 'selected' : null }, engineOptionLabel('sing-box', 'Стоковый sing-box (OpenWrt packages)'))
 	]);
-	engineSel.addEventListener('change', function() { draft.engine = engineSel.value; });
+	var engineStatusPill = E('span', { 'class': 'obs-pill dim', 'role': 'status', 'aria-live': 'polite' });
+	var engineInstallBtn = E('button', {
+		'type': 'button',
+		'id': 'sm-proxy-engine-install',
+		'data-focus-key': 'proxy-engine-install',
+		'class': 'obs-btn',
+		'hidden': 'hidden'
+	});
+
+	function getInstallTarget(selected) {
+		var sel = String(selected || 'auto');
+		if (sel === 'auto')
+			return (hasEngineInfo && engInfo.found) ? '' : 'sing-box';
+		if (hasEngineInfo && engInfo.found && sel === engVariant)
+			return '';
+		return sel;
+	}
+
+	function stopEngineInstallPoll() {
+		if (state.trubaEngineInstallTimer) {
+			clearInterval(state.trubaEngineInstallTimer);
+			state.trubaEngineInstallTimer = null;
+		}
+	}
+
+	function pollEngineInstallStatus() {
+		if (state.trubaEngineInstallTimer) return;
+		state.trubaEngineInstallTimer = setInterval(function() {
+			truba_api.getEngineInstallStatus().then(function(res) {
+				if (!res || typeof res !== 'object') return;
+				if (res.state === 'running') {
+					state.trubaEngineInstall = res;
+					renderEngineStatus();
+					return;
+				}
+				stopEngineInstallPoll();
+				state.trubaEngineInstalling = false;
+				state.trubaEngineInstall = res;
+				if (res.state === 'done' && res.ok !== false) {
+					var newEng = res.engine || {};
+					var label = (newEng.engine_variant || res.target || 'sing-box') + (newEng.version ? (' v' + newEng.version) : '');
+					draft.engine = res.target || draft.engine;
+					ui.addNotification(null, E('p', 'Движок прокси-ядра установлен: ' + label + (res.restarted ? ' (Managed-прокси перезапущен)' : (res.restart_error ? (' · предупреждение запуска: ' + res.restart_error) : ''))), res.restart_error ? 'warning' : 'info');
+					Promise.all([
+						truba_api.getStatus().then(function(newSt) {
+							if (newSt && typeof newSt === 'object') state.trubaStatus = newSt;
+						}).catch(function() {}),
+						(typeof h.fetchTrubaConfig === 'function') ? h.fetchTrubaConfig(true) : Promise.resolve()
+					]).then(function() {
+						if (typeof h.renderSubTabPanel === 'function') h.renderSubTabPanel();
+					});
+				} else if (res.state === 'error' || res.ok === false) {
+					ui.addNotification(null, E('p', 'Ошибка установки движка: ' + (res.detail || res.error || 'неизвестная ошибка')), 'danger');
+					renderEngineStatus();
+				} else {
+					renderEngineStatus();
+				}
+			}).catch(function() {});
+		}, 1500);
+	}
+
+	function renderEngineStatus() {
+		var selected = String(draft.engine || 'auto');
+		var installing = !!state.trubaEngineInstalling || (state.trubaEngineInstall && state.trubaEngineInstall.state === 'running');
+		var target = getInstallTarget(selected);
+		var tone = 'dim';
+		var text = 'Проверка движка на роутере…';
+
+		if (installing) {
+			var curStep = (state.trubaEngineInstall && state.trubaEngineInstall.step) || ('Установка ' + (target || selected) + '...');
+			tone = 'info';
+			text = curStep;
+		} else if (hasEngineInfo && engInfo.found) {
+			var installed = engVariant + (engVersionLabel ? ' ' + engVersionLabel : '') + (engPath ? ' (' + engPath + ')' : '');
+			if (selected === 'auto') {
+				tone = 'ok';
+				text = 'Авто → ' + installed;
+			} else if (selected === engVariant) {
+				tone = 'ok';
+				text = 'Установлен: ' + installed;
+			} else {
+				tone = 'warn';
+				text = 'Не найден (сейчас: ' + engVariant + (engVersionLabel ? ' ' + engVersionLabel : '') + ')';
+			}
+		} else if (hasEngineInfo && engInfo.found === false) {
+			tone = 'crit';
+			text = 'Движок не установлен на роутере';
+		}
+
+		engineStatusPill.className = 'obs-pill ' + tone;
+		engineStatusPill.textContent = text;
+
+		engineSel.disabled = installing;
+		if (installing || target) {
+			engineInstallBtn.hidden = false;
+			engineInstallBtn.disabled = installing;
+			dom.content(engineInstallBtn, installing
+				? [icons.svg('spinner', { class: 'obs-inline-icon obs-icon-spin' }), 'Установка…']
+				: [icons.svg('download', { class: 'obs-inline-icon' }), 'Установить ' + target]);
+		} else {
+			engineInstallBtn.hidden = true;
+			engineInstallBtn.disabled = false;
+		}
+	}
+
+	engineInstallBtn.addEventListener('click', function() {
+		var target = getInstallTarget(draft.engine);
+		if (!target || state.trubaEngineInstalling) return;
+		state.trubaEngineInstalling = true;
+		state.trubaEngineInstall = { state: 'running', target: target, step: 'Запуск установки ' + target + '...' };
+		renderEngineStatus();
+		truba_api.installEngine(target).then(function(res) {
+			if (!res || res.ok === false) {
+				state.trubaEngineInstalling = false;
+				state.trubaEngineInstall = res || { state: 'error' };
+				ui.addNotification(null, E('p', 'Не удалось запустить установку ' + target + ': ' + ((res && (res.detail || res.error)) || 'ошибка RPC')), 'danger');
+				renderEngineStatus();
+				return;
+			}
+			state.trubaEngineInstall = res;
+			renderEngineStatus();
+			pollEngineInstallStatus();
+		}).catch(function(err) {
+			state.trubaEngineInstalling = false;
+			state.trubaEngineInstall = { state: 'error' };
+			ui.addNotification(null, E('p', 'Ошибка RPC installEngine: ' + (err ? err.message : '')), 'danger');
+			renderEngineStatus();
+		});
+	});
+
+	if (state.trubaEngineInstalling || (state.trubaEngineInstall && state.trubaEngineInstall.state === 'running')) {
+		pollEngineInstallStatus();
+	}
+
+	engineSel.addEventListener('change', function() {
+		draft.engine = engineSel.value;
+		renderEngineStatus();
+	});
+	renderEngineStatus();
 
 	var lowRamSel = E('select', { 'class': 'obs-inp obs-set-select' }, [
 		E('option', { 'value': 'auto', 'selected': draft.low_ram_mode === 'auto' ? 'selected' : null }, 'Авто (включается при ОЗУ ≤ 128 МБ)'),
@@ -937,11 +1145,25 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 
 	var clashListenIn = E('input', {
 		'type': 'text',
-		'class': 'obs-inp obs-mono',
+		'id': 'sm-proxy-clash-api-listen',
+		'data-focus-key': 'proxy-clash-api-listen',
+		'class': 'obs-inp obs-px-input obs-px-mono',
 		'placeholder': '127.0.0.1:9090',
+		'aria-describedby': 'sm-proxy-clash-listen-warning sm-proxy-clash-listen-error',
 		'value': draft.clash_api_listen
 	});
-	clashListenIn.addEventListener('input', function() { draft.clash_api_listen = clashListenIn.value; });
+	var clashListenError = E('div', { 'id': 'sm-proxy-clash-listen-error', 'class': 'obs-px-field-error', 'role': 'alert', 'hidden': 'hidden' });
+	var clashListenWarning = E('div', {
+		'id': 'sm-proxy-clash-listen-warning',
+		'class': 'obs-px-field-warning',
+		'hidden': String(draft.clash_api_listen || '').trim().indexOf('0.0.0.0:') === 0 ? null : 'hidden'
+	}, 'Внимание: 0.0.0.0 открывает Clash API всей локальной сети — задайте секрет');
+	clashListenIn.addEventListener('input', function() {
+		draft.clash_api_listen = clashListenIn.value;
+		clashListenWarning.hidden = String(draft.clash_api_listen || '').trim().indexOf('0.0.0.0:') !== 0;
+		if (clashListenIn.getAttribute('aria-invalid') === 'true')
+			setCoreFieldError(clashListenIn, clashListenError, isValidHostPort(draft.clash_api_listen) ? '' : 'Укажите адрес в формате host:port; порт должен быть от 1 до 65535.');
+	});
 
 	var clashSecretIn = E('input', {
 		'type': 'password',
@@ -955,14 +1177,22 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 	var toggleCoreSecretBtn = E('button', {
 		'type': 'button',
 		'class': 'obs-chip',
+		'aria-pressed': 'false',
+		'aria-label': 'Показать Clash API Secret ядра',
 		'click': function() {
 			var show = clashSecretIn.type === 'password';
 			clashSecretIn.type = show ? 'text' : 'password';
 			toggleCoreSecretBtn.textContent = show ? 'Скрыть' : 'Показать';
+			toggleCoreSecretBtn.setAttribute('aria-pressed', show ? 'true' : 'false');
+			toggleCoreSecretBtn.setAttribute('aria-label', show ? 'Скрыть Clash API Secret ядра' : 'Показать Clash API Secret ядра');
 		}
 	}, 'Показать');
 
-	var geoStorageSel = E('select', { 'class': 'obs-inp obs-set-select' }, [
+	var geoStorageSel = E('select', {
+		'id': 'sm-proxy-geo-storage',
+		'data-focus-key': 'proxy-geo-storage',
+		'class': 'obs-inp obs-px-select obs-set-select'
+	}, [
 		E('option', { 'value': 'tmp', 'selected': draft.geo_storage === 'tmp' ? 'selected' : null }, 'RAM tmpfs (/tmp/truba_proxy/geo — бережёт Flash)'),
 		E('option', { 'value': 'flash', 'selected': draft.geo_storage === 'flash' ? 'selected' : null }, 'Flash (/etc/truba_proxy/geo — персистентно)'),
 		E('option', { 'value': 'custom', 'selected': draft.geo_storage === 'custom' ? 'selected' : null }, 'Пользовательский каталог (custom)')
@@ -994,9 +1224,6 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 	logLevelSel.addEventListener('change', function() { draft.log_level = logLevelSel.value; });
 
 	var memMb = st.mem_total_kb ? Math.round(Number(st.mem_total_kb) / 1024) : null;
-	var hasEngineInfo = !!(st.engine && typeof st.engine === 'object');
-	var engInfo = hasEngineInfo ? st.engine : {};
-	var engVersion = engInfo.version ? String(engInfo.version).trim() : '';
 	var engText = !hasEngineInfo
 		? 'Загрузка...'
 		: (engInfo.found
@@ -1051,12 +1278,12 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 		makeSettingRow(
 			'Локальный порт TPROXY',
 			'TCP/UDP порт прозрачного перехвата nftables при режиме TPROXY.',
-			tproxyPortIn
+			wrapCoreControl(tproxyPortIn, tproxyPortError)
 		),
 		makeSettingRow(
 			'Движок прокси-ядра',
-			'Предпочитаемый бинарник ядра при наличии нескольких сборок на роутере.',
-			engineSel
+			'Предпочитаемый бинарник ядра. При выборе другого движка можно установить его прямо из интерфейса.',
+			E('div', { 'class': 'obs-set-input-row obs-px-engine-ctrl' }, [engineSel, engineInstallBtn, engineStatusPill])
 		),
 		makeSettingRow(
 			'Профиль экономии памяти (64–128 МБ RAM)',
@@ -1071,7 +1298,7 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 		makeSettingRow(
 			'Clash API Listen (clash_api_listen)',
 			'Адрес и порт встроенного Clash API, который запускает Managed-ядро (например 127.0.0.1:9090 или 0.0.0.0:9090).',
-			clashListenIn
+			wrapCoreControl(clashListenIn, clashListenError, clashListenWarning)
 		),
 		makeSettingRow(
 			'Clash API Secret ядра (clash_api_secret)',
@@ -1105,10 +1332,19 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 
 	var fakeipRangeIn = E('input', {
 		'type': 'text',
-		'class': 'obs-inp obs-mono',
+		'id': 'sm-proxy-fakeip-range',
+		'data-focus-key': 'proxy-fakeip-range',
+		'class': 'obs-inp obs-px-input obs-px-mono',
+		'placeholder': '198.18.0.0/15',
+		'aria-describedby': 'sm-proxy-fakeip-range-error',
 		'value': draft.fakeip_range
 	});
-	fakeipRangeIn.addEventListener('input', function() { draft.fakeip_range = fakeipRangeIn.value; });
+	var fakeipRangeError = E('div', { 'id': 'sm-proxy-fakeip-range-error', 'class': 'obs-px-field-error', 'role': 'alert', 'hidden': 'hidden' });
+	fakeipRangeIn.addEventListener('input', function() {
+		draft.fakeip_range = fakeipRangeIn.value;
+		if (fakeipRangeIn.getAttribute('aria-invalid') === 'true')
+			setCoreFieldError(fakeipRangeIn, fakeipRangeError, isValidIPv4Cidr(draft.fakeip_range) ? '' : 'Укажите корректную IPv4-подсеть в формате CIDR, например 198.18.0.0/15.');
+	});
 
 	var ipv6Sel = E('select', { 'class': 'obs-inp obs-set-select' }, [
 		E('option', { 'value': 'prefer_v4', 'selected': draft.ipv6_mode === 'prefer_v4' ? 'selected' : null }, 'Предпочитать IPv4 (prefer_v4)'),
@@ -1146,11 +1382,34 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 
 	var cronIn = E('input', {
 		'type': 'text',
-		'class': 'obs-inp obs-mono',
+		'id': 'sm-proxy-auto-update-cron',
+		'data-focus-key': 'proxy-auto-update-cron',
+		'class': 'obs-inp obs-px-input obs-px-mono',
 		'placeholder': '0 4 * * *',
+		'aria-describedby': 'sm-proxy-auto-update-cron-error',
 		'value': draft.auto_update_cron
 	});
-	cronIn.addEventListener('input', function() { draft.auto_update_cron = cronIn.value; });
+	var cronError = E('div', { 'id': 'sm-proxy-auto-update-cron-error', 'class': 'obs-px-field-error', 'role': 'alert', 'hidden': 'hidden' });
+	cronIn.addEventListener('input', function() {
+		draft.auto_update_cron = cronIn.value;
+		if (cronIn.getAttribute('aria-invalid') === 'true')
+			setCoreFieldError(cronIn, cronError, isValidCron(draft.auto_update_cron) ? '' : 'Оставьте пустым или укажите cron-выражение из 5 полей, например 0 4 * * *.');
+	});
+
+	function validateCoreSettings(focusFirst) {
+		var firstInvalid = null;
+		[
+			{ input: clashListenIn, error: clashListenError, valid: isValidHostPort(draft.clash_api_listen), message: 'Укажите адрес в формате host:port; порт должен быть от 1 до 65535.' },
+			{ input: tproxyPortIn, error: tproxyPortError, valid: isValidTcpPort(draft.tproxy_port), message: 'Укажите целый порт от 1 до 65535.' },
+			{ input: fakeipRangeIn, error: fakeipRangeError, valid: isValidIPv4Cidr(draft.fakeip_range), message: 'Укажите корректную IPv4-подсеть в формате CIDR, например 198.18.0.0/15.' },
+			{ input: cronIn, error: cronError, valid: isValidCron(draft.auto_update_cron), message: 'Оставьте пустым или укажите cron-выражение из 5 полей, например 0 4 * * *.' }
+		].forEach(function(check) {
+			setCoreFieldError(check.input, check.error, check.valid ? '' : check.message);
+			if (!check.valid && !firstInvalid) firstInvalid = check.input;
+		});
+		if (firstInvalid && focusFirst) firstInvalid.focus();
+		return !firstInvalid;
+	}
 
 	function makeFlagRow(key, title, desc) {
 		return makeSettingRow(title, desc, makeSwitchBtn({
@@ -1173,7 +1432,7 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 		makeSettingRow(
 			'Диапазон FakeIP',
 			'CIDR-подсеть для выдачи виртуальных IP в режиме FakeIP (по умолчанию 198.18.0.0/15).',
-			fakeipRangeIn
+			wrapCoreControl(fakeipRangeIn, fakeipRangeError)
 		),
 		makeSettingRow(
 			'Политика IPv6',
@@ -1200,8 +1459,8 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 		),
 		makeSettingRow(
 			'Расписание автообновления списков (Cron)',
-			'5-польное cron-выражение обновления подписок и Geo-баз (например 0 4 * * *).',
-			cronIn
+			'5-полевое cron-выражение обновления подписок и Geo-баз (например 0 4 * * *).',
+			wrapCoreControl(cronIn, cronError)
 		),
 		makeFlagRow('dns_hijack', 'Перехват LAN DNS :53 (DNS Hijack)', 'Перенаправляет клиентские UDP/TCP запросы на порт 53 в локальный Split-DNS контур роутера.'),
 		makeFlagRow('block_doh', 'Блокировать внешний DoH клиентов', 'Блокирует известные публичные DoH-резолверы, чтобы устройства не обходили Split-DNS.'),
@@ -1216,6 +1475,7 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 		'type': 'button',
 		'class': 'obs-btn ghost',
 		'click': function() {
+			if (!validateCoreSettings(true)) return;
 			saveGlobalBtn.disabled = true;
 			truba_api.saveGlobal(draft).then(function(res) {
 				saveGlobalBtn.disabled = false;
@@ -1238,7 +1498,7 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 		'class': 'obs-btn',
 		'disabled': state.trubaApplying ? 'disabled' : null,
 		'click': function() {
-			if (state.trubaApplying) return;
+			if (state.trubaApplying || !validateCoreSettings(true)) return;
 			state.trubaApplying = true;
 			if (typeof h.renderSubTabPanel === 'function') h.renderSubTabPanel();
 			truba_api.saveGlobal(draft).then(function(saveRes) {

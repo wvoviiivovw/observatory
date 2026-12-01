@@ -2,7 +2,7 @@
 
 import * as fs from 'fs';
 import * as uci from 'uci';
-import { is_valid_ip, is_valid_cidr, is_valid_mac, is_valid_ifname, normalize_domains_list, normalize_ports_spec, now_ms } from 'truba_proxy.common';
+import { is_valid_ip, is_valid_ipv4, is_valid_ipv6, is_valid_cidr, is_valid_mac, is_valid_ifname, normalize_domains_list, normalize_ports_spec, now_ms } from 'truba_proxy.common';
 import { parse_proxy_uri } from 'truba_proxy.uri_parser';
 
 const PKG = 'truba_proxy';
@@ -59,8 +59,8 @@ function v_url(x) {
 	return null;
 }
 function v_dnsurl(x) {
-	if (x == '')
-		return 'empty DNS address';
+	if (x == '' || x == 'auto')
+		return null;
 	if (match(x, /^(https|tls|quic|h3|udp|tcp):\/\/[^ \t\r\n'"`$\\]+$/) || is_valid_ip(x))
 		return null;
 	return 'invalid DNS address';
@@ -71,7 +71,17 @@ function v_cron(x) {
 	return match(x, /^[0-9*\/,-]+( [0-9*\/,-]+){4}$/) ? null : 'invalid cron expression';
 }
 function v_hostport(x) {
-	return match(x, /^[A-Za-z0-9_.:\[\]-]+:[0-9]{1,5}$/) ? null : 'invalid host:port';
+	let sep = rindex(x, ':');
+	if (sep <= 0)
+		return 'invalid host:port';
+	let host = substr(x, 0, sep);
+	let port = substr(x, sep + 1);
+	if (!match(port, /^[0-9]{1,5}$/) || int(port) < 1 || int(port) > 65535)
+		return 'invalid host:port';
+	let host_ok = is_valid_ipv4(host) || match(host, /^[A-Za-z0-9][A-Za-z0-9.-]*$/) != null;
+	if (length(host) > 2 && substr(host, 0, 1) == '[' && substr(host, length(host) - 1) == ']')
+		host_ok = is_valid_ipv6(substr(host, 1, length(host) - 2));
+	return host_ok ? null : 'invalid host:port';
 }
 function v_plain(x) {
 	return match(x, /^[^\r\n'"`\\]*$/) ? null : 'forbidden characters';
@@ -308,17 +318,17 @@ function read_json_file(path) {
 	return j;
 }
 
-export function sub_meta_path(id) {
+function sub_meta_path(id) {
 	return SUBS_DIR + '/' + id + '.meta.json';
 }
 
-export function sub_nodes_path(id) {
+function sub_nodes_path(id) {
 	return SUBS_DIR + '/' + id + '.nodes.json';
 }
 
 // ---------- read ----------
 
-export function get_raw_config() {
+function get_raw_config() {
 	let c = uci.cursor();
 	let all = load_all(c);
 	let res = { global: {}, subscriptions: [], outbounds: [], sections: [], port_rules: [], client_policies: [], custom_rulesets: [], geo_assets: [] };
@@ -344,10 +354,12 @@ export function get_raw_config() {
 		else if (t == 'geo_asset')
 			push(res.geo_assets, out_entity(sec, t));
 	}
+	if (res.global.local_dns == null)
+		res.global.local_dns = 'auto';
 	return res;
 }
 
-export function get_full_config() {
+function get_full_config() {
 	let r = get_raw_config();
 	r.ok = true;
 	for (let i = 0; i < length(r.subscriptions); i++) {
@@ -361,13 +373,13 @@ export function get_full_config() {
 		}
 	}
 	for (let i = 0; i < length(r.geo_assets); i++) {
-		let p = r.geo_assets[i].local_path;
-		if (p) {
-			let st = null;
-			try { st = fs.stat(p); } catch (e) { st = null; }
-			r.geo_assets[i].present = st != null;
-			r.geo_assets[i].size = st ? st.size : 0;
-		}
+		let asset = r.geo_assets[i];
+		let p = asset.local_path || ('/tmp/truba_proxy/geo/' + asset.id + '.dat');
+		asset.local_path = p;
+		let st = null;
+		try { st = fs.stat(p); } catch (e) { st = null; }
+		asset.present = st != null;
+		asset.size = st ? st.size : 0;
 	}
 	return r;
 }
@@ -518,7 +530,7 @@ function ref_exists(all, ref) {
 	return all[ref] != null;
 }
 
-export function save_global(args) {
+function save_global(args) {
 	if (type(args) != 'object')
 		return { ok: false, error: 'invalid arguments' };
 	let c = uci.cursor();
@@ -536,7 +548,7 @@ export function save_global(args) {
 	return { ok: true };
 }
 
-export function save_subscription(args) {
+function save_subscription(args) {
 	return save_entity('subscription', args, function(v, all, id) {
 		if (v.detour != null && !ref_exists(all, v.detour))
 			return 'detour: unknown reference';
@@ -546,7 +558,7 @@ export function save_subscription(args) {
 	});
 }
 
-export function delete_subscription(id) {
+function delete_subscription(id) {
 	let r = delete_entity('subscription', id);
 	if (r.ok) {
 		try { fs.unlink(sub_meta_path(id)); } catch (e) {}
@@ -555,7 +567,7 @@ export function delete_subscription(id) {
 	return r;
 }
 
-export function save_outbound(args) {
+function save_outbound(args) {
 	return save_entity('outbound', args, function(v, all, id) {
 		if (v.raw_uri != null && v.raw_uri != '') {
 			let r = parse_proxy_uri(v.raw_uri);
@@ -578,11 +590,11 @@ export function save_outbound(args) {
 	});
 }
 
-export function delete_outbound(id) {
+function delete_outbound(id) {
 	return delete_entity('outbound', id);
 }
 
-export function save_section(args) {
+function save_section(args) {
 	if (type(args) == 'object') {
 		args = json(sprintf('%J', args));
 		if (args.domains != null)
@@ -603,11 +615,11 @@ export function save_section(args) {
 	});
 }
 
-export function delete_section(id) {
+function delete_section(id) {
 	return delete_entity('section', id);
 }
 
-export function save_port_rule(args) {
+function save_port_rule(args) {
 	return save_entity('port_rule', args, function(v, all) {
 		if (v.ports != null) {
 			let e = check_ports_list(v.ports, 'ports');
@@ -626,11 +638,11 @@ export function save_port_rule(args) {
 	});
 }
 
-export function delete_port_rule(id) {
+function delete_port_rule(id) {
 	return delete_entity('port_rule', id);
 }
 
-export function save_client_policy(args) {
+function save_client_policy(args) {
 	return save_entity('client_policy', args, function(v, all) {
 		if (v.mode == 'section') {
 			if (v.section_id == null || v.section_id == '' || !all[v.section_id] || all[v.section_id]['.type'] != 'section')
@@ -640,11 +652,11 @@ export function save_client_policy(args) {
 	});
 }
 
-export function delete_client_policy(id) {
+function delete_client_policy(id) {
 	return delete_entity('client_policy', id);
 }
 
-export function save_custom_ruleset(args) {
+function save_custom_ruleset(args) {
 	return save_entity('custom_ruleset', args, function(v, all) {
 		if (v.type == 'geo_dat') {
 			if (v.geo_asset_ref == null || v.geo_asset_ref == '' || !all[v.geo_asset_ref] || all[v.geo_asset_ref]['.type'] != 'geo_asset')
@@ -660,11 +672,11 @@ export function save_custom_ruleset(args) {
 	});
 }
 
-export function delete_custom_ruleset(id) {
+function delete_custom_ruleset(id) {
 	return delete_entity('custom_ruleset', id);
 }
 
-export function save_geo_asset(args) {
+function save_geo_asset(args) {
 	return save_entity('geo_asset', args, function(v) {
 		if (v.source_type == 'url' && (v.url == null || v.url == ''))
 			return 'url: required';
@@ -672,11 +684,11 @@ export function save_geo_asset(args) {
 	});
 }
 
-export function delete_geo_asset(id) {
+function delete_geo_asset(id) {
 	return delete_entity('geo_asset', id);
 }
 
-export function quick_add_domain(domain, target_type, section_id) {
+function quick_add_domain(domain, target_type, section_id) {
 	let doms = normalize_domains_list([domain]);
 	if (length(doms) != 1)
 		return { ok: false, error: 'invalid domain' };
@@ -716,7 +728,7 @@ export function quick_add_domain(domain, target_type, section_id) {
 
 // ---------- backup ----------
 
-export function export_backup() {
+function export_backup() {
 	let r = get_raw_config();
 	return {
 		ok: true,
@@ -736,7 +748,7 @@ export function export_backup() {
 	};
 }
 
-export function import_backup(payload) {
+function import_backup(payload) {
 	let p = payload;
 	if (type(p) == 'string') {
 		try { p = json(p); } catch (e) { p = null; }
@@ -811,4 +823,4 @@ export function import_backup(payload) {
 	return { ok: true, imported: length(plan) };
 }
 
-export { as_list, split_free_list, MAIN_SECTION, SUBS_DIR, GEO_PATH_PREFIXES };
+export { as_list, split_free_list, MAIN_SECTION, SUBS_DIR, GEO_PATH_PREFIXES, sub_meta_path, sub_nodes_path, get_raw_config, get_full_config, save_global, save_subscription, delete_subscription, save_outbound, delete_outbound, save_section, delete_section, save_port_rule, delete_port_rule, save_client_policy, delete_client_policy, save_custom_ruleset, delete_custom_ruleset, save_geo_asset, delete_geo_asset, quick_add_domain, export_backup, import_backup };

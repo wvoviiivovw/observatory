@@ -10,17 +10,6 @@ return baseclass.extend({
 	create: function(ctx) {
 		var activeCategory = 'all';
 
-		function obsTintPill(text, tone, title) {
-			var style = '';
-			if (tone === 'violet') style = 'background:var(--sm-violet-bg);color:var(--obs-magenta);';
-			else if (tone === 'info') style = 'background:var(--sm-info-bg);color:var(--obs-cyan);';
-			var cls = 'obs-pill ' + (tone === 'ok' || tone === 'warn' || tone === 'crit' ? tone : 'dim');
-			var attrs = { 'class': cls };
-			if (style) attrs.style = style;
-			if (title) attrs.title = title;
-			return E('span', attrs, text);
-		}
-
 		function obsAlertBox(severity, title, body, actions) {
 			var sevCls = severity === 'error' ? 'crit' : (severity === 'warn' ? 'warn' : 'info');
 			var sevTag = severity === 'error' ? 'ERROR' : (severity === 'warn' ? 'WARN' : 'INFO');
@@ -110,19 +99,19 @@ return baseclass.extend({
 			var schemaVer = snap.schema_version || info.schema_version || diag.schema_version || (ds.active ? 2 : 1);
 
 			return [
-				obsTintPill('ss (iproute2): ' + (info.has_ss ? 'найден' : 'fallback /proc/net'), info.has_ss ? 'ok' : 'warn'),
-				obsTintPill('conntrack CLI: ' + (info.has_conntrack ? 'найден' : 'не установлен'), info.has_conntrack ? 'ok' : 'warn'),
-				obsTintPill('nftables: ' + (info.has_nft ? 'найден' : 'не найден'), info.has_nft ? 'ok' : 'crit'),
-				obsTintPill('tc (iproute2): ' + (info.has_tc ? 'найден' : 'опционально'), info.has_tc ? 'ok' : 'info'),
-				obsTintPill('ip-bridge (FDB): ' + (info.has_bridge_fdb ? 'найден' : 'не найден'), info.has_bridge_fdb ? 'ok' : 'dim'),
-				obsTintPill('iwinfo (Wi-Fi): ' + (info.has_iwinfo ? 'найден' : 'не найден'), info.has_iwinfo ? 'ok' : 'dim'),
-				obsTintPill('wg (WireGuard): ' + (info.has_wg ? 'найден' : 'не найден'), info.has_wg ? 'ok' : 'dim'),
-				obsTintPill('awg (AmneziaWG): ' + (info.has_awg ? 'найден' : 'не найден'), info.has_awg ? 'ok' : 'dim'),
-				obsTintPill('ctnetlink: ' + (ctActive ? 'active' : 'polling'), ctActive ? 'ok' : 'info'),
-				obsTintPill('eBPF: ' + (ebpfActive ? 'loaded' : 'standby/conntrack'), ebpfActive ? 'ok' : 'dim'),
-				obsTintPill('QoS Engine: ' + qosEngine, qosEngine === 'tc_htb' ? 'ok' : 'info'),
-				obsTintPill('История: ' + histBackend, histBackend === 'daemon_bin_ring' ? 'ok' : 'info'),
-				obsTintPill('Schema v' + schemaVer + ' · ubus: ' + ubusBackend, (schemaVer >= 2 || ubusBackend === 'libubus') ? 'ok' : 'info')
+				E('span', { 'class': 'obs-pill ' + (info.has_ss ? 'ok' : 'warn') }, 'ss (iproute2): ' + (info.has_ss ? 'найден' : 'fallback /proc/net')),
+				E('span', { 'class': 'obs-pill ' + (info.has_conntrack ? 'ok' : 'warn') }, 'conntrack CLI: ' + (info.has_conntrack ? 'найден' : 'не установлен')),
+				E('span', { 'class': 'obs-pill ' + (info.has_nft ? 'ok' : 'crit') }, 'nftables: ' + (info.has_nft ? 'найден' : 'не найден')),
+				E('span', { 'class': 'obs-pill ' + (info.has_tc ? 'ok' : 'info') }, 'tc (iproute2): ' + (info.has_tc ? 'найден' : 'опционально')),
+				E('span', { 'class': 'obs-pill ' + (info.has_bridge_fdb ? 'ok' : 'dim') }, 'ip-bridge (FDB): ' + (info.has_bridge_fdb ? 'найден' : 'не найден')),
+				E('span', { 'class': 'obs-pill ' + (info.has_iwinfo ? 'ok' : 'dim') }, 'iwinfo (Wi-Fi): ' + (info.has_iwinfo ? 'найден' : 'не найден')),
+				E('span', { 'class': 'obs-pill ' + (info.has_wg ? 'ok' : 'dim') }, 'wg (WireGuard): ' + (info.has_wg ? 'найден' : 'не найден')),
+				E('span', { 'class': 'obs-pill ' + (info.has_awg ? 'ok' : 'dim') }, 'awg (AmneziaWG): ' + (info.has_awg ? 'найден' : 'не найден')),
+				E('span', { 'class': 'obs-pill ' + (ctActive ? 'ok' : 'info') }, 'ctnetlink: ' + (ctActive ? 'active' : 'polling')),
+				E('span', { 'class': 'obs-pill ' + (ebpfActive ? 'ok' : 'dim') }, 'eBPF: ' + (ebpfActive ? 'loaded' : 'standby/conntrack')),
+				E('span', { 'class': 'obs-pill ' + (qosEngine === 'tc_htb' ? 'ok' : 'info') }, 'QoS Engine: ' + qosEngine),
+				E('span', { 'class': 'obs-pill ' + (histBackend === 'daemon_bin_ring' ? 'ok' : 'info') }, 'История: ' + histBackend),
+				E('span', { 'class': 'obs-pill ' + ((schemaVer >= 2 || ubusBackend === 'libubus') ? 'ok' : 'info') }, 'Schema v' + schemaVer + ' · ubus: ' + ubusBackend)
 			];
 		}
 
@@ -133,24 +122,24 @@ return baseclass.extend({
 			if (!cs || (!cs.detected && !cs.reachable && !cs.api_url)) {
 				return E('div', { 'class': 'obs-set-clash-bar' }, [
 					E('strong', { 'style': 'font-size:12px;color:var(--obs-text);' }, 'Clash / Mihomo API:'),
-					obsTintPill('Не обнаружен на маршрутизаторе', 'dim')
+					E('span', { 'class': 'obs-pill dim' }, 'Не обнаружен на маршрутизаторе')
 				]);
 			}
 			var stBadge;
 			if (cs.reachable && cs.auth_ok !== false) {
-				stBadge = obsTintPill('Доступен · Auth OK', 'ok');
+				stBadge = E('span', { 'class': 'obs-pill ok' }, 'Доступен · Auth OK');
 			} else if (cs.reachable && cs.auth_ok === false) {
-				stBadge = obsTintPill('Ошибка авторизации (401/403)', 'crit');
+				stBadge = E('span', { 'class': 'obs-pill crit' }, 'Ошибка авторизации (401/403)');
 			} else {
-				stBadge = obsTintPill('API недоступен', 'warn');
+				stBadge = E('span', { 'class': 'obs-pill warn' }, 'API недоступен');
 			}
 			var engineLbl = [cs.engine, cs.pkg].filter(Boolean).join(' / ') || 'Clash';
 			var uiUrl = (cs.reachable || cs.api_url) ? utils.resolveZashboardUrl(cs) : '';
 			return E('div', { 'class': 'obs-set-clash-bar' }, utils.notNull([
 				E('strong', { 'style': 'font-size:12px;color:var(--obs-text);' }, 'Clash / Mihomo API:'),
-				obsTintPill(engineLbl, 'violet'),
+				E('span', { 'class': 'obs-pill violet' }, engineLbl),
 				stBadge,
-				cs.api_url ? obsTintPill(cs.api_url, 'info') : null,
+				cs.api_url ? E('span', { 'class': 'obs-pill info' }, cs.api_url) : null,
 				uiUrl ? E('button', {
 					'type': 'button',
 					'class': 'obs-chip',
@@ -447,22 +436,33 @@ return baseclass.extend({
 
 			// ==================== Section 1: Оформление и интерфейс ====================
 			var curThemeId = styles.normalizeThemeId ? styles.normalizeThemeId(ctx.state.uiTheme) : (ctx.state.uiTheme || 'calm-slate');
-			var allThemes = styles.THEMES || [];
-			var calmThemes = allThemes.filter(function(th) { return th && th.group === 'calm'; });
-			var classicThemes = allThemes.filter(function(th) { return th && th.group !== 'calm'; });
+			var allThemes = (styles.THEMES || []).slice();
+			allThemes.sort(function(a, b) {
+				if (a && a.id === 'calm-slate') return -1;
+				if (b && b.id === 'calm-slate') return 1;
+				return 0;
+			});
 			var themeGridEl = null;
 
 			function makeThemeCard(th) {
 				var isAct = (th.id === curThemeId);
+				var isLight = th.mode === 'light';
 				var swatches = (th.swatches || []).slice(0, 4);
 				var swEls = swatches.map(function(col) {
-					return E('i', { 'style': 'background:' + col + ';' });
+					return E('i', {
+						'style': 'display:inline-block;width:9px;height:9px;border-radius:50%;background:' + col + ';border:1px solid var(--obs-line2);flex:none;'
+					});
 				});
+				var label = th.shortName || th.name || th.id;
+				var fullTitle = (th.name || label) + (th.desc ? (' — ' + th.desc) : '');
 				return E('button', {
 					'type': 'button',
-					'class': 'obs-set-theme-card',
+					'class': 'obs-set-theme-card obs-theme-card',
+					'style': 'padding:7px 9px;gap:5px;border-radius:8px;min-height:0;',
 					'data-theme': th.id,
 					'data-theme-id': th.id,
+					'title': fullTitle,
+					'aria-label': label + (isLight ? ' (светлая)' : ' (тёмная)'),
 					'aria-pressed': isAct ? 'true' : 'false',
 					'click': function() {
 						var applied = ctx.setUiTheme ? ctx.setUiTheme(th.id) : styles.applyTheme(th.id, ctx.root);
@@ -474,37 +474,25 @@ return baseclass.extend({
 						}
 					}
 				}, [
-					E('div', { 'class': 'obs-set-theme-swatches' }, swEls),
-					E('div', {}, [
-						E('b', {}, th.name || th.id),
-						E('span', {}, th.desc || '')
-					])
+					E('div', { 'style': 'display:flex;align-items:center;justify-content:space-between;gap:6px;width:100%;' }, [
+						E('span', { 'class': 'obs-theme-swatches', 'style': 'display:inline-flex;align-items:center;gap:3px;', 'aria-hidden': 'true' }, swEls),
+						E('span', {
+							'class': 'obs-theme-mode',
+							'style': 'font-size:10px;line-height:1;color:var(--obs-text3);opacity:0.85;flex:none;',
+							'aria-hidden': 'true'
+						}, isLight ? '☀' : '☾')
+					]),
+					E('span', {
+						'class': 'obs-theme-name',
+						'style': 'display:block;font-size:11.5px;font-weight:600;color:var(--obs-text);line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;width:100%;'
+					}, label)
 				]);
 			}
 
-			var themeGroups = [];
-			if (calmThemes.length) {
-				themeGroups.push(E('div', { 'class': 'obs-set-theme-group' }, [
-					E('div', { 'class': 'obs-set-theme-group-head' }, [
-						E('span', { 'class': 'obs-set-theme-group-title' }, 'Спокойные темы'),
-						E('span', { 'class': 'obs-set-theme-group-badge' }, 'Рекомендуемые')
-					]),
-					E('div', { 'class': 'obs-set-theme-grid is-calm' }, calmThemes.map(makeThemeCard))
-				]));
-			}
-			if (classicThemes.length) {
-				themeGroups.push(E('div', { 'class': 'obs-set-theme-group' }, [
-					E('div', { 'class': 'obs-set-theme-group-head' }, [
-						E('span', { 'class': 'obs-set-theme-group-title' }, 'Классические темы')
-					]),
-					E('div', { 'class': 'obs-set-theme-grid' }, classicThemes.map(makeThemeCard))
-				]));
-			}
-
 			themeGridEl = E('div', {
-				'class': 'obs-set-theme-wrap',
+				'class': 'obs-theme-grid obs-theme-grid-compact',
 				'id': 'theme-list'
-			}, themeGroups);
+			}, allThemes.map(makeThemeCard));
 
 			var fsSw = makeSwitchBtn({
 				id: 'sm-set-fullscreen',
@@ -620,7 +608,12 @@ return baseclass.extend({
 				E('div', { 'class': 'obs-panel-head' }, [
 					E('span', { 'class': 'obs-label' }, 'Оформление и интерфейс')
 				]),
-				themeGridEl,
+				makeSettingRow(
+					'Тема оформления',
+					null,
+					themeGridEl,
+					{ stacked: true }
+				),
 				makeSettingRow(
 					'Плотность интерфейса',
 					'Уменьшает отступы карточек, высоту шапки, таблиц и графиков — больше информации помещается на одном экране.',
@@ -731,8 +724,9 @@ return baseclass.extend({
 					].forEach(function(k) {
 						try { if (window.localStorage) window.localStorage.removeItem(k); } catch (e) {}
 					});
-					if (ctx.setUiTheme) ctx.setUiTheme('dark');
-					else styles.applyTheme('dark', ctx.root);
+					var defaultTheme = styles.DEFAULT_THEME_ID || 'calm-slate';
+					if (ctx.setUiTheme) ctx.setUiTheme(defaultTheme);
+					else styles.applyTheme(defaultTheme, ctx.root);
 					if (ctx.setUiDensity) ctx.setUiDensity('normal');
 					else if (styles.applyDensity) styles.applyDensity('normal', ctx.root);
 					if (ctx.setObsFullscreen) ctx.setObsFullscreen(true);
@@ -1009,9 +1003,9 @@ return baseclass.extend({
 				var headEl = E('div', { 'class': 'obs-panel-head' }, [
 					E('div', { 'style': 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' }, utils.notNull([
 						E('span', { 'class': 'obs-label' }, 'Компоненты и пакеты OpenWrt'),
-						obsTintPill(mgrBadgeTxt, mgrBadgeTone),
-						kver ? obsTintPill('kernel ' + kver, 'dim') : null,
-						data ? obsTintPill(qosReady ? 'tc HTB готов' : 'Нужны пакеты QoS', qosReady ? 'ok' : 'warn') : null
+						E('span', { 'class': 'obs-pill ' + mgrBadgeTone }, mgrBadgeTxt),
+						kver ? E('span', { 'class': 'obs-pill dim' }, 'kernel ' + kver) : null,
+						data ? E('span', { 'class': 'obs-pill ' + (qosReady ? 'ok' : 'warn') }, qosReady ? 'tc HTB готов' : 'Нужны пакеты QoS') : null
 					])),
 					E('div', { 'class': 'right' }, utils.notNull([
 						installAllQosBtn,

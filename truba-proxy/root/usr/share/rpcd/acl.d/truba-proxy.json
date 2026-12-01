@@ -11,7 +11,8 @@
 					"checkConflicts",
 					"getRulesetCatalog",
 					"inspectGeoAsset",
-					"exportBackup"
+					"exportBackup",
+					"getEngineInstallStatus"
 				]
 			}
 		},
@@ -39,7 +40,8 @@
 					"applyConfig",
 					"restoreNativeInternet",
 					"stopConflictingService",
-					"generateWarp"
+					"generateWarp",
+					"installEngine"
 				]
 			}
 		}

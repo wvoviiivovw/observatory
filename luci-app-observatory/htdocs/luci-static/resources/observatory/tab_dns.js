@@ -572,17 +572,6 @@ return baseclass.extend({
 			};
 		}
 
-		function obsTintPill(text, tone, title) {
-			var style = '';
-			if (tone === 'violet') style = 'background:var(--sm-violet-bg);color:var(--obs-magenta);';
-			else if (tone === 'info') style = 'background:var(--sm-info-bg);color:var(--obs-cyan);';
-			var cls = 'obs-pill ' + (tone === 'ok' || tone === 'warn' || tone === 'crit' ? tone : 'dim');
-			var attrs = { 'class': cls };
-			if (style) attrs.style = style;
-			if (title) attrs.title = title;
-			return E('span', attrs, text);
-		}
-
 		function formatDnsDurationCell(q, stats) {
 			var info = formatDnsDurationText(q, stats);
 			var tone = 'dim';
@@ -594,7 +583,9 @@ return baseclass.extend({
 			} else if (q.status === 'TIMEOUT') {
 				tone = 'warn';
 			}
-			return obsTintPill(info.text, tone, info.title);
+			var attrs = { 'class': 'obs-pill ' + tone };
+			if (info.title) attrs.title = info.title;
+			return E('span', attrs, info.text);
 		}
 
 		function refreshDnsTableOnly() {
@@ -798,7 +789,7 @@ return baseclass.extend({
 						E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-bottom:3px;' },
 							[E('span', {}, 'IP-ответы:')].concat(answers.length ? answers.map(function(ip) {
 								var tone = utils.isFakeIpAddr(ip) ? 'violet' : (activeIps[ip] ? 'ok' : 'info');
-								var pill = obsTintPill(ip + (activeIps[ip] ? ' ●' : ''), tone);
+								var pill = E('span', { 'class': 'obs-pill ' + tone }, ip + (activeIps[ip] ? ' ●' : ''));
 								pill.style.cursor = 'pointer';
 								pill.addEventListener('click', function(ev) { ev.stopPropagation(); ctx.state.filterDomain = ip; ctx.switchTab('connections'); });
 								return pill;
@@ -806,7 +797,7 @@ return baseclass.extend({
 						),
 						realIps.length ? E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-bottom:3px;' },
 							[E('span', {}, 'Real IPs (Clash):')].concat(realIps.map(function(ip) {
-								var pill = obsTintPill(ip, 'ok');
+								var pill = E('span', { 'class': 'obs-pill ok' }, ip);
 								pill.style.cursor = 'pointer';
 								pill.addEventListener('click', function(ev) { ev.stopPropagation(); ctx.state.filterDomain = ip; ctx.switchTab('connections'); });
 								return pill;
@@ -919,12 +910,12 @@ return baseclass.extend({
 			var ansBadge = null;
 			if (answers.length) {
 				var ansTxt = hasFake && realIps.length ? (answers[0] + ' → ' + realIps[0]) : answers[0];
-				ansBadge = obsTintPill(utils.middleTruncate(ansTxt, 24), hasLive ? 'ok' : 'dim', answers.join(', '));
+				ansBadge = E('span', { 'class': 'obs-pill ' + (hasLive ? 'ok' : 'dim'), 'title': answers.join(', ') }, utils.middleTruncate(ansTxt, 24));
 			}
 
 			var timeEl = E('time', {}, fmtDnsTime(q));
 			var domEl = E('span', { 'class': 'dom', 'title': q.domain || '' }, q.domain || '—');
-			var repPillEl = rep > 1 ? obsTintPill('×' + rep, 'dim', 'Повторов: ' + rep) : null;
+			var repPillEl = rep > 1 ? E('span', { 'class': 'obs-pill dim', 'title': 'Повторов: ' + rep }, '×' + rep) : null;
 
 			var rowCls = 'row obs-dns-row' + (isNew ? ' is-new' : '') + (q.status === 'BLOCKED' ? ' blocked' : '');
 			var rowEl = E('div', {
@@ -948,9 +939,9 @@ return baseclass.extend({
 				E('span', { 'class': 'src', 'style': 'min-width:34px;text-align:center;' }, q.qtype || 'A'),
 				domEl,
 				repPillEl,
-				hasFake ? obsTintPill('FakeIP', 'violet') : null,
-				utils.isDoHDomain(q.domain) ? obsTintPill('DoH', 'warn') : null,
-				q.proxy_outbound ? obsTintPill(q.proxy_outbound, 'violet') : null,
+				hasFake ? E('span', { 'class': 'obs-pill violet' }, 'FakeIP') : null,
+				utils.isDoHDomain(q.domain) ? E('span', { 'class': 'obs-pill warn' }, 'DoH') : null,
+				q.proxy_outbound ? E('span', { 'class': 'obs-pill violet' }, q.proxy_outbound) : null,
 				ansBadge,
 				(truba_api.isAvailableCached() && isValidRoutableDomain(q.domain)) ? E('button', {
 					'type': 'button',
@@ -1113,7 +1104,7 @@ return baseclass.extend({
 								entry.repPillEl.textContent = '×' + rep;
 								entry.repPillEl.title = 'Повторов: ' + rep;
 							} else {
-								entry.repPillEl = obsTintPill('×' + rep, 'dim', 'Повторов: ' + rep);
+								entry.repPillEl = E('span', { 'class': 'obs-pill dim', 'title': 'Повторов: ' + rep }, '×' + rep);
 								if (entry.domEl && entry.domEl.parentNode === entry.rowEl) {
 									entry.rowEl.insertBefore(entry.repPillEl, entry.domEl.nextSibling);
 								}
@@ -1650,7 +1641,7 @@ return baseclass.extend({
 			var chartCanvas = E('canvas', { 'id': 'sm-dns-chart-canvas', 'style': 'width:100%;height:100%;display:block;' });
 			var chartTip = E('div', {
 				'id': 'sm-dns-chart-tip',
-				'style': 'position:absolute;pointer-events:none;background:var(--obs-bg2);border:1px solid var(--obs-line2);border-radius:6px;padding:6px 10px;font-size:11px;color:var(--obs-text);box-shadow:0 4px 12px rgba(0,0,0,0.28);z-index:16;display:none;white-space:nowrap;'
+				'style': 'position:absolute;pointer-events:none;background:var(--obs-bg2);border:1px solid var(--obs-line2);border-radius:6px;padding:6px 10px;font-size:11px;color:var(--obs-text);box-shadow:var(--obs-shadow);z-index:16;display:none;white-space:nowrap;'
 			});
 			var buckets = (ds.timeline_buckets || []).slice(-24);
 			var samples = (ds.latency_samples || []).slice(-24);

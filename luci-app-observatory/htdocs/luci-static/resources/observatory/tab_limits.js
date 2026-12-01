@@ -9,17 +9,6 @@ return baseclass.extend({
 	create: function(ctx) {
 		var state = ctx.state;
 
-		function obsTintPill(text, tone, title) {
-			var style = '';
-			if (tone === 'violet') style = 'background:var(--sm-violet-bg);color:var(--obs-magenta);';
-			else if (tone === 'info') style = 'background:var(--sm-info-bg);color:var(--obs-cyan);';
-			var cls = 'obs-pill ' + (tone === 'ok' || tone === 'warn' || tone === 'crit' ? tone : 'dim');
-			var attrs = { 'class': cls };
-			if (style) attrs.style = style;
-			if (title) attrs.title = title;
-			return E('span', attrs, text);
-		}
-
 		function obsAlertBox(severity, title, body, actions, marginBottom) {
 			var sevCls = severity === 'error' ? 'crit' : (severity === 'warn' ? 'warn' : 'info');
 			var sevTag = severity === 'error' ? 'ERROR' : (severity === 'warn' ? 'WARN' : 'INFO');
@@ -636,7 +625,7 @@ return baseclass.extend({
 					: (isTc
 						? 'tc HTB + fq_codel сглаживает всплески трафика без жёсткого сброса пакетов (избегает TCP sawtooth)'
 						: 'nftables limit policing: жёсткое отбрасывание пакетов при превышении порога');
-				return obsTintPill(engineContent, tone, engineTitle);
+				return E('span', { 'class': 'obs-pill ' + tone, 'title': engineTitle }, engineContent);
 			}
 
 			function renderQosEngineSelector(curLim) {
@@ -694,14 +683,14 @@ return baseclass.extend({
 				var curNftCount = (curLim.applied_nft_count != null) ? curLim.applied_nft_count : (curLim.applied_count || 0);
 				return utils.notNull([
 					renderQosEngineBadge(curLim),
-					curClk ? obsTintPill(curClk, 'info') : null,
-					curLim.cron_active ? obsTintPill('Cron расписание активно', 'ok') : null,
-					obsTintPill('nftables: ' + curNftCount + ' прав.', 'info'),
+					curClk ? E('span', { 'class': 'obs-pill info' }, curClk) : null,
+					curLim.cron_active ? E('span', { 'class': 'obs-pill ok' }, 'Cron расписание активно') : null,
+					E('span', { 'class': 'obs-pill info' }, 'nftables: ' + curNftCount + ' прав.'),
 					(curLim.dnsmasq_blocked_domains && curLim.dnsmasq_blocked_domains > 0)
-						? obsTintPill('dnsmasq sinkhole: ' + curLim.dnsmasq_blocked_domains + ' дом.', 'warn')
+						? E('span', { 'class': 'obs-pill warn' }, 'dnsmasq sinkhole: ' + curLim.dnsmasq_blocked_domains + ' дом.')
 						: null,
 					(curLim.nftset_domains_count && curLim.nftset_domains_count > 0)
-						? obsTintPill('dnsmasq nftset: ' + curLim.nftset_domains_count + ' дом.', 'violet')
+						? E('span', { 'class': 'obs-pill violet' }, 'dnsmasq nftset: ' + curLim.nftset_domains_count + ' дом.')
 						: null
 				]);
 			}
@@ -762,12 +751,12 @@ return baseclass.extend({
 					var noIpResolved = r.enabled && r.active_now && isMac && (!r.resolved_ips || r.resolved_ips.length === 0);
 					var statusTitle = r.status_reason || (noIpResolved ? 'MAC-адрес сейчас отсутствует в ARP/DHCP/ip neigh — правило сработает когда устройство получит IP' : '');
 					var stBadge = !r.enabled
-						? obsTintPill('Выкл', 'dim', statusTitle)
+						? E('span', { 'class': 'obs-pill dim', 'title': statusTitle }, 'Выкл')
 						: (noIpResolved
-							? obsTintPill('Нет IP', 'warn', statusTitle)
+							? E('span', { 'class': 'obs-pill warn', 'title': statusTitle }, 'Нет IP')
 							: (r.active_now
-								? obsTintPill('Активно', 'ok', statusTitle)
-								: obsTintPill('Ожидание (расп.)', 'warn', statusTitle)));
+								? E('span', { 'class': 'obs-pill ok', 'title': statusTitle }, 'Активно')
+								: E('span', { 'class': 'obs-pill warn', 'title': statusTitle }, 'Ожидание (расп.)')));
 
 					var paramCell;
 					if (rt === 'speed') {
@@ -835,7 +824,7 @@ return baseclass.extend({
 						E('td', { 'class': 'h' }, [
 							E('div', { 'style': 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:600;' }, [
 								E('span', {}, r.name),
-								obsTintPill(meta.badge, metaTone)
+								E('span', { 'class': 'obs-pill ' + metaTone }, meta.badge)
 							]),
 							E('div', { 'class': 'obs-mono', 'style': 'font-size:11px;margin-top:2px;color:var(--obs-text3);font-weight:400;' }, targetText)
 						]),

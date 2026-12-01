@@ -537,7 +537,7 @@ function parse_wg_conf(raw) {
 
 // ---------- public API ----------
 
-export function parse_proxy_uri(raw) {
+function parse_proxy_uri(raw) {
 	if (type(raw) != 'string')
 		return fail('input is not a string');
 	raw = trim(raw);
@@ -943,7 +943,7 @@ function parse_clash_payload(body, res) {
 	return true;
 }
 
-export function parse_subscription_payload(raw_body, headers_str, format_hint) {
+function parse_subscription_payload(raw_body, headers_str, format_hint) {
 	let res = { ok: false, format: 'unknown', outbounds: [], sub_info: parse_userinfo_header(headers_str), errors: [] };
 	if (type(raw_body) != 'string' || trim(raw_body) == '') {
 		push(res.errors, { error: 'empty body' });
@@ -1046,3 +1046,5 @@ export function parse_subscription_payload(raw_body, headers_str, format_hint) {
 	push(res.errors, { error: 'not a recognized subscription format' });
 	return res;
 }
+
+export { parse_proxy_uri, parse_subscription_payload };

@@ -36,9 +36,6 @@ return baseclass.extend({
 			});
 		}
 
-		var CYAN_PILL_STYLE = 'background:var(--sm-info-bg);color:var(--obs-cyan);';
-		var MAGENTA_PILL_STYLE = 'background:var(--sm-violet-bg);color:var(--obs-magenta);';
-
 		function getObsRangeHistoryData(range) {
 			var r = range || 'live';
 			if (r === 'live') return null;
@@ -552,9 +549,9 @@ return baseclass.extend({
 				var kindBadge = null;
 				if (isDsa) {
 					kindBadge = pillEl('dim', 'DSA CPU (дубль)', null, 'CPU порт свитча (DSA conduit): трафик суммируется из клиентских портов и исключён из ALL_SUM');
-				} else if (role === 'wan') kindBadge = pillEl('', 'WAN', CYAN_PILL_STYLE);
-				else if (role === 'vpn_uplink') kindBadge = pillEl('', 'VPN', MAGENTA_PILL_STYLE);
-				else if (role === 'vpn_server') kindBadge = pillEl('', 'VPN Сервер', MAGENTA_PILL_STYLE);
+				} else if (role === 'wan') kindBadge = pillEl('info', 'WAN');
+				else if (role === 'vpn_uplink') kindBadge = pillEl('violet', 'VPN');
+				else if (role === 'vpn_server') kindBadge = pillEl('violet', 'VPN Сервер');
 				else if (role === 'wifi_ap') kindBadge = pillEl('ok', 'Wi-Fi');
 				else if (role === 'bridge') kindBadge = pillEl('dim', 'Bridge');
 
@@ -826,7 +823,7 @@ return baseclass.extend({
 				if (colId === 'zone') {
 					if (!r.zoneProto) return E('td', { 'class': 'obs-mono', 'style': 'color:var(--obs-text3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', 'data-label': colLbl }, '—');
 					return E('td', { 'class': 'obs-mono', 'style': 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', 'data-label': colLbl, 'title': r.zoneProto }, utils.notNull([
-						i.zone ? pillEl('', i.zone, CYAN_PILL_STYLE) : null,
+						i.zone ? pillEl('info', i.zone) : null,
 						i.proto ? E('span', { 'style': 'color:var(--obs-text3);' + (i.zone ? 'margin-left:5px;' : '') }, i.proto) : null
 					]));
 				}
@@ -1017,7 +1014,7 @@ return baseclass.extend({
 						E('div', { 'style': 'display:flex;align-items:center;justify-content:space-between;gap:6px;' }, [
 							E('div', { 'style': 'display:flex;align-items:center;gap:5px;flex-wrap:wrap;' }, utils.notNull([
 								E('span', { 'class': 'zn' }, u.dev || '—'),
-								pillEl('', 'VPN Сервер', MAGENTA_PILL_STYLE),
+								pillEl('violet', 'VPN Сервер'),
 								u.tool ? pillEl('dim', String(u.tool).toUpperCase()) : null
 							])),
 							E('span', { 'class': 'obs-pill ' + srvBadgeCls }, srvStatusLbl)
@@ -1053,9 +1050,9 @@ return baseclass.extend({
 					E('div', { 'style': 'display:flex;align-items:center;justify-content:space-between;gap:6px;' }, [
 						E('div', { 'style': 'display:flex;align-items:center;gap:5px;flex-wrap:wrap;' }, utils.notNull([
 							E('span', { 'class': 'zn' }, u.dev || '—'),
-							pillEl('', meta.isVpn ? 'VPN' : 'WAN', meta.isVpn ? MAGENTA_PILL_STYLE : CYAN_PILL_STYLE),
+							pillEl(meta.isVpn ? 'violet' : 'info', meta.isVpn ? 'VPN' : 'WAN'),
 							u.tool ? pillEl('dim', String(u.tool).toUpperCase()) : null,
-							u.underlay_dev ? pillEl('', 'via ' + u.underlay_dev, CYAN_PILL_STYLE, 'Базовый интерфейс (underlay)') : null
+							u.underlay_dev ? pillEl('info', 'via ' + u.underlay_dev, null, 'Базовый интерфейс (underlay)') : null
 						])),
 						E('span', { 'class': 'obs-pill ' + stPillCls, 'title': gwArpTitle || meta.statusLabel }, meta.statusLabel)
 					]),
@@ -1174,11 +1171,11 @@ return baseclass.extend({
 			var qCls = qDropD > 0 ? 'warn' : '';
 			return E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;' }, utils.notNull([
 				pillEl(rCls, 'TCP Retrans: ' + rPct.toFixed(1) + '% (' + (kn.retrans_delta || 0) + ')', null, 'Ретрансмиты TCP за интервал (' + (kn.retrans_delta || 0) + ' из ' + (kn.out_segs_delta || 0) + ' сегм.)'),
-				pillEl((kn.timeouts_delta || 0) > 0 ? 'warn' : '', 'Timeouts: ' + (kn.timeouts_delta || 0) + ' · SYN-retx: ' + (kn.syn_retrans_delta || 0), (kn.timeouts_delta || 0) > 0 ? null : CYAN_PILL_STYLE, 'Таймауты TCP / SYN Retrans за интервал'),
-				pillEl((kn.listen_drops_delta || 0) > 0 ? 'crit' : '', 'ListenDrops: ' + (kn.listen_drops_delta || 0) + ' · InErrs: ' + (kn.in_errs_delta || 0), (kn.listen_drops_delta || 0) > 0 ? null : CYAN_PILL_STYLE, 'Сбросы listen-очереди сокетов / InErrs'),
+				pillEl((kn.timeouts_delta || 0) > 0 ? 'warn' : 'info', 'Timeouts: ' + (kn.timeouts_delta || 0) + ' · SYN-retx: ' + (kn.syn_retrans_delta || 0), null, 'Таймауты TCP / SYN Retrans за интервал'),
+				pillEl((kn.listen_drops_delta || 0) > 0 ? 'crit' : 'info', 'ListenDrops: ' + (kn.listen_drops_delta || 0) + ' · InErrs: ' + (kn.in_errs_delta || 0), null, 'Сбросы listen-очереди сокетов / InErrs'),
 				pillEl(ctCls, 'Conntrack: ' + (kn.conntrack_count || 0) + '/' + (kn.conntrack_max || 0) + ' (' + ctPct + '%)', null, 'Заполнение таблицы nf_conntrack'),
-				(kn.fd_max > 0) ? pillEl(fdCls, 'FD: ' + (kn.fd_used || 0) + '/' + kn.fd_max + ' (' + fdPct + '%)', fdCls ? null : CYAN_PILL_STYLE, 'Открытые файловые дескрипторы ядра (/proc/sys/fs/file-nr)') : null,
-				qList.length ? pillEl(qCls, 'Qdisc(' + qList.length + '): drop +' + qDropD + ' · over +' + qOverD, qCls ? null : CYAN_PILL_STYLE, 'Очереди tc -s qdisc: дропы и overlimits за интервал') : null
+				(kn.fd_max > 0) ? pillEl(fdCls || 'info', 'FD: ' + (kn.fd_used || 0) + '/' + kn.fd_max + ' (' + fdPct + '%)', null, 'Открытые файловые дескрипторы ядра (/proc/sys/fs/file-nr)') : null,
+				qList.length ? pillEl(qCls || 'info', 'Qdisc(' + qList.length + '): drop +' + qDropD + ' · over +' + qOverD, null, 'Очереди tc -s qdisc: дропы и overlimits за интервал') : null
 			]));
 		}
 
@@ -1274,7 +1271,7 @@ return baseclass.extend({
 				var ctPct = ctMax > 0 ? Math.round((ctCnt / ctMax) * 100) : 0;
 				var retrD = Number(kn.tcp_retrans_delta != null ? kn.tcp_retrans_delta : kn.retrans_delta) || 0;
 				var isWarn = (retrD > 10 || ctPct >= 85);
-				badges.push(pillEl(isWarn ? 'warn' : '', 'TCP retr +' + retrD + (ctMax > 0 ? (' · CT ' + ctPct + '%') : ''), isWarn ? null : CYAN_PILL_STYLE, 'TCP retrans delta: ' + retrD + ' · Conntrack: ' + ctCnt + '/' + ctMax));
+				badges.push(pillEl(isWarn ? 'warn' : 'info', 'TCP retr +' + retrD + (ctMax > 0 ? (' · CT ' + ctPct + '%') : ''), null, 'TCP retrans delta: ' + retrD + ' · Conntrack: ' + ctCnt + '/' + ctMax));
 			}
 			return badges;
 		}
@@ -1306,7 +1303,7 @@ return baseclass.extend({
 			if (qList.length) {
 				var qDropD = qList.reduce(function(acc, q) { return acc + (Number(q.dropped_delta) || 0); }, 0);
 				var qTotQueues = qList.reduce(function(acc, q) { return acc + (Number(q.queues) || 1); }, 0);
-				badges.push(pillEl(qDropD > 0 ? 'warn' : '', 'SQM: drop +' + qDropD, qDropD > 0 ? null : CYAN_PILL_STYLE, 'Очередей SQM: ' + qList.length + ' (' + qTotQueues + ' под-очередей)'));
+				badges.push(pillEl(qDropD > 0 ? 'warn' : 'info', 'SQM: drop +' + qDropD, null, 'Очередей SQM: ' + qList.length + ' (' + qTotQueues + ' под-очередей)'));
 			}
 			return badges;
 		}
@@ -1323,7 +1320,7 @@ return baseclass.extend({
 					var qSuffix = q.queues > 1 ? (' ×' + q.queues) : '';
 					var text = q.dev + ' (' + q.kind + qSuffix + '): drop +' + (q.dropped_delta || 0) + ' · over +' + (q.overlimits_delta || 0) + (q.backlog_bytes ? (' · backlog ' + q.backlog_bytes + 'B') : '');
 					var tip = 'Total dropped=' + q.dropped + ', overlimits=' + q.overlimits + ', requeues=' + q.requeues + (q.queues > 1 ? (', queues=' + q.queues) : '');
-					return pillEl(isWarn ? 'warn' : '', text, isWarn ? null : CYAN_PILL_STYLE, tip);
+					return pillEl(isWarn ? 'warn' : 'info', text, null, tip);
 				}))));
 			}
 
@@ -1591,11 +1588,11 @@ return baseclass.extend({
 				var badges = [];
 				if (c.is_wifi && c.wifi) {
 					var retryWarn = (c.wifi.retry_pct != null && Number(c.wifi.retry_pct) >= 15);
-					badges.push(pillEl(retryWarn ? 'warn' : '', utils.localizeBand(c.wifi.band) || 'Wi-Fi', retryWarn ? null : CYAN_PILL_STYLE,
+					badges.push(pillEl(retryWarn ? 'warn' : 'info', utils.localizeBand(c.wifi.band) || 'Wi-Fi', null,
 						(c.wifi.ssid ? ('SSID: ' + c.wifi.ssid + ' · ') : '') + (c.wifi.signal != null ? (c.wifi.signal + ' dBm') : '')));
 				}
 				if (c.wg_client_badge && c.wg_client_badge.dev)
-					badges.push(pillEl('', 'WG', MAGENTA_PILL_STYLE));
+					badges.push(pillEl('violet', 'WG'));
 				if ((c.ext_dns53_conns || 0) > 0)
 					badges.push(pillEl('warn', ':53'));
 				if (c.doh_suspect)
@@ -1754,7 +1751,7 @@ return baseclass.extend({
 			var palette = [
 				'var(--obs-cyan)',
 				'var(--obs-mint)',
-				'var(--obs-magenta)',
+				'var(--obs-violet, var(--obs-chart-series-3))',
 				'var(--obs-amber)',
 				'var(--obs-cyan)',
 				'var(--obs-text3)'
@@ -2025,7 +2022,7 @@ return baseclass.extend({
 				E('div', { 'class': 'obs-panel-head' }, [
 					E('div', { 'style': 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;' }, utils.notNull([
 						E('span', { 'class': 'obs-label' }, 'Профиль обновлений (p50 / P95 / max · N)'),
-						pillEl('', 'fast: ' + ctx.getEffectivePollMs() + 'ms', CYAN_PILL_STYLE),
+						pillEl('info', 'fast: ' + ctx.getEffectivePollMs() + 'ms'),
 						(function() {
 							var ds = (api && api.getDaemonState) ? api.getDaemonState() : null;
 							if (!ds) return null;
@@ -2037,7 +2034,7 @@ return baseclass.extend({
 								return pillEl('ok', [icons.svg('zap', { class: 'obs-inline-icon' }), 'C++ Демон (HTTP' + (wsDetail ? (' · WS: ' + wsDetail) : '') + ')'], null, 'Прямой HTTP API от C++ демона' + portSuffix + (wsDetail ? (' · WS ошибка: ' + wsDetail) : ''));
 							}
 							if (ds.mode === 'cgi') {
-								return pillEl('', [icons.svg('zap', { class: 'obs-inline-icon' }), 'C++ Демон (CGI' + (wsDetail ? (' · WS: ' + wsDetail) : '') + ')'], CYAN_PILL_STYLE, 'Same-Origin CGI мост к C++ демону' + (wsDetail ? (' · WS ошибка: ' + wsDetail) : ''));
+								return pillEl('info', [icons.svg('zap', { class: 'obs-inline-icon' }), 'C++ Демон (CGI' + (wsDetail ? (' · WS: ' + wsDetail) : '') + ')'], null, 'Same-Origin CGI мост к C++ демону' + (wsDetail ? (' · WS ошибка: ' + wsDetail) : ''));
 							}
 							var errParts = [];
 							if (ds.lastError) errParts.push(String(ds.lastError));

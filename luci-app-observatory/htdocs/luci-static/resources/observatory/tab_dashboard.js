@@ -186,18 +186,18 @@ return baseclass.extend({
 		}
 
 		function getChartSourceMeta(cfg) {
-			if (!cfg) return { label: 'интерфейс', pillCls: '', pillStyle: 'background:var(--sm-info-bg);color:var(--obs-cyan);', title: 'Счётчики сетевого интерфейса ядра' };
-			if (cfg.metric === 'system') return { label: 'procfs', pillCls: 'dim', pillStyle: '', title: 'Источник: /proc/stat и /proc/meminfo' };
-			if (cfg.metric === 'conntrack') return { label: 'conntrack', pillCls: '', pillStyle: 'background:var(--sm-violet-bg);color:var(--obs-magenta);', title: 'Источник: /proc/sys/net/netfilter/nf_conntrack_count' };
-			if (cfg.metric === 'rtt') return { label: 'ICMP ping', pillCls: 'ok', pillStyle: '', title: 'Вспомогательный ping до шлюзов/аплинков (не DNS RTT)' };
+			if (!cfg) return { label: 'интерфейс', pillCls: 'info', title: 'Счётчики сетевого интерфейса ядра' };
+			if (cfg.metric === 'system') return { label: 'procfs', pillCls: 'dim', title: 'Источник: /proc/stat и /proc/meminfo' };
+			if (cfg.metric === 'conntrack') return { label: 'conntrack', pillCls: 'violet', title: 'Источник: /proc/sys/net/netfilter/nf_conntrack_count' };
+			if (cfg.metric === 'rtt') return { label: 'ICMP ping', pillCls: 'ok', title: 'Вспомогательный ping до шлюзов/аплинков (не DNS RTT)' };
 			if (cfg.iface === 'ALL_SUM') {
 				if (cfg.metric === 'pps' || cfg.metric === 'errors')
-					return { label: 'WAN интерф.', pillCls: '', pillStyle: 'background:var(--sm-info-bg);color:var(--obs-cyan);', title: 'Для пакетов/ошибок используются счётчики WAN-интерфейса' };
-				return { label: 'conntrack', pillCls: '', pillStyle: 'background:var(--sm-violet-bg);color:var(--obs-magenta);', title: 'Один источник: nf_conntrack (клиенты + локальный трафик роутера, без двойного счёта LAN/WAN/VPN)' };
+					return { label: 'WAN интерф.', pillCls: 'info', title: 'Для пакетов/ошибок используются счётчики WAN-интерфейса' };
+				return { label: 'conntrack', pillCls: 'violet', title: 'Один источник: nf_conntrack (клиенты + локальный трафик роутера, без двойного счёта LAN/WAN/VPN)' };
 			}
 			if (cfg.iface === 'CT_TRANSIT')
-				return { label: 'conntrack', pillCls: '', pillStyle: 'background:var(--sm-violet-bg);color:var(--obs-magenta);', title: 'Один источник: транзитный трафик клиентов по nf_conntrack' };
-			return { label: 'интерфейс', pillCls: '', pillStyle: 'background:var(--sm-info-bg);color:var(--obs-cyan);', title: 'Один источник: счётчики выбранного интерфейса/аплинка (/proc/net/dev)' };
+				return { label: 'conntrack', pillCls: 'violet', title: 'Один источник: транзитный трафик клиентов по nf_conntrack' };
+			return { label: 'интерфейс', pillCls: 'info', title: 'Один источник: счётчики выбранного интерфейса/аплинка (/proc/net/dev)' };
 		}
 
 		function buildChartIfaceOptions(ifaces, currentVal) {
@@ -337,8 +337,7 @@ return baseclass.extend({
 			if (!cfgSrcEl) return;
 			var meta = utils.getMetricMeta(cfg);
 			var sm = getChartSourceMeta(cfg);
-			cfgSrcEl.className = 'obs-pill ' + (sm.pillCls || '');
-			cfgSrcEl.style.cssText = sm.pillStyle || '';
+			cfgSrcEl.className = 'obs-pill ' + (sm.pillCls || 'info');
 			cfgSrcEl.title = sm.title;
 			if (meta.isSystemMetric) {
 				cfgSrcEl.textContent = sysLbl ? sysLbl.textContent : sm.label;
@@ -968,8 +967,7 @@ return baseclass.extend({
 			var srcMeta = getChartSourceMeta(cfg);
 			var srcBadge = E('span', {
 				'id': 'sm-chart-src-' + cfg.id,
-				'class': 'obs-pill ' + (srcMeta.pillCls || ''),
-				'style': srcMeta.pillStyle || '',
+				'class': 'obs-pill ' + (srcMeta.pillCls || 'info'),
 				'title': srcMeta.title
 			}, srcMeta.label);
 
@@ -1124,8 +1122,7 @@ return baseclass.extend({
 			var srcEl = document.getElementById('sm-chart-src-' + cfg.id);
 			if (srcEl) {
 				var sm = getChartSourceMeta(cfg);
-				srcEl.className = 'obs-pill ' + (sm.pillCls || '');
-				srcEl.style.cssText = sm.pillStyle || '';
+				srcEl.className = 'obs-pill ' + (sm.pillCls || 'info');
 				srcEl.title = sm.title;
 				srcEl.textContent = sm.label;
 			}
@@ -1716,24 +1713,33 @@ return baseclass.extend({
 				var visMap = ctx.state.ifaceVisibleCols || utils.defaultIfaceVisibleCols();
 				utils.IFACE_COLS.forEach(function(col) {
 					var isChecked = col.locked || !!visMap[col.id];
-					var chk = E('input', {
-						'type': 'checkbox',
-						'checked': isChecked ? 'checked' : null,
+					var stateLbl = E('span', { 'style': 'font-size:10px;opacity:0.75;flex:none;' }, col.locked ? 'фикс.' : (isChecked ? 'Вкл' : 'Выкл'));
+					var swBtn = E('button', {
+						'type': 'button',
+						'class': 'obs-set-switch sm-col-pop-item' + (col.locked ? ' locked' : ''),
+						'style': 'width:100%;justify-content:space-between;min-height:28px;padding:3px 8px 3px 6px;margin:2px 0;border-radius:8px;font-weight:500;' + (col.locked ? 'opacity:0.65;cursor:default;' : ''),
+						'aria-pressed': isChecked ? 'true' : 'false',
 						'disabled': col.locked ? 'disabled' : null,
-						'change': function() {
-							if (col.locked) { chk.checked = true; return; }
+						'click': function(ev) {
+							ev.stopPropagation();
+							if (col.locked) return;
 							if (!ctx.state.ifaceVisibleCols) ctx.state.ifaceVisibleCols = utils.defaultIfaceVisibleCols();
-							ctx.state.ifaceVisibleCols[col.id] = !!chk.checked;
+							var next = !ctx.state.ifaceVisibleCols[col.id];
+							ctx.state.ifaceVisibleCols[col.id] = next;
 							ctx.state.ifaceVisibleCols.iface = true;
+							swBtn.setAttribute('aria-pressed', next ? 'true' : 'false');
+							stateLbl.textContent = next ? 'Вкл' : 'Выкл';
 							ctx.persistIfaceCols();
 							refreshDashboardIfacesTable();
 						}
-					});
-					chk.checked = isChecked;
-					chk.disabled = !!col.locked;
-					colsPop.appendChild(E('label', {
-						'class': 'sm-col-pop-item' + (col.locked ? ' locked' : '')
-					}, [chk, E('span', {}, col.label)]));
+					}, [
+						E('span', { 'style': 'display:inline-flex;align-items:center;gap:7px;min-width:0;' }, [
+							E('span', { 'class': 'track', 'aria-hidden': 'true' }),
+							E('span', { 'style': 'overflow:hidden;text-overflow:ellipsis;' }, col.label)
+						]),
+						stateLbl
+					]);
+					colsPop.appendChild(swBtn);
 				});
 			}
 			if (ctx.state.ifaceColsPopOpen)
@@ -1903,7 +1909,7 @@ return baseclass.extend({
 						return E('span', { 'class': 'obs-inline-icon' }, [icons.svg('zap'), perfLabel]);
 					})())
 				]),
-				presets.buildPresetPopoverControl()
+				buildEnhancedPresetPopoverControl()
 			]);
 
 			var perfPanelWrap = E('div', {
@@ -2029,6 +2035,65 @@ return baseclass.extend({
 			});
 		}
 
+		function buildEnhancedPresetPopoverControl() {
+			var wrap = presets.buildPresetPopoverControl();
+			if (!wrap || !wrap.querySelectorAll) return wrap;
+			var lay = presets.ensureDashLayout();
+			var rows = wrap.querySelectorAll('.sm-popover-row');
+			for (var i = 0; i < rows.length; i++) {
+				(function(row, sec) {
+					var chk = row.querySelector('input[type="checkbox"]');
+					if (!chk || !sec) return;
+					var lbl = chk.closest ? chk.closest('label') : chk.parentNode;
+					var on = !!sec.visible;
+					var swBtn = E('button', {
+						'type': 'button',
+						'class': 'obs-set-switch',
+						'style': 'min-height:24px;padding:2px 5px 2px 4px;gap:4px;flex-shrink:0;',
+						'aria-pressed': on ? 'true' : 'false',
+						'aria-label': (on ? 'Скрыть блок ' : 'Показать блок ') + (sec.label || sec.id),
+						'title': on ? 'Скрыть блок' : 'Показать блок',
+						'click': function(ev) {
+							ev.stopPropagation();
+							ev.preventDefault();
+							sec.visible = !sec.visible;
+							lay.preset = null;
+							ctx.state.dashPreset = null;
+							presets.persistDashLayout();
+							ctx.renderTab();
+							ctx.redrawActiveCanvasesAfterLayout();
+						}
+					}, [
+						E('span', { 'class': 'track', 'aria-hidden': 'true' })
+					]);
+					if (lbl && lbl.parentNode === row) {
+						var handleEl = lbl.firstChild;
+						var titleEl = lbl.lastChild;
+						var rowLead = E('div', {
+							'style': 'display:flex;align-items:center;gap:6px;flex:1;min-width:0;cursor:pointer;',
+							'click': function(ev) {
+								if (ev.target && ev.target.closest && ev.target.closest('button')) return;
+								swBtn.click();
+							}
+						}, utils.notNull([
+							(handleEl && handleEl !== chk) ? handleEl : null,
+							swBtn,
+							(titleEl && titleEl !== chk && titleEl !== handleEl) ? titleEl : null
+						]));
+						row.replaceChild(rowLead, lbl);
+					} else if (chk.parentNode) {
+						chk.parentNode.replaceChild(swBtn, chk);
+					}
+				})(rows[i], lay && lay.sections ? lay.sections[i] : null);
+			}
+			var firstPill = wrap.querySelector('.obs-pill');
+			if (firstPill && firstPill.style && firstPill.style.background) {
+				firstPill.className = 'obs-pill info';
+				firstPill.removeAttribute('style');
+			}
+			return wrap;
+		}
+
 		return {
 			buildKpiStrip: widgets.buildKpiStrip,
 			patchKpiStripInPlace: widgets.patchKpiStripInPlace,
@@ -2073,7 +2138,7 @@ return baseclass.extend({
 			applyDashPreset: presets.applyDashPreset,
 			moveDashSection: presets.moveDashSection,
 			applyPollIntervalMs: applyPollIntervalMs,
-			buildDashCustomizer: presets.buildDashCustomizer,
+			buildDashCustomizer: buildEnhancedPresetPopoverControl,
 			buildDashboardTab: buildDashboardTab,
 			fetchHistory: fetchHistory
 		};

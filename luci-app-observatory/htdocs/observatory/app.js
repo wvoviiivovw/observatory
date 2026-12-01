@@ -127,13 +127,15 @@
     setTimeout(() => el.remove(), 3500);
   }
 
-  function applyTheme(t) {
+  function applyTheme(t, persist = true) {
     STATE.theme = normalizeTheme(t);
     document.documentElement.setAttribute('data-theme', STATE.theme);
-    try {
-      localStorage.setItem('sm_theme_v1', STATE.theme);
-      localStorage.setItem('sm_theme', STATE.theme);
-    } catch (_) {}
+    if (persist) {
+      try {
+        localStorage.setItem('sm_theme_v1', STATE.theme);
+        localStorage.setItem('sm_theme', STATE.theme);
+      } catch (_) {}
+    }
     const sel = $('theme-select');
     if (sel && sel.value !== STATE.theme) sel.value = STATE.theme;
   }
@@ -1418,7 +1420,7 @@
   }
 
   function bindGlobalEvents() {
-    applyTheme(STATE.theme);
+    applyTheme(STATE.theme, false);
     initSessionFromUrl();
     $('toasts')?.setAttribute('aria-live', 'polite');
     $('warnings-banner')?.setAttribute('aria-live', 'polite');
@@ -1433,13 +1435,21 @@
 
     $('btn-menu')?.addEventListener('click', () => $('sidebar')?.classList.toggle('open'));
     $('theme-select')?.addEventListener('change', (ev) => {
-      applyTheme(ev.target.value);
+      applyTheme(ev.target.value, true);
       renderAll(true);
     });
     $('btn-theme')?.addEventListener('click', () => {
       const idx = KNOWN_THEMES.indexOf(STATE.theme);
-      applyTheme(KNOWN_THEMES[(idx + 1) % KNOWN_THEMES.length]);
+      applyTheme(KNOWN_THEMES[(idx + 1) % KNOWN_THEMES.length], true);
       renderAll(true);
+    });
+    window.addEventListener('storage', (ev) => {
+      if (!ev || (ev.key !== 'sm_theme_v1' && ev.key !== 'sm_theme')) return;
+      const next = readStoredTheme();
+      if (next !== STATE.theme) {
+        applyTheme(next, false);
+        renderAll(true);
+      }
     });
 
     $('global-search')?.addEventListener('input', (ev) => {

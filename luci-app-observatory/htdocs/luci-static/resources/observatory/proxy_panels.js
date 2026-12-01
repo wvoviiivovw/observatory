@@ -485,7 +485,8 @@ function buildProxyRulesPanel(ctx, helpers) {
 	var testInput = E('input', {
 		'id': 'sm-proxy-test-input',
 		'type': 'text',
-		'class': 'obs-inp obs-ctx-search',
+		'class': 'obs-inp obs-px-input obs-px-mono obs-ctx-search',
+		'aria-label': 'Домен или IP для проверки',
 		'placeholder': 'Домен или IP (например youtube.com, 8.8.8.8)...',
 		'value': state.proxyTestTarget || ''
 	});
@@ -501,7 +502,8 @@ function buildProxyRulesPanel(ctx, helpers) {
 
 	var qtypeSel = E('select', {
 		'id': 'sm-proxy-test-qtype',
-		'class': 'obs-inp'
+		'class': 'obs-inp obs-px-select',
+		'aria-label': 'Тип DNS-запроса'
 	}, [
 		E('option', { 'value': 'A', 'selected': (state.proxyTestQtype || 'A') === 'A' ? 'selected' : null }, 'A'),
 		E('option', { 'value': 'AAAA', 'selected': state.proxyTestQtype === 'AAAA' ? 'selected' : null }, 'AAAA')
@@ -551,7 +553,8 @@ function buildProxyRulesPanel(ctx, helpers) {
 	var rulesSearchIn = E('input', {
 		'id': 'sm-proxy-rules-search',
 		'type': 'search',
-		'class': 'obs-inp',
+		'class': 'obs-inp obs-px-input',
+		'aria-label': 'Поиск правил маршрутизации',
 		'placeholder': 'Поиск: #, Тип, Шаблон, Outbound...',
 		'value': state.proxyRulesSearch || ''
 	});
@@ -934,7 +937,8 @@ function buildProxyLogsPanel(ctx, helpers) {
 	var searchIn = E('input', {
 		'id': 'sm-proxy-logs-search',
 		'type': 'search',
-		'class': 'obs-inp obs-ctx-search',
+		'class': 'obs-inp obs-px-input obs-ctx-search',
+		'aria-label': 'Поиск по логам Proxy-ядра',
 		'placeholder': 'Поиск по логам...',
 		'value': state.proxyLogsSearch || ''
 	});

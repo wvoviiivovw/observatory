@@ -8,6 +8,7 @@ backups/
 
 # Local IDE / agent tooling & temp files
 .kilo/
+.lab/
 *.tmp
 *.bak
 *.swp

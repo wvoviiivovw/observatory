@@ -4,12 +4,12 @@ import * as fs from 'fs';
 
 const B64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
-export function now_ms() {
+function now_ms() {
 	let t = time();
 	return int(t) * 1000;
 }
 
-export function find_bin(candidates) {
+function find_bin(candidates) {
 	for (let i = 0; i < length(candidates); i++) {
 		if (fs.access(candidates[i], 'x'))
 			return candidates[i];
@@ -17,7 +17,7 @@ export function find_bin(candidates) {
 	return null;
 }
 
-export function run_cmd(cmd) {
+function run_cmd(cmd) {
 	let p = fs.popen(cmd, 'r');
 	if (!p)
 		return null;
@@ -27,19 +27,19 @@ export function run_cmd(cmd) {
 }
 
 // Returns exit status (0 = success); -1 when it could not be spawned.
-export function run_cmd_status(cmd) {
+function run_cmd_status(cmd) {
 	let rc = system(cmd);
 	if (rc == null)
 		return -1;
 	return rc;
 }
 
-export function sh_quote(s) {
+function sh_quote(s) {
 	s = '' + (s == null ? '' : s);
 	return "'" + replace(s, "'", "'\\''") + "'";
 }
 
-export function read_trimmed(path) {
+function read_trimmed(path) {
 	let s = null;
 	try { s = fs.readfile(path); } catch (e) { s = null; }
 	if (s == null)
@@ -49,7 +49,7 @@ export function read_trimmed(path) {
 
 // ---------- validators ----------
 
-export function is_valid_ipv4(s) {
+function is_valid_ipv4(s) {
 	if (type(s) != 'string')
 		return false;
 	let m = match(s, /^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$/);
@@ -62,7 +62,7 @@ export function is_valid_ipv4(s) {
 	return true;
 }
 
-export function is_valid_ipv6(s) {
+function is_valid_ipv6(s) {
 	if (type(s) != 'string' || index(s, ':') < 0)
 		return false;
 	if (!match(s, /^[0-9a-fA-F:.]+$/))
@@ -94,11 +94,11 @@ export function is_valid_ipv6(s) {
 	return groups == 8;
 }
 
-export function is_valid_ip(s) {
+function is_valid_ip(s) {
 	return is_valid_ipv4(s) || is_valid_ipv6(s);
 }
 
-export function is_valid_cidr(s) {
+function is_valid_cidr(s) {
 	if (type(s) != 'string')
 		return false;
 	let sl = index(s, '/');
@@ -116,11 +116,11 @@ export function is_valid_cidr(s) {
 	return false;
 }
 
-export function is_valid_mac(s) {
+function is_valid_mac(s) {
 	return type(s) == 'string' && match(s, /^[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}$/) != null;
 }
 
-export function is_valid_ifname(s) {
+function is_valid_ifname(s) {
 	return type(s) == 'string' && length(s) > 0 && length(s) <= 15 &&
 		match(s, /^[A-Za-z0-9_.@-]+$/) != null;
 }
@@ -132,7 +132,7 @@ function is_valid_domain(d) {
 }
 
 // Accepts array or comma/space/newline separated string; lowercases, dedups, drops invalid.
-export function normalize_domains_list(raw) {
+function normalize_domains_list(raw) {
 	let items = [];
 	if (type(raw) == 'array')
 		items = raw;
@@ -154,7 +154,7 @@ export function normalize_domains_list(raw) {
 	return out;
 }
 
-export function normalize_ports_spec(raw) {
+function normalize_ports_spec(raw) {
 	let items = [];
 	if (type(raw) == 'array')
 		items = raw;
@@ -203,13 +203,13 @@ export function normalize_ports_spec(raw) {
 
 // ---------- NAND-friendly writes ----------
 
-export function content_unchanged(path, new_str) {
+function content_unchanged(path, new_str) {
 	let cur = null;
 	try { cur = fs.readfile(path); } catch (e) { cur = null; }
 	return cur != null && cur == new_str;
 }
 
-export function write_if_changed(path, new_str) {
+function write_if_changed(path, new_str) {
 	if (content_unchanged(path, new_str))
 		return false;
 	let tmp = path + '.tmp';
@@ -230,7 +230,7 @@ export function write_if_changed(path, new_str) {
 
 // ---------- low RAM ----------
 
-export function read_memtotal_kb() {
+function read_memtotal_kb() {
 	let s = null;
 	try { s = fs.readfile('/proc/meminfo'); } catch (e) { s = null; }
 	if (!s)
@@ -239,7 +239,7 @@ export function read_memtotal_kb() {
 	return m ? int(m[1]) : 0;
 }
 
-export function is_low_ram_effective(cfg) {
+function is_low_ram_effective(cfg) {
 	let mode = (cfg && cfg.low_ram_mode != null) ? '' + cfg.low_ram_mode : 'auto';
 	if (mode == '1')
 		return true;
@@ -252,7 +252,7 @@ export function is_low_ram_effective(cfg) {
 
 // ---------- decoders ----------
 
-export function url_decode(s) {
+function url_decode(s) {
 	if (type(s) != 'string')
 		return '';
 	s = replace(s, '+', ' ');
@@ -273,7 +273,7 @@ export function url_decode(s) {
 }
 
 // url_decode variant that keeps '+' (for userinfo/paths)
-export function url_decode_plus(s) {
+function url_decode_plus(s) {
 	if (type(s) != 'string')
 		return '';
 	let out = '';
@@ -293,7 +293,7 @@ export function url_decode_plus(s) {
 }
 
 // Standard + URL-safe base64, padding optional, whitespace ignored. Returns null on invalid input.
-export function base64_decode(s) {
+function base64_decode(s) {
 	if (type(s) != 'string')
 		return null;
 	s = replace(replace(replace(replace(s, '-', '+'), '_', '/'), '\n', ''), '\r', '');
@@ -324,3 +324,5 @@ export function base64_decode(s) {
 	}
 	return out;
 }
+
+export { now_ms, find_bin, run_cmd, run_cmd_status, sh_quote, read_trimmed, is_valid_ipv4, is_valid_ipv6, is_valid_ip, is_valid_cidr, is_valid_mac, is_valid_ifname, normalize_domains_list, normalize_ports_spec, content_unchanged, write_if_changed, read_memtotal_kb, is_low_ram_effective, url_decode, url_decode_plus, base64_decode };

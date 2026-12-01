@@ -174,6 +174,17 @@ var callGenerateWarpRpc = rpc.declare({
 	method: 'generateWarp'
 });
 
+var callInstallEngineRpc = rpc.declare({
+	object: 'luci.truba_proxy',
+	method: 'installEngine',
+	params: ['engine']
+});
+
+var callGetEngineInstallStatusRpc = rpc.declare({
+	object: 'luci.truba_proxy',
+	method: 'getEngineInstallStatus'
+});
+
 var _detectCache = null;
 var _detectPromise = null;
 var _lastStatus = null;
@@ -320,5 +331,7 @@ return baseclass.extend({
 	restoreNativeInternet: callRestoreNativeInternetRpc,
 	stopConflictingService: callStopConflictingServiceRpc,
 	generateWarp: callGenerateWarpRpc,
+	installEngine: callInstallEngineRpc,
+	getEngineInstallStatus: callGetEngineInstallStatusRpc,
 	uploadGeoFile: uploadGeoFile
 });

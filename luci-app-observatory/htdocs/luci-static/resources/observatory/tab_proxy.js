@@ -338,13 +338,32 @@ return baseclass.extend({
 				var active = curSub === st.id;
 				barHost.appendChild(E('button', {
 					'type': 'button',
+					'id': 'sm-proxy-subtab-' + st.id,
 					'role': 'tab',
 					'data-proxy-subtab': st.id,
+					'data-focus-key': 'proxy-subtab-' + st.id,
 					'data-managed-only': st.managedOnly ? '1' : null,
 					'class': 'obs-tab' + (active ? ' active' : '') + (st.managedOnly && !active ? ' sm-text-muted' : ''),
 					'aria-selected': active ? 'true' : 'false',
+					'aria-controls': 'sm-proxy-subpanel-wrap',
+					'tabindex': active ? '0' : '-1',
 					'title': st.managedOnly ? 'Раздел оркестратора truba-proxy (режим Managed)' : null,
-					'click': function() { switchProxySubTab(st.id, proxyRoot); }
+					'click': function() { switchProxySubTab(st.id, proxyRoot); },
+					'keydown': function(ev) {
+						var tabs = Array.prototype.slice.call(barHost.querySelectorAll('[role="tab"]'));
+						var currentIdx = tabs.indexOf(ev.currentTarget);
+						var nextIdx = currentIdx;
+						if (ev.key === 'ArrowRight') nextIdx = (currentIdx + 1) % tabs.length;
+						else if (ev.key === 'ArrowLeft') nextIdx = (currentIdx - 1 + tabs.length) % tabs.length;
+						else if (ev.key === 'Home') nextIdx = 0;
+						else if (ev.key === 'End') nextIdx = tabs.length - 1;
+						else return;
+						ev.preventDefault();
+						var nextTab = tabs[nextIdx];
+						if (!nextTab) return;
+						switchProxySubTab(nextTab.getAttribute('data-proxy-subtab'), proxyRoot);
+						nextTab.focus({ preventScroll: true });
+					}
 				}, st.label));
 			});
 		}
@@ -538,7 +557,9 @@ return baseclass.extend({
 			if (!subHost) return;
 
 			var activeEl = (typeof document !== 'undefined') ? document.activeElement : null;
-			var activeId = (activeEl && subHost.contains(activeEl) && activeEl.id) ? activeEl.id : '';
+			var activeInPanel = !!(activeEl && subHost.contains(activeEl));
+			var activeId = (activeInPanel && activeEl.id) ? activeEl.id : '';
+			var activeFocusKey = (activeInPanel && typeof activeEl.getAttribute === 'function') ? (activeEl.getAttribute('data-focus-key') || '') : '';
 			var selStart = (activeEl && typeof activeEl.selectionStart === 'number') ? activeEl.selectionStart : null;
 			var selEnd = (activeEl && typeof activeEl.selectionEnd === 'number') ? activeEl.selectionEnd : null;
 
@@ -564,13 +585,20 @@ return baseclass.extend({
 				subHost.appendChild(proxy_panels.buildProxyLogsPanel(ctx, panelHelpers));
 			}
 
-			if (activeId) {
-				var restored = subHost.querySelector('#' + activeId);
-				if (restored && typeof restored.focus === 'function') {
-					restored.focus({ preventScroll: true });
-					if (selStart != null && typeof restored.setSelectionRange === 'function') {
-						try { restored.setSelectionRange(selStart, selEnd != null ? selEnd : selStart); } catch (_) {}
+			var restored = activeId ? subHost.querySelector('#' + activeId) : null;
+			if (!restored && activeFocusKey) {
+				var keyed = subHost.querySelectorAll('[data-focus-key]');
+				for (var fi = 0; fi < keyed.length; fi++) {
+					if (keyed[fi].getAttribute('data-focus-key') === activeFocusKey) {
+						restored = keyed[fi];
+						break;
 					}
+				}
+			}
+			if (restored && typeof restored.focus === 'function') {
+				restored.focus({ preventScroll: true });
+				if (selStart != null && typeof restored.setSelectionRange === 'function') {
+					try { restored.setSelectionRange(selStart, selEnd != null ? selEnd : selStart); } catch (_) {}
 				}
 			}
 		}
@@ -585,6 +613,8 @@ return baseclass.extend({
 				var isManagedOnly = btns[i].getAttribute('data-managed-only') === '1';
 				btns[i].className = 'obs-tab' + (act ? ' active' : '') + (isManagedOnly && !act ? ' sm-text-muted' : '');
 				btns[i].setAttribute('aria-selected', act ? 'true' : 'false');
+				btns[i].setAttribute('tabindex', act ? '0' : '-1');
+				btns[i].setAttribute('aria-controls', 'sm-proxy-subpanel-wrap');
 			}
 			var apiReady = isProxyApiReady(data);
 			var ovWrap = proxyRoot.querySelector('#sm-proxy-overview-wrap');
@@ -918,6 +948,8 @@ return baseclass.extend({
 				var active = curMode === m.id;
 				return E('button', {
 					'type': 'button',
+					'id': 'sm-proxy-mode-' + m.id,
+					'data-focus-key': 'proxy-mode-' + m.id,
 					'class': 'obs-chip',
 					'aria-pressed': active ? 'true' : 'false',
 					'disabled': (!apiReady || ctx.state.proxyModePending) ? 'disabled' : null,

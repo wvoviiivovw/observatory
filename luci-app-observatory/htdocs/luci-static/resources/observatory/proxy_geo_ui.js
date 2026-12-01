@@ -83,6 +83,8 @@ function buildCatalogBrowserEl(ctx, helpers) {
 		var act = curCat === ck;
 		return E('button', {
 			'type': 'button',
+			'id': 'sm-truba-catalog-cat-' + ck,
+			'data-focus-key': 'truba-catalog-cat-' + ck,
 			'class': 'obs-chip',
 			'aria-pressed': act ? 'true' : 'false',
 			'click': function() {
@@ -117,7 +119,9 @@ function buildCatalogBrowserEl(ctx, helpers) {
 
 	var targetSecId = state.trubaCatalogTargetSec || (sections.length ? (sections[0].id || sections[0]['.name']) : '__new__');
 	var targetSel = E('select', {
-		'class': 'obs-inp',
+		'id': 'sm-truba-catalog-target-section',
+		'data-focus-key': 'truba-catalog-target-section',
+		'class': 'obs-inp obs-px-select',
 		'title': 'Секция маршрутизации, куда добавлять пресеты в 1 клик'
 	}, sections.map(function(s) {
 		var sid = s.id || s['.name'];
@@ -250,24 +254,65 @@ function buildGeoAssetsAndInspectorEl(ctx, helpers) {
 	var storageVal = state.trubaGeoUploadStorage || (cfg.global && cfg.global.geo_storage) || 'tmp';
 	var kindVal = state.trubaGeoUploadKind || 'auto';
 
-	var storageSel = E('select', { 'class': 'obs-inp' }, [
+	var storageSel = E('select', {
+		'id': 'sm-truba-geo-upload-storage',
+		'data-focus-key': 'truba-geo-upload-storage',
+		'class': 'obs-inp obs-px-select'
+	}, [
 		E('option', { 'value': 'tmp', 'selected': storageVal === 'tmp' ? 'selected' : null }, 'RAM tmpfs (/tmp/truba_proxy/geo — защита NAND Flash)'),
 		E('option', { 'value': 'flash', 'selected': storageVal === 'flash' ? 'selected' : null }, 'Flash память (/etc/truba_proxy/geo — персистентно)')
 	]);
 	storageSel.addEventListener('change', function() { state.trubaGeoUploadStorage = storageSel.value; });
 
-	var kindSel = E('select', { 'class': 'obs-inp' }, [
+	var kindSel = E('select', {
+		'id': 'sm-truba-geo-upload-kind',
+		'data-focus-key': 'truba-geo-upload-kind',
+		'class': 'obs-inp obs-px-select'
+	}, [
 		E('option', { 'value': 'auto', 'selected': kindVal === 'auto' ? 'selected' : null }, 'Авто (geosite / geoip)'),
 		E('option', { 'value': 'geosite', 'selected': kindVal === 'geosite' ? 'selected' : null }, 'GeoSite (домены / категории)'),
 		E('option', { 'value': 'geoip', 'selected': kindVal === 'geoip' ? 'selected' : null }, 'GeoIP (IP / CIDR подсети)')
 	]);
 	kindSel.addEventListener('change', function() { state.trubaGeoUploadKind = kindSel.value; });
 
+	var droppedFile = null;
 	var fileInput = E('input', {
 		'type': 'file',
+		'id': 'sm-truba-geo-file',
+		'data-focus-key': 'truba-geo-file',
 		'accept': '.dat,.srs,.json,.txt,.lst',
-		'class': 'obs-inp',
-		'style': 'flex:1 1 220px;'
+		'class': 'obs-px-file-input'
+	});
+	var fileNameEl = E('span', { 'class': 'obs-px-dropzone-name' }, 'Перетащите .dat, .srs, .json, .txt, .lst');
+	var fileDropzone = E('div', { 'class': 'obs-px-dropzone' }, [
+		fileInput,
+		E('span', { 'class': 'obs-px-dropzone-btn', 'aria-hidden': 'true' }, 'Выбрать файл'),
+		fileNameEl
+	]);
+	fileInput.addEventListener('change', function() {
+		droppedFile = null;
+		var f = fileInput.files && fileInput.files[0];
+		if (f) {
+			fileNameEl.textContent = f.name + ' · ' + utils.fmtBytes(f.size);
+			fileDropzone.classList.add('has-file');
+		} else {
+			fileNameEl.textContent = 'Перетащите .dat, .srs, .json, .txt, .lst';
+			fileDropzone.classList.remove('has-file');
+		}
+	});
+	fileDropzone.addEventListener('dragover', function(ev) {
+		ev.preventDefault();
+		fileDropzone.classList.add('is-dragover');
+	});
+	fileDropzone.addEventListener('dragleave', function() { fileDropzone.classList.remove('is-dragover'); });
+	fileDropzone.addEventListener('drop', function(ev) {
+		ev.preventDefault();
+		fileDropzone.classList.remove('is-dragover');
+		droppedFile = (ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0]) || null;
+		if (droppedFile) {
+			fileNameEl.textContent = droppedFile.name + ' · ' + utils.fmtBytes(droppedFile.size);
+			fileDropzone.classList.add('has-file');
+		}
 	});
 
 	function openInspectorForPath(pathStr, kindStr, assetId, assetName, preloadedInspect) {
@@ -301,7 +346,7 @@ function buildGeoAssetsAndInspectorEl(ctx, helpers) {
 		'class': 'obs-btn',
 		'disabled': state.trubaGeoUploading ? 'disabled' : null,
 		'click': function() {
-			var f = fileInput.files && fileInput.files[0];
+			var f = (fileInput.files && fileInput.files[0]) || droppedFile;
 			if (!f) {
 				ui.addNotification(null, E('p', 'Выберите файл geoip.dat / geosite.dat / .srs / .json / .txt / .lst на компьютере'), 'warning');
 				return;
@@ -369,8 +414,8 @@ function buildGeoAssetsAndInspectorEl(ctx, helpers) {
 	// Remote URL Geo Asset Downloader
 	var urlNameIn = E('input', {
 		'type': 'text',
-		'class': 'obs-inp',
-		'style': 'flex:1 1 160px;',
+		'id': 'sm-truba-geo-url-name',
+		'class': 'obs-inp obs-px-input',
 		'placeholder': 'Имя (напр. RunetFreedom GeoSite)',
 		'value': state.trubaGeoUrlName || ''
 	});
@@ -378,8 +423,8 @@ function buildGeoAssetsAndInspectorEl(ctx, helpers) {
 
 	var urlIn = E('input', {
 		'type': 'url',
-		'class': 'obs-inp obs-mono',
-		'style': 'flex:2 1 260px;',
+		'id': 'sm-truba-geo-url',
+		'class': 'obs-inp obs-px-input obs-px-mono',
 		'placeholder': 'https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/latest/download/geosite.dat',
 		'value': state.trubaGeoUrlVal || ''
 	});
@@ -624,7 +669,7 @@ function buildGeoAssetsAndInspectorEl(ctx, helpers) {
 					])),
 					tagSearchIn
 				]),
-				E('div', { 'class': 'obs-px-table-wrap', 'style': 'max-height:280px;' }, [
+				E('div', { 'class': 'obs-px-table-wrap obs-px-tag-list', 'style': 'max-height:280px;' }, [
 					E('table', { 'class': 'obs-tbl sm-table sm-table-responsive-cards' }, [
 						E('thead', {}, E('tr', {}, [
 							E('th', {}, 'Выбор'),
@@ -700,18 +745,33 @@ function buildGeoAssetsAndInspectorEl(ctx, helpers) {
 		]),
 		E('div', { 'class': 'obs-px-editor' }, [
 			E('div', { 'class': 'obs-px-field-hint' },
-				'Sing-box 1.12+ не загружает тяжёлые .dat базы целиком в ОЗУ. Файлы .dat регистрируются как Geo-базы с Protobuf-инспектором категорий для компиляции в компактный .srs; файлы .srs, .json, .txt и .lst сохраняются напрямую в «Пользовательские наборы правил».'),
-			E('div', { 'class': 'obs-px-form-row' }, [
-				fileInput,
-				kindSel,
-				storageSel,
-				uploadBtn
+				'Sing-box 1.12+ не загружает тяжёлые .dat базы целиком в ОЗУ. Выберите только нужные категории через Protobuf-инспектор и скомпилируйте компактный .srs.'),
+			E('div', { 'class': 'obs-px-upload-grid' }, [
+				E('div', { 'class': 'obs-px-field' }, [
+					E('label', { 'class': 'obs-px-field-label', 'for': 'sm-truba-geo-file' }, [icons.svg('upload', { size: 14 }), 'Файл Geo-базы или набора правил']),
+					fileDropzone
+				]),
+				E('div', { 'class': 'obs-px-field' }, [
+					E('label', { 'class': 'obs-px-field-label', 'for': 'sm-truba-geo-upload-kind' }, 'Тип содержимого'),
+					kindSel
+				]),
+				E('div', { 'class': 'obs-px-field' }, [
+					E('label', { 'class': 'obs-px-field-label', 'for': 'sm-truba-geo-upload-storage' }, 'Хранилище'),
+					storageSel
+				])
 			]),
-			E('div', { 'class': 'obs-px-form-row' }, [
-				urlNameIn,
-				urlIn,
-				addUrlAssetBtn
-			])
+			E('div', { 'class': 'obs-px-editor-foot' }, [uploadBtn]),
+			E('div', { 'class': 'obs-px-form-grid' }, [
+				E('div', { 'class': 'obs-px-field' }, [
+					E('label', { 'class': 'obs-px-field-label', 'for': 'sm-truba-geo-url-name' }, 'Имя удалённой Geo-базы'),
+					urlNameIn
+				]),
+				E('div', { 'class': 'obs-px-field' }, [
+					E('label', { 'class': 'obs-px-field-label', 'for': 'sm-truba-geo-url' }, 'URL файла .dat'),
+					urlIn
+				])
+			]),
+			E('div', { 'class': 'obs-px-editor-foot' }, [addUrlAssetBtn])
 		]),
 		E('div', { 'class': 'obs-px-table-wrap' }, [
 			E('table', { 'class': 'obs-tbl sm-table sm-table-responsive-cards' }, [

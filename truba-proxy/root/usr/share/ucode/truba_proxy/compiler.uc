@@ -84,6 +84,29 @@ function host_cidr(ip) {
 	return ip + (index(ip, ':') >= 0 ? '/128' : '/32');
 }
 
+function ipv4_in_cidr(ip, cidr) {
+	let slash = index(cidr, '/');
+	if (slash < 0)
+		return ip == cidr;
+	let network = substr(cidr, 0, slash);
+	let prefix = substr(cidr, slash + 1);
+	if (!is_valid_ipv4(ip) || !is_valid_ipv4(network) || !match(prefix, /^[0-9]{1,2}$/))
+		return false;
+	let bits = int(prefix);
+	if (bits > 32)
+		return false;
+	let a = split(ip, '.');
+	let n = split(network, '.');
+	let masks = [0, 128, 192, 224, 240, 248, 252, 254];
+	for (let i = 0; i < 4; i++) {
+		let remaining = bits - i * 8;
+		let mask = remaining >= 8 ? 255 : (remaining <= 0 ? 0 : masks[remaining]);
+		if ((int(a[i]) & mask) != (int(n[i]) & mask))
+			return false;
+	}
+	return true;
+}
+
 function ensure_dir(path) {
 	let parts = split(path, '/');
 	let cur = '';
@@ -97,7 +120,7 @@ function ensure_dir(path) {
 
 // ---------- environment collection ----------
 
-export function collect_lan() {
+function collect_lan() {
 	let lan = { ifnames: [], ips: [], cidrs: [] };
 	let out = run_cmd('ubus call network.interface.lan status 2>/dev/null');
 	let j = null;
@@ -123,7 +146,7 @@ export function collect_lan() {
 	return lan;
 }
 
-export function collect_neighbors() {
+function collect_neighbors() {
 	let map = {};
 	let add = function(mac, ip) {
 		mac = lc(mac);
@@ -156,7 +179,7 @@ export function collect_neighbors() {
 	return map;
 }
 
-export function collect_resolv() {
+function collect_resolv() {
 	let out = [];
 	let s = null;
 	try { s = fs.readfile('/tmp/resolv.conf.auto'); } catch (e) { s = null; }
@@ -172,7 +195,7 @@ export function collect_resolv() {
 	return out;
 }
 
-export function load_catalog() {
+function load_catalog() {
 	let j = read_json_file(CATALOG_PATH);
 	let map = {};
 	if (type(j) == 'object' && type(j.items) == 'array') {
@@ -182,7 +205,7 @@ export function load_catalog() {
 	return map;
 }
 
-export function load_sub_nodes(cfg) {
+function load_sub_nodes(cfg) {
 	let map = {};
 	for (let i = 0; i < length(cfg.subscriptions); i++) {
 		let id = cfg.subscriptions[i].id;
@@ -192,7 +215,7 @@ export function load_sub_nodes(cfg) {
 	return map;
 }
 
-export function gather_ctx(cfg, engine, low_ram) {
+function gather_ctx(cfg, engine, low_ram) {
 	return {
 		engine: engine || { found: false, version_family: '1.12+', features: {}, engine_variant: 'sing-box' },
 		low_ram: low_ram == true,
@@ -280,7 +303,7 @@ function ensure_empty_ruleset(ctx, tag) {
 	return { path: src, format: 'source' };
 }
 
-export function list_to_ruleset(text) {
+function list_to_ruleset(text) {
 	let dom = [], suf = [], kw = [], rx = [], cidr = [];
 	let lines = split(replace(text || '', '\r', ''), '\n');
 	for (let i = 0; i < length(lines); i++) {
@@ -337,7 +360,7 @@ function used_ruleset_tags(cfg, ctx) {
 }
 
 // Downloads / compiles every rule-set referenced by the config. Never throws; always returns a usable map.
-export function prepare_rulesets(cfg, ctx, force) {
+function prepare_rulesets(cfg, ctx, force) {
 	ensure_dir(RS_DIR);
 	let warnings = [];
 	let map = {};
@@ -441,11 +464,12 @@ export function prepare_rulesets(cfg, ctx, force) {
 			}
 		} else if (cr.type == 'geo_dat') {
 			let asset = assets[cr.geo_asset_ref];
+			let geo_path = asset ? (asset.local_path || (RUN_DIR + '/geo/' + asset.id + '.dat')) : null;
 			let tags_csv = join(',', as_list(cr.geo_tags));
 			let src = RS_DIR + '/' + tag + '.json';
 			let done = false;
-			if (asset && asset.local_path && fs.access(asset.local_path, 'r')) {
-				let dat_age = file_age(asset.local_path);
+			if (geo_path && fs.access(geo_path, 'r')) {
+				let dat_age = file_age(geo_path);
 				let srs_age = file_age(dest);
 				if (!force && srs_age >= 0 && srs_age <= dat_age && is_srs(dest)) {
 					map[tag] = { path: dest, format: 'binary' };
@@ -453,9 +477,9 @@ export function prepare_rulesets(cfg, ctx, force) {
 				}
 				let rc = -1;
 				if (fs.access(OBSERVATORY_D, 'x')) {
-					rc = run_cmd_status(sh_quote(OBSERVATORY_D) + ' --geo-kind ' + sh_quote(asset.kind || 'auto') + ' --geo-export ' + sh_quote(asset.local_path) + ' ' + sh_quote(tags_csv) + ' ' + sh_quote(src) + ' >/dev/null 2>&1');
+					rc = run_cmd_status(sh_quote(OBSERVATORY_D) + ' --geo-kind ' + sh_quote(asset.kind || 'auto') + ' --geo-export ' + sh_quote(geo_path) + ' ' + sh_quote(tags_csv) + ' ' + sh_quote(src) + ' >/dev/null 2>&1');
 				} else if (find_bin(['/usr/bin/v2dat'])) {
-					rc = run_cmd_status('/usr/bin/v2dat unpack ' + sh_quote(asset.kind || 'geosite') + ' -o ' + sh_quote(RS_DIR) + ' ' + sh_quote(asset.local_path) + ' >/dev/null 2>&1');
+					rc = run_cmd_status('/usr/bin/v2dat unpack ' + sh_quote(asset.kind || 'geosite') + ' -o ' + sh_quote(RS_DIR) + ' ' + sh_quote(geo_path) + ' >/dev/null 2>&1');
 					push(warnings, 'custom rule-set ' + u.id + ': v2dat fallback is unsupported for tag export');
 					rc = 1;
 				}
@@ -681,7 +705,7 @@ function build_outbounds(cfg, ctx, W, E) {
 }
 
 // Detects cycles and dangling references in the detour/member graph.
-export function validate_detour_graph(deps, known, E) {
+function validate_detour_graph(deps, known, E) {
 	let state = {};
 	let nodes = keys(deps);
 	let visit = null;
@@ -753,25 +777,54 @@ function make_dns_server(tag, url, detour, resolver, v12) {
 	return s;
 }
 
+function dns_udp_url(host) {
+	return 'udp://' + (is_valid_ipv6(host) ? '[' + host + ']' : host);
+}
+
 function effective_local_dns(g, ctx, W) {
-	let url = g.local_dns || 'udp://192.168.1.1';
-	let a = parse_dns_addr(url);
+	let url = (g.local_dns == null) ? 'auto' : g.local_dns;
+	let automatic = (url == '' || url == 'auto');
+	let a = automatic ? null : parse_dns_addr(url);
 	let self = false;
-	if (a.host == '127.0.0.1' || a.host == '::1' || a.host == 'localhost')
+	if (a && (a.host == '127.0.0.1' || a.host == '::1' || a.host == 'localhost'))
 		self = true;
-	for (let i = 0; i < length(ctx.lan.ips); i++) {
+	for (let i = 0; a && i < length(ctx.lan.ips); i++) {
 		if (ctx.lan.ips[i] == a.host)
 			self = true;
 	}
-	if (!self)
-		return url;
-	let up = ctx.resolv;
-	if (length(up)) {
-		push(W, 'local_dns points to this router (would loop through dnsmasq); using upstream ' + up[0]);
-		return 'udp://' + up[0];
+	if (url == 'udp://192.168.1.1' && !self) {
+		let on_lan = false;
+		for (let i = 0; i < length(ctx.lan.cidrs); i++) {
+			if (ipv4_in_cidr(a.host, ctx.lan.cidrs[i])) {
+				on_lan = true;
+				break;
+			}
+		}
+		automatic = !on_lan;
 	}
-	push(W, 'local_dns points to this router; no upstream found, using bootstrap_dns');
-	return 'udp://' + (g.bootstrap_dns || '1.1.1.1');
+	if (!automatic && !self)
+		return url;
+	let up = [];
+	for (let i = 0; i < length(ctx.resolv); i++) {
+		let candidate = ctx.resolv[i];
+		if (substr(candidate, 0, 4) == '127.' || candidate == '::1')
+			continue;
+		let router_ip = false;
+		for (let k = 0; k < length(ctx.lan.ips); k++) {
+			if (ctx.lan.ips[k] == candidate) {
+				router_ip = true;
+				break;
+			}
+		}
+		if (!router_ip)
+			push(up, candidate);
+	}
+	if (length(up)) {
+		push(W, 'local_dns automatic selection: using upstream ' + up[0]);
+		return dns_udp_url(up[0]);
+	}
+	push(W, 'local_dns automatic selection: no usable upstream found, using bootstrap_dns');
+	return dns_udp_url(g.bootstrap_dns || '1.1.1.1');
 }
 
 // ---------- rules ----------
@@ -1171,7 +1224,7 @@ function build_nft(cfg, ctx, mode, W) {
 
 // ---------- main entry ----------
 
-export function build(cfg, ctx) {
+function build(cfg, ctx) {
 	let E = [];
 	let W = [];
 	let g = cfg.global || {};
@@ -1304,3 +1357,5 @@ export function build(cfg, ctx) {
 		rulesets: rs_tags
 	};
 }
+
+export { collect_lan, collect_neighbors, collect_resolv, load_catalog, load_sub_nodes, gather_ctx, list_to_ruleset, prepare_rulesets, validate_detour_graph, build };

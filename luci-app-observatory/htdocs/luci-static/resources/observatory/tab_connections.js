@@ -92,17 +92,6 @@ return baseclass.extend({
 			});
 		}
 
-		function obsTintPill(text, tone, title) {
-			var style = '';
-			if (tone === 'violet') style = 'background:var(--sm-violet-bg);color:var(--obs-magenta);';
-			else if (tone === 'info') style = 'background:var(--sm-info-bg);color:var(--obs-cyan);';
-			var cls = 'obs-pill ' + (tone === 'ok' || tone === 'warn' || tone === 'crit' ? tone : 'dim');
-			var attrs = { 'class': cls };
-			if (style) attrs.style = style;
-			if (title) attrs.title = title;
-			return E('span', attrs, text);
-		}
-
 		function buildDohAlertBanner(snap) {
 			var clients = (snap && snap.clients) || [];
 			var sum = (snap && snap.summary) || {};
@@ -555,9 +544,9 @@ return baseclass.extend({
 												}
 											}
 										}, g.key),
-										dc ? obsTintPill('DoH/DoT', 'warn') : null,
-										clAttrQ ? obsTintPill(clAttrTxt, clAttrQ.quality === 'clash_api' ? 'violet' : (clAttrQ.quality === 'estimate' ? 'warn' : 'dim')) : null,
-										isDohDom ? obsTintPill('DoH/DoT', 'warn') : null
+										dc ? E('span', { 'class': 'obs-pill warn' }, 'DoH/DoT') : null,
+										clAttrQ ? E('span', { 'class': 'obs-pill ' + (clAttrQ.quality === 'clash_api' ? 'violet' : (clAttrQ.quality === 'estimate' ? 'warn' : 'dim')) }, clAttrTxt) : null,
+										isDohDom ? E('span', { 'class': 'obs-pill warn' }, 'DoH/DoT') : null
 									]))
 								]),
 								E('td', { 'class': 'num', 'style': 'font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;' }, String(g.count)),
@@ -644,31 +633,28 @@ return baseclass.extend({
 					var isUnmatchedSuspect = (!c.domain && Number(c.remote_port) === 443 && !!dc);
 					var isMgmt = utils.isManagementConn(c, topo);
 					var isLoc = utils.isLocalEgressConn(c, topo, ifByName) || c.egress_dev === 'br-lan';
-					var ulTag = c.underlay_for ? obsTintPill('underlay: ' + c.underlay_for, 'violet', 'Underlay-трафик туннеля ' + c.underlay_for) : null;
-					var mgmtTag = isMgmt ? obsTintPill('UI HTTP', 'dim') : null;
-					var locTag = (!isMgmt && isLoc) ? obsTintPill('local', 'dim') : null;
+					var ulTag = c.underlay_for ? E('span', { 'class': 'obs-pill violet', 'title': 'Underlay-трафик туннеля ' + c.underlay_for }, 'underlay: ' + c.underlay_for) : null;
+					var mgmtTag = isMgmt ? E('span', { 'class': 'obs-pill dim' }, 'UI HTTP') : null;
+					var locTag = (!isMgmt && isLoc) ? E('span', { 'class': 'obs-pill dim' }, 'local') : null;
 					var ipInfo = utils.formatConnIpInfo(c);
-					var proxyTag = c.via_proxy ? obsTintPill(
-						'via ' + (c.proxy_name || 'Proxy') + (c.proxy_chain ? (' → ' + c.proxy_chain) : ''),
-						'violet',
-						'Через прокси ' + (c.proxy_name || 'Proxy') + (c.proxy_chain ? (' (' + c.proxy_chain + ')') : '')
-					) : null;
-					var fakeIpTag = ipInfo.isFake ? obsTintPill(
-						'FakeIP' + (ipInfo.realIp ? (' → ' + ipInfo.realIp) : ''),
-						'info',
-						'FakeIP отображён в реальный адрес: ' + ipInfo.displayIp
-					) : null;
+					var proxyTag = c.via_proxy ? E('span', {
+						'class': 'obs-pill violet',
+						'title': 'Через прокси ' + (c.proxy_name || 'Proxy') + (c.proxy_chain ? (' (' + c.proxy_chain + ')') : '')
+					}, 'via ' + (c.proxy_name || 'Proxy') + (c.proxy_chain ? (' → ' + c.proxy_chain) : '')) : null;
+					var fakeIpTag = ipInfo.isFake ? E('span', {
+						'class': 'obs-pill info',
+						'title': 'FakeIP отображён в реальный адрес: ' + ipInfo.displayIp
+					}, 'FakeIP' + (ipInfo.realIp ? (' → ' + ipInfo.realIp) : '')) : null;
 					var clObj = clientsByIp[c.client_ip];
-					var anomalyTag = (clObj && clObj.subnet_anomaly) ? obsTintPill([icons.svg('alert', { class: 'obs-inline-icon' }), 'Вне подсети'], 'warn', clObj.anomaly_reason || 'IP вне подсети br-lan') : null;
+					var anomalyTag = (clObj && clObj.subnet_anomaly) ? E('span', { 'class': 'obs-pill warn', 'title': clObj.anomaly_reason || 'IP вне подсети br-lan' }, [icons.svg('alert', { class: 'obs-inline-icon' }), 'Вне подсети']) : null;
 					var attrMeta = utils.getConnAttrMeta(c);
 					var attrTone = attrMeta ? (attrMeta.cls === 'clash' ? 'violet' : (attrMeta.cls === 'dns' ? 'ok' : 'dim')) : 'dim';
-					var attrTag = attrMeta ? obsTintPill(
-						attrMeta.label,
-						attrTone,
-						attrMeta.title + ' · Источник: ' + (attrMeta.quality === 'estimate' ? 'Оценка (эвристика)' : attrMeta.qualityLabel)
-					) : null;
-					var offloadTag = c.offload ? obsTintPill('OFFLOAD', 'info', 'Аппаратный/программный offload ядра: ' + String(c.offload)) : null;
-					var natTag = (c.nat_type && c.nat_type !== 'none' && c.nat_type !== 'direct') ? obsTintPill('NAT:' + String(c.nat_type).toUpperCase(), 'warn', 'NAT: ' + c.nat_type) : null;
+					var attrTag = attrMeta ? E('span', {
+						'class': 'obs-pill ' + attrTone,
+						'title': attrMeta.title + ' · Источник: ' + (attrMeta.quality === 'estimate' ? 'Оценка (эвристика)' : attrMeta.qualityLabel)
+					}, attrMeta.label) : null;
+					var offloadTag = c.offload ? E('span', { 'class': 'obs-pill info', 'title': 'Аппаратный/программный offload ядра: ' + String(c.offload) }, 'OFFLOAD') : null;
+					var natTag = (c.nat_type && c.nat_type !== 'none' && c.nat_type !== 'direct') ? E('span', { 'class': 'obs-pill warn', 'title': 'NAT: ' + c.nat_type }, 'NAT:' + String(c.nat_type).toUpperCase()) : null;
 					var protoName = String(c.proto || 'ip').toUpperCase();
 
 					function toggleConnRow(restoreFocus) {
@@ -718,8 +704,8 @@ return baseclass.extend({
 								mgmtTag,
 								locTag,
 								anomalyTag,
-								(clObj && (clObj.ext_dns53_conns || 0) > 0) ? obsTintPill('DNS :53', 'warn') : null,
-								dc ? obsTintPill('DoH/DoT', 'warn') : null
+								(clObj && (clObj.ext_dns53_conns || 0) > 0) ? E('span', { 'class': 'obs-pill warn' }, 'DNS :53') : null,
+								dc ? E('span', { 'class': 'obs-pill warn' }, 'DoH/DoT') : null
 							])),
 							E('div', { 'style': 'font-size:11px;font-weight:400;color:var(--obs-text3);font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' }, (c.src || c.client_ip || '—') + ':' + (c.sport != null ? c.sport : '—'))
 						]),
@@ -740,9 +726,9 @@ return baseclass.extend({
 								proxyTag,
 								fakeIpTag,
 								ulTag,
-								isDns53Flow ? obsTintPill('Внешний DNS :53', 'warn')
-									: (isDohFlow ? obsTintPill(Number(c.remote_port) === 853 ? 'DoT :853' : 'DoH :443', 'warn')
-									: (isUnmatchedSuspect ? obsTintPill('без DNS', 'warn') : null))
+								isDns53Flow ? E('span', { 'class': 'obs-pill warn' }, 'Внешний DNS :53')
+									: (isDohFlow ? E('span', { 'class': 'obs-pill warn' }, Number(c.remote_port) === 853 ? 'DoT :853' : 'DoH :443')
+									: (isUnmatchedSuspect ? E('span', { 'class': 'obs-pill warn' }, 'без DNS') : null))
 							])),
 							E('div', { 'style': 'font-size:11px;color:var(--obs-text3);font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' },
 								(ipInfo.displayIp || c.remote_ip || '—') + ':' + (c.remote_port != null ? c.remote_port : '—') + ' · ' + (c.service || protoName) + ((c.dns_cname || c.cname) ? ' ↪ ' + (c.dns_cname || c.cname) : '') + (c.egress_dev && c.egress_dev !== 'br-lan' ? (' · via ' + c.egress_dev) : ''))

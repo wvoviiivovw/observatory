@@ -27,7 +27,7 @@ import {
 
 const CLI = '/usr/libexec/truba_proxy.uc';
 const CATALOG_PATH = '/usr/share/truba-proxy/rulesets_catalog.json';
-const CONFLICT_ALLOWLIST = ['podkop', 'homeproxy', 'openclash', 'nikki', 'passwall', 'tachyon'];
+const CONFLICT_ALLOWLIST = ['podkop', 'homeproxy', 'openclash', 'nikki', 'passwall', 'tachyon', 'sing-box'];
 
 function run_cli(args_str) {
 	let out = run_cmd(CLI + ' ' + args_str + ' 2>/dev/null');
@@ -303,14 +303,49 @@ const methods = {
 			let init = '/etc/init.d/' + a.service;
 			if (!fs.access(init, 'x'))
 				return { ok: false, error: 'not_installed' };
-			let rc = system([init, 'stop']);
-			return { ok: rc == 0, service: a.service, exit_code: rc };
+			let stop_rc = system([init, 'stop']);
+			let disable_rc = system([init, 'disable']);
+			return { ok: stop_rc == 0 && disable_rc == 0, service: a.service, exit_code: stop_rc != 0 ? stop_rc : disable_rc };
 		}
 	},
 
 	generateWarp: {
 		call: function() {
 			return run_cli('gen-warp');
+		}
+	},
+
+	getEngineInstallStatus: {
+		call: function() {
+			return run_cli('engine-install-status');
+		}
+	},
+
+	installEngine: {
+		args: { engine: '' },
+		call: function(req) {
+			let a = req.args || {};
+			let eng = (type(a.engine) == 'string') ? trim(a.engine) : '';
+			if (eng != 'sing-box' && eng != 'sing-box-extended' && eng != 'podkop-engine')
+				return { ok: false, error: 'invalid_engine' };
+			let cur = run_cli('engine-install-status');
+			if (type(cur) == 'object' && cur.state == 'running')
+				return { ok: true, state: 'running', already_running: true, target: cur.target || eng, step: cur.step || '' };
+			let st_path = '/tmp/truba_proxy/engine_install.json';
+			try { fs.mkdir('/tmp/truba_proxy'); } catch (e) {}
+			try {
+				fs.writefile(st_path, sprintf('%J\n', {
+					ok: true,
+					state: 'running',
+					target: eng,
+					pid: 0,
+					step: 'Запуск установки ' + eng + '...',
+					started_at: time(),
+					updated_at: time()
+				}));
+			} catch (e) {}
+			system(['sh', '-c', CLI + ' install-engine ' + sh_quote(eng) + ' >/dev/null 2>&1 &']);
+			return { ok: true, state: 'running', target: eng, step: 'Запуск установки ' + eng + '...' };
 		}
 	}
 };

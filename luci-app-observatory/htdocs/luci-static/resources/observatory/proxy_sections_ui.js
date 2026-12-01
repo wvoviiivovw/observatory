@@ -349,7 +349,12 @@ function buildSectionEditorEl(ctx, helpers, editItem, onClose) {
 	return E('div', { 'class': 'obs-panel' }, [
 		E('div', { 'class': 'obs-panel-head' }, [
 			E('span', { 'class': 'obs-label' }, isNew ? 'Новая секция маршрутизации' : ('Редактирование секции: ' + (item.name || secId))),
-			E('div', { 'class': 'right' }, [enabledSw])
+			E('div', { 'class': 'right' }, [enabledSw, E('button', {
+				'type': 'button',
+				'class': 'obs-chip',
+				'aria-label': 'Закрыть редактор секции',
+				'click': function() { if (typeof onClose === 'function') onClose(); }
+			}, [icons.svg('close', { class: 'obs-inline-icon' }), 'Закрыть'])])
 		]),
 		E('div', { 'class': 'obs-px-editor' }, [
 			E('div', { 'class': 'obs-px-form-grid' }, [
@@ -593,7 +598,12 @@ function buildPortRuleEditorEl(ctx, helpers, editRule, onClose) {
 	return E('div', { 'class': 'obs-panel' }, [
 		E('div', { 'class': 'obs-panel-head' }, [
 			E('span', { 'class': 'obs-label' }, isNew ? 'Новое правило портов (Port-Based Routing)' : ('Редактирование правила: ' + (rule.name || ruleId))),
-			E('div', { 'class': 'right' }, [enabledSw])
+			E('div', { 'class': 'right' }, [enabledSw, E('button', {
+				'type': 'button',
+				'class': 'obs-chip',
+				'aria-label': 'Закрыть редактор правила портов',
+				'click': function() { if (typeof onClose === 'function') onClose(); }
+			}, [icons.svg('close', { class: 'obs-inline-icon' }), 'Закрыть'])])
 		]),
 		E('div', { 'class': 'obs-px-editor' }, [
 			E('div', { 'class': 'obs-px-form-grid' }, [

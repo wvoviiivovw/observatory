@@ -154,7 +154,9 @@ function buildQuickPasteCard(ctx, helpers) {
 
 	var rawArea = E('textarea', {
 		'id': 'sm-truba-uri-paste',
-		'class': 'obs-inp obs-mono',
+		'data-focus-key': 'truba-uri-paste',
+		'class': 'obs-inp obs-px-textarea obs-px-mono',
+		'aria-labelledby': 'sm-truba-uri-paste-label',
 		'rows': '3',
 		'placeholder': 'Вставьте ссылку vless://, vmess://, trojan://, ss://, hysteria2://, tuic://, socks:// или конфиг WireGuard / AmneziaWG ([Interface] ... [Peer] ...)'
 	}, state.trubaUriRaw || '');
@@ -164,9 +166,10 @@ function buildQuickPasteCard(ctx, helpers) {
 
 	var customNameIn = E('input', {
 		'type': 'text',
-		'class': 'obs-inp',
-		'style': 'flex:1 1 180px;min-width:150px;',
-		'placeholder': 'Имя узла (необязательно — из ссылки)',
+		'id': 'sm-truba-uri-alias',
+		'data-focus-key': 'truba-uri-alias',
+		'class': 'obs-inp obs-px-input',
+		'placeholder': 'Например: Frankfurt 01',
 		'value': state.trubaUriCustomName || ''
 	});
 	customNameIn.addEventListener('input', function() {
@@ -174,7 +177,12 @@ function buildQuickPasteCard(ctx, helpers) {
 	});
 
 	var detourOpts = buildDetourChoices(cfg, '');
-	var detourSel = E('select', { 'class': 'obs-inp', 'title': 'Цепочка проксирования (Detour), например VLESS поверх WARP' },
+	var detourSel = E('select', {
+		'id': 'sm-truba-uri-detour',
+		'data-focus-key': 'truba-uri-detour',
+		'class': 'obs-inp obs-px-select',
+		'title': 'Цепочка проксирования (Detour), например VLESS поверх WARP'
+	},
 		detourOpts.map(function(d) {
 			return E('option', {
 				'value': d.value,
@@ -270,7 +278,7 @@ function buildQuickPasteCard(ctx, helpers) {
 		'click': function() { doParse(true); }
 	}, state.trubaUriSaving
 		? [icons.svg('spinner', { class: 'obs-inline-icon obs-icon-spin' }), 'Сохранение...']
-		: [icons.svg('plus', { class: 'obs-inline-icon' }), 'Разобрать и добавить узел']);
+		: [icons.svg('plus', { class: 'obs-inline-icon' }), 'Добавить узел']);
 
 	var previewEl = null;
 	if (preview) {
@@ -305,28 +313,39 @@ function buildQuickPasteCard(ctx, helpers) {
 						: [icons.svg('check', { class: 'obs-inline-icon' }), 'Сохранить в конфигурацию'])
 				]),
 				E('pre', {
-					'class': 'obs-mono',
-					'style': 'margin:0;padding:8px;background:var(--obs-bg0);border-radius:6px;font-size:11px;max-height:160px;overflow:auto;'
+					'class': 'obs-mono obs-px-code-block'
 				}, JSON.stringify(ob, null, 2))
 			]);
 		}
 	}
 
-	return E('div', { 'class': 'obs-panel' }, [
+	return E('div', { 'class': 'obs-panel obs-px-import-bar' }, [
 		E('div', { 'class': 'obs-panel-head' }, [
-			E('span', { 'class': 'obs-label' }, 'Быстрый импорт узла (URI / WireGuard / AmneziaWG)'),
+			E('span', { 'class': 'obs-label' }, 'Быстрый импорт узла'),
 			E('div', { 'class': 'right' }, [
-				E('span', { 'class': 'obs-pill info' }, 'VLESS · XHTTP · REALITY · HY2 · TUIC · WG/AWG')
+				E('span', { 'class': 'obs-pill info' }, 'URI · WireGuard · AmneziaWG')
 			])
 		]),
 		E('div', { 'class': 'obs-px-editor' }, utils.notNull([
-			rawArea,
-			E('div', { 'class': 'obs-px-form-row' }, [
-				customNameIn,
-				detourSel,
-				parseBtn,
-				addNowBtn
+			E('div', { 'class': 'obs-px-field' }, [
+				E('label', { 'id': 'sm-truba-uri-paste-label', 'class': 'obs-px-field-label', 'for': 'sm-truba-uri-paste' }, 'Ссылка узла или конфигурация'),
+				E('div', { 'class': 'obs-px-input-with-icon' }, [
+					icons.svg('externalLink', { size: 15 }),
+					rawArea
+				]),
+				E('div', { 'class': 'obs-px-field-hint' }, 'Поддерживаются VLESS, VMess, Trojan, Shadowsocks, Hysteria2, TUIC, SOCKS и текстовые конфиги WG/AWG.')
 			]),
+			E('div', { 'class': 'obs-px-import-options' }, [
+				E('div', { 'class': 'obs-px-field' }, [
+					E('label', { 'class': 'obs-px-field-label', 'for': 'sm-truba-uri-alias' }, 'Псевдоним (необязательно)'),
+					customNameIn
+				]),
+				E('div', { 'class': 'obs-px-field' }, [
+					E('label', { 'class': 'obs-px-field-label', 'for': 'sm-truba-uri-detour' }, 'Цепочка Detour'),
+					detourSel
+				])
+			]),
+			E('div', { 'class': 'obs-px-editor-foot' }, [parseBtn, addNowBtn]),
 			previewEl
 		]))
 	]);
@@ -463,7 +482,12 @@ function buildGroupCreatorEl(ctx, helpers, editGroup, onClose) {
 	return E('div', { 'class': 'obs-panel' }, [
 		E('div', { 'class': 'obs-panel-head' }, [
 			E('span', { 'class': 'obs-label' }, isNew ? 'Создание группы узлов (URLTest / Selector)' : ('Редактирование группы: ' + draft.name)),
-			E('div', { 'class': 'right' }, [enabledSw])
+			E('div', { 'class': 'right' }, [enabledSw, E('button', {
+				'type': 'button',
+				'class': 'obs-chip',
+				'aria-label': 'Закрыть редактор группы',
+				'click': function() { if (!savePending && typeof onClose === 'function') onClose(); }
+			}, [icons.svg('close', { class: 'obs-inline-icon' }), 'Закрыть'])])
 		]),
 		E('div', { 'class': 'obs-px-editor' }, [
 			E('div', { 'class': 'obs-px-form-grid' }, [
@@ -510,21 +534,28 @@ function buildSubscriptionEditorEl(ctx, helpers, editSub, onClose) {
 
 	var nameIn = E('input', {
 		'type': 'text',
-		'class': 'obs-inp',
+		'id': 'sm-truba-sub-name',
+		'data-focus-key': 'truba-sub-name',
+		'class': 'obs-inp obs-px-input',
 		'placeholder': 'Например: Main Provider',
+		'autocomplete': 'off',
 		'value': draft.name
 	});
 	nameIn.addEventListener('input', function() { draft.name = nameIn.value; });
 
 	var urlIn = E('input', {
 		'type': 'url',
-		'class': 'obs-inp obs-mono',
-		'placeholder': 'https://example.com/sub/...',
+		'id': 'sm-truba-sub-url',
+		'data-focus-key': 'truba-sub-url',
+		'class': 'obs-inp obs-px-input obs-px-mono',
+		'placeholder': 'https://provider.example/subscription?token=…',
+		'autocomplete': 'off',
+		'spellcheck': 'false',
 		'value': draft.url
 	});
 	urlIn.addEventListener('input', function() { draft.url = urlIn.value; });
 
-	var fmtSel = E('select', { 'class': 'obs-inp' }, [
+	var fmtSel = E('select', { 'id': 'sm-truba-sub-format', 'class': 'obs-inp obs-px-select' }, [
 		E('option', { 'value': 'auto', 'selected': draft.format === 'auto' ? 'selected' : null }, 'Автоопределение (auto)'),
 		E('option', { 'value': 'base64', 'selected': draft.format === 'base64' ? 'selected' : null }, 'Base64 / URI-список'),
 		E('option', { 'value': 'singbox', 'selected': draft.format === 'singbox' ? 'selected' : null }, 'Sing-box JSON'),
@@ -532,7 +563,7 @@ function buildSubscriptionEditorEl(ctx, helpers, editSub, onClose) {
 	]);
 	fmtSel.addEventListener('change', function() { draft.format = fmtSel.value; });
 
-	var groupModeSel = E('select', { 'class': 'obs-inp' }, [
+	var groupModeSel = E('select', { 'id': 'sm-truba-sub-group-mode', 'class': 'obs-inp obs-px-select' }, [
 		E('option', { 'value': 'urltest', 'selected': draft.group_mode === 'urltest' ? 'selected' : null }, 'URLTest (автовыбор по пингу)'),
 		E('option', { 'value': 'selector', 'selected': draft.group_mode === 'selector' ? 'selected' : null }, 'Selector (ручной выбор узла)')
 	]);
@@ -540,7 +571,8 @@ function buildSubscriptionEditorEl(ctx, helpers, editSub, onClose) {
 
 	var intIn = E('input', {
 		'type': 'number',
-		'class': 'obs-inp',
+		'id': 'sm-truba-sub-update-interval',
+		'class': 'obs-inp obs-px-input obs-px-mono',
 		'min': '1',
 		'max': '720',
 		'value': draft.update_interval_h
@@ -549,7 +581,8 @@ function buildSubscriptionEditorEl(ctx, helpers, editSub, onClose) {
 
 	var incIn = E('input', {
 		'type': 'text',
-		'class': 'obs-inp obs-mono',
+		'id': 'sm-truba-sub-filter-include',
+		'class': 'obs-inp obs-px-input obs-px-mono',
 		'placeholder': 'Regex включения (например NL|DE|FI)',
 		'value': draft.filter_include
 	});
@@ -557,14 +590,15 @@ function buildSubscriptionEditorEl(ctx, helpers, editSub, onClose) {
 
 	var excIn = E('input', {
 		'type': 'text',
-		'class': 'obs-inp obs-mono',
+		'id': 'sm-truba-sub-filter-exclude',
+		'class': 'obs-inp obs-px-input obs-px-mono',
 		'placeholder': 'Traffic|Expire|RU',
 		'value': draft.filter_exclude
 	});
 	excIn.addEventListener('input', function() { draft.filter_exclude = excIn.value; });
 
 	var detourOpts = buildDetourChoices(cfg, '');
-	var detourSel = E('select', { 'class': 'obs-inp' }, detourOpts.map(function(d) {
+	var detourSel = E('select', { 'id': 'sm-truba-sub-detour', 'class': 'obs-inp obs-px-select' }, detourOpts.map(function(d) {
 		return E('option', {
 			'value': d.value,
 			'selected': draft.detour === d.value ? 'selected' : null
@@ -635,47 +669,62 @@ function buildSubscriptionEditorEl(ctx, helpers, editSub, onClose) {
 		}
 	}, [icons.svg('check', { class: 'obs-inline-icon' }), isNew ? 'Добавить подписку' : 'Сохранить подписку']);
 
+	var closeBtn = E('button', {
+		'type': 'button',
+		'class': 'obs-chip',
+		'aria-label': 'Закрыть редактор подписки',
+		'title': 'Закрыть редактор',
+		'click': function() { if (!savePending && typeof onClose === 'function') onClose(); }
+	}, [icons.svg('close', { class: 'obs-inline-icon' }), 'Закрыть']);
+
 	return E('div', { 'class': 'obs-panel' }, [
 		E('div', { 'class': 'obs-panel-head' }, [
-			E('span', { 'class': 'obs-label' }, isNew ? 'Новая подписка (Subscription)' : ('Редактирование подписки: ' + draft.name)),
-			E('div', { 'class': 'right' }, [enabledSw])
+			E('span', { 'class': 'obs-label' }, isNew ? 'Новая подписка' : ('Редактирование: ' + draft.name)),
+			E('div', { 'class': 'right' }, [enabledSw, closeBtn])
 		]),
 		E('div', { 'class': 'obs-px-editor' }, [
 			E('div', { 'class': 'obs-px-form-grid' }, [
 				E('div', { 'class': 'obs-px-field' }, [
-					E('label', { 'class': 'obs-px-field-label' }, 'Название подписки'),
-					nameIn
+					E('label', { 'class': 'obs-px-field-label', 'for': 'sm-truba-sub-name' }, 'Название подписки'),
+					nameIn,
+					E('div', { 'class': 'obs-px-field-hint' }, 'Короткое имя провайдера для карточек и групп.')
 				]),
 				E('div', { 'class': 'obs-px-field' }, [
-					E('label', { 'class': 'obs-px-field-label' }, 'Формат'),
-					fmtSel
-				]),
-				E('div', { 'class': 'obs-px-field' }, [
-					E('label', { 'class': 'obs-px-field-label' }, 'Режим группы узлов'),
-					groupModeSel
-				]),
-				E('div', { 'class': 'obs-px-field' }, [
-					E('label', { 'class': 'obs-px-field-label' }, 'Интервал автообновления (часов)'),
-					intIn
+					E('label', { 'class': 'obs-px-field-label', 'for': 'sm-truba-sub-format' }, 'Формат'),
+					fmtSel,
+					E('div', { 'class': 'obs-px-field-hint' }, 'Auto распознаёт Base64, Sing-box и Clash.')
 				])
 			]),
 			E('div', { 'class': 'obs-px-field' }, [
-				E('label', { 'class': 'obs-px-field-label' }, 'URL подписки'),
-				urlIn
+				E('label', { 'class': 'obs-px-field-label', 'for': 'sm-truba-sub-url' }, 'URL подписки'),
+				urlIn,
+				E('div', { 'class': 'obs-px-field-hint' }, 'Полная HTTPS-ссылка провайдера; токен остаётся только в конфигурации роутера.')
 			]),
 			E('div', { 'class': 'obs-px-form-grid' }, [
 				E('div', { 'class': 'obs-px-field' }, [
-					E('label', { 'class': 'obs-px-field-label' }, 'Фильтр включения (Regex)'),
+					E('label', { 'class': 'obs-px-field-label', 'for': 'sm-truba-sub-group-mode' }, 'Режим группы узлов'),
+					groupModeSel,
+					E('div', { 'class': 'obs-px-field-hint' }, 'URLTest выбирает быстрый узел, Selector — ручной выбор.')
+				]),
+				E('div', { 'class': 'obs-px-field' }, [
+					E('label', { 'class': 'obs-px-field-label', 'for': 'sm-truba-sub-update-interval' }, 'Автообновление, часов'),
+					intIn,
+					E('div', { 'class': 'obs-px-field-hint' }, 'От 1 до 720 часов; переключатель выше включает подписку.')
+				])
+			]),
+			E('div', { 'class': 'obs-px-form-grid' }, [
+				E('div', { 'class': 'obs-px-field' }, [
+					E('label', { 'class': 'obs-px-field-label', 'for': 'sm-truba-sub-filter-include' }, 'Фильтр включения (Regex)'),
 					incIn
 				]),
 				E('div', { 'class': 'obs-px-field' }, [
-					E('label', { 'class': 'obs-px-field-label' }, 'Фильтр исключения (Regex)'),
+					E('label', { 'class': 'obs-px-field-label', 'for': 'sm-truba-sub-filter-exclude' }, 'Фильтр исключения (Regex)'),
 					excIn
-				]),
-				E('div', { 'class': 'obs-px-field' }, [
-					E('label', { 'class': 'obs-px-field-label' }, 'Цепочка Detour для узлов подписки'),
-					detourSel
 				])
+			]),
+			E('div', { 'class': 'obs-px-field' }, [
+				E('label', { 'class': 'obs-px-field-label', 'for': 'sm-truba-sub-detour' }, 'Цепочка Detour для узлов подписки'),
+				detourSel
 			]),
 			E('div', { 'class': 'obs-px-editor-foot' }, [
 				cancelBtn,
@@ -1008,8 +1057,14 @@ function buildProxyNodesPanel(ctx, helpers) {
 				var fillCol = pct >= 95 ? 'var(--obs-red)' : (pct >= 80 ? 'var(--obs-amber)' : 'var(--obs-cyan)');
 				trafficEl = E('div', { 'class': 'obs-px-field' }, utils.notNull([
 					E('div', { 'class': 'obs-bar-row' }, [
-						E('span', { 'class': 'bt' },
-							E('span', { 'class': 'bf', 'style': 'width:' + pct + '%;background:' + fillCol + ';' }))
+						E('span', {
+							'class': 'bt',
+							'role': 'progressbar',
+							'aria-label': 'Использовано трафика',
+							'aria-valuemin': '0',
+							'aria-valuemax': '100',
+							'aria-valuenow': String(pct)
+						}, E('span', { 'class': 'bf', 'style': 'width:' + pct + '%;background:' + fillCol + ';' }))
 					]),
 					E('div', { 'class': 'obs-px-card-head obs-mono' }, utils.notNull([
 						E('span', { 'class': 'obs-px-field-hint' }, utils.fmtBytes(used) + ' / ' + utils.fmtBytes(tot) + ' (' + pct + '%)'),
@@ -1066,17 +1121,19 @@ function buildProxyNodesPanel(ctx, helpers) {
 				'click': doDeleteSub
 			}, [icons.svg('trash', { size: 13, class: 'obs-inline-icon' }), 'Удалить']);
 
-			return E('div', { 'class': 'obs-px-card' + (isEn ? '' : ' is-disabled') }, utils.notNull([
+			return E('div', { 'class': 'obs-px-card' + (isEn ? ' is-active' : ' is-disabled') }, utils.notNull([
 				E('div', { 'class': 'obs-px-card-head' }, [
-					E('strong', { 'class': 'obs-set-title' }, sub.name || sid),
-					E('span', { 'class': 'obs-pill violet' }, String(sub.node_count != null ? sub.node_count : 0) + ' узлов')
+					E('strong', { 'class': 'obs-set-title obs-px-card-title' }, sub.name || sid),
+					E('div', { 'class': 'obs-px-card-meta' }, [
+						E('span', { 'class': 'obs-pill ' + (isEn ? 'ok' : 'dim') }, isEn ? 'Вкл' : 'Выкл'),
+						E('span', { 'class': 'obs-pill violet' }, String(sub.node_count != null ? sub.node_count : 0) + ' узлов')
+					])
 				]),
-				E('div', { 'class': 'obs-px-field-hint obs-mono', 'title': sub.url || '' },
+				E('div', { 'class': 'obs-px-field-hint obs-mono obs-px-subscription-url', 'title': sub.url || '' },
 					utils.middleTruncate(sub.url || '—', 52)),
 				E('div', { 'class': 'obs-px-card-meta' }, utils.notNull([
 					E('span', { 'class': 'obs-pill info' }, 'Формат: ' + (sub.format || 'auto')),
 					E('span', { 'class': 'obs-pill cyan' }, gMode === 'selector' ? 'Selector' : 'URLTest'),
-					!isEn ? E('span', { 'class': 'obs-pill dim' }, 'Выкл') : null,
 					sub.filter_include ? E('span', { 'class': 'obs-pill ok' }, 'Inc: ' + sub.filter_include) : null,
 					sub.filter_exclude ? E('span', { 'class': 'obs-pill dim' }, 'Exc: ' + sub.filter_exclude) : null,
 					sub.detour ? E('span', { 'class': 'obs-pill violet' }, 'Detour → ' + sub.detour) : null
@@ -1085,7 +1142,7 @@ function buildProxyNodesPanel(ctx, helpers) {
 				trafficEl,
 				E('div', { 'class': 'obs-px-card-foot' }, [
 					refreshBtn,
-					E('div', { 'class': 'obs-px-form-row' }, [
+					E('div', { 'class': 'obs-px-card-actions' }, [
 						E('button', {
 							'type': 'button',
 							'class': 'obs-chip',
@@ -1093,7 +1150,7 @@ function buildProxyNodesPanel(ctx, helpers) {
 								state.trubaEditingSub = sub;
 								if (typeof h.renderSubTabPanel === 'function') h.renderSubTabPanel();
 							}
-						}, [icons.svg('edit', { size: 13, class: 'obs-inline-icon' }), 'Изменить']),
+						}, [icons.svg('edit', { size: 13, class: 'obs-inline-icon' }), 'Редактировать']),
 						delBtn
 					])
 				])

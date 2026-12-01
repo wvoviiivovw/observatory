@@ -24,6 +24,8 @@ const RT_TABLE_MAX = 119;
 const RT_TABLE_DEFAULT = 105;
 const CONFLICT_SERVICES = ['podkop', 'homeproxy', 'openclash', 'nikki', 'passwall', 'tachyon', 'sing-box'];
 const SINGBOX_BINS = ['/usr/bin/sing-box-extended', '/usr/bin/podkop-engine', '/usr/bin/sing-box', '/usr/sbin/sing-box', '/opt/bin/sing-box', '/opt/sing-box/sing-box'];
+const ENGINE_INSTALL_STATUS_PATH = RUN_DIR + '/engine_install.json';
+const ENGINE_ALLOWLIST = ['sing-box', 'sing-box-extended', 'podkop-engine'];
 const STAGE_FILES = ['config.json', 'truba_proxy.nft', 'truba_proxy_dns.conf', 'net.json'];
 
 function ensure_dir(path) {
@@ -100,6 +102,40 @@ function find_singbox() {
 	return find_bin(SINGBOX_BINS);
 }
 
+function detect_pkg_mgr() {
+	if (fs.access('/usr/bin/apk', 'x') || fs.access('/sbin/apk', 'x'))
+		return 'apk';
+	if (fs.access('/bin/opkg', 'x') || fs.access('/usr/bin/opkg', 'x'))
+		return 'opkg';
+	return null;
+}
+
+function is_pkg_installed(name) {
+	let mgr = detect_pkg_mgr();
+	if (mgr == 'apk')
+		return run_cmd_status('apk info -e ' + sh_quote(name) + ' >/dev/null 2>&1') == 0;
+	if (mgr == 'opkg') {
+		let out = run_cmd('opkg status ' + sh_quote(name) + ' 2>/dev/null') || '';
+		return index(out, 'Status: install') >= 0;
+	}
+	return false;
+}
+
+function detect_openwrt_arch() {
+	let rel = '';
+	try { rel = fs.readfile('/etc/openwrt_release') || ''; } catch (e) { rel = ''; }
+	let m = match(rel, /DISTRIB_ARCH=['"]?([A-Za-z0-9_.-]+)['"]?/);
+	if (m && m[1])
+		return m[1];
+	let mgr = detect_pkg_mgr();
+	if (mgr == 'apk') {
+		let a = trim(run_cmd('apk --print-arch 2>/dev/null') || '');
+		if (a != '')
+			return a;
+	}
+	return '';
+}
+
 function detect_engine() {
 	let r = { found: false, path: null, version: null, version_family: null, engine_variant: null, tags: [], features: {} };
 	let bin = find_singbox();
@@ -134,8 +170,8 @@ function detect_engine() {
 		}
 		return false;
 	};
-	let is_ext = index(low, 'extended') >= 0 || index(bin, 'extended') >= 0;
-	let is_podkop = index(low, 'podkop') >= 0 || index(bin, 'podkop') >= 0;
+	let is_ext = index(low, 'extended') >= 0 || index(bin, 'extended') >= 0 || is_pkg_installed('sing-box-extended');
+	let is_podkop = index(low, 'podkop') >= 0 || index(bin, 'podkop') >= 0 || is_pkg_installed('podkop-engine') || is_pkg_installed('podkop-engine-full');
 	r.engine_variant = is_ext ? 'sing-box-extended' : (is_podkop ? 'podkop-engine' : 'sing-box');
 	r.features = {
 		with_gvisor: has('with_gvisor'),
@@ -231,6 +267,47 @@ function nft_table_exists() {
 	return run_cmd_status('nft list table inet ' + NFT_TABLE + ' >/dev/null 2>&1') == 0;
 }
 
+function fw4_table_exists() {
+	return run_cmd_status('nft list table inet fw4 >/dev/null 2>&1') == 0;
+}
+
+function remove_fw4_tun_rules(actions) {
+	let chains = ['input', 'forward', 'forward_lan'];
+	let removed = 0;
+	for (let i = 0; i < length(chains); i++) {
+		let chain = chains[i];
+		let out = run_cmd('nft -a list chain inet fw4 ' + chain + ' 2>/dev/null') || '';
+		let lines = split(out, '\n');
+		for (let k = 0; k < length(lines); k++) {
+			if (index(lines[k], 'comment "truba_proxy_tun"') < 0)
+				continue;
+			let h = match(lines[k], / handle ([0-9]+)[ \t]*$/);
+			if (h && run_cmd_status('nft delete rule inet fw4 ' + chain + ' handle ' + h[1] + ' >/dev/null 2>&1') == 0)
+				removed++;
+		}
+	}
+	if (removed > 0)
+		push(actions, 'nft: removed ' + removed + ' truba_proxy_tun fw4 rules');
+}
+
+function sync_fw4_tun_rules(net, actions) {
+	if (!fw4_table_exists())
+		return;
+	remove_fw4_tun_rules(actions);
+	if (!net || net.mode != 'tun' || !net.tun_iface)
+		return;
+	let iface = sh_quote(net.tun_iface);
+	let rules = [
+		'input iifname ' + iface + ' accept',
+		'forward iifname ' + iface + ' accept',
+		'forward oifname ' + iface + ' accept'
+	];
+	for (let i = 0; i < length(rules); i++) {
+		let rc = run_cmd_status('nft insert rule inet fw4 ' + rules[i] + ' comment "truba_proxy_tun" >/dev/null 2>&1');
+		push(actions, 'nft: ' + (rc == 0 ? 'inserted' : 'failed to insert') + ' fw4 ' + rules[i]);
+	}
+}
+
 function copy_file_atomic(src, dst) {
 	let data = null;
 	try { data = fs.readfile(src); } catch (e) { data = null; }
@@ -307,6 +384,8 @@ function remove_nft(actions) {
 		if (run_cmd_status('nft delete table inet ' + NFT_TABLE + ' >/dev/null 2>&1') == 0)
 			push(actions, 'nft: deleted table inet ' + NFT_TABLE);
 	}
+	if (fw4_table_exists())
+		remove_fw4_tun_rules(actions);
 }
 
 function table_in_range(n) {
@@ -418,9 +497,9 @@ function apply_dnsmasq_dropin(dns_conf_path, actions) {
 			push(actions, 'dnsmasq: updated ' + p);
 		}
 	}
-	if (changed && fs.access('/etc/init.d/dnsmasq', 'x')) {
-		system(['/etc/init.d/dnsmasq', 'restart']);
-		push(actions, 'dnsmasq: restarted');
+	if (fs.access('/etc/init.d/dnsmasq', 'x')) {
+		system(['/etc/init.d/dnsmasq', changed ? 'restart' : 'reload']);
+		push(actions, changed ? 'dnsmasq: restarted' : 'dnsmasq: reloaded to flush cache');
 	}
 }
 
@@ -463,13 +542,14 @@ function apply_ip_routing(net, actions) {
 	}
 }
 
-function apply_nft(nft_path, actions) {
+function apply_nft(nft_path, actions, net) {
 	let rc = run_cmd_status('nft -f ' + sh_quote(nft_path) + ' >/dev/null 2>&1');
 	if (rc != 0) {
 		push(actions, 'nft: failed to apply ' + nft_path);
 		return false;
 	}
 	push(actions, 'nft: applied inet ' + NFT_TABLE);
+	sync_fw4_tun_rules(net, actions);
 	return true;
 }
 
@@ -619,7 +699,7 @@ function rollback_last_good(actions) {
 	let net = read_json_file(RUN_DIR + '/net.json');
 	if (net) {
 		apply_ip_routing(net, actions);
-		apply_nft(RUN_DIR + '/truba_proxy.nft', actions);
+		apply_nft(RUN_DIR + '/truba_proxy.nft', actions, net);
 		apply_dnsmasq_dropin(RUN_DIR + '/truba_proxy_dns.conf', actions);
 	}
 	return true;
@@ -738,7 +818,7 @@ function cmd_apply() {
 			push(actions, 'service: restarted truba_proxy');
 		}
 		apply_ip_routing(built.net, actions);
-		let nft_ok = apply_nft(RUN_DIR + '/truba_proxy.nft', actions);
+		let nft_ok = apply_nft(RUN_DIR + '/truba_proxy.nft', actions, built.net);
 		apply_dnsmasq_dropin(RUN_DIR + '/truba_proxy_dns.conf', actions);
 
 		let hc = nft_ok ? health_check(cfg, built.net) : { ok: false, error: 'nft_apply_failed' };
@@ -1153,7 +1233,7 @@ function cmd_apply_net(args) {
 			return;
 		}
 		apply_ip_routing(net, actions);
-		let nft_ok = apply_nft(RUN_DIR + '/truba_proxy.nft', actions);
+		let nft_ok = apply_nft(RUN_DIR + '/truba_proxy.nft', actions, net);
 		apply_dnsmasq_dropin(RUN_DIR + '/truba_proxy_dns.conf', actions);
 		do_sync_cron(cfg, actions);
 		if (!no_lock) release_lock();
@@ -1225,6 +1305,301 @@ function cmd_restore() {
 	emit({ ok: true, actions: actions });
 }
 
+// ---------- engine installation ----------
+
+function is_allowed_engine(name) {
+	if (type(name) != 'string')
+		return false;
+	for (let i = 0; i < length(ENGINE_ALLOWLIST); i++) {
+		if (ENGINE_ALLOWLIST[i] == name)
+			return true;
+	}
+	return false;
+}
+
+function self_pid() {
+	let s = read_trimmed('/proc/self/stat');
+	if (s) {
+		let p = split(s, ' ');
+		let n = int(p[0]);
+		if (n > 0)
+			return n;
+	}
+	return 0;
+}
+
+function write_engine_install_status(obj) {
+	ensure_dir(RUN_DIR);
+	let tmp = ENGINE_INSTALL_STATUS_PATH + '.tmp';
+	try {
+		fs.writefile(tmp, sprintf('%J\n', obj));
+		fs.rename(tmp, ENGINE_INSTALL_STATUS_PATH);
+	} catch (e) {}
+}
+
+function read_engine_install_status() {
+	let st = read_json_file(ENGINE_INSTALL_STATUS_PATH);
+	if (type(st) != 'object')
+		return { ok: true, state: 'idle' };
+	if (st.state == 'running') {
+		let p = int(st.pid || 0);
+		let age = time() - int(st.updated_at || st.started_at || 0);
+		if ((p > 0 && !fs.access('/proc/' + p, 'r')) || (p == 0 && age > 30)) {
+			st.state = 'error';
+			st.ok = false;
+			st.error = st.error || 'installer_exited_unexpectedly';
+			st.step = 'Процесс установки завершился аварийно';
+			st.updated_at = time();
+			write_engine_install_status(st);
+		}
+	}
+	return st;
+}
+
+function http_download_file(url, out_path, timeout_sec) {
+	let t = int(timeout_sec || 120);
+	let curl = find_bin(['/usr/bin/curl']);
+	if (curl) {
+		return run_cmd_status(sh_quote(curl) + ' -fsSL --retry 2 --retry-delay 1 --connect-timeout 15 --max-time ' + t +
+			' -A ' + sh_quote('truba-proxy/1.0') + ' -o ' + sh_quote(out_path) + ' ' + sh_quote(url) + ' >/dev/null 2>&1') == 0;
+	}
+	return run_cmd_status('uclient-fetch -q -T ' + t + ' -O ' + sh_quote(out_path) + ' ' + sh_quote(url) + ' >/dev/null 2>&1') == 0;
+}
+
+function find_github_openwrt_asset(repo, prefix, arch, ext) {
+	let api_url = 'https://api.github.com/repos/' + repo + '/releases/latest';
+	let tmp = '/tmp/truba_gh_rel.json';
+	try { fs.unlink(tmp); } catch (e) {}
+	if (!http_download_file(api_url, tmp, 30))
+		return { ok: false, error: 'github_api_failed', detail: 'Не удалось получить список релизов ' + repo };
+	let raw = null;
+	try { raw = fs.readfile(tmp); } catch (e) { raw = null; }
+	try { fs.unlink(tmp); } catch (e) {}
+	let rel = null;
+	try { rel = json(raw || ''); } catch (e) { rel = null; }
+	if (type(rel) != 'object' || type(rel.assets) != 'array')
+		return { ok: false, error: 'github_bad_json', detail: 'Некорректный ответ GitHub API' };
+
+	let candidates = [arch];
+	if (arch == 'riscv64_riscv64')
+		push(candidates, 'riscv64_generic');
+
+	let suffix_ext = '.' + ext;
+	for (let c = 0; c < length(candidates); c++) {
+		let want_suffix = '_openwrt_' + candidates[c] + suffix_ext;
+		for (let i = 0; i < length(rel.assets); i++) {
+			let a = rel.assets[i];
+			let nm = (type(a) == 'object' && type(a.name) == 'string') ? a.name : '';
+			if (nm == '')
+				continue;
+			if (substr(nm, 0, length(prefix)) == prefix &&
+				length(nm) > length(want_suffix) &&
+				substr(nm, length(nm) - length(want_suffix)) == want_suffix) {
+				return {
+					ok: true,
+					tag: rel.tag_name || '',
+					name: nm,
+					url: a.browser_download_url || '',
+					size: int(a.size || 0)
+				};
+			}
+		}
+	}
+	return { ok: false, error: 'asset_not_found', detail: 'Пакет для архитектуры ' + arch + ' (' + suffix_ext + ') не найден в релизе ' + (rel.tag_name || repo) };
+}
+
+function cmd_engine_install_status() {
+	emit(read_engine_install_status());
+}
+
+function cmd_install_engine(variant) {
+	if (!is_allowed_engine(variant)) {
+		let err = { ok: false, state: 'error', error: 'invalid_engine', detail: 'Неизвестный движок: ' + (variant || '') };
+		write_engine_install_status(err);
+		emit(err);
+		return;
+	}
+	let pid = self_pid();
+	let started = time();
+	let set_step = function(step, extra) {
+		let o = {
+			ok: true,
+			state: 'running',
+			target: variant,
+			pid: pid,
+			step: step,
+			started_at: started,
+			updated_at: time()
+		};
+		if (type(extra) == 'object') {
+			for (let k in extra)
+				o[k] = extra[k];
+		}
+		write_engine_install_status(o);
+	};
+
+	set_step('Определение архитектуры и пакетного менеджера...');
+	let mgr = detect_pkg_mgr();
+	let arch = detect_openwrt_arch();
+	if (!mgr) {
+		let err = { ok: false, state: 'error', target: variant, error: 'no_pkg_manager', detail: 'Не найден apk или opkg', finished_at: time() };
+		write_engine_install_status(err);
+		emit(err);
+		return;
+	}
+	if (variant != 'sing-box' && arch == '') {
+		let err = { ok: false, state: 'error', target: variant, error: 'unknown_arch', detail: 'Не удалось определить архитектуру OpenWrt (DISTRIB_ARCH)', finished_at: time() };
+		write_engine_install_status(err);
+		emit(err);
+		return;
+	}
+
+	let ext = (mgr == 'apk') ? 'apk' : 'ipk';
+	let pkg_file = '/tmp/truba_engine_install.' + ext;
+	let pkg_name = variant;
+	let release_tag = '';
+	try { fs.unlink(pkg_file); } catch (e) {}
+
+	if (variant == 'sing-box-extended' || variant == 'podkop-engine') {
+		let repo = (variant == 'sing-box-extended') ? 'shtorm-7/sing-box-extended' : 'podkop-net/podkop-engine';
+		set_step('Поиск последнего релиза ' + repo + ' (' + arch + ')...');
+		// For podkop-engine, prefer podkop-engine-full (includes TUN, gVisor, WireGuard); fall back to slim podkop-engine only if full is unavailable.
+		let found = (variant == 'podkop-engine')
+			? find_github_openwrt_asset(repo, 'podkop-engine-full_', arch, ext)
+			: find_github_openwrt_asset(repo, variant + '_', arch, ext);
+		if (variant == 'podkop-engine' && (!found.ok || !found.url))
+			found = find_github_openwrt_asset(repo, 'podkop-engine_', arch, ext);
+		if (!found.ok || !found.url) {
+			let err = { ok: false, state: 'error', target: variant, error: found.error || 'asset_not_found', detail: found.detail || 'Пакет не найден', finished_at: time() };
+			write_engine_install_status(err);
+			emit(err);
+			return;
+		}
+		pkg_name = found.name;
+		release_tag = found.tag || '';
+		set_step('Скачивание ' + pkg_name + '...', { release: release_tag, package: pkg_name });
+		if (!http_download_file(found.url, pkg_file, 180) || !fs.access(pkg_file, 'r')) {
+			try { fs.unlink(pkg_file); } catch (e) {}
+			let err = { ok: false, state: 'error', target: variant, error: 'download_failed', detail: 'Не удалось скачать ' + pkg_name, finished_at: time() };
+			write_engine_install_status(err);
+			emit(err);
+			return;
+		}
+	}
+
+	let was_running = managed_pid() > 0;
+	set_step('Остановка текущего ядра и замена пакета...', { release: release_tag, package: pkg_name });
+	if (was_running && fs.access(INIT_SCRIPT, 'x'))
+		system([INIT_SCRIPT, 'stop']);
+	if (fs.access('/etc/init.d/sing-box', 'x')) {
+		system(['/etc/init.d/sing-box', 'stop']);
+		system(['/etc/init.d/sing-box', 'disable']);
+	}
+	sleep_ms(300);
+
+	// Remove any other sing-box variant packages (and scrub stale /etc/apk/world entries) to prevent conflicts
+	let keep_pkg = (variant == 'podkop-engine' && substr(pkg_name, 0, 19) == 'podkop-engine-full_') ? 'podkop-engine-full' : variant;
+	let others = ['sing-box', 'sing-box-extended', 'podkop-engine', 'podkop-engine-full'];
+	for (let i = 0; i < length(others); i++) {
+		if (others[i] == keep_pkg)
+			continue;
+		if (mgr == 'apk') {
+			run_cmd_status('apk del --no-interactive ' + sh_quote(others[i]) + ' >/dev/null 2>&1');
+		} else if (is_pkg_installed(others[i])) {
+			run_cmd_status('opkg remove ' + sh_quote(others[i]) + ' >/dev/null 2>&1');
+		}
+	}
+
+	let install_cmd = '';
+	if (variant == 'sing-box') {
+		set_step('Обновление индекса и установка sing-box из репозитория OpenWrt...');
+		if (mgr == 'apk')
+			install_cmd = 'apk update >/dev/null 2>&1 && apk add --no-interactive sing-box 2>&1';
+		else
+			install_cmd = 'opkg update >/dev/null 2>&1 && opkg install sing-box 2>&1';
+	} else {
+		set_step('Установка ' + pkg_name + '...', { release: release_tag, package: pkg_name });
+		if (mgr == 'apk')
+			install_cmd = 'apk add --no-interactive --allow-untrusted ' + sh_quote(pkg_file) + ' 2>&1';
+		else
+			install_cmd = 'opkg install --force-reinstall ' + sh_quote(pkg_file) + ' 2>&1';
+	}
+
+	let install_out = run_cmd(install_cmd) || '';
+	let install_ok = is_pkg_installed(keep_pkg) || (variant == 'podkop-engine' && is_pkg_installed('podkop-engine')) || (variant == 'sing-box' && find_singbox() != null);
+	try { fs.unlink(pkg_file); } catch (e) {}
+	if (!install_ok && mgr == 'apk') {
+		// Clean up any orphaned local-apk pin left in /etc/apk/world after a failed extract (e.g. ENOSPC)
+		run_cmd_status('apk del --no-interactive ' + sh_quote(keep_pkg) + ' >/dev/null 2>&1');
+	}
+
+	// Ensure stock sing-box init service stays disabled so truba_proxy owns the daemon
+	if (fs.access('/etc/init.d/sing-box', 'x')) {
+		system(['/etc/init.d/sing-box', 'stop']);
+		system(['/etc/init.d/sing-box', 'disable']);
+	}
+
+	let det = detect_engine();
+	if (!install_ok || !det.found) {
+		if (was_running && det.found && fs.access(INIT_SCRIPT, 'x'))
+			system([INIT_SCRIPT, 'start']);
+		let tail = substr(trim(install_out), -320);
+		let err = {
+			ok: false,
+			state: 'error',
+			target: variant,
+			error: 'install_failed',
+			detail: tail != '' ? tail : ('Установка ' + variant + ' не удалась'),
+			engine: det,
+			finished_at: time()
+		};
+		write_engine_install_status(err);
+		emit(err);
+		return;
+	}
+
+	// Persist selected engine to UCI
+	try {
+		let c = uci.cursor();
+		let sec = (c.get('truba_proxy', 'settings') != null) ? 'settings' : 'global';
+		c.set('truba_proxy', sec, 'engine', variant);
+		c.commit('truba_proxy');
+	} catch (e) {}
+
+	let restarted = false;
+	let restart_error = null;
+	let cur_cfg = get_raw_config();
+	let should_run = was_running || (cur_cfg && cur_cfg.global && cur_cfg.global.mode == 'managed' && cur_cfg.global.enabled == '1');
+	if (should_run) {
+		set_step('Перезапуск Managed-прокси на ' + (det.engine_variant || variant) + '...', { release: release_tag, package: pkg_name });
+		let apply_out = run_cmd('/usr/libexec/truba_proxy.uc apply 2>/dev/null') || '';
+		let apply_j = null;
+		try { apply_j = json(trim(apply_out)); } catch (e) { apply_j = null; }
+		if (type(apply_j) == 'object' && apply_j.ok == true) {
+			restarted = true;
+		} else {
+			restart_error = (type(apply_j) == 'object' && type(apply_j.errors) == 'array' && length(apply_j.errors) > 0)
+				? apply_j.errors[0]
+				: ((type(apply_j) == 'object' && apply_j.error) ? apply_j.error : 'apply_failed');
+		}
+	}
+
+	let done = {
+		ok: true,
+		state: 'done',
+		target: variant,
+		release: release_tag,
+		package: pkg_name,
+		engine: det,
+		restarted: restarted,
+		restart_error: restart_error,
+		step: 'Установлен ' + (det.engine_variant || variant) + (det.version ? (' v' + det.version) : ''),
+		finished_at: time()
+	};
+	write_engine_install_status(done);
+	emit(done);
+}
+
 // ---------- main ----------
 
 let argv = (type(ARGV) == 'array') ? ARGV : [];
@@ -1265,7 +1640,11 @@ else if (sub == 'apply-net')
 	cmd_apply_net(rest);
 else if (sub == 'stop-net')
 	cmd_stop_net(rest);
+else if (sub == 'install-engine')
+	cmd_install_engine(rest[0] || '');
+else if (sub == 'engine-install-status')
+	cmd_engine_install_status();
 else {
-	emit({ ok: false, error: 'usage: truba_proxy.uc status|conflicts|parse-uri|compile|validate|preview|apply|reload|update-subs|update-rulesets|update-geo|inspect-geo|sync-cron|update-all|gen-warp|restore|apply-net|stop-net' });
+	emit({ ok: false, error: 'usage: truba_proxy.uc status|conflicts|parse-uri|compile|validate|preview|apply|reload|update-subs|update-rulesets|update-geo|inspect-geo|sync-cron|update-all|gen-warp|restore|apply-net|stop-net|install-engine|engine-install-status' });
 	exit(1);
 }
