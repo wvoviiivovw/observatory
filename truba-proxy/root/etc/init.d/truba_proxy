@@ -5,6 +5,8 @@ START=96
 STOP=10
 
 CONF_FILE="/tmp/truba_proxy/config.json"
+NET_FILE="/tmp/truba_proxy/net.json"
+NFT_FILE="/tmp/truba_proxy/truba_proxy.nft"
 ORCH_UC="/usr/libexec/truba_proxy.uc"
 
 find_singbox_bin() {
@@ -22,11 +24,18 @@ start_service() {
 	mode="$(uci -q get truba_proxy.settings.mode || echo "external")"
 	enabled="$(uci -q get truba_proxy.settings.enabled || echo "0")"
 
-	[ "$mode" = "managed" ] || exit 0
-	[ "$enabled" = "1" ] || exit 0
+	[ "$mode" = "managed" ] || return 0
+	[ "$enabled" = "1" ] || return 0
 
-	if [ ! -f "$CONF_FILE" ] && [ -x "$ORCH_UC" ]; then
-		ucode "$ORCH_UC" compile 2>/dev/null || ucode "$ORCH_UC" prepare 2>/dev/null || true
+	if [ "${TRUBA_APPLYING:-0}" != "1" ] && [ -x "$ORCH_UC" ]; then
+		if [ ! -f "$CONF_FILE" ] || [ ! -f "$NET_FILE" ] || [ ! -f "$NFT_FILE" ]; then
+			ucode "$ORCH_UC" compile >/dev/null 2>&1 || true
+		fi
+	fi
+
+	if [ ! -f "$CONF_FILE" ]; then
+		logger -t truba_proxy "config.json missing; aborting start"
+		return 1
 	fi
 
 	local singbox_bin
@@ -59,10 +68,14 @@ start_service() {
 	fi
 
 	procd_close_instance
+
+	if [ "${TRUBA_APPLYING:-0}" != "1" ] && [ -x "$ORCH_UC" ]; then
+		( ucode "$ORCH_UC" apply-net </dev/null >/dev/null 2>&1 ) &
+	fi
 }
 
 stop_service() {
-	if [ -x "$ORCH_UC" ]; then
+	if [ "${TRUBA_APPLYING:-0}" != "1" ] && [ -x "$ORCH_UC" ]; then
 		ucode "$ORCH_UC" stop-net >/dev/null 2>&1 || true
 	fi
 }

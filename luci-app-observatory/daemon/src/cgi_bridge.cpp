@@ -350,8 +350,10 @@ int run_cgi_bridge() {
 	int timeout_ms = 4000;
 	if (ep == "proxy_geo_upload") {
 		timeout_ms = 30000;
+	} else if (ep == "rpc") {
+		timeout_ms = 70000;
 	} else if (ep == "proxy_maintenance" || ep == "proxy_provider_update" ||
-	    ep == "proxy_delay" || ep == "proxy_close_batch" || ep == "rpc") {
+	    ep == "proxy_delay" || ep == "proxy_close_batch") {
 		timeout_ms = 15000;
 	}
 	int64_t deadline = now_steady_ms() + timeout_ms;

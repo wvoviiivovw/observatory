@@ -18,7 +18,10 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <map>
 #include <thread>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace sm {
@@ -756,7 +759,7 @@ bool extract_clash_from_json_cfg(std::string_view raw, std::string& host_out,
 			ctrl = v->as_str();
 		}
 	}
-	if (sec.empty()) {
+	if (!ca && sec.empty()) {
 		if (const JsonVal* s = root.get("secret")) {
 			sec = s->as_str();
 		}
@@ -951,7 +954,7 @@ bool contains_ci(std::string_view hay_lc, std::string_view needle_lc) noexcept {
 
 std::string detect_init_service() {
 	static constexpr const char* kAllowlist[] = {
-		"podkop", "sing-box", "mihomo", "homeproxy", "nikki", "openclash", "passwall"
+		"truba_proxy", "podkop", "sing-box", "mihomo", "homeproxy", "nikki", "openclash", "passwall"
 	};
 	std::string first_exec;
 	for (const char* svc : kAllowlist) {
@@ -964,6 +967,301 @@ std::string detect_init_service() {
 		}
 	}
 	return first_exec;
+}
+
+std::string detect_init_service_fast() {
+	static constexpr const char* kAllowlist[] = {
+		"truba_proxy", "podkop", "sing-box", "mihomo", "homeproxy", "nikki", "openclash", "passwall"
+	};
+	for (const char* svc : kAllowlist) {
+		std::string script = std::string("/etc/init.d/") + svc;
+		if (::access(script.c_str(), X_OK) == 0) {
+			return std::string(svc);
+		}
+	}
+	return {};
+}
+
+std::string build_monitoring_disabled_json() {
+	return R"({"ok":false,"schema_version":2,"monitoring_enabled":false,"clash_monitor_enabled":false,"status":"disabled","error":"Clash API monitoring is disabled","message":"Clash API monitoring is disabled"})";
+}
+
+bool is_ssrf_blocked_ipv4(uint32_t v, bool allow_fakeip = false) noexcept {
+	const uint32_t o1 = (v >> 24) & 0xFFu;
+	const uint32_t o2 = (v >> 16) & 0xFFu;
+	if (o1 == 0) return true;                                // 0.0.0.0/8 unspecified
+	if (o1 == 10) return true;                               // 10.0.0.0/8 RFC1918
+	if (o1 == 100 && (o2 >= 64 && o2 <= 127)) return true;   // 100.64.0.0/10 CGNAT
+	if (o1 == 127) return true;                              // 127.0.0.0/8 loopback
+	if (o1 == 169 && o2 == 254) return true;                 // 169.254.0.0/16 link-local / metadata
+	if (o1 == 172 && (o2 >= 16 && o2 <= 31)) return true;    // 172.16.0.0/12 RFC1918
+	if (o1 == 192 && o2 == 168) return true;                 // 192.168.0.0/16 RFC1918
+	if (!allow_fakeip && o1 == 198 && (o2 == 18 || o2 == 19)) return true; // 198.18.0.0/15 FakeIP / benchmark
+	if (o1 >= 224) return true;                              // multicast / reserved / broadcast
+	return false;
+}
+
+bool is_ssrf_blocked_ipv6(const struct in6_addr& a6, bool allow_fakeip = false) noexcept {
+	bool all_zero_15 = true;
+	for (int i = 0; i < 15; ++i) {
+		if (a6.s6_addr[i] != 0) {
+			all_zero_15 = false;
+			break;
+		}
+	}
+	if (all_zero_15 && (a6.s6_addr[15] == 0 || a6.s6_addr[15] == 1)) return true;  // :: and ::1
+	if (a6.s6_addr[0] == 0xFE && (a6.s6_addr[1] & 0xC0) == 0x80) return true;     // fe80::/10
+	if ((a6.s6_addr[0] & 0xFE) == 0xFC) return true;                              // fc00::/7 ULA
+	if (a6.s6_addr[0] == 0xFF) return true;                                       // ff00::/8 multicast
+	bool is_v4mapped = true;
+	for (int i = 0; i < 10; ++i) {
+		if (a6.s6_addr[i] != 0) {
+			is_v4mapped = false;
+			break;
+		}
+	}
+	if (is_v4mapped && a6.s6_addr[10] == 0xFF && a6.s6_addr[11] == 0xFF) {
+		uint32_t v4 = (static_cast<uint32_t>(a6.s6_addr[12]) << 24) |
+		              (static_cast<uint32_t>(a6.s6_addr[13]) << 16) |
+		              (static_cast<uint32_t>(a6.s6_addr[14]) << 8) |
+		              static_cast<uint32_t>(a6.s6_addr[15]);
+		if (is_ssrf_blocked_ipv4(v4, allow_fakeip)) return true;
+	}
+	return false;
+}
+
+std::string extract_url_host_lower(std::string_view url) {
+	url = trim_sv(url);
+	std::string low_pfx = to_lower_ascii(url.substr(0, std::min<size_t>(url.size(), 8)));
+	if (low_pfx.rfind("http://", 0) == 0) url.remove_prefix(7);
+	else if (low_pfx.rfind("https://", 0) == 0) url.remove_prefix(8);
+	else return {};
+	size_t auth_end = url.find_first_of("/?#");
+	std::string_view authority = (auth_end == std::string_view::npos) ? url : url.substr(0, auth_end);
+	if (authority.empty()) return {};
+	if (authority.front() == '[') {
+		size_t rb = authority.find(']');
+		if (rb == std::string_view::npos || rb <= 1) return {};
+		return to_lower_ascii(authority.substr(1, rb - 1));
+	}
+	size_t col = authority.rfind(':');
+	return to_lower_ascii((col == std::string_view::npos) ? authority : authority.substr(0, col));
+}
+
+bool delay_url_resolves_to_private(std::string_view url) {
+	std::string h = extract_url_host_lower(url);
+	if (h.empty() || is_valid_ipv4(h) || is_valid_ipv6(h)) return false;
+
+	// Check /etc/hosts first (instant, no network)
+	if (std::string mapped = lookup_etc_hosts(h); !mapped.empty()) {
+		struct in_addr a4 {};
+		struct in6_addr a6 {};
+		if (::inet_pton(AF_INET, mapped.c_str(), &a4) == 1 && is_ssrf_blocked_ipv4(ntohl(a4.s_addr), true)) {
+			return true;
+		}
+		if (::inet_pton(AF_INET6, mapped.c_str(), &a6) == 1 && is_ssrf_blocked_ipv6(a6, true)) {
+			return true;
+		}
+	}
+
+	// Best-effort DNS resolution check against loopback/RFC1918/link-local/ULA (allows 198.18.0.0/15 FakeIP)
+	struct addrinfo hints {};
+	hints.ai_family = AF_UNSPEC;
+	hints.ai_socktype = SOCK_STREAM;
+	struct addrinfo* res = nullptr;
+	if (::getaddrinfo(h.c_str(), nullptr, &hints, &res) == 0 && res) {
+		bool blocked = false;
+		for (struct addrinfo* p = res; p; p = p->ai_next) {
+			if (p->ai_family == AF_INET) {
+				auto* sin = reinterpret_cast<const struct sockaddr_in*>(p->ai_addr);
+				if (is_ssrf_blocked_ipv4(ntohl(sin->sin_addr.s_addr), true)) {
+					blocked = true;
+					break;
+				}
+			} else if (p->ai_family == AF_INET6) {
+				auto* sin6 = reinterpret_cast<const struct sockaddr_in6*>(p->ai_addr);
+				if (is_ssrf_blocked_ipv6(sin6->sin6_addr, true)) {
+					blocked = true;
+					break;
+				}
+			}
+		}
+		::freeaddrinfo(res);
+		return blocked;
+	}
+	return false;
+}
+
+struct SingboxRuleMatch {
+	bool matched{false};
+	std::vector<std::string> rulesets;
+};
+
+void split_sb_values(std::string_view val_sv, std::vector<std::string>& out) {
+	val_sv = trim_sv(val_sv);
+	if (val_sv.size() >= 2 && val_sv.front() == '[' && val_sv.back() == ']') {
+		val_sv = trim_sv(val_sv.substr(1, val_sv.size() - 2));
+	}
+	size_t p = 0;
+	while (p < val_sv.size()) {
+		while (p < val_sv.size() && (val_sv[p] == ' ' || val_sv[p] == '\t' || val_sv[p] == ',')) ++p;
+		if (p >= val_sv.size()) break;
+		size_t q = p;
+		while (q < val_sv.size() && val_sv[q] != ' ' && val_sv[q] != '\t' && val_sv[q] != ',') ++q;
+		std::string_view tok = unquote_sv(trim_sv(val_sv.substr(p, q - p)));
+		if (!tok.empty()) out.emplace_back(tok);
+		p = q;
+	}
+}
+
+bool match_sb_domain_exact(std::string_view norm_target, std::string_view cand) {
+	std::string c = to_lower_ascii(trim_sv(cand));
+	while (c.size() > 1 && c.back() == '.') c.pop_back();
+	return !c.empty() && norm_target == c;
+}
+
+bool match_sb_domain_suffix(std::string_view norm_target, std::string_view cand) {
+	std::string c = to_lower_ascii(trim_sv(cand));
+	while (c.size() > 1 && c.back() == '.') c.pop_back();
+	if (!c.empty() && c.front() == '.') c.erase(0, 1);
+	if (c.empty()) return false;
+	return norm_target == c ||
+	       (norm_target.size() > c.size() &&
+	        norm_target.ends_with(c) &&
+	        norm_target[norm_target.size() - c.size() - 1] == '.');
+}
+
+bool match_sb_domain_keyword(std::string_view norm_target, std::string_view cand) {
+	std::string c = to_lower_ascii(trim_sv(cand));
+	return !c.empty() && norm_target.find(c) != std::string_view::npos;
+}
+
+bool eval_singbox_clause(std::string_view key, std::string_view val, bool inverted,
+                         std::string_view norm_target, bool is_v4, bool is_v6,
+                         bool& is_target_clause_out, std::vector<std::string>& rulesets_out) {
+	is_target_clause_out = false;
+	std::string k = to_lower_ascii(trim_sv(key));
+	std::vector<std::string> vals;
+	split_sb_values(val, vals);
+
+	if (k == "rule_set" || k == "rule-set") {
+		if (!inverted) {
+			for (const auto& rs : vals) {
+				if (!rs.empty()) rulesets_out.push_back(rs);
+			}
+		}
+		return false;
+	}
+
+	if (k == "domain") {
+		is_target_clause_out = true;
+		if (is_v4 || is_v6 || inverted) return false;
+		for (const auto& v : vals) {
+			if (match_sb_domain_exact(norm_target, v)) return true;
+		}
+		return false;
+	}
+	if (k == "domain_suffix" || k == "domain-suffix") {
+		is_target_clause_out = true;
+		if (is_v4 || is_v6 || inverted) return false;
+		for (const auto& v : vals) {
+			if (match_sb_domain_suffix(norm_target, v)) return true;
+		}
+		return false;
+	}
+	if (k == "domain_keyword" || k == "domain-keyword") {
+		is_target_clause_out = true;
+		if (is_v4 || is_v6 || inverted) return false;
+		for (const auto& v : vals) {
+			if (match_sb_domain_keyword(norm_target, v)) return true;
+		}
+		return false;
+	}
+	if (k == "ip_cidr" || k == "ip-cidr") {
+		is_target_clause_out = true;
+		if ((!is_v4 && !is_v6) || inverted) return false;
+		for (const auto& v : vals) {
+			if (is_v4 && ProxyApiClient::match_cidr_v4(norm_target, v)) return true;
+			if (is_v6 && ProxyApiClient::match_cidr_v6(norm_target, v)) return true;
+		}
+		return false;
+	}
+	return false;
+}
+
+SingboxRuleMatch eval_singbox_payload(std::string_view payload, bool is_logical,
+                                      std::string_view norm_target, bool is_v4, bool is_v6) {
+	SingboxRuleMatch res;
+	std::string_view sv = trim_sv(payload);
+	if (sv.empty()) return res;
+	// Do not falsely match top-level inverted logical rules like !(...)
+	if (sv.front() == '!' && sv.size() > 1 && sv[1] == '(') return res;
+
+	bool logical_or = false;
+	if (is_logical) {
+		if (sv.find("||") != std::string_view::npos && sv.find("&&") == std::string_view::npos) {
+			logical_or = true;
+		}
+	}
+
+	bool any_target_clause = false;
+	bool any_matched = false;
+	bool all_matched = true;
+
+	size_t i = 0;
+	while (i < sv.size()) {
+		while (i < sv.size() && (sv[i] == ' ' || sv[i] == '\t' || sv[i] == '(' || sv[i] == ')' ||
+		                         sv[i] == '&' || sv[i] == '|' || sv[i] == ',')) {
+			++i;
+		}
+		if (i >= sv.size()) break;
+
+		bool inv = false;
+		if (sv[i] == '!') {
+			inv = true;
+			++i;
+		}
+		size_t kstart = i;
+		while (i < sv.size() && (std::isalnum(static_cast<unsigned char>(sv[i])) || sv[i] == '_' || sv[i] == '-')) {
+			++i;
+		}
+		if (i == kstart || i >= sv.size() || sv[i] != '=') {
+			// Skip unrecognized token
+			while (i < sv.size() && sv[i] != ' ' && sv[i] != '\t' && sv[i] != '(' && sv[i] != ')' &&
+			       sv[i] != '&' && sv[i] != '|') {
+				++i;
+			}
+			continue;
+		}
+		std::string_view key = sv.substr(kstart, i - kstart);
+		++i;  // skip '='
+
+		size_t vstart = i;
+		if (i < sv.size() && sv[i] == '[') {
+			++i;
+			while (i < sv.size() && sv[i] != ']') ++i;
+			if (i < sv.size() && sv[i] == ']') ++i;
+		} else {
+			while (i < sv.size() && sv[i] != ' ' && sv[i] != '\t' && sv[i] != ')' &&
+			       sv[i] != '&' && sv[i] != '|') {
+				++i;
+			}
+		}
+		std::string_view val = sv.substr(vstart, i - vstart);
+
+		bool is_target_clause = false;
+		bool matched = eval_singbox_clause(key, val, inv, norm_target, is_v4, is_v6, is_target_clause, res.rulesets);
+		if (is_target_clause) {
+			any_target_clause = true;
+			if (matched) any_matched = true;
+			else all_matched = false;
+		}
+	}
+
+	if (any_target_clause) {
+		res.matched = logical_or ? any_matched : all_matched;
+	}
+	return res;
 }
 
 std::string rcode_to_status_str(int64_t rcode) {
@@ -1013,6 +1311,7 @@ void ProxyApiClient::configure(std::string url_or_hostport, std::string secret, 
 	cfg_monitoring_enabled_ = monitoring_enabled;
 	hint_host_.clear();
 	hint_port_ = 0;
+	hint_secret_.clear();
 	disc_host_.clear();
 	disc_port_ = 0;
 	disc_secret_.clear();
@@ -1025,20 +1324,31 @@ void ProxyApiClient::configure(std::string url_or_hostport, std::string secret, 
 	live_total_dl_ = 0;
 	live_total_ul_ = 0;
 	live_active_conns_ = 0;
+	has_prev_data_ = false;
+	prev_data_dl_ = 0;
+	prev_data_ul_ = 0;
+	prev_data_ts_ms_ = 0;
 	if (reconfigured || !monitoring_enabled) live_ring_.clear();
 }
 
-void ProxyApiClient::set_discovered_hint(std::string_view api_url) {
+void ProxyApiClient::set_discovered_hint(std::string_view api_url, std::string_view secret) {
 	std::string h;
 	uint16_t p = 0;
 	if (!parse_clash_url(api_url, h, p) || h.empty() || p == 0) return;
 
+	std::string clean_sec(trim_sv(secret));
+	if (has_crlf_or_nul(clean_sec)) clean_sec.clear();
+
 	std::lock_guard<std::mutex> lk(mu_);
 	if (!cfg_monitoring_enabled_ || !cfg_url_.empty()) return;
-	if (hint_host_ == h && hint_port_ == p) return;
+	const bool changed = (hint_host_ != h || hint_port_ != p ||
+	                      (!clean_sec.empty() && hint_secret_ != clean_sec));
+	if (!changed) return;
 	hint_host_ = std::move(h);
 	hint_port_ = p;
-	if (disc_host_ != hint_host_ || disc_port_ != hint_port_) {
+	if (!clean_sec.empty()) hint_secret_ = std::move(clean_sec);
+	if (disc_host_ != hint_host_ || disc_port_ != hint_port_ ||
+	    (!hint_secret_.empty() && disc_secret_ != hint_secret_)) {
 		last_discover_ms_ = 0;
 		last_stream_sample_ms_ = 0;
 		endpoint_epoch_.fetch_add(1, std::memory_order_release);
@@ -1050,6 +1360,7 @@ void ProxyApiClient::invalidate_discovery() {
 	last_discover_ms_ = 0;
 	hint_host_.clear();
 	hint_port_ = 0;
+	hint_secret_.clear();
 }
 
 bool ProxyApiClient::has_endpoint() const {
@@ -1131,8 +1442,9 @@ ProxyApiClient::Endpoint ProxyApiClient::resolve_endpoint() {
 	std::string cand_host;
 	uint16_t cand_port = 0;
 
-	// 2) Probe local Mihomo / Nikki / OpenClash / Sing-box / Podkop / HomeProxy configs
+	// 2) Probe local Truba / Mihomo / Nikki / OpenClash / Sing-box / Podkop / HomeProxy configs
 	for (const char* path : {
+	         "/tmp/truba_proxy/config.json",
 	         "/etc/nikki/run/config.yaml",
 	         "/etc/mihomo/config.yaml",
 	         "/etc/openclash/config.yaml",
@@ -1179,9 +1491,10 @@ ProxyApiClient::Endpoint ProxyApiClient::resolve_endpoint() {
 		if (cand_port != 0 && (!disc_secret_.empty() || !cfg_secret_.empty())) break;
 	}
 
-	// 3) Check proxy package UCI configs (podkop / sing-box / homeproxy / nikki / openclash)
+	// 3) Check proxy package UCI configs (truba_proxy / podkop / sing-box / homeproxy / nikki / openclash)
 	if (cand_port == 0 || (disc_secret_.empty() && cfg_secret_.empty())) {
 		for (const char* uci_path : {
+		         "/etc/config/truba_proxy",
 		         "/etc/config/podkop",
 		         "/etc/config/sing-box",
 		         "/etc/config/homeproxy",
@@ -1199,7 +1512,7 @@ ProxyApiClient::Endpoint ProxyApiClient::resolve_endpoint() {
 				pos = eol + 1;
 				if (key.empty() || val.empty()) continue;
 				if (found_url.empty() &&
-				    (key == "external_controller" || key == "external-controller" ||
+				    (key == "clash_api_listen" || key == "external_controller" || key == "external-controller" ||
 				     key == "clash_api_url" || key == "api_listen" || key == "clash_ctrl")) {
 					found_url = std::move(val);
 				} else if (found_port.empty() &&
@@ -1232,6 +1545,9 @@ ProxyApiClient::Endpoint ProxyApiClient::resolve_endpoint() {
 	if (!hint_host_.empty() && hint_port_ != 0) {
 		disc_host_ = hint_host_;
 		disc_port_ = hint_port_;
+		if (disc_secret_.empty() && !hint_secret_.empty()) {
+			disc_secret_ = hint_secret_;
+		}
 	} else if (!cand_host.empty() && cand_port != 0) {
 		if (cand_host == "127.0.0.1") {
 			auto listening = get_listening_hosts_for_port(cand_port);
@@ -1294,6 +1610,85 @@ bool ProxyApiClient::is_valid_conn_id(std::string_view id) noexcept {
 	if (id.empty() || id.size() > 128) return false;
 	for (unsigned char c : id) {
 		if (!(std::isalnum(c) || c == '.' || c == '_' || c == '-')) return false;
+	}
+	return true;
+}
+
+bool ProxyApiClient::is_valid_delay_test_url(std::string_view url) noexcept {
+	url = trim_sv(url);
+	if (url.empty() || url.size() > 512) return false;
+	for (unsigned char c : url) {
+		if (c <= 0x20 || c == 0x7F || c == '"' || c == '\'' || c == '`' || c == '\\') {
+			return false;
+		}
+	}
+	std::string low_pfx = to_lower_ascii(url.substr(0, std::min<size_t>(url.size(), 8)));
+	if (low_pfx.rfind("http://", 0) == 0) {
+		url.remove_prefix(7);
+	} else if (low_pfx.rfind("https://", 0) == 0) {
+		url.remove_prefix(8);
+	} else {
+		return false;
+	}
+
+	size_t auth_end = url.find_first_of("/?#");
+	std::string_view authority = (auth_end == std::string_view::npos) ? url : url.substr(0, auth_end);
+	if (authority.empty() || authority.find('@') != std::string_view::npos) return false;
+
+	std::string host;
+	std::string_view port_sv;
+	if (authority.front() == '[') {
+		size_t rb = authority.find(']');
+		if (rb == std::string_view::npos || rb <= 1) return false;
+		host = std::string(authority.substr(1, rb - 1));
+		if (rb + 1 < authority.size()) {
+			if (authority[rb + 1] != ':') return false;
+			port_sv = authority.substr(rb + 2);
+			if (port_sv.empty()) return false;
+		}
+	} else {
+		size_t first_col = authority.find(':');
+		size_t last_col = authority.rfind(':');
+		if (first_col != std::string_view::npos) {
+			if (first_col != last_col) return false;
+			host = std::string(authority.substr(0, last_col));
+			port_sv = authority.substr(last_col + 1);
+			if (port_sv.empty()) return false;
+		} else {
+			host = std::string(authority);
+		}
+	}
+	if (!port_sv.empty()) {
+		auto pv = parse_u64(port_sv);
+		if (!pv || *pv == 0 || *pv > 65535) return false;
+	}
+	if (host.empty() || host.size() > 253) return false;
+
+	std::string h = to_lower_ascii(host);
+	if (h == "localhost" || h.ends_with(".localhost") || h.ends_with(".local") || h.ends_with(".internal")) {
+		return false;
+	}
+
+	if (is_valid_ipv4(h)) {
+		struct in_addr a4 {};
+		if (::inet_pton(AF_INET, h.c_str(), &a4) != 1) return false;
+		if (is_ssrf_blocked_ipv4(ntohl(a4.s_addr))) return false;
+		return true;
+	}
+	if (is_valid_ipv6(h)) {
+		struct in6_addr a6 {};
+		if (::inet_pton(AF_INET6, h.c_str(), &a6) != 1) return false;
+		if (is_ssrf_blocked_ipv6(a6)) return false;
+		return true;
+	}
+
+	// Hostname validation: must contain a dot (reject single-label local hostnames) and valid DNS chars
+	if (h.find('.') == std::string::npos || h.front() == '.' || h.back() == '.' ||
+	    h.front() == '-' || h.back() == '-') {
+		return false;
+	}
+	for (unsigned char c : h) {
+		if (!(std::isalnum(c) || c == '.' || c == '-')) return false;
 	}
 	return true;
 }
@@ -1389,6 +1784,535 @@ std::vector<std::string> ProxyApiClient::parse_json_string_array_field(std::stri
 	return out;
 }
 
+std::string ProxyApiClient::get_proxy_data_json(bool* ok_out) {
+	if (!monitoring_enabled()) {
+		if (ok_out) *ok_out = false;
+		return {};
+	}
+	Endpoint ep = resolve_endpoint();
+	if (ep.host.empty() || ep.port == 0) {
+		if (ok_out) *ok_out = false;
+		return {};
+	}
+
+	auto conn_resp = request_clash(ep, "GET", "/connections", "", 1200);
+	auto px_resp = request_clash(ep, "GET", "/proxies", "", 1200);
+	auto cfg_resp = request_clash(ep, "GET", "/configs", "", 1000);
+	auto ver_resp = request_clash(ep, "GET", "/version", "", 800);
+
+	const bool all_unreachable = (conn_resp.status == 0 && px_resp.status == 0 &&
+	                              cfg_resp.status == 0 && ver_resp.status == 0);
+	if (all_unreachable) {
+		invalidate_discovery();
+		if (ok_out) *ok_out = false;
+		return {};
+	}
+
+	const bool is_v6 = (ep.host.find(':') != std::string::npos);
+	std::string api_url = "http://" + (is_v6 ? ("[" + ep.host + "]") : ep.host) + ":" + std::to_string(ep.port);
+	std::string ui_url = api_url + "/ui";
+	std::string pkg = detect_init_service_fast();
+	std::string engine;
+	std::string version;
+	std::string mode;
+	std::string err_msg;
+
+	const bool auth_fail = (conn_resp.status == 401 || conn_resp.status == 403 ||
+	                        px_resp.status == 401 || px_resp.status == 403 ||
+	                        cfg_resp.status == 401 || cfg_resp.status == 403);
+	const bool reachable = true;
+	const bool auth_ok = !auth_fail;
+	if (auth_fail) {
+		err_msg = "HTTP 401/403 unauthorized (check Clash API Secret)";
+	}
+
+	if (ver_resp.ok()) {
+		JsonVal vj;
+		if (parse_json(ver_resp.body, vj) && vj.kind == JsonVal::Kind::Object) {
+			if (const JsonVal* vv = vj.get("version")) version = vv->as_str();
+			const JsonVal* mv = vj.get("meta");
+			const bool is_meta = (mv && mv->as_bool(false));
+			if (is_meta) {
+				engine = "mihomo";
+				if (!version.empty() && to_lower_ascii(version).find("mihomo") == std::string::npos) {
+					version = "Mihomo " + version;
+				}
+			} else if (!version.empty()) {
+				std::string vlc = to_lower_ascii(version);
+				if (vlc.find("sing-box") != std::string::npos) engine = "sing-box";
+				else engine = "clash";
+			}
+		}
+	}
+	if (engine.empty() && (pkg == "truba_proxy" || pkg == "podkop" || pkg == "sing-box" || pkg == "homeproxy")) {
+		engine = "sing-box";
+	} else if (engine.empty() && (pkg == "mihomo" || pkg == "nikki")) {
+		engine = "mihomo";
+	}
+
+	if (cfg_resp.ok()) {
+		JsonVal cj;
+		if (parse_json(cfg_resp.body, cj) && cj.kind == JsonVal::Kind::Object) {
+			if (const JsonVal* mv = cj.get("mode")) mode = std::string(trim_sv(mv->as_str()));
+		}
+	}
+
+	struct GroupItem {
+		std::string name;
+		std::string type;
+		std::string now;
+		std::vector<std::string> all;
+		bool has_delay{false};
+		int64_t delay_ms{0};
+	};
+	std::vector<GroupItem> groups;
+	std::map<std::string, int64_t> nodes_delay;
+	std::unordered_set<std::string> group_names_set;
+
+	if (auth_ok && px_resp.ok()) {
+		JsonVal pj;
+		if (parse_json(px_resp.body, pj) && pj.kind == JsonVal::Kind::Object) {
+			if (const JsonVal* pmap = pj.get("proxies"); pmap && pmap->kind == JsonVal::Kind::Object) {
+				std::unordered_map<std::string, const JsonVal*> grp_objs;
+				const JsonVal* global_obj = nullptr;
+				for (const auto& [pname, pobj] : pmap->obj) {
+					if (pobj.kind != JsonVal::Kind::Object) continue;
+					if (pname == "GLOBAL") global_obj = &pobj;
+					if (const JsonVal* hist = pobj.get("history"); hist && hist->kind == JsonVal::Kind::Array && !hist->arr.empty()) {
+						const JsonVal& last_h = hist->arr.back();
+						if (last_h.kind == JsonVal::Kind::Object) {
+							if (const JsonVal* dv = last_h.get("delay")) {
+								nodes_delay[pname] = dv->as_i64(0);
+							}
+						}
+					}
+					std::string ptype_lc;
+					if (const JsonVal* tv = pobj.get("type")) ptype_lc = to_lower_ascii(trim_sv(tv->as_str()));
+					const JsonVal* all_v = pobj.get("all");
+					const bool has_all = (all_v && all_v->kind == JsonVal::Kind::Array && !all_v->arr.empty());
+					const bool is_grp = (ptype_lc == "selector" || ptype_lc == "urltest" ||
+					                     ptype_lc == "fallback" || ptype_lc == "loadbalance" ||
+					                     (ptype_lc == "direct" && has_all));
+					if (has_all && is_grp) {
+						group_names_set.insert(pname);
+						grp_objs[pname] = &pobj;
+					}
+				}
+
+				std::vector<std::string> ordered;
+				std::unordered_set<std::string> seen_ord;
+				if (global_obj) {
+					if (const JsonVal* gall = global_obj->get("all"); gall && gall->kind == JsonVal::Kind::Array) {
+						for (const auto& gv : gall->arr) {
+							std::string gn = gv.as_str();
+							if (gn != "GLOBAL" && group_names_set.contains(gn) && seen_ord.insert(gn).second) {
+								ordered.push_back(std::move(gn));
+							}
+						}
+					}
+				}
+				std::vector<std::string> others;
+				for (const auto& gn : group_names_set) {
+					if (gn != "GLOBAL" && !seen_ord.contains(gn)) others.push_back(gn);
+				}
+				std::sort(others.begin(), others.end());
+				for (auto& gn : others) ordered.push_back(std::move(gn));
+				if (group_names_set.contains("GLOBAL")) ordered.push_back("GLOBAL");
+
+				for (const auto& gn : ordered) {
+					const JsonVal* pobj = grp_objs[gn];
+					if (!pobj) continue;
+					GroupItem gi;
+					gi.name = gn;
+					gi.type = pobj->get("type") ? std::string(trim_sv(pobj->get("type")->as_str("Selector"))) : "Selector";
+					if (gi.type.empty()) gi.type = "Selector";
+					if (const JsonVal* nv = pobj->get("now")) gi.now = std::string(trim_sv(nv->as_str()));
+					if (const JsonVal* av = pobj->get("all"); av && av->kind == JsonVal::Kind::Array) {
+						for (const auto& it : av->arr) gi.all.push_back(it.as_str());
+					}
+					if (!gi.now.empty()) {
+						if (auto dit = nodes_delay.find(gi.now); dit != nodes_delay.end()) {
+							gi.has_delay = true;
+							gi.delay_ms = dit->second;
+						}
+					}
+					if (!gi.has_delay) {
+						if (auto dit = nodes_delay.find(gn); dit != nodes_delay.end()) {
+							gi.has_delay = true;
+							gi.delay_ms = dit->second;
+						}
+					}
+					groups.push_back(std::move(gi));
+				}
+			}
+		}
+	}
+
+	struct ConnOut {
+		std::string id;
+		std::string src_ip;
+		std::string src_port;
+		std::string dst_ip;
+		std::string dst_port;
+		std::string host;
+		std::string sniff_host;
+		std::string network;
+		std::string type;
+		std::string rule;
+		std::string rule_payload;
+		std::vector<std::string> chains;
+		std::string outbound;
+		std::string final_node;
+		uint64_t dl_bytes{0};
+		uint64_t ul_bytes{0};
+		double dl_bps{0.0};
+		double ul_bps{0.0};
+		std::string start;
+		std::string process;
+	};
+	struct ClientAcc {
+		std::string ip;
+		std::string name;
+		uint64_t active_conns{0};
+		double dl_bps{0.0};
+		double ul_bps{0.0};
+		uint64_t dl_bytes{0};
+		uint64_t ul_bytes{0};
+		std::unordered_map<std::string, uint64_t> ob_cnt;
+		std::unordered_map<std::string, double> dom_w;
+	};
+	struct BucketAcc {
+		std::string key;
+		uint64_t active_conns{0};
+		double dl_bps{0.0};
+		double ul_bps{0.0};
+		uint64_t dl_bytes{0};
+		uint64_t ul_bytes{0};
+	};
+
+	uint64_t total_dl = 0;
+	uint64_t total_ul = 0;
+	uint64_t memory_inuse = 0;
+	double total_dl_bps = 0.0;
+	double total_ul_bps = 0.0;
+	std::vector<ConnOut> conns_out;
+	std::unordered_map<std::string, ClientAcc> cli_map;
+	std::unordered_map<std::string, BucketAcc> out_map;
+	std::unordered_map<std::string, BucketAcc> rule_map;
+
+	if (auth_ok && conn_resp.ok()) {
+		JsonVal cj;
+		if (parse_json(conn_resp.body, cj) && cj.kind == JsonVal::Kind::Object) {
+			if (const JsonVal* dv = cj.get("downloadTotal")) total_dl = dv->as_u64(0);
+			if (const JsonVal* uv = cj.get("uploadTotal")) total_ul = uv->as_u64(0);
+			if (const JsonVal* mv = cj.get("memory")) memory_inuse = mv->as_u64(0);
+
+			const int64_t steady_now = now_steady_ms();
+			double data_dt_sec = 0.0;
+			std::unordered_map<std::string, PrevConnBytes> prev_conns_snap;
+			{
+				std::lock_guard<std::mutex> lk(mu_);
+				if (has_prev_data_ && steady_now > prev_data_ts_ms_) {
+					data_dt_sec = static_cast<double>(steady_now - prev_data_ts_ms_) / 1000.0;
+				}
+				prev_conns_snap = prev_conns_;
+				if (last_stream_sample_ms_ > 0 && (steady_now - last_stream_sample_ms_) <= 3000 && !live_ring_.empty()) {
+					total_dl_bps = live_ring_.back().dl_bps;
+					total_ul_bps = live_ring_.back().ul_bps;
+				} else if (data_dt_sec >= 0.05) {
+					if (total_dl >= prev_data_dl_) total_dl_bps = static_cast<double>(total_dl - prev_data_dl_) / data_dt_sec;
+					if (total_ul >= prev_data_ul_) total_ul_bps = static_cast<double>(total_ul - prev_data_ul_) / data_dt_sec;
+				}
+				prev_data_dl_ = total_dl;
+				prev_data_ul_ = total_ul;
+				prev_data_ts_ms_ = steady_now;
+				has_prev_data_ = true;
+			}
+
+			std::unordered_map<std::string, PrevConnBytes> next_prev_conns;
+			if (const JsonVal* carr = cj.get("connections"); carr && carr->kind == JsonVal::Kind::Array) {
+				const size_t cap = std::min<size_t>(carr->arr.size(), 500);
+				conns_out.reserve(cap);
+				next_prev_conns.reserve(cap);
+				for (size_t i = 0; i < cap; ++i) {
+					const JsonVal& item = carr->arr[i];
+					if (item.kind != JsonVal::Kind::Object) continue;
+					ConnOut co;
+					if (const JsonVal* v = item.get("id")) co.id = v->as_str();
+					if (const JsonVal* v = item.get("download")) co.dl_bytes = v->as_u64(0);
+					if (const JsonVal* v = item.get("upload")) co.ul_bytes = v->as_u64(0);
+					if (!co.id.empty()) {
+						if (data_dt_sec >= 0.05) {
+							auto pit = prev_conns_snap.find(co.id);
+							if (pit != prev_conns_snap.end()) {
+								if (co.dl_bytes >= pit->second.dl) {
+									co.dl_bps = static_cast<double>(co.dl_bytes - pit->second.dl) / data_dt_sec;
+								}
+								if (co.ul_bytes >= pit->second.ul) {
+									co.ul_bps = static_cast<double>(co.ul_bytes - pit->second.ul) / data_dt_sec;
+								}
+							}
+						}
+						next_prev_conns[co.id] = PrevConnBytes{co.dl_bytes, co.ul_bytes};
+					}
+					if (const JsonVal* v = item.get("rule")) co.rule = v->as_str();
+					if (const JsonVal* v = item.get("rulePayload")) co.rule_payload = v->as_str();
+					if (const JsonVal* v = item.get("start")) co.start = v->as_str();
+					if (const JsonVal* ch = item.get("chains"); ch && ch->kind == JsonVal::Kind::Array) {
+						for (const auto& ce : ch->arr) co.chains.push_back(ce.as_str());
+					}
+					if (!co.chains.empty()) {
+						co.final_node = co.chains.front();
+						co.outbound = co.chains.back();
+						if (co.chains.size() >= 2 && !group_names_set.empty()) {
+							bool first_grp = group_names_set.contains(co.chains.front());
+							bool last_grp = group_names_set.contains(co.chains.back());
+							if (first_grp && !last_grp) {
+								co.outbound = co.chains.front();
+								co.final_node = co.chains.back();
+							} else if (!first_grp && last_grp) {
+								co.final_node = co.chains.front();
+								co.outbound = co.chains.back();
+							}
+						}
+					}
+					if (const JsonVal* meta = item.get("metadata"); meta && meta->kind == JsonVal::Kind::Object) {
+						if (const JsonVal* v = meta->get("sourceIP")) co.src_ip = v->as_str();
+						if (const JsonVal* v = meta->get("sourcePort")) co.src_port = v->as_str();
+						if (const JsonVal* v = meta->get("destinationIP")) co.dst_ip = v->as_str();
+						if (const JsonVal* v = meta->get("destinationPort")) co.dst_port = v->as_str();
+						if (const JsonVal* v = meta->get("host")) co.host = v->as_str();
+						if (const JsonVal* v = meta->get("sniffHost")) co.sniff_host = v->as_str();
+						if (const JsonVal* v = meta->get("network")) co.network = v->as_str();
+						if (const JsonVal* v = meta->get("type")) co.type = v->as_str();
+						if (const JsonVal* v = meta->get_any({"process", "processPath"})) co.process = v->as_str();
+					}
+
+					const std::string ob_key = !co.final_node.empty() ? co.final_node
+					                         : (!co.outbound.empty() ? co.outbound : std::string("DIRECT"));
+					const std::string c_key = !co.src_ip.empty() ? co.src_ip : std::string("unknown");
+					auto& ca = cli_map[c_key];
+					if (ca.ip.empty()) {
+						ca.ip = c_key;
+						ca.name = c_key;
+					}
+					++ca.active_conns;
+					ca.dl_bytes += co.dl_bytes;
+					ca.ul_bytes += co.ul_bytes;
+					ca.dl_bps += co.dl_bps;
+					ca.ul_bps += co.ul_bps;
+					ca.ob_cnt[ob_key] += 1;
+					std::string dom_lbl = !co.host.empty() ? co.host : co.dst_ip;
+					if (!dom_lbl.empty()) {
+						ca.dom_w[dom_lbl] += static_cast<double>(co.dl_bytes + co.ul_bytes + 1);
+					}
+
+					auto& oa = out_map[ob_key];
+					if (oa.key.empty()) oa.key = ob_key;
+					++oa.active_conns;
+					oa.dl_bytes += co.dl_bytes;
+					oa.ul_bytes += co.ul_bytes;
+					oa.dl_bps += co.dl_bps;
+					oa.ul_bps += co.ul_bps;
+
+					std::string r_key = co.rule.empty()
+						? std::string("MATCH")
+						: (co.rule_payload.empty() ? co.rule : (co.rule + ":" + co.rule_payload));
+					auto& ra = rule_map[r_key];
+					if (ra.key.empty()) ra.key = r_key;
+					++ra.active_conns;
+					ra.dl_bytes += co.dl_bytes;
+					ra.ul_bytes += co.ul_bytes;
+					ra.dl_bps += co.dl_bps;
+					ra.ul_bps += co.ul_bps;
+
+					conns_out.push_back(std::move(co));
+				}
+			}
+			{
+				std::lock_guard<std::mutex> lk(mu_);
+				prev_conns_ = std::move(next_prev_conns);
+			}
+		}
+	}
+
+	std::vector<ClientAcc> by_client;
+	by_client.reserve(cli_map.size());
+	for (auto& [_, v] : cli_map) by_client.push_back(std::move(v));
+	std::sort(by_client.begin(), by_client.end(), [](const ClientAcc& a, const ClientAcc& b) {
+		double sa = a.dl_bps + a.ul_bps, sb = b.dl_bps + b.ul_bps;
+		if (sb != sa) return sb < sa;
+		return (b.dl_bytes + b.ul_bytes) < (a.dl_bytes + a.ul_bytes);
+	});
+
+	std::vector<BucketAcc> by_outbound;
+	by_outbound.reserve(out_map.size());
+	for (auto& [_, v] : out_map) by_outbound.push_back(std::move(v));
+	std::sort(by_outbound.begin(), by_outbound.end(), [](const BucketAcc& a, const BucketAcc& b) {
+		double sa = a.dl_bps + a.ul_bps, sb = b.dl_bps + b.ul_bps;
+		if (sb != sa) return sb < sa;
+		return (b.dl_bytes + b.ul_bytes) < (a.dl_bytes + a.ul_bytes);
+	});
+
+	std::vector<BucketAcc> by_rule;
+	by_rule.reserve(rule_map.size());
+	for (auto& [_, v] : rule_map) by_rule.push_back(std::move(v));
+	std::sort(by_rule.begin(), by_rule.end(), [](const BucketAcc& a, const BucketAcc& b) {
+		double sa = a.dl_bps + a.ul_bps, sb = b.dl_bps + b.ul_bps;
+		if (sb != sa) return sb < sa;
+		return (b.dl_bytes + b.ul_bytes) < (a.dl_bytes + a.ul_bytes);
+	});
+
+	JsonWriter w(8192);
+	w.begin_object();
+	w.key("status");
+	w.begin_object();
+	w.kv_bool("detected", reachable);
+	if (pkg.empty()) w.kv_null("pkg"); else w.kv_string("pkg", pkg);
+	if (engine.empty()) w.kv_null("engine"); else w.kv_string("engine", engine);
+	w.kv_string("api_url", api_url);
+	w.kv_string("ui_url", ui_url);
+	w.kv_bool("reachable", reachable);
+	w.kv_bool("auth_ok", auth_ok);
+	if (err_msg.empty()) w.kv_null("error"); else w.kv_string("error", err_msg);
+	if (version.empty()) w.kv_null("version"); else w.kv_string("version", version);
+	if (mode.empty()) w.kv_null("mode"); else w.kv_string("mode", mode);
+	w.kv_bool("has_secret", !ep.secret.empty());
+	w.kv_bool("monitoring_enabled", true);
+	w.kv_string("clash_monitor_enabled", "1");
+	w.end_object();
+
+	w.key("summary");
+	w.begin_object();
+	w.kv_uint("active_connections", conns_out.size());
+	w.kv_uint("total_dl_bytes", total_dl);
+	w.kv_uint("total_ul_bytes", total_ul);
+	w.kv_double("dl_bps", total_dl_bps, 1);
+	w.kv_double("ul_bps", total_ul_bps, 1);
+	w.kv_uint("memory_inuse", memory_inuse);
+	w.end_object();
+
+	w.key("groups");
+	w.begin_array();
+	for (const auto& g : groups) {
+		w.begin_object();
+		w.kv_string("name", g.name);
+		w.kv_string("type", g.type);
+		w.kv_string("now", g.now);
+		w.key("all");
+		w.begin_array();
+		for (const auto& n : g.all) w.val_str(n);
+		w.end_array();
+		if (g.has_delay) w.kv_int("history_delay_ms", g.delay_ms);
+		else w.kv_null("history_delay_ms");
+		w.end_object();
+	}
+	w.end_array();
+
+	w.key("nodes_delay");
+	w.begin_object();
+	for (const auto& [k, v] : nodes_delay) {
+		w.kv_int(k, v);
+	}
+	w.end_object();
+
+	w.key("connections");
+	w.begin_array();
+	for (const auto& c : conns_out) {
+		w.begin_object();
+		w.kv_string("id", c.id);
+		w.kv_string("src_ip", c.src_ip);
+		w.kv_string("src_port", c.src_port);
+		w.kv_string("client_name", c.src_ip.empty() ? "unknown" : c.src_ip);
+		w.kv_string("client_mac", "");
+		w.kv_string("dst_ip", c.dst_ip);
+		w.kv_string("dst_port", c.dst_port);
+		w.kv_string("host", c.host);
+		w.kv_string("sniff_host", c.sniff_host);
+		w.kv_string("network", c.network);
+		w.kv_string("type", c.type);
+		w.kv_string("rule", c.rule);
+		w.kv_string("rule_payload", c.rule_payload);
+		w.key("chains");
+		w.begin_array();
+		for (const auto& ch : c.chains) w.val_str(ch);
+		w.end_array();
+		w.kv_string("outbound", c.outbound);
+		w.kv_string("final_node", c.final_node);
+		w.kv_uint("dl_bytes", c.dl_bytes);
+		w.kv_uint("ul_bytes", c.ul_bytes);
+		w.kv_double("dl_bps", c.dl_bps, 1);
+		w.kv_double("ul_bps", c.ul_bps, 1);
+		w.kv_string("start", c.start);
+		w.kv_string("process", c.process);
+		w.end_object();
+	}
+	w.end_array();
+
+	w.key("by_client");
+	w.begin_array();
+	for (const auto& ca : by_client) {
+		std::string top_ob;
+		uint64_t best_cnt = 0;
+		for (const auto& [ok_k, cnt] : ca.ob_cnt) {
+			if (cnt > best_cnt) {
+				best_cnt = cnt;
+				top_ob = ok_k;
+			}
+		}
+		std::vector<std::pair<std::string, double>> doms(ca.dom_w.begin(), ca.dom_w.end());
+		std::sort(doms.begin(), doms.end(), [](const auto& a, const auto& b) { return b.second < a.second; });
+		w.begin_object();
+		w.kv_string("ip", ca.ip);
+		w.kv_string("name", ca.name);
+		w.kv_string("mac", "");
+		w.kv_uint("active_conns", ca.active_conns);
+		w.kv_double("dl_bps", ca.dl_bps, 1);
+		w.kv_double("ul_bps", ca.ul_bps, 1);
+		w.kv_uint("dl_bytes", ca.dl_bytes);
+		w.kv_uint("ul_bytes", ca.ul_bytes);
+		w.kv_string("top_outbound", top_ob);
+		w.key("top_domains");
+		w.begin_array();
+		for (size_t i = 0; i < doms.size() && i < 5; ++i) w.val_str(doms[i].first);
+		w.end_array();
+		w.end_object();
+	}
+	w.end_array();
+
+	w.key("by_outbound");
+	w.begin_array();
+	for (const auto& oa : by_outbound) {
+		w.begin_object();
+		w.kv_string("name", oa.key);
+		w.kv_uint("active_conns", oa.active_conns);
+		w.kv_double("dl_bps", oa.dl_bps, 1);
+		w.kv_double("ul_bps", oa.ul_bps, 1);
+		w.kv_uint("dl_bytes", oa.dl_bytes);
+		w.kv_uint("ul_bytes", oa.ul_bytes);
+		w.end_object();
+	}
+	w.end_array();
+
+	w.key("by_rule");
+	w.begin_array();
+	for (const auto& ra : by_rule) {
+		w.begin_object();
+		w.kv_string("rule", ra.key);
+		w.kv_uint("active_conns", ra.active_conns);
+		w.kv_double("dl_bps", ra.dl_bps, 1);
+		w.kv_double("ul_bps", ra.ul_bps, 1);
+		w.kv_uint("dl_bytes", ra.dl_bytes);
+		w.kv_uint("ul_bytes", ra.ul_bytes);
+		w.end_object();
+	}
+	w.end_array();
+	w.end_object();
+
+	if (ok_out) *ok_out = true;
+	return w.take();
+}
+
 std::string ProxyApiClient::get_rules_json() {
 	if (!monitoring_enabled()) {
 		JsonWriter w;
@@ -1458,6 +2382,9 @@ std::string ProxyApiClient::get_rules_json() {
 }
 
 std::string ProxyApiClient::test_domain_json(std::string_view target_raw, std::string_view qtype_raw) {
+	if (!monitoring_enabled()) {
+		return build_monitoring_disabled_json();
+	}
 	std::string_view target = trim_sv(target_raw);
 	std::string qtype = to_upper_ascii(trim_sv(qtype_raw));
 	if (qtype.empty()) qtype = "A";
@@ -1582,6 +2509,17 @@ std::string ProxyApiClient::test_domain_json(std::string_view target_raw, std::s
 				}
 			} else if (rtype_up == "IP-CIDR6") {
 				if (is_v6 && match_cidr_v6(norm_target, r.payload)) {
+					matched_rule = std::move(r);
+					has_match = true;
+					match_note = "exact";
+					break;
+				}
+			} else if (rtype_up == "DEFAULT" || rtype_up == "LOGICAL") {
+				auto sb = eval_singbox_payload(r.payload, rtype_up == "LOGICAL", norm_target, is_v4, is_v6);
+				for (const auto& rs : sb.rulesets) {
+					add_possible_ruleset(rs);
+				}
+				if (sb.matched) {
 					matched_rule = std::move(r);
 					has_match = true;
 					match_note = "exact";
@@ -1863,6 +2801,9 @@ std::string ProxyApiClient::get_providers_json() {
 }
 
 std::string ProxyApiClient::update_provider_json(std::string_view kind_raw, std::string_view name_raw) {
+	if (!monitoring_enabled()) {
+		return build_monitoring_disabled_json();
+	}
 	std::string kind = to_lower_ascii(trim_sv(kind_raw));
 	if (kind == "proxy") kind = "proxies";
 	else if (kind == "rule") kind = "rules";
@@ -1914,7 +2855,7 @@ std::string ProxyApiClient::update_provider_json(std::string_view kind_raw, std:
 			if (const JsonVal* vtp = obj.get_any({"vehicleType", "vehicle_type"})) {
 				vt = to_lower_ascii(vtp->as_str());
 			}
-			if (vt == "http") {
+			if (vt == "http" || vt == "url") {
 				targets.push_back(std::move(pname));
 			}
 		}
@@ -1952,6 +2893,9 @@ std::string ProxyApiClient::update_provider_json(std::string_view kind_raw, std:
 }
 
 std::string ProxyApiClient::maintenance_json(std::string_view action_raw) {
+	if (!monitoring_enabled()) {
+		return build_monitoring_disabled_json();
+	}
 	std::string action = to_lower_ascii(trim_sv(action_raw));
 	auto make_resp = [&](bool ok, std::string_view msg) {
 		JsonWriter w;
@@ -2027,6 +2971,9 @@ std::string ProxyApiClient::maintenance_json(std::string_view action_raw) {
 }
 
 std::string ProxyApiClient::close_batch_json(const std::vector<std::string>& ids) {
+	if (!monitoring_enabled()) {
+		return build_monitoring_disabled_json();
+	}
 	const size_t total = std::min<size_t>(ids.size(), 200);
 	auto make_resp = [&](bool ok, size_t closed, size_t failed, std::string_view msg) {
 		JsonWriter w;
@@ -2078,6 +3025,9 @@ std::string ProxyApiClient::close_batch_json(const std::vector<std::string>& ids
 }
 
 std::string ProxyApiClient::set_mode_json(std::string_view mode_raw) {
+	if (!monitoring_enabled()) {
+		return build_monitoring_disabled_json();
+	}
 	std::string mode = to_lower_ascii(trim_sv(mode_raw));
 	auto make_resp = [&](bool ok, std::string_view status, std::string_view msg) {
 		JsonWriter w;
@@ -2110,6 +3060,9 @@ std::string ProxyApiClient::set_mode_json(std::string_view mode_raw) {
 }
 
 std::string ProxyApiClient::select_node_json(std::string_view group_raw, std::string_view node_raw) {
+	if (!monitoring_enabled()) {
+		return build_monitoring_disabled_json();
+	}
 	std::string_view grp = trim_sv(group_raw);
 	std::string_view node = trim_sv(node_raw);
 
@@ -2148,6 +3101,9 @@ std::string ProxyApiClient::select_node_json(std::string_view group_raw, std::st
 }
 
 std::string ProxyApiClient::test_delay_json(std::string_view name_raw, std::string_view url_raw, int timeout_ms) {
+	if (!monitoring_enabled()) {
+		return build_monitoring_disabled_json();
+	}
 	std::string_view name = trim_sv(name_raw);
 	std::string_view test_url = trim_sv(url_raw);
 	if (test_url.empty()) test_url = "https://www.gstatic.com/generate_204";
@@ -2171,10 +3127,8 @@ std::string ProxyApiClient::test_delay_json(std::string_view name_raw, std::stri
 	if (name.empty() || has_ctrl_chars(name)) {
 		return make_resp(false, "error", 0, "Valid proxy/group name is required");
 	}
-	std::string url_low = to_lower_ascii(test_url);
-	if (has_ctrl_or_ws(test_url) ||
-	    (!url_low.starts_with("http://") && !url_low.starts_with("https://"))) {
-		return make_resp(false, "error", 0, "Invalid delay test URL");
+	if (!is_valid_delay_test_url(test_url) || delay_url_resolves_to_private(test_url)) {
+		return make_resp(false, "error", 0, "Invalid or disallowed delay test URL");
 	}
 
 	Endpoint ep = resolve_endpoint();
@@ -2201,6 +3155,9 @@ std::string ProxyApiClient::test_delay_json(std::string_view name_raw, std::stri
 }
 
 std::string ProxyApiClient::close_conn_json(std::string_view id_raw) {
+	if (!monitoring_enabled()) {
+		return build_monitoring_disabled_json();
+	}
 	std::string_view cid = trim_sv(id_raw);
 	bool is_all = (cid.empty() || cid == "all");
 
@@ -2556,6 +3513,21 @@ std::vector<ProxyLogEntry> ProxyApiClient::peek_clash_logs(const Endpoint& ep, s
 }
 
 std::string ProxyApiClient::get_logs_json(std::string_view level_raw, size_t limit) {
+	if (!monitoring_enabled()) {
+		JsonWriter w;
+		w.begin_object();
+		w.kv_bool("ok", false);
+		w.kv_int("schema_version", 2);
+		w.kv_bool("monitoring_enabled", false);
+		w.kv_bool("clash_monitor_enabled", false);
+		w.kv_string("status", "disabled");
+		w.kv_string("error", "Clash API monitoring is disabled");
+		w.kv_string("source", "");
+		w.kv_string("level", normalize_log_level(level_raw));
+		w.key("lines"); w.begin_array(); w.end_array();
+		w.end_object();
+		return w.take();
+	}
 	std::string level = normalize_log_level(level_raw);
 	if (limit == 0) limit = 150;
 	if (limit > 200) limit = 200;
@@ -2589,7 +3561,12 @@ std::string ProxyApiClient::get_logs_json(std::string_view level_raw, size_t lim
 	if (!http_ok || (peeked.empty() && filtered.empty())) {
 		source = "logread";
 		filtered.clear();
-		auto res = run_exec_capture({"logread", "-l", "200"}, 1500, 262144);
+		auto res = run_exec_capture(
+			{"logread", "-e", "sing-box|mihomo|clash|podkop|homeproxy|nikki|truba_proxy|truba-proxy"},
+			1500, 524288);
+		if (res.timed_out || (res.exit_code != 0 && res.stdout_data.empty())) {
+			res = run_exec_capture({"logread"}, 1500, 1048576);
+		}
 		if (!res.timed_out && !res.stdout_data.empty()) {
 			size_t pos = 0;
 			while (pos < res.stdout_data.size()) {
@@ -2602,7 +3579,8 @@ std::string ProxyApiClient::get_logs_json(std::string_view level_raw, size_t lim
 				std::string lc_line = to_lower_ascii(line);
 				if (!contains_ci(lc_line, "sing-box") && !contains_ci(lc_line, "mihomo") &&
 				    !contains_ci(lc_line, "clash") && !contains_ci(lc_line, "podkop") &&
-				    !contains_ci(lc_line, "homeproxy") && !contains_ci(lc_line, "nikki")) {
+				    !contains_ci(lc_line, "homeproxy") && !contains_ci(lc_line, "nikki") &&
+				    !contains_ci(lc_line, "truba_proxy") && !contains_ci(lc_line, "truba-proxy")) {
 					continue;
 				}
 

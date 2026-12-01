@@ -669,19 +669,25 @@ function getTouchDist(t1, t2) {
 }
 
 function protoColor(conn) {
-	if (!conn) return '#2563eb';
-	if (conn.state === 'SYN_SENT' || conn.state === 'UNREPLIED') return '#dc2626';
-	if (conn.remote_port === 53 || conn.remote_port === 853) return '#d97706';
-	if (conn.remote_port === 22 || conn.remote_port === 51820 || conn.remote_port === 1194) return '#059669';
-	if (conn.proto === 'udp') return '#7c3aed';
-	if (conn.proto === 'icmp') return '#ea580c';
-	return '#2563eb';
+	var pal = getChartPalette();
+	var s = (pal && Array.isArray(pal.series)) ? pal.series : [];
+	if (!conn) return (pal && pal.rx) || s[0] || '#6fa8dc';
+	if (conn.state === 'SYN_SENT' || conn.state === 'UNREPLIED') return (pal && pal.danger) || s[6] || '#de7478';
+	if (conn.remote_port === 53 || conn.remote_port === 853) return (pal && pal.warning) || s[3] || '#d8a657';
+	if (conn.remote_port === 22 || conn.remote_port === 51820 || conn.remote_port === 1194) return (pal && pal.success) || s[1] || '#68b693';
+	if (conn.proto === 'udp') return (pal && pal.violet) || s[2] || '#a98fd6';
+	if (conn.proto === 'icmp') return s[3] || (pal && pal.warning) || '#d8a657';
+	return (pal && pal.rx) || s[0] || '#6fa8dc';
 }
 
 function hashColor(str) {
-	var palette = ['#2563eb', '#059669', '#7c3aed', '#d97706', '#0891b2', '#4f46e5', '#0d9488', '#dc2626'];
+	var pal = getChartPalette();
+	var palette = (pal && Array.isArray(pal.series) && pal.series.length)
+		? pal.series
+		: ['#6fa8dc', '#68b693', '#a98fd6', '#d8a657', '#5ca4a9', '#7b93d6', '#de7478', '#8ca87a'];
+	var txt = String(str || '');
 	var h = 0;
-	for (var i = 0; i < str.length; i++) h = ((h << 5) - h) + str.charCodeAt(i);
+	for (var i = 0; i < txt.length; i++) h = ((h << 5) - h) + txt.charCodeAt(i);
 	return palette[Math.abs(h) % palette.length];
 }
 
@@ -1048,12 +1054,21 @@ function isDarkTheme() {
 	if (typeof document === 'undefined') return false;
 	var wrap = document.querySelector ? document.querySelector('.sm-wrap') : null;
 	var de = document.documentElement;
+	var smMode = (wrap && wrap.getAttribute && wrap.getAttribute('data-sm-mode')) ||
+		(de && de.getAttribute && de.getAttribute('data-sm-mode')) || '';
+	if (smMode) {
+		smMode = String(smMode).toLowerCase().trim();
+		if (smMode === 'light') return false;
+		if (smMode === 'dark') return true;
+	}
 	var smTheme = (wrap && wrap.getAttribute && wrap.getAttribute('data-sm-theme')) ||
 		(de && de.getAttribute && de.getAttribute('data-sm-theme')) || '';
 	if (smTheme) {
-		smTheme = String(smTheme).toLowerCase();
-		if (smTheme === 'light' || smTheme === 'warm') return false;
-		if (smTheme === 'dark' || smTheme === 'terminal' || smTheme === 'midnight' || smTheme === 'nord' || smTheme === 'emerald' || smTheme === 'graphite') return true;
+		smTheme = String(smTheme).toLowerCase().trim();
+		if (smTheme === 'light' || smTheme === 'warm' || smTheme === 'warm-paper') return false;
+		if (smTheme === 'calm-slate' || smTheme === 'nord-mist' || smTheme === 'sage-dusk' ||
+			smTheme === 'dark' || smTheme === 'terminal' || smTheme === 'midnight' ||
+			smTheme === 'nord' || smTheme === 'emerald' || smTheme === 'graphite') return true;
 	}
 	var body = document.body;
 	if (de && (de.getAttribute('data-darkmode') === 'true' || de.getAttribute('data-theme') === 'dark')) return true;
@@ -1121,7 +1136,9 @@ function getThemeCacheKey() {
 	var body = document.body;
 	return [
 		wrap && wrap.getAttribute ? (wrap.getAttribute('data-sm-theme') || '') : '',
+		wrap && wrap.getAttribute ? (wrap.getAttribute('data-sm-mode') || '') : '',
 		de && de.getAttribute ? (de.getAttribute('data-sm-theme') || '') : '',
+		de && de.getAttribute ? (de.getAttribute('data-sm-mode') || '') : '',
 		de && de.getAttribute ? (de.getAttribute('data-darkmode') || '') : '',
 		de && de.getAttribute ? (de.getAttribute('data-theme') || '') : '',
 		body && body.getAttribute ? (body.getAttribute('data-darkmode') || '') : '',
@@ -1139,7 +1156,7 @@ function ensureThemeCacheObservers() {
 	if (typeof MutationObserver === 'function' && typeof document !== 'undefined') {
 		try {
 			if (!_themeMutObs) _themeMutObs = new MutationObserver(invalidateThemeCache);
-			var opts = { attributes: true, attributeFilter: ['data-darkmode', 'data-theme', 'data-sm-theme', 'class'] };
+			var opts = { attributes: true, attributeFilter: ['data-darkmode', 'data-theme', 'data-sm-theme', 'data-sm-mode', 'class'] };
 			if (!_themeObsDoc && document.documentElement) {
 				_themeMutObs.observe(document.documentElement, opts);
 				_themeObsDoc = true;
@@ -1178,38 +1195,48 @@ function getThemeTokens() {
 	var dark = isDarkTheme();
 	var root = getThemeVarRoot();
 	var cs = (root && typeof getComputedStyle === 'function') ? getComputedStyle(root) : null;
+	var fallbackSeries = dark
+		? ['#6fa8dc', '#68b693', '#a98fd6', '#d8a657', '#5ca4a9', '#7b93d6', '#de7478', '#8ca87a']
+		: ['#2b6b84', '#2e7154', '#734f96', '#8c5a14', '#337a7a', '#4c5fa3', '#ae3f3b', '#5c7a3e'];
+	var series = [];
+	for (var si = 0; si < 8; si++) {
+		series.push(readCssVar(cs, '--obs-chart-series-' + (si + 1), fallbackSeries[si]));
+	}
 	_cachedThemeTokens = {
 		dark: dark,
 		fontSans: readCssVar(cs, '--sm-font-sans', 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif'),
 		fontMono: readCssVar(cs, '--sm-font-mono', 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace'),
-		surface: readCssVar(cs, '--sm-surface', dark ? '#1e2430' : '#ffffff'),
-		surfaceRaised: readCssVar(cs, '--sm-surface-raised', dark ? '#252c3b' : '#f8fafc'),
-		surfaceMuted: readCssVar(cs, '--sm-surface-muted', dark ? '#141821' : '#f1f5f9'),
-		surfaceOverlay: readCssVar(cs, '--sm-surface-overlay', dark ? 'rgba(24, 30, 42, 0.96)' : 'rgba(255, 255, 255, 0.96)'),
-		textPrimary: readCssVar(cs, '--sm-text-primary', dark ? '#e5e7eb' : '#1f2937'),
-		textSecondary: readCssVar(cs, '--sm-text-secondary', dark ? '#a1aab8' : '#4b5563'),
-		textMuted: readCssVar(cs, '--sm-text-muted', dark ? '#7c8798' : '#6b7280'),
-		borderSubtle: readCssVar(cs, '--sm-border-subtle', dark ? 'rgba(255, 255, 255, 0.09)' : '#e5e7eb'),
-		borderDefault: readCssVar(cs, '--sm-border-default', dark ? 'rgba(255, 255, 255, 0.16)' : '#d1d5db'),
-		borderStrong: readCssVar(cs, '--sm-border-strong', dark ? 'rgba(255, 255, 255, 0.28)' : '#9ca3af'),
-		accent: readCssVar(cs, '--sm-accent', dark ? '#3b82f6' : '#0069d9'),
-		accentHover: readCssVar(cs, '--sm-accent-hover', dark ? '#60a5fa' : '#0056b3'),
-		accentSubtle: readCssVar(cs, '--sm-accent-subtle', dark ? 'rgba(59, 130, 246, 0.18)' : 'rgba(0, 105, 217, 0.10)'),
-		success: readCssVar(cs, '--sm-success', dark ? '#4ade80' : '#15803d'),
-		warning: readCssVar(cs, '--sm-warning', dark ? '#fbbf24' : '#b45309'),
-		danger: readCssVar(cs, '--sm-danger', dark ? '#f87171' : '#b91c1c'),
-		info: readCssVar(cs, '--sm-info', dark ? '#60a5fa' : '#1d4ed8'),
-		unknown: readCssVar(cs, '--sm-unknown', dark ? '#94a3b8' : '#475569'),
-		violet: readCssVar(cs, '--sm-violet', dark ? '#a78bfa' : '#6d28d9'),
-		chartRx: readCssVar(cs, '--sm-chart-rx', dark ? '#3b82f6' : '#2563eb'),
-		chartTx: readCssVar(cs, '--sm-chart-tx', dark ? '#a78bfa' : '#7c3aed'),
-		chartTotal: readCssVar(cs, '--sm-chart-total', dark ? '#34d399' : '#059669'),
-		chartCached: readCssVar(cs, '--sm-chart-cached', dark ? '#38bdf8' : '#0284c7'),
-		chartResolved: readCssVar(cs, '--sm-chart-resolved', dark ? '#4ade80' : '#16a34a'),
-		chartBlocked: readCssVar(cs, '--sm-chart-blocked', dark ? '#f87171' : '#dc2626'),
-		chartError: readCssVar(cs, '--sm-chart-error', dark ? '#fbbf24' : '#d97706'),
-		chartNodata: readCssVar(cs, '--sm-chart-nodata', dark ? '#94a3b8' : '#64748b'),
-		chartRtt: readCssVar(cs, '--sm-chart-rtt', dark ? '#22d3ee' : '#0891b2')
+		surface: readCssVar(cs, '--sm-surface', dark ? '#1a1e25' : '#fbf9f4'),
+		surfaceRaised: readCssVar(cs, '--sm-surface-raised', dark ? '#222730' : '#efeae0'),
+		surfaceMuted: readCssVar(cs, '--sm-surface-muted', dark ? '#14171c' : '#f4f1ea'),
+		surfaceOverlay: readCssVar(cs, '--sm-surface-overlay', dark ? 'rgba(26, 30, 37, 0.96)' : 'rgba(251, 249, 244, 0.97)'),
+		textPrimary: readCssVar(cs, '--sm-text-primary', dark ? '#e4e8ef' : '#2a2620'),
+		textSecondary: readCssVar(cs, '--sm-text-secondary', dark ? '#a7b1c2' : '#524b41'),
+		textMuted: readCssVar(cs, '--sm-text-muted', dark ? '#8592a6' : '#696053'),
+		obsLine: readCssVar(cs, '--obs-line', dark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.08)'),
+		obsLine2: readCssVar(cs, '--obs-line2', dark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.16)'),
+		borderSubtle: readCssVar(cs, '--sm-border-subtle', dark ? '#2b323e' : '#dfd7c8'),
+		borderDefault: readCssVar(cs, '--sm-border-default', dark ? '#3a4353' : '#c8beac'),
+		borderStrong: readCssVar(cs, '--sm-border-strong', dark ? '#4b566a' : '#aba08c'),
+		accent: readCssVar(cs, '--sm-accent', dark ? '#6fa8dc' : '#2b6b84'),
+		accentHover: readCssVar(cs, '--sm-accent-hover', dark ? '#8bbbe6' : '#215469'),
+		accentSubtle: readCssVar(cs, '--sm-accent-subtle', dark ? 'rgba(111, 168, 220, 0.14)' : 'rgba(43, 107, 132, 0.11)'),
+		success: readCssVar(cs, '--sm-success', dark ? '#68b693' : '#2e7154'),
+		warning: readCssVar(cs, '--sm-warning', dark ? '#d8a657' : '#8c5a14'),
+		danger: readCssVar(cs, '--sm-danger', dark ? '#de7478' : '#ae3f3b'),
+		info: readCssVar(cs, '--sm-info', dark ? '#6fa8dc' : '#2b6b84'),
+		unknown: readCssVar(cs, '--sm-unknown', dark ? '#8592a6' : '#696053'),
+		violet: readCssVar(cs, '--sm-violet', dark ? '#a98fd6' : '#734f96'),
+		chartRx: readCssVar(cs, '--sm-chart-rx', dark ? '#6fa8dc' : '#2b6b84'),
+		chartTx: readCssVar(cs, '--sm-chart-tx', dark ? '#68b693' : '#2e7154'),
+		chartTotal: readCssVar(cs, '--sm-chart-total', dark ? '#a98fd6' : '#734f96'),
+		chartCached: readCssVar(cs, '--sm-chart-cached', dark ? '#6fa8dc' : '#2b6b84'),
+		chartResolved: readCssVar(cs, '--sm-chart-resolved', dark ? '#68b693' : '#2e7154'),
+		chartBlocked: readCssVar(cs, '--sm-chart-blocked', dark ? '#de7478' : '#ae3f3b'),
+		chartError: readCssVar(cs, '--sm-chart-error', dark ? '#d8a657' : '#8c5a14'),
+		chartNodata: readCssVar(cs, '--sm-chart-nodata', dark ? '#8592a6' : '#696053'),
+		chartRtt: readCssVar(cs, '--sm-chart-rtt', dark ? '#6fa8dc' : '#2b6b84'),
+		chartSeries: series
 	};
 	_cachedChartPalette = null;
 	_cachedThemeKey = curKey;
@@ -1229,11 +1256,11 @@ function getChartPalette() {
 		fontSans: t.fontSans,
 		fontMono: t.fontMono,
 		rx: t.chartRx,
-		rxFill: colorWithAlpha(t.chartRx, dark ? 0.18 : 0.15),
+		rxFill: colorWithAlpha(t.chartRx, dark ? 0.16 : 0.13),
 		tx: t.chartTx,
-		txFill: colorWithAlpha(t.chartTx, dark ? 0.15 : 0.11),
+		txFill: colorWithAlpha(t.chartTx, dark ? 0.13 : 0.10),
 		total: t.chartTotal,
-		totalFill: colorWithAlpha(t.chartTotal, dark ? 0.18 : 0.15),
+		totalFill: colorWithAlpha(t.chartTotal, dark ? 0.16 : 0.13),
 		cached: t.chartCached,
 		resolved: t.chartResolved,
 		blocked: t.chartBlocked,
@@ -1245,9 +1272,10 @@ function getChartPalette() {
 		danger: t.danger,
 		info: t.info,
 		violet: t.violet,
-		grid: dark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.07)',
-		axis: dark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.16)',
-		zeroAxis: dark ? 'rgba(255,255,255,0.24)' : 'rgba(15,23,42,0.24)',
+		series: t.chartSeries,
+		grid: t.obsLine,
+		axis: t.obsLine2,
+		zeroAxis: t.obsLine2,
 		text: t.textSecondary,
 		textMuted: t.textMuted,
 		surface: t.surface,

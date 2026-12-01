@@ -836,13 +836,27 @@ function build_route_rules(cfg, ctx, ob, W, E, rs_used) {
 	let dns_direct_sets = [];
 	let direct_act = { kind: 'route', tag: 'direct' };
 	let reject_act = { kind: 'reject' };
-	let resolve_ref = function(ref, ctxname) {
+	let sec_by_id = {};
+	for (let i = 0; i < length(cfg.sections); i++)
+		sec_by_id[cfg.sections[i].id] = cfg.sections[i];
+	let resolve_ref = null;
+	resolve_ref = function(ref, ctxname, visited) {
 		if (ref == 'block' || ob.blocks[ref])
 			return reject_act;
 		if (ref == null || ref == '' || ref == 'direct')
 			return direct_act;
 		if (ob.tags[ref])
 			return { kind: 'route', tag: ob.tags[ref] };
+		if (sec_by_id[ref]) {
+			let seen = visited || {};
+			if (seen[ref]) {
+				push(W, ctxname + ': section reference cycle on "' + ref + '", using direct');
+				return direct_act;
+			}
+			let next_seen = merge(seen, {});
+			next_seen[ref] = true;
+			return resolve_ref(sec_by_id[ref].outbound_ref, ctxname, next_seen);
+		}
 		push(W, ctxname + ': outbound_ref "' + ref + '" not found/disabled, using direct');
 		return direct_act;
 	};

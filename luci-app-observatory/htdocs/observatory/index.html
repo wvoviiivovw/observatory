@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ru" data-theme="dark">
+<html lang="ru" data-theme="calm-slate">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -91,7 +91,17 @@
             <svg class="lite-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
             <span id="perf-pill-text">—</span>
           </button>
-          <button id="btn-theme" class="icon-btn" title="Переключить тему" aria-label="Переключить тему"><svg class="lite-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 18a6 6 0 0 0 0-12v12z"/></svg></button>
+          <label class="poll-select-wrap theme-select-wrap" title="Тема оформления">
+            <svg class="lite-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 18a6 6 0 0 0 0-12v12z"/></svg>
+            <select id="theme-select" aria-label="Тема оформления">
+              <option value="calm-slate">Calm Slate</option>
+              <option value="nord-mist">Nord Mist</option>
+              <option value="sage-dusk">Sage Dusk</option>
+              <option value="warm-paper">Warm Paper</option>
+              <option value="dark">Observatory Dark</option>
+              <option value="light">LuCI Light</option>
+            </select>
+          </label>
         </div>
       </header>
 

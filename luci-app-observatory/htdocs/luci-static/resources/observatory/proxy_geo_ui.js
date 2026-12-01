@@ -13,15 +13,48 @@ function toArray(val) {
 	return String(val).split(/[\n,;\s]+/).map(function(x) { return x.trim(); }).filter(Boolean);
 }
 
-function obsTintPill(text, tone, title) {
-	var style = '';
-	if (tone === 'violet') style = 'background:var(--sm-violet-bg);color:var(--obs-magenta);';
-	else if (tone === 'info') style = 'background:var(--sm-info-bg);color:var(--obs-cyan);';
-	var cls = 'obs-pill ' + (tone === 'ok' || tone === 'warn' || tone === 'crit' ? tone : 'dim');
-	var attrs = { 'class': cls };
-	if (style) attrs.style = style;
-	if (title) attrs.title = title;
-	return E('span', attrs, text);
+function isValidRefId(val) {
+	return typeof val === 'string' && /^[A-Za-z0-9_]{1,48}$/.test(val);
+}
+
+function setSwitchState(btn, checked, onLabel, offLabel) {
+	if (!btn) return;
+	var on = !!checked;
+	btn._smChecked = on;
+	btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+	var lblEl = btn.querySelector('.lbl');
+	if (lblEl) {
+		lblEl.textContent = on ? (onLabel || 'Вкл') : (offLabel || 'Выкл');
+	}
+}
+
+function makeSwitchBtn(opts) {
+	opts = opts || {};
+	var onLabel = opts.onLabel || 'Вкл';
+	var offLabel = opts.offLabel || 'Выкл';
+	var lblEl = E('span', { 'class': 'lbl' }, opts.checked ? onLabel : offLabel);
+	var attrs = {
+		'type': 'button',
+		'class': 'obs-set-switch',
+		'aria-pressed': opts.checked ? 'true' : 'false'
+	};
+	if (opts.id) attrs.id = opts.id;
+	if (opts.title) attrs.title = opts.title;
+	if (opts.disabled) attrs.disabled = 'disabled';
+	var btn = E('button', attrs, [
+		E('span', { 'class': 'track', 'aria-hidden': 'true' }),
+		lblEl
+	]);
+	btn._smChecked = !!opts.checked;
+	btn._smOnLabel = onLabel;
+	btn._smOffLabel = offLabel;
+	btn.addEventListener('click', function(ev) {
+		ev.stopPropagation();
+		var next = !btn._smChecked;
+		setSwitchState(btn, next, onLabel, offLabel);
+		if (typeof opts.onChange === 'function') opts.onChange(next, btn);
+	});
+	return btn;
 }
 
 var CATEGORY_LABELS = {
@@ -85,7 +118,6 @@ function buildCatalogBrowserEl(ctx, helpers) {
 	var targetSecId = state.trubaCatalogTargetSec || (sections.length ? (sections[0].id || sections[0]['.name']) : '__new__');
 	var targetSel = E('select', {
 		'class': 'obs-inp',
-		'style': 'font-size:12px;',
 		'title': 'Секция маршрутизации, куда добавлять пресеты в 1 клик'
 	}, sections.map(function(s) {
 		var sid = s.id || s['.name'];
@@ -94,7 +126,7 @@ function buildCatalogBrowserEl(ctx, helpers) {
 			'selected': sid === targetSecId ? 'selected' : null
 		}, 'В секцию: ' + (s.name || sid));
 	}).concat([
-		E('option', { 'value': '__new__', 'selected': targetSecId === '__new__' ? 'selected' : null }, '+ Создать новую секцию')
+		E('option', { 'value': '__new__', 'selected': targetSecId === '__new__' ? 'selected' : null }, 'Создать новую секцию')
 	]));
 	targetSel.addEventListener('change', function() {
 		state.trubaCatalogTargetSec = targetSel.value;
@@ -118,12 +150,14 @@ function buildCatalogBrowserEl(ctx, helpers) {
 				port_proto: 'udp'
 			};
 			truba_api.saveSection(newSec).then(function(res) {
-				if (res && res.ok === false) {
-					ui.addNotification(null, E('p', 'Ошибка создания секции: ' + (res.error || '')), 'danger');
+				if (!res || res.ok === false) {
+					ui.addNotification(null, E('p', 'Ошибка создания секции: ' + ((res && (res.error || res.message)) || 'некорректный ответ')), 'danger');
 					return;
 				}
 				ui.addNotification(null, E('p', 'Создана секция «' + newSec.name + '» со списком ' + item.id), 'info');
 				if (typeof h.fetchTrubaConfig === 'function') h.fetchTrubaConfig(true);
+			}).catch(function(err) {
+				ui.addNotification(null, E('p', 'Ошибка RPC saveSection: ' + (err ? err.message : '')), 'danger');
 			});
 			return;
 		}
@@ -147,17 +181,16 @@ function buildCatalogBrowserEl(ctx, helpers) {
 			rulesets: curList
 		});
 		truba_api.saveSection(copy).then(function(res) {
-			if (res && res.ok === false) {
-				ui.addNotification(null, E('p', 'Ошибка обновления секции: ' + (res.error || '')), 'danger');
+			if (!res || res.ok === false) {
+				ui.addNotification(null, E('p', 'Ошибка обновления секции: ' + ((res && (res.error || res.message)) || 'некорректный ответ')), 'danger');
 				return;
 			}
 			ui.addNotification(null, E('p', (exists ? 'Удалён список ' : 'Добавлен список ') + item.id + ' в секцию «' + (found.name || dest) + '»'), 'info');
 			if (typeof h.fetchTrubaConfig === 'function') h.fetchTrubaConfig(true);
+		}).catch(function(err) {
+			ui.addNotification(null, E('p', 'Ошибка RPC saveSection: ' + (err ? err.message : '')), 'danger');
 		});
 	}
-
-	var gridStyle = 'display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:10px;padding:14px;max-height:460px;overflow-y:auto;';
-	var cardStyle = 'border:1px solid var(--obs-line2);border-radius:var(--obs-r);background:var(--obs-bg2);padding:10px 12px;display:flex;flex-direction:column;gap:6px;';
 
 	var cards = filtered.map(function(it) {
 		var usedIn = [];
@@ -168,43 +201,42 @@ function buildCatalogBrowserEl(ctx, helpers) {
 		var actTone = it.default_action === 'direct' ? 'ok' : (it.default_action === 'reject' ? 'crit' : 'violet');
 		var sugPorts = Array.isArray(it.suggested_ports) ? it.suggested_ports : [];
 
-		return E('div', { 'style': cardStyle }, utils.notNull([
-			E('div', { 'style': 'display:flex;justify-content:space-between;align-items:flex-start;gap:6px;' }, [
-				E('strong', { 'style': 'font-size:12.5px;color:var(--obs-text);' }, it.title || it.id),
-				obsTintPill(it.id, 'info')
+		return E('div', { 'class': 'obs-px-card' }, utils.notNull([
+			E('div', { 'class': 'obs-px-card-head' }, [
+				E('strong', { 'class': 'obs-set-title' }, it.title || it.id),
+				E('span', { 'class': 'obs-pill info' }, it.id)
 			]),
-			E('div', { 'style': 'font-size:11.5px;color:var(--obs-text2);line-height:1.35;' }, it.desc || ''),
-			E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:4px;margin-top:2px;' }, utils.notNull([
-				obsTintPill(CATEGORY_LABELS[it.category] || it.category || 'srs', 'dim'),
-				obsTintPill('Default: ' + (it.default_action || 'route'), actTone),
-				sugPorts.length ? obsTintPill('UDP: ' + sugPorts.join(','), 'violet') : null
+			it.desc ? E('div', { 'class': 'obs-set-desc' }, it.desc) : null,
+			E('div', { 'class': 'obs-px-card-meta' }, utils.notNull([
+				E('span', { 'class': 'obs-pill dim' }, CATEGORY_LABELS[it.category] || it.category || 'srs'),
+				E('span', { 'class': 'obs-pill ' + actTone }, 'Default: ' + (it.default_action || 'route')),
+				sugPorts.length ? E('span', { 'class': 'obs-pill violet' }, 'UDP: ' + sugPorts.join(',')) : null
 			])),
-			usedIn.length ? E('div', { 'style': 'font-size:11px;color:var(--obs-cyan);' }, 'Активен в: ' + usedIn.join(', ')) : null,
-			E('div', { 'style': 'display:flex;justify-content:flex-end;margin-top:auto;padding-top:4px;' }, [
+			usedIn.length ? E('div', { 'class': 'obs-px-field-hint sm-text-info' }, 'Активен в: ' + usedIn.join(', ')) : null,
+			E('div', { 'class': 'obs-px-card-foot' }, [
+				E('span', { 'class': 'obs-px-field-hint' }, usedIn.length ? 'Подключён' : 'Не используется'),
 				E('button', {
 					'type': 'button',
 					'class': 'obs-chip',
 					'click': function() { quickAssignPreset(it); }
-				}, [icons.svg('plus', { class: 'obs-inline-icon' }), 'В выбранную секцию'])
+				}, [icons.svg('plus', { size: 12, class: 'obs-inline-icon' }), 'В выбранную секцию'])
 			])
 		]));
 	});
 
-	return E('div', { 'class': 'obs-panel', 'style': 'margin-bottom:14px;' }, [
+	return E('div', { 'class': 'obs-panel' }, [
 		E('div', { 'class': 'obs-panel-head' }, [
-			E('div', { 'style': 'display:flex;align-items:center;gap:8px;' }, [
-				E('span', { 'class': 'obs-label' }, 'Каталог готовых списков правил (Forkozz Community Rule-Sets, .srs)'),
-				E('span', { 'class': 'obs-pill dim' }, filtered.length + ' / ' + items.length)
-			]),
+			E('span', { 'class': 'obs-label' }, 'Каталог готовых списков правил (Forkozz Community Rule-Sets, .srs)'),
+			E('span', { 'class': 'obs-pill dim' }, filtered.length + ' / ' + items.length),
 			E('div', { 'class': 'right' }, [targetSel])
 		]),
-		E('div', { 'style': 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--obs-line);background:var(--obs-bg2);' }, [
-			E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:4px;' }, catBtns),
+		E('div', { 'class': 'obs-px-toolbar' }, [
+			E('div', { 'class': 'obs-px-filter-chips' }, catBtns),
 			searchIn
 		]),
 		cards.length
-			? E('div', { 'style': gridStyle }, cards)
-			: E('div', { 'class': 'obs-panel-body', 'style': 'color:var(--obs-text3);font-size:12px;' }, 'Нет пресетов по выбранному фильтру.')
+			? E('div', { 'class': 'obs-px-table-wrap' }, [E('div', { 'class': 'obs-px-cards-grid' }, cards)])
+			: E('div', { 'class': 'obs-px-empty' }, 'Нет пресетов по выбранному фильтру.')
 	]);
 }
 
@@ -271,37 +303,68 @@ function buildGeoAssetsAndInspectorEl(ctx, helpers) {
 		'click': function() {
 			var f = fileInput.files && fileInput.files[0];
 			if (!f) {
-				ui.addNotification(null, E('p', 'Выберите файл geoip.dat / geosite.dat / .srs / .txt на компьютере'), 'warning');
+				ui.addNotification(null, E('p', 'Выберите файл geoip.dat / geosite.dat / .srs / .json / .txt / .lst на компьютере'), 'warning');
 				return;
 			}
+			var lowerName = String(f.name || '').toLowerCase();
+			var isDat = /\.dat$/.test(lowerName);
+			var isSrs = /\.srs$/.test(lowerName);
+			var isRuleList = /\.(json|txt|lst)$/.test(lowerName);
+			if (!isDat && !isSrs && !isRuleList) {
+				ui.addNotification(null, E('p', 'Неподдерживаемое расширение файла. Поддерживаются .dat (Geo Asset) и .srs / .json / .txt / .lst (Custom Rule-Set).'), 'warning');
+				return;
+			}
+
 			state.trubaGeoUploading = true;
 			if (typeof h.renderSubTabPanel === 'function') h.renderSubTabPanel();
 			truba_api.uploadGeoFile(f, state.trubaGeoUploadKind || 'auto', state.trubaGeoUploadStorage || 'tmp').then(function(res) {
-				state.trubaGeoUploading = false;
-				var uploadedPath = res.path || ('/tmp/truba_proxy/geo/' + f.name);
-				var detectedKind = (res.inspect && res.inspect.kind) || (f.name.toLowerCase().indexOf('geoip') >= 0 ? 'geoip' : 'geosite');
-				ui.addNotification(null, E('p', 'Файл «' + f.name + '» загружен (' + utils.fmtBytes(res.size || f.size) + ')'), 'info');
-				return truba_api.saveGeoAsset({
+				var uploadedPath = (res && res.path) || ('/tmp/truba_proxy/geo/' + f.name);
+				ui.addNotification(null, E('p', 'Файл «' + f.name + '» загружен (' + utils.fmtBytes((res && res.size) || f.size) + ')'), 'info');
+
+				if (isDat) {
+					var detectedKind = (res && res.inspect && res.inspect.kind) || (lowerName.indexOf('geoip') >= 0 ? 'geoip' : 'geosite');
+					return truba_api.saveGeoAsset({
+						name: f.name,
+						kind: detectedKind,
+						source_type: 'upload',
+						local_path: uploadedPath
+					}).then(function(saved) {
+						if (!saved || saved.ok === false) {
+							throw new Error((saved && (saved.error || saved.message)) || 'Не удалось сохранить Geo Asset');
+						}
+						var aid = (saved && saved.id) || '';
+						if (res && res.inspect && res.inspect.ok) {
+							openInspectorForPath(uploadedPath, detectedKind, aid, f.name, res.inspect);
+						}
+						if (typeof h.fetchTrubaConfig === 'function') return h.fetchTrubaConfig(true);
+					});
+				}
+
+				var crType = isSrs ? 'local_srs' : 'local_list';
+				var crFmt = isSrs ? 'binary' : (/\.json$/.test(lowerName) ? 'source' : 'auto');
+				return truba_api.saveCustomRuleset({
 					name: f.name,
-					kind: detectedKind,
-					source_type: 'upload',
-					local_path: uploadedPath
-				}).then(function(saved) {
-					var aid = (saved && saved.id) || '';
-					if (res.inspect && res.inspect.ok) {
-						openInspectorForPath(uploadedPath, detectedKind, aid, f.name, res.inspect);
+					enabled: '1',
+					type: crType,
+					local_path: uploadedPath,
+					format: crFmt
+				}).then(function(savedCr) {
+					if (!savedCr || savedCr.ok === false) {
+						throw new Error((savedCr && (savedCr.error || savedCr.message)) || 'Не удалось сохранить пользовательский набор правил');
 					}
-					if (typeof h.fetchTrubaConfig === 'function') h.fetchTrubaConfig(true);
+					ui.addNotification(null, E('p', 'Файл «' + f.name + '» добавлен в Пользовательские наборы правил (' + crType + ')'), 'info');
+					if (typeof h.fetchTrubaConfig === 'function') return h.fetchTrubaConfig(true);
 				});
 			}).catch(function(err) {
+				ui.addNotification(null, E('p', 'Ошибка загрузки файла: ' + (err ? err.message : '')), 'danger');
+			}).then(function() {
 				state.trubaGeoUploading = false;
-				ui.addNotification(null, E('p', 'Ошибка загрузки Geo-файла: ' + (err ? err.message : '')), 'danger');
 				if (typeof h.renderSubTabPanel === 'function') h.renderSubTabPanel();
 			});
 		}
 	}, state.trubaGeoUploading
 		? [icons.svg('spinner', { class: 'obs-inline-icon obs-icon-spin' }), 'Загрузка...']
-		: [icons.svg('plus', { class: 'obs-inline-icon' }), 'Загрузить файл в роутер']);
+		: [icons.svg('upload', { class: 'obs-inline-icon' }), 'Загрузить файл в роутер']);
 
 	// Remote URL Geo Asset Downloader
 	var urlNameIn = E('input', {
@@ -330,6 +393,7 @@ function buildGeoAssetsAndInspectorEl(ctx, helpers) {
 			var nm = String(state.trubaGeoUrlName || '').trim() || 'Custom Geo Asset';
 			if (!u) {
 				ui.addNotification(null, E('p', 'Укажите URL файла .dat'), 'warning');
+				urlIn.focus();
 				return;
 			}
 			var k = (state.trubaGeoUploadKind && state.trubaGeoUploadKind !== 'auto')
@@ -337,6 +401,7 @@ function buildGeoAssetsAndInspectorEl(ctx, helpers) {
 				: (u.toLowerCase().indexOf('geoip') >= 0 ? 'geoip' : 'geosite');
 			var dir = (state.trubaGeoUploadStorage === 'flash') ? '/etc/truba_proxy/geo/' : '/tmp/truba_proxy/geo/';
 			var fname = nm.toLowerCase().replace(/[^a-z0-9._-]+/g, '_') + '.dat';
+			addUrlAssetBtn.disabled = true;
 			truba_api.saveGeoAsset({
 				name: nm,
 				kind: k,
@@ -345,51 +410,71 @@ function buildGeoAssetsAndInspectorEl(ctx, helpers) {
 				local_path: dir + fname,
 				update_interval_h: '24'
 			}).then(function(res) {
-				if (res && res.ok === false) {
-					ui.addNotification(null, E('p', 'Ошибка: ' + (res.error || '')), 'danger');
+				addUrlAssetBtn.disabled = false;
+				if (!res || res.ok === false) {
+					ui.addNotification(null, E('p', 'Ошибка добавления Geo-базы: ' + ((res && (res.error || res.message)) || 'некорректный ответ')), 'danger');
 					return;
 				}
 				ui.addNotification(null, E('p', 'Geo-база «' + nm + '» добавлена'), 'info');
 				state.trubaGeoUrlName = '';
 				state.trubaGeoUrlVal = '';
 				if (typeof h.fetchTrubaConfig === 'function') h.fetchTrubaConfig(true);
+			}).catch(function(err) {
+				addUrlAssetBtn.disabled = false;
+				ui.addNotification(null, E('p', 'Ошибка RPC saveGeoAsset: ' + (err ? err.message : '')), 'danger');
 			});
 		}
-	}, 'Добавить по URL');
+	}, [icons.svg('download', { class: 'obs-inline-icon' }), 'Добавить по URL']);
 
 	// Registered Geo Assets Table
 	var assetRows = [];
 	if (!geoAssets.length) {
-		assetRows.push(E('tr', {}, E('td', { 'colspan': '5', 'style': 'padding:16px;text-align:center;color:var(--obs-text3);' },
-			'Нет загруженных баз geoip.dat / geosite.dat. Загрузите файл выше или добавьте по URL, чтобы выбрать нужные категории через встроенный Protobuf-инспектор.')));
+		assetRows.push(E('tr', {}, E('td', { 'colspan': '5' }, E('div', { 'class': 'obs-px-empty' },
+			'Нет загруженных баз geoip.dat / geosite.dat. Загрузите файл выше или добавьте по URL, чтобы выбрать нужные категории через встроенный Protobuf-инспектор.'))));
 	} else {
 		geoAssets.forEach(function(ga) {
 			var gid = ga.id || ga['.name'] || '';
 			var lpath = ga.local_path || '';
 			var gkind = ga.kind || 'geosite';
+
+			function doDeleteAsset() {
+				truba_api.deleteGeoAsset(gid).then(function(res) {
+					if (!res || res.ok === false) {
+						ui.addNotification(null, E('p', 'Ошибка удаления Geo-базы: ' + ((res && (res.error || res.message)) || 'некорректный ответ')), 'danger');
+						return;
+					}
+					ui.addNotification(null, E('p', 'Geo-база удалена'), 'info');
+					if (typeof h.fetchTrubaConfig === 'function') h.fetchTrubaConfig(true);
+				}).catch(function(err) {
+					ui.addNotification(null, E('p', 'Ошибка RPC deleteGeoAsset: ' + (err ? err.message : '')), 'danger');
+				});
+			}
+
+			var delBtn = ctx.renderConfirmBtn ? ctx.renderConfirmBtn({
+				key: 'del_ga_' + gid,
+				label: 'Удалить',
+				promptText: 'Удалить?',
+				btnClass: 'obs-chip danger',
+				onConfirm: doDeleteAsset
+			}) : E('button', {
+				'type': 'button',
+				'class': 'obs-chip danger',
+				'click': doDeleteAsset
+			}, [icons.svg('trash', { size: 13, class: 'obs-inline-icon' }), 'Удалить']);
+
 			assetRows.push(E('tr', {}, [
-				E('td', {}, E('strong', { 'style': 'color:var(--obs-text);' }, ga.name || gid)),
-				E('td', {}, obsTintPill(gkind.toUpperCase(), gkind === 'geoip' ? 'info' : 'violet')),
-				E('td', { 'class': 'obs-mono', 'style': 'font-size:11px;word-break:break-all;' }, lpath || ga.url || '—'),
-				E('td', {}, obsTintPill(ga.source_type === 'url' ? 'URL' : 'Локальный файл', 'dim')),
-				E('td', { 'style': 'white-space:nowrap;' }, [
+				E('td', { 'class': 'h', 'data-label': 'Название Geo-базы' }, E('strong', {}, ga.name || gid)),
+				E('td', { 'data-label': 'Тип' }, E('span', { 'class': 'obs-pill ' + (gkind === 'geoip' ? 'info' : 'violet') }, gkind.toUpperCase())),
+				E('td', { 'class': 'obs-mono', 'data-label': 'Путь / URL' }, lpath || ga.url || '—'),
+				E('td', { 'data-label': 'Источник' }, E('span', { 'class': 'obs-pill dim' }, ga.source_type === 'url' ? 'URL' : 'Локальный файл')),
+				E('td', { 'data-label': 'Действия' }, E('div', { 'class': 'obs-px-form-row' }, [
 					E('button', {
 						'type': 'button',
 						'class': 'obs-btn',
-						'style': 'margin-right:6px;padding:3px 10px;font-size:11.5px;',
 						'click': function() { openInspectorForPath(lpath, gkind, gid, ga.name || gid, null); }
 					}, [icons.svg('search', { class: 'obs-inline-icon' }), 'Инспектор категорий (.dat)']),
-					E('button', {
-						'type': 'button',
-						'class': 'obs-chip danger',
-						'click': function() {
-							truba_api.deleteGeoAsset(gid).then(function() {
-								ui.addNotification(null, E('p', 'Geo-база удалена'), 'info');
-								if (typeof h.fetchTrubaConfig === 'function') h.fetchTrubaConfig(true);
-							});
-						}
-					}, 'Удалить')
-				])
+					delBtn
+				]))
 			]));
 		});
 	}
@@ -408,9 +493,9 @@ function buildGeoAssetsAndInspectorEl(ctx, helpers) {
 			]);
 		} else if (!inspData || inspData.ok === false) {
 			inspBody = E('div', { 'class': 'obs-panel-body' }, [
-				E('div', { 'class': 'obs-alert crit' }, [
-					E('span', { 'class': 'sev' }, 'ERROR'),
-					E('div', {}, 'Не удалось прочитать категории .dat: ' + ((inspData && inspData.error) || 'файл ещё не скачан или повреждён'))
+				E('div', { 'class': 'obs-px-banner crit' }, [
+					E('span', { 'class': 'obs-pill crit' }, 'ERROR'),
+					E('span', {}, 'Не удалось прочитать категории .dat: ' + ((inspData && inspData.error) || 'файл ещё не скачан или повреждён'))
 				])
 			]);
 		} else {
@@ -423,9 +508,10 @@ function buildGeoAssetsAndInspectorEl(ctx, helpers) {
 			});
 
 			var tagSearchIn = E('input', {
+				'id': 'sm-truba-geo-tag-search',
 				'type': 'search',
 				'class': 'obs-inp',
-				'style': 'width:240px;',
+				'style': 'flex:0 1 240px;',
 				'placeholder': 'Поиск тега внутри .dat...',
 				'value': state.trubaInspectorSearch || ''
 			});
@@ -461,21 +547,38 @@ function buildGeoAssetsAndInspectorEl(ctx, helpers) {
 			var createGeoRulesetBtn = E('button', {
 				'type': 'button',
 				'class': 'obs-btn',
-				'disabled': selectedTags.length === 0 ? 'disabled' : null,
+				'disabled': (selectedTags.length === 0 || state.trubaGeoCreatingRuleset) ? 'disabled' : null,
 				'click': function() {
-					if (!selectedTags.length) return;
+					if (!selectedTags.length || state.trubaGeoCreatingRuleset) return;
+					var resolvedAssetId = isValidRefId(state.trubaInspectingAssetId) ? state.trubaInspectingAssetId : '';
+					if (!resolvedAssetId && state.trubaInspectingPath) {
+						for (var ai = 0; ai < geoAssets.length; ai++) {
+							var gaItem = geoAssets[ai];
+							var gaId = gaItem && (gaItem.id || gaItem['.name']);
+							if (gaItem && gaItem.local_path === state.trubaInspectingPath && isValidRefId(gaId)) {
+								resolvedAssetId = gaId;
+								break;
+							}
+						}
+					}
+					if (!resolvedAssetId) {
+						ui.addNotification(null, E('p', 'Не удалось определить корректный ID Geo-базы. Сначала зарегистрируйте .dat файл в списке Geo-баз.'), 'warning');
+						return;
+					}
 					var rName = String(state.trubaInspectorRulesetName || ('Geo ' + selectedTags.slice(0, 3).join(','))).trim();
+					state.trubaGeoCreatingRuleset = true;
+					createGeoRulesetBtn.disabled = true;
+
 					truba_api.saveCustomRuleset({
 						name: rName,
 						enabled: '1',
 						type: 'geo_dat',
-						geo_asset_ref: state.trubaInspectingAssetId || state.trubaInspectingPath,
+						geo_asset_ref: resolvedAssetId,
 						local_path: state.trubaInspectingPath,
 						geo_tags: selectedTags
 					}).then(function(res) {
-						if (res && res.ok === false) {
-							ui.addNotification(null, E('p', 'Ошибка создания набора geo_dat: ' + (res.error || '')), 'danger');
-							return;
+						if (!res || res.ok === false) {
+							throw new Error((res && (res.error || res.message)) || 'RPC saveCustomRuleset вернул ошибку');
 						}
 						var createdId = (res && res.id) || '';
 						ui.addNotification(null, E('p', 'Создан компактный набор «' + rName + '» из ' + selectedTags.length + ' категорий .dat (будет скомпилирован в .srs)'), 'info');
@@ -487,72 +590,88 @@ function buildGeoAssetsAndInspectorEl(ctx, helpers) {
 							if (targetSec) {
 								var crs = toArray(targetSec.custom_rulesets);
 								if (crs.indexOf(createdId) < 0) crs.push(createdId);
-								truba_api.saveSection(Object.assign({}, targetSec, {
+								return truba_api.saveSection(Object.assign({}, targetSec, {
 									id: targetSec.id || targetSec['.name'],
 									custom_rulesets: crs
-								}));
+								})).then(function(secRes) {
+									if (!secRes || secRes.ok === false) {
+										throw new Error('Набор создан, но привязка к секции не удалась: ' + ((secRes && (secRes.error || secRes.message)) || 'ошибка RPC'));
+									}
+									ui.addNotification(null, E('p', 'Набор привязан к секции «' + (targetSec.name || targetSec.id || state.trubaInspectorBindSec) + '»'), 'info');
+								});
 							}
 						}
-						if (typeof h.fetchTrubaConfig === 'function') h.fetchTrubaConfig(true);
+						return null;
+					}).then(function() {
+						if (typeof h.fetchTrubaConfig === 'function')
+							return h.fetchTrubaConfig(true);
+					}).catch(function(err) {
+						ui.addNotification(null, E('p', 'Ошибка создания набора geo_dat: ' + (err ? err.message : '')), 'danger');
+					}).then(function() {
+						state.trubaGeoCreatingRuleset = false;
+						createGeoRulesetBtn.disabled = selectedTags.length === 0;
+						if (typeof h.renderSubTabPanel === 'function') h.renderSubTabPanel();
 					});
 				}
 			}, [icons.svg('check', { class: 'obs-inline-icon' }), 'Создать набор .srs из выбранных тегов (' + selectedTags.length + ')']);
 
-			inspBody = E('div', { 'class': 'obs-panel-body', 'style': 'display:flex;flex-direction:column;gap:10px;' }, [
-				E('div', { 'style': 'display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;' }, [
-					E('div', { 'style': 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;' }, [
-						obsTintPill('Тип: ' + String(inspData.kind || 'dat').toUpperCase(), 'violet'),
-						obsTintPill('Всего категорий: ' + (inspData.tag_count != null ? inspData.tag_count : allTags.length), 'info'),
-						inspData.file_size ? obsTintPill('Размер .dat: ' + utils.fmtBytes(inspData.file_size), 'dim') : null
-					]),
+			inspBody = E('div', {}, [
+				E('div', { 'class': 'obs-px-toolbar' }, [
+					E('div', { 'class': 'obs-px-topbar-main' }, utils.notNull([
+						E('span', { 'class': 'obs-pill violet' }, 'Тип: ' + String(inspData.kind || 'dat').toUpperCase()),
+						E('span', { 'class': 'obs-pill info' }, 'Всего категорий: ' + (inspData.tag_count != null ? inspData.tag_count : allTags.length)),
+						inspData.file_size ? E('span', { 'class': 'obs-pill dim' }, 'Размер .dat: ' + utils.fmtBytes(inspData.file_size)) : null
+					])),
 					tagSearchIn
 				]),
-				E('div', { 'style': 'max-height:280px;overflow-y:auto;border:1px solid var(--obs-line);border-radius:6px;' }, [
-					E('table', { 'class': 'obs-tbl' }, [
+				E('div', { 'class': 'obs-px-table-wrap', 'style': 'max-height:280px;' }, [
+					E('table', { 'class': 'obs-tbl sm-table sm-table-responsive-cards' }, [
 						E('thead', {}, E('tr', {}, [
-							E('th', { 'style': 'width:40px;' }, 'Выбор'),
+							E('th', {}, 'Выбор'),
 							E('th', {}, 'Категория / Тег в .dat'),
 							E('th', { 'class': 'num' }, 'Записей (доменов / подсетей)')
 						])),
 						E('tbody', {}, filteredTags.slice(0, 250).map(function(t) {
 							var checked = !!selMap[t.tag];
-							var chk = E('input', {
-								'type': 'checkbox',
-								'checked': checked ? 'checked' : null
-							});
-							chk.addEventListener('change', function() {
-								if (chk.checked) selMap[t.tag] = true;
-								else delete selMap[t.tag];
-								state.trubaInspectorSelectedTags = selMap;
-								if (typeof h.renderSubTabPanel === 'function') h.renderSubTabPanel();
+							var tagSw = makeSwitchBtn({
+								checked: checked,
+								onLabel: 'Выбран',
+								offLabel: 'Выбрать',
+								onChange: function(next) {
+									if (next) selMap[t.tag] = true;
+									else delete selMap[t.tag];
+									state.trubaInspectorSelectedTags = selMap;
+									if (typeof h.renderSubTabPanel === 'function') h.renderSubTabPanel();
+								}
 							});
 							return E('tr', {
-								'style': 'cursor:pointer;' + (checked ? 'background:var(--sm-accent-subtle);' : ''),
-								'click': function(ev) {
-									if (ev.target === chk) return;
-									chk.checked = !chk.checked;
-									if (chk.checked) selMap[t.tag] = true;
+								'class': checked ? 'sm-proxy-row expanded' : 'sm-proxy-row',
+								'click': function() {
+									var next = !selMap[t.tag];
+									if (next) selMap[t.tag] = true;
 									else delete selMap[t.tag];
 									state.trubaInspectorSelectedTags = selMap;
 									if (typeof h.renderSubTabPanel === 'function') h.renderSubTabPanel();
 								}
 							}, [
-								E('td', {}, chk),
-								E('td', { 'class': 'obs-mono', 'style': 'font-weight:600;' }, String(t.tag)),
-								E('td', { 'class': 'num obs-mono' }, String(t.count != null ? t.count : 0))
+								E('td', { 'data-label': 'Выбор' }, tagSw),
+								E('td', { 'class': 'obs-mono h', 'data-label': 'Категория / Тег в .dat' }, String(t.tag)),
+								E('td', { 'class': 'num obs-mono', 'data-label': 'Записей' }, String(t.count != null ? t.count : 0))
 							]);
 						}))
 					])
 				]),
-				E('div', { 'style': 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding-top:6px;border-top:1px solid var(--obs-line);' }, [
-					rsNameIn,
-					bindSecSel,
-					createGeoRulesetBtn
+				E('div', { 'class': 'obs-px-editor' }, [
+					E('div', { 'class': 'obs-px-form-row' }, [
+						rsNameIn,
+						bindSecSel,
+						createGeoRulesetBtn
+					])
 				])
 			]);
 		}
 
-		inspectorEl = E('div', { 'class': 'obs-panel', 'style': 'margin-top:12px;border:1px solid var(--obs-cyan);' }, [
+		inspectorEl = E('div', { 'class': 'obs-panel' }, [
 			E('div', { 'class': 'obs-panel-head' }, [
 				E('span', { 'class': 'obs-label' }, 'Инспектор категорий .dat: ' + (state.trubaInspectingAssetName || state.trubaInspectingPath)),
 				E('div', { 'class': 'right' }, [
@@ -571,45 +690,43 @@ function buildGeoAssetsAndInspectorEl(ctx, helpers) {
 		]);
 	}
 
-	return E('div', { 'class': 'obs-panel', 'style': 'margin-bottom:14px;' }, [
+	return E('div', { 'class': 'obs-panel' }, utils.notNull([
 		E('div', { 'class': 'obs-panel-head' }, [
-			E('div', { 'style': 'display:flex;align-items:center;gap:8px;' }, [
-				E('span', { 'class': 'obs-label' }, 'Свои базы GeoIP / GeoSite (.dat → выборочная компиляция в .srs)'),
-				E('span', { 'class': 'obs-pill dim' }, String(geoAssets.length))
-			]),
+			E('span', { 'class': 'obs-label' }, 'Свои базы GeoIP / GeoSite (.dat → выборочная компиляция в .srs)'),
+			E('span', { 'class': 'obs-pill dim' }, String(geoAssets.length)),
 			E('div', { 'class': 'right' }, [
-				obsTintPill('Zero-dependency Protobuf → .srs', 'ok')
+				E('span', { 'class': 'obs-pill ok' }, 'Protobuf → .srs')
 			])
 		]),
-		E('div', { 'class': 'obs-panel-body', 'style': 'display:flex;flex-direction:column;gap:12px;' }, utils.notNull([
-			E('div', { 'style': 'font-size:12px;color:var(--obs-text2);' },
-				'Sing-box 1.12+ не загружает целиком тяжёлые 15 МБ файлы geoip.dat / geosite.dat в ОЗУ. Загрузите свой .dat файл ниже, выберите только нужные теги через Инспектор, и оркестратор автоматически скомпилирует их в компактный бинарный .srs!'),
-			E('div', { 'style': 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;' }, [
+		E('div', { 'class': 'obs-px-editor' }, [
+			E('div', { 'class': 'obs-px-field-hint' },
+				'Sing-box 1.12+ не загружает тяжёлые .dat базы целиком в ОЗУ. Файлы .dat регистрируются как Geo-базы с Protobuf-инспектором категорий для компиляции в компактный .srs; файлы .srs, .json, .txt и .lst сохраняются напрямую в «Пользовательские наборы правил».'),
+			E('div', { 'class': 'obs-px-form-row' }, [
 				fileInput,
 				kindSel,
 				storageSel,
 				uploadBtn
 			]),
-			E('div', { 'style': 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding-top:8px;border-top:1px dashed var(--obs-line2);' }, [
+			E('div', { 'class': 'obs-px-form-row' }, [
 				urlNameIn,
 				urlIn,
 				addUrlAssetBtn
-			]),
-			E('div', { 'style': 'overflow-x:auto;' }, [
-				E('table', { 'class': 'obs-tbl' }, [
-					E('thead', {}, E('tr', {}, [
-						E('th', {}, 'Название Geo-базы'),
-						E('th', {}, 'Тип'),
-						E('th', {}, 'Путь / URL'),
-						E('th', {}, 'Источник'),
-						E('th', {}, 'Действия')
-					])),
-					E('tbody', {}, assetRows)
-				])
-			]),
-			inspectorEl
-		]))
-	]);
+			])
+		]),
+		E('div', { 'class': 'obs-px-table-wrap' }, [
+			E('table', { 'class': 'obs-tbl sm-table sm-table-responsive-cards' }, [
+				E('thead', {}, E('tr', {}, [
+					E('th', {}, 'Название Geo-базы'),
+					E('th', {}, 'Тип'),
+					E('th', {}, 'Путь / URL'),
+					E('th', {}, 'Источник'),
+					E('th', {}, 'Действия')
+				])),
+				E('tbody', {}, assetRows)
+			])
+		]),
+		inspectorEl ? E('div', { 'class': 'obs-panel-body' }, [inspectorEl]) : null
+	]));
 }
 
 function buildCustomRulesetsPanelEl(ctx, helpers) {
@@ -656,6 +773,7 @@ function buildCustomRulesetsPanelEl(ctx, helpers) {
 				return;
 			}
 			var isRemote = (tp === 'remote_srs' || tp === 'remote_list');
+			addCrBtn.disabled = true;
 			truba_api.saveCustomRuleset({
 				name: nm,
 				enabled: '1',
@@ -664,22 +782,26 @@ function buildCustomRulesetsPanelEl(ctx, helpers) {
 				local_path: isRemote ? '' : pu,
 				format: 'auto'
 			}).then(function(res) {
-				if (res && res.ok === false) {
-					ui.addNotification(null, E('p', 'Ошибка сохранения списка: ' + (res.error || '')), 'danger');
+				addCrBtn.disabled = false;
+				if (!res || res.ok === false) {
+					ui.addNotification(null, E('p', 'Ошибка сохранения списка: ' + ((res && (res.error || res.message)) || 'некорректный ответ')), 'danger');
 					return;
 				}
 				ui.addNotification(null, E('p', 'Пользовательский список «' + nm + '» добавлен'), 'info');
 				state.trubaNewCrName = '';
 				state.trubaNewCrPath = '';
 				if (typeof h.fetchTrubaConfig === 'function') h.fetchTrubaConfig(true);
+			}).catch(function(err) {
+				addCrBtn.disabled = false;
+				ui.addNotification(null, E('p', 'Ошибка RPC saveCustomRuleset: ' + (err ? err.message : '')), 'danger');
 			});
 		}
 	}, [icons.svg('plus', { class: 'obs-inline-icon' }), 'Добавить свой список']);
 
 	var rows = [];
 	if (!customRulesets.length) {
-		rows.push(E('tr', {}, E('td', { 'colspan': '5', 'style': 'padding:16px;text-align:center;color:var(--obs-text3);' },
-			'Нет пользовательских списков правил. Добавьте внешний .srs / .txt список выше или экспортируйте категории из geoip.dat / geosite.dat.')));
+		rows.push(E('tr', {}, E('td', { 'colspan': '5' }, E('div', { 'class': 'obs-px-empty' },
+			'Нет пользовательских списков правил. Добавьте внешний .srs / .txt список выше или экспортируйте категории из geoip.dat / geosite.dat.'))));
 	} else {
 		customRulesets.forEach(function(cr) {
 			var cid = cr.id || cr['.name'] || '';
@@ -687,50 +809,63 @@ function buildCustomRulesetsPanelEl(ctx, helpers) {
 			var detail = cr.type === 'geo_dat'
 				? ('База: ' + (cr.geo_asset_ref || cr.local_path || '—') + ' · Теги: ' + tags.join(', '))
 				: (cr.url || cr.local_path || '—');
-			rows.push(E('tr', {}, [
-				E('td', {}, E('strong', { 'style': 'color:var(--obs-text);' }, cr.name || cid)),
-				E('td', {}, obsTintPill(String(cr.type || 'srs'), cr.type === 'geo_dat' ? 'violet' : 'info')),
-				E('td', { 'class': 'obs-mono', 'style': 'font-size:11px;word-break:break-all;' }, detail),
-				E('td', {}, obsTintPill(cr.enabled === '0' ? 'Выкл' : 'Активен', cr.enabled === '0' ? 'dim' : 'ok')),
-				E('td', {}, E('button', {
-					'type': 'button',
-					'class': 'obs-chip danger',
-					'click': function() {
-						truba_api.deleteCustomRuleset(cid).then(function() {
-							ui.addNotification(null, E('p', 'Пользовательский список удалён'), 'info');
-							if (typeof h.fetchTrubaConfig === 'function') h.fetchTrubaConfig(true);
-						});
+
+			function doDeleteCr() {
+				truba_api.deleteCustomRuleset(cid).then(function(res) {
+					if (!res || res.ok === false) {
+						ui.addNotification(null, E('p', 'Ошибка удаления списка: ' + ((res && (res.error || res.message)) || 'некорректный ответ')), 'danger');
+						return;
 					}
-				}, 'Удалить'))
+					ui.addNotification(null, E('p', 'Пользовательский список удалён'), 'info');
+					if (typeof h.fetchTrubaConfig === 'function') h.fetchTrubaConfig(true);
+				}).catch(function(err) {
+					ui.addNotification(null, E('p', 'Ошибка RPC deleteCustomRuleset: ' + (err ? err.message : '')), 'danger');
+				});
+			}
+
+			var delBtn = ctx.renderConfirmBtn ? ctx.renderConfirmBtn({
+				key: 'del_cr_' + cid,
+				label: 'Удалить',
+				promptText: 'Удалить?',
+				btnClass: 'obs-chip danger',
+				onConfirm: doDeleteCr
+			}) : E('button', {
+				'type': 'button',
+				'class': 'obs-chip danger',
+				'click': doDeleteCr
+			}, [icons.svg('trash', { size: 13, class: 'obs-inline-icon' }), 'Удалить']);
+
+			rows.push(E('tr', { 'class': cr.enabled === '0' ? 'obs-rule-off' : '' }, [
+				E('td', { 'class': 'h', 'data-label': 'Название набора' }, E('strong', {}, cr.name || cid)),
+				E('td', { 'data-label': 'Тип' }, E('span', { 'class': 'obs-pill ' + (cr.type === 'geo_dat' ? 'violet' : 'info') }, String(cr.type || 'srs'))),
+				E('td', { 'class': 'obs-mono', 'data-label': 'Источник / Теги' }, detail),
+				E('td', { 'data-label': 'Статус' }, E('span', { 'class': 'obs-pill ' + (cr.enabled === '0' ? 'dim' : 'ok') }, cr.enabled === '0' ? 'Выкл' : 'Активен')),
+				E('td', { 'data-label': 'Действие' }, delBtn)
 			]));
 		});
 	}
 
-	return E('div', { 'class': 'obs-panel', 'style': 'margin-bottom:14px;' }, [
+	return E('div', { 'class': 'obs-panel' }, [
 		E('div', { 'class': 'obs-panel-head' }, [
-			E('div', { 'style': 'display:flex;align-items:center;gap:8px;' }, [
-				E('span', { 'class': 'obs-label' }, 'Пользовательские наборы правил (Custom Rule-Sets: .srs / .txt / .dat теги)'),
-				E('span', { 'class': 'obs-pill dim' }, String(customRulesets.length))
-			])
+			E('span', { 'class': 'obs-label' }, 'Пользовательские наборы правил (Custom Rule-Sets: .srs / .txt / .dat теги)'),
+			E('span', { 'class': 'obs-pill dim' }, String(customRulesets.length))
 		]),
-		E('div', { 'class': 'obs-panel-body', 'style': 'display:flex;flex-direction:column;gap:10px;' }, [
-			E('div', { 'style': 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;' }, [
-				nameIn,
-				typeSel,
-				pathOrUrlIn,
-				addCrBtn
-			]),
-			E('div', { 'style': 'overflow-x:auto;' }, [
-				E('table', { 'class': 'obs-tbl' }, [
-					E('thead', {}, E('tr', {}, [
-						E('th', {}, 'Название набора'),
-						E('th', {}, 'Тип'),
-						E('th', {}, 'Источник / Выбранные теги .dat'),
-						E('th', {}, 'Статус'),
-						E('th', {}, 'Действие')
-					])),
-					E('tbody', {}, rows)
-				])
+		E('div', { 'class': 'obs-px-toolbar' }, [
+			nameIn,
+			typeSel,
+			pathOrUrlIn,
+			addCrBtn
+		]),
+		E('div', { 'class': 'obs-px-table-wrap' }, [
+			E('table', { 'class': 'obs-tbl sm-table sm-table-responsive-cards' }, [
+				E('thead', {}, E('tr', {}, [
+					E('th', {}, 'Название набора'),
+					E('th', {}, 'Тип'),
+					E('th', {}, 'Источник / Выбранные теги .dat'),
+					E('th', {}, 'Статус'),
+					E('th', {}, 'Действие')
+				])),
+				E('tbody', {}, rows)
 			])
 		])
 	]);
@@ -745,7 +880,10 @@ function buildProxyGeoPanel(ctx, helpers) {
 	if (!state.trubaCatalog && !state.trubaCatalogLoading && typeof h.fetchTrubaCatalog === 'function')
 		h.fetchTrubaCatalog(false);
 
-	var container = E('div', { 'id': 'sm-proxy-geo-panel' });
+	var container = E('div', {
+		'id': 'sm-proxy-geo-panel',
+		'style': 'display:flex;flex-direction:column;gap:12px;'
+	});
 	container.appendChild(buildCatalogBrowserEl(ctx, h));
 	container.appendChild(buildGeoAssetsAndInspectorEl(ctx, h));
 	container.appendChild(buildCustomRulesetsPanelEl(ctx, h));

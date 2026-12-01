@@ -139,8 +139,8 @@ private:
     void cache_session_locked(const std::string& cache_key, int64_t ttl_ms);
     bool verify_session_id(const std::string& sid, std::string_view write_func = {});
     bool is_authorized(const HttpRequest& req, bool allow_ws_ticket = false, std::string_view write_func = {});
-    std::string issue_ws_ticket();
-    bool consume_ws_ticket(std::string_view ticket);
+    std::string issue_ws_ticket(bool can_write);
+    bool consume_ws_ticket(std::string_view ticket, bool* can_write_out = nullptr);
 
     // Handlers
     HttpResponse handle_health(const HttpRequest& req);
@@ -232,9 +232,13 @@ private:
     std::mutex auth_mu_;
     std::unordered_map<std::string, int64_t> session_cache_;
 
-    // Single-use WS ticket cache (token -> expiry_steady_ms)
+    // Single-use WS ticket cache (token -> {expiry_steady_ms, can_write})
+    struct WsTicketEntry {
+        int64_t expiry_ms{0};
+        bool can_write{false};
+    };
     std::mutex ticket_mu_;
-    std::unordered_map<std::string, int64_t> ws_tickets_;
+    std::unordered_map<std::string, WsTicketEntry> ws_tickets_;
 
     // Login brute-force sliding-window rate limiter (client_ip -> failure steady_ms deque)
     std::mutex login_rl_mu_;

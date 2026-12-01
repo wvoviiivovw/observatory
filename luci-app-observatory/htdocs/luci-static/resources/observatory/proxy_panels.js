@@ -5,6 +5,41 @@
 'require observatory.utils as utils';
 'require observatory.icons as icons';
 
+var DNS_RCODE_MAP = {
+	'0': { label: 'NOERROR', tone: 'ok' },
+	'1': { label: 'FORMERR', tone: 'crit' },
+	'2': { label: 'SERVFAIL', tone: 'crit' },
+	'3': { label: 'NXDOMAIN', tone: 'warn' },
+	'4': { label: 'NOTIMP', tone: 'warn' },
+	'5': { label: 'REFUSED', tone: 'crit' }
+};
+
+function formatDnsStatusMeta(d) {
+	if (!d || typeof d !== 'object')
+		return { label: 'ERROR', tone: 'crit' };
+	var raw = (d.status != null && d.status !== '') ? String(d.status).trim() : '';
+	var low = raw.toLowerCase();
+	if (low === 'ok' || low === 'noerror' || low === '0' || low === 'rcode_0')
+		return { label: 'NOERROR', tone: 'ok' };
+	var rcMatch = low.match(/^rcode_(\d+)$/);
+	if (rcMatch) {
+		var rc = rcMatch[1];
+		if (DNS_RCODE_MAP[rc]) return DNS_RCODE_MAP[rc];
+		return { label: 'RCODE ' + rc, tone: rc === '0' ? 'ok' : 'warn' };
+	}
+	if (/^\d+$/.test(low)) {
+		if (DNS_RCODE_MAP[low]) return DNS_RCODE_MAP[low];
+		return { label: 'RCODE ' + low, tone: low === '0' ? 'ok' : 'warn' };
+	}
+	if (low === 'nxdomain')
+		return { label: 'NXDOMAIN', tone: 'warn' };
+	if (low === 'servfail' || low === 'refused' || low === 'formerr' || low === 'error' || low === 'timeout')
+		return { label: raw.toUpperCase(), tone: 'crit' };
+	if (raw)
+		return { label: raw.toUpperCase(), tone: d.ok ? 'ok' : 'warn' };
+	return { label: d.ok ? 'NOERROR' : 'ERROR', tone: d.ok ? 'ok' : 'crit' };
+}
+
 function formatIsoShort(val) {
 	if (!val) return '—';
 	var s = String(val).trim();
@@ -53,6 +88,8 @@ function drawProxyLiveChart(canvas, history, hoverIdx, animPhase) {
 	var fontSans = pal.fontSans || tokens.fontSans || 'sans-serif';
 	var textColor = pal.text;
 	var gridColor = pal.grid;
+	var dlColor = pal.rx || pal.info;
+	var ulColor = pal.tx || pal.success;
 
 	var winSlots = 60;
 	var rawArr = Array.isArray(history) ? history : [];
@@ -163,12 +200,9 @@ function drawProxyLiveChart(canvas, history, hoverIdx, animPhase) {
 	function makeAreaGrad(strokeColor, fillFallback) {
 		try {
 			var grad = c2d.createLinearGradient(0, padT, 0, padT + plotH);
-			var m = String(fillFallback || '').match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
-			if (m) {
-				grad.addColorStop(0, 'rgba(' + m[1] + ',' + m[2] + ',' + m[3] + ',' + (pal.dark ? '0.32' : '0.24') + ')');
-				grad.addColorStop(1, 'rgba(' + m[1] + ',' + m[2] + ',' + m[3] + ',0.02)');
-				return grad;
-			}
+			grad.addColorStop(0, utils.colorWithAlpha(strokeColor, pal.dark ? 0.30 : 0.22));
+			grad.addColorStop(1, utils.colorWithAlpha(strokeColor, 0.02));
+			return grad;
 		} catch (_) {}
 		return fillFallback;
 	}
@@ -230,8 +264,8 @@ function drawProxyLiveChart(canvas, history, hoverIdx, animPhase) {
 	c2d.beginPath();
 	c2d.rect(padL, padT - 1, plotW, plotH + 2);
 	c2d.clip();
-	drawSmoothArea(dlVals, pal.rx, pal.rxFill);
-	drawSmoothArea(ulVals, pal.tx, pal.txFill);
+	drawSmoothArea(dlVals, dlColor, pal.rxFill);
+	drawSmoothArea(ulVals, ulColor, pal.txFill);
 	c2d.restore();
 
 	// Live right-edge endpoint dots when not inspecting hover crosshair
@@ -249,21 +283,21 @@ function drawProxyLiveChart(canvas, history, hoverIdx, animPhase) {
 			c2d.strokeStyle = pal.surface;
 			c2d.stroke();
 		};
-		drawLiveDot(endDl, pal.rx);
-		drawLiveDot(endUl, pal.tx);
+		drawLiveDot(endDl, dlColor);
+		drawLiveDot(endUl, ulColor);
 	}
 
 	// Legend top-left
 	c2d.font = '10.5px ' + fontSans;
 	c2d.textAlign = 'left';
 	c2d.textBaseline = 'middle';
-	c2d.fillStyle = pal.rx;
+	c2d.fillStyle = dlColor;
 	c2d.fillRect(padL + 2, 7, 10, 3);
 	c2d.fillStyle = textColor;
 	var dlLbl = '↓ DL (RX)';
 	c2d.fillText(dlLbl, padL + 16, 8.5);
 	var ulX = padL + 16 + c2d.measureText(dlLbl).width + 14;
-	c2d.fillStyle = pal.tx;
+	c2d.fillStyle = ulColor;
 	c2d.fillRect(ulX, 7, 10, 3);
 	c2d.fillStyle = textColor;
 	c2d.fillText('↑ UL (TX)', ulX + 14, 8.5);
@@ -308,108 +342,97 @@ function drawProxyLiveChart(canvas, history, hoverIdx, animPhase) {
 			c2d.strokeStyle = pal.surface;
 			c2d.stroke();
 		};
-		drawDot(Number(hpt.dl_bps) || 0, pal.rx);
-		drawDot(Number(hpt.ul_bps) || 0, pal.tx);
+		drawDot(Number(hpt.dl_bps) || 0, dlColor);
+		drawDot(Number(hpt.ul_bps) || 0, ulColor);
 	}
 }
 
-function obsTintPill(text, tone, title) {
-	var style = '';
-	if (tone === 'violet') style = 'background:var(--sm-violet-bg);color:var(--obs-magenta);';
-	else if (tone === 'info') style = 'background:var(--sm-info-bg);color:var(--obs-cyan);';
-	var cls = 'obs-pill ' + (tone === 'ok' || tone === 'warn' || tone === 'crit' ? tone : 'dim');
-	var attrs = { 'class': cls };
-	if (style) attrs.style = style;
-	if (title) attrs.title = title;
-	return E('span', attrs, text);
-}
-
-function obsAlertBox(severity, title, body, actions, marginBottom) {
+function obsAlertBox(severity, title, body, actions) {
 	var sevCls = severity === 'error' ? 'crit' : (severity === 'warn' ? 'warn' : 'info');
 	var sevTag = severity === 'error' ? 'ERROR' : (severity === 'warn' ? 'WARN' : 'INFO');
-	var style = marginBottom ? ('margin-bottom:' + marginBottom + ';overflow:hidden;') : 'overflow:hidden;';
-	return E('div', { 'class': 'obs-panel', 'style': style }, [
+	return E('div', { 'class': 'obs-panel' }, [
 		E('div', { 'class': 'obs-alert ' + sevCls }, [
 			E('span', { 'class': 'sev' }, sevTag),
-			E('div', { 'style': 'flex:1;min-width:0;display:flex;flex-direction:column;gap:4px;' }, utils.notNull([
-				title ? E('div', { 'style': 'font-weight:600;color:var(--obs-text);' }, title) : null,
-				body ? E('div', { 'style': 'font-size:12px;color:var(--obs-text2);' }, body) : null,
-				(actions && actions.length) ? E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:6px;margin-top:4px;' }, actions) : null
+			E('div', { 'class': 'sm-callout-content' }, utils.notNull([
+				title ? E('div', { 'class': 'sm-callout-title' }, title) : null,
+				body ? E('div', { 'class': 'sm-callout-body' }, body) : null,
+				(actions && actions.length) ? E('div', { 'class': 'sm-callout-actions' }, actions) : null
 			]))
 		])
 	]);
 }
 
-var testBoxStyle = 'margin-top:10px;padding:10px 12px;border:1px solid var(--obs-line2);border-radius:var(--obs-r);background:var(--obs-bg2);display:flex;flex-direction:column;gap:8px;font-size:12px;';
-
 function buildProxyTestResultEl(ctx) {
 	if (ctx.state.proxyTestLoading) {
-		return E('div', { 'style': testBoxStyle }, [
-			E('span', { 'class': 'obs-mono', 'style': 'color:var(--obs-text3);' }, [icons.svg('spinner', { class: 'obs-inline-icon obs-icon-spin' }), 'Проверка маршрутизации и DNS для ' + (ctx.state.proxyTestTarget || '...') + ' (' + (ctx.state.proxyTestQtype || 'A') + ')...'])
+		return E('div', { 'class': 'sm-proxy-test-box' }, [
+			E('span', { 'class': 'obs-mono sm-text-muted' }, [
+				icons.svg('spinner', { class: 'obs-inline-icon obs-icon-spin' }),
+				' Проверка маршрутизации и DNS для ' + (ctx.state.proxyTestTarget || '...') + ' (' + (ctx.state.proxyTestQtype || 'A') + ')...'
+			])
 		]);
 	}
 	var res = ctx.state.proxyTestResult;
 	if (!res) return null;
 
 	if (res.ok === false && res.error) {
-		return E('div', { 'style': 'margin-top:10px;' }, [
-			obsAlertBox('error', 'Ошибка проверки ' + (res.target || ''), String(res.error), null, null)
+		return E('div', { 'class': 'sm-proxy-test-box' }, [
+			obsAlertBox('error', 'Ошибка проверки ' + (res.target || ''), String(res.error), null)
 		]);
 	}
 
 	var mr = res.matched_rule;
-	var ruleLine = mr ? E('div', { 'style': 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;' }, utils.notNull([
+	var ruleLine = mr ? E('div', { 'class': 'obs-px-filter-chips' }, utils.notNull([
 		E('span', { 'class': 'obs-label' }, 'Правило:'),
-		mr.idx != null ? obsTintPill('#' + mr.idx, 'dim') : null,
-		obsTintPill(String(mr.type || 'RULE'), 'info'),
-		mr.payload ? E('span', { 'class': 'obs-mono', 'style': 'font-weight:600;' }, String(mr.payload)) : null,
-		E('span', { 'style': 'color:var(--obs-text3);' }, '→'),
-		obsTintPill(String(mr.proxy || '—'), 'violet')
-	])) : E('div', { 'style': 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;' }, [
+		mr.idx != null ? E('span', { 'class': 'obs-pill dim' }, '#' + mr.idx) : null,
+		E('span', { 'class': 'obs-pill info' }, String(mr.type || 'RULE')),
+		mr.payload ? E('strong', { 'class': 'obs-mono' }, String(mr.payload)) : null,
+		E('span', { 'class': 'sm-text-muted' }, '→'),
+		E('span', { 'class': 'obs-pill violet' }, String(mr.proxy || '—'))
+	])) : E('div', { 'class': 'obs-px-filter-chips' }, [
 		E('span', { 'class': 'obs-label' }, 'Правило:'),
-		obsTintPill('Совпадение среди прямых правил не найдено', 'warn')
+		E('span', { 'class': 'obs-pill warn' }, 'Совпадение среди прямых правил не найдено')
 	]);
 
 	var noteEl = res.match_note
-		? E('div', { 'style': 'font-size:11.5px;color:var(--obs-text2);' }, String(res.match_note))
+		? E('div', { 'class': 'obs-px-field-hint' }, String(res.match_note))
 		: null;
 
 	var rulesets = Array.isArray(res.possible_rulesets) ? res.possible_rulesets : [];
-	var rulesetsEl = rulesets.length ? E('div', { 'style': 'display:flex;align-items:center;gap:5px;flex-wrap:wrap;' }, [
-		E('span', { 'class': 'obs-label' }, 'Возможные RuleSets:'),
-		E('span', { 'style': 'display:inline-flex;gap:4px;flex-wrap:wrap;' }, rulesets.map(function(rs) {
-			return obsTintPill(String(rs), 'info');
-		}))
-	]) : null;
+	var rulesetsEl = rulesets.length ? E('div', { 'class': 'obs-px-filter-chips' }, [
+		E('span', { 'class': 'obs-label' }, 'Возможные RuleSets:')
+	].concat(rulesets.map(function(rs) {
+		return E('span', { 'class': 'obs-pill info' }, String(rs));
+	}))) : null;
 
 	var dnsEl = null;
 	if (res.dns && typeof res.dns === 'object') {
 		var d = res.dns;
 		var answers = Array.isArray(d.answers) ? d.answers : [];
 		var hasAnyFake = !!d.has_fake_ip || answers.some(function(a) { return utils.isFakeIpAddr(a); });
-		var dnsStatusTone = d.ok ? 'ok' : 'crit';
-		var dnsStatusTxt = d.status != null ? String(d.status) : (d.ok ? 'OK' : 'ERROR');
-		dnsEl = E('div', { 'style': 'display:flex;flex-direction:column;gap:4px;padding-top:6px;border-top:1px dashed var(--obs-line2);' }, utils.notNull([
-			E('div', { 'style': 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;' }, utils.notNull([
-				E('span', { 'class': 'obs-label' }, 'Clash DNS (' + (res.qtype || 'A') + '):'),
-				obsTintPill(dnsStatusTxt, dnsStatusTone),
-				hasAnyFake ? obsTintPill('FakeIP', 'violet') : null
-			])),
-			answers.length ? E('div', { 'style': 'display:flex;align-items:center;gap:5px;flex-wrap:wrap;' }, answers.map(function(ans) {
-				var ansStr = String(ans || '');
-				var isFake = utils.isFakeIpAddr(ansStr);
-				return E('span', { 'style': 'display:inline-flex;align-items:center;gap:4px;' }, utils.notNull([
-					obsTintPill(ansStr, isFake ? 'violet' : 'info'),
-					isFake ? obsTintPill('FakeIP', 'violet') : null
-				]));
-			})) : E('span', { 'class': 'obs-mono', 'style': 'font-size:11.5px;color:var(--obs-text3);' }, d.error ? String(d.error) : 'DNS-ответы отсутствуют')
-		]));
+		var stMeta = formatDnsStatusMeta(d);
+		dnsEl = E('div', { 'class': 'obs-px-card-foot' }, [
+			E('div', { 'class': 'obs-px-detail-cell' }, utils.notNull([
+				E('div', { 'class': 'obs-px-filter-chips' }, utils.notNull([
+					E('span', { 'class': 'obs-label' }, 'Clash DNS (' + (res.qtype || 'A') + '):'),
+					E('span', { 'class': 'obs-pill ' + stMeta.tone }, stMeta.label),
+					hasAnyFake ? E('span', { 'class': 'obs-pill violet' }, 'FakeIP') : null
+				])),
+				answers.length ? E('div', { 'class': 'obs-px-filter-chips' }, answers.map(function(ans) {
+					var ansStr = String(ans || '');
+					var isFake = utils.isFakeIpAddr(ansStr);
+					return E('span', {
+						'class': 'obs-pill obs-mono ' + (isFake ? 'violet' : 'info'),
+						'title': isFake ? 'FakeIP адрес из пула прокси' : 'DNS-ответ'
+					}, ansStr);
+				})) : E('span', { 'class': 'obs-mono sm-text-muted' }, d.error ? String(d.error) : 'DNS-ответы отсутствуют')
+			]))
+		]);
 	}
 
-	return E('div', { 'style': testBoxStyle }, utils.notNull([
-		E('div', { 'style': 'display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;' }, [
-			E('span', { 'class': 'obs-mono', 'style': 'font-weight:700;' }, (res.target || '') + ' (' + (res.qtype || 'A') + ')'),
-			obsTintPill(res.ok !== false ? 'Готово' : 'Частично', res.ok !== false ? 'ok' : 'warn')
+	return E('div', { 'class': 'sm-proxy-test-box' }, utils.notNull([
+		E('div', { 'class': 'obs-px-group-head' }, [
+			E('strong', { 'class': 'obs-mono' }, (res.target || '') + ' (' + (res.qtype || 'A') + ')'),
+			E('span', { 'class': 'obs-pill ' + (res.ok !== false ? 'ok' : 'warn') }, res.ok !== false ? 'Готово' : 'Частично')
 		]),
 		ruleLine,
 		noteEl,
@@ -421,7 +444,7 @@ function buildProxyTestResultEl(ctx) {
 function buildProxyRulesPanel(ctx, helpers) {
 	var h = helpers || {};
 	var state = ctx.state || {};
-	var container = E('div', { 'id': 'sm-proxy-rules-panel' });
+	var container = E('div', { 'id': 'sm-proxy-rules-panel', 'class': 'obs-col-stack' });
 
 	function triggerTest() {
 		var tgt = String(state.proxyTestTarget || '').trim();
@@ -462,8 +485,7 @@ function buildProxyRulesPanel(ctx, helpers) {
 	var testInput = E('input', {
 		'id': 'sm-proxy-test-input',
 		'type': 'text',
-		'class': 'obs-inp',
-		'style': 'flex:1 1 240px;min-width:190px;',
+		'class': 'obs-inp obs-ctx-search',
 		'placeholder': 'Домен или IP (например youtube.com, 8.8.8.8)...',
 		'value': state.proxyTestTarget || ''
 	});
@@ -495,7 +517,7 @@ function buildProxyRulesPanel(ctx, helpers) {
 		'click': triggerTest
 	}, state.proxyTestLoading ? [icons.svg('spinner', { class: 'obs-inline-icon obs-icon-spin' }), 'Проверка...'] : 'Проверить');
 
-	var testerCard = E('div', { 'class': 'obs-panel', 'style': 'margin-bottom:14px;' }, [
+	var testerCard = E('div', { 'class': 'obs-panel' }, [
 		E('div', { 'class': 'obs-panel-head' }, [
 			E('span', { 'class': 'obs-label' }, 'Тестер домена / IP'),
 			E('div', { 'class': 'right' }, [
@@ -503,7 +525,7 @@ function buildProxyRulesPanel(ctx, helpers) {
 			])
 		]),
 		E('div', { 'class': 'obs-panel-body' }, [
-			E('div', { 'style': 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;' }, [
+			E('div', { 'class': 'obs-px-form-row' }, [
 				testInput,
 				qtypeSel,
 				testBtn
@@ -524,13 +546,12 @@ function buildProxyRulesPanel(ctx, helpers) {
 		'click': function() {
 			if (typeof h.fetchProxyRules === 'function') h.fetchProxyRules(true);
 		}
-	}, state.proxyRulesLoading ? [icons.svg('spinner', { class: 'obs-inline-icon obs-icon-spin' }), 'Загрузка...'] : 'Обновить');
+	}, state.proxyRulesLoading ? [icons.svg('spinner', { class: 'obs-inline-icon obs-icon-spin' }), 'Загрузка...'] : [icons.svg('refresh', { class: 'obs-inline-icon' }), 'Обновить']);
 
 	var rulesSearchIn = E('input', {
 		'id': 'sm-proxy-rules-search',
 		'type': 'search',
 		'class': 'obs-inp',
-		'style': 'width:260px;max-width:100%;',
 		'placeholder': 'Поиск: #, Тип, Шаблон, Outbound...',
 		'value': state.proxyRulesSearch || ''
 	});
@@ -549,21 +570,21 @@ function buildProxyRulesPanel(ctx, helpers) {
 
 		if (state.proxyRulesLoading && !curData) {
 			countBadge.textContent = '...';
-			tbodyEl.appendChild(E('tr', {}, E('td', { 'colspan': '4', 'style': 'padding:20px;text-align:center;color:var(--obs-text3);' },
+			tbodyEl.appendChild(E('tr', {}, E('td', { 'colspan': '4', 'class': 'obs-px-empty' },
 				'Загрузка правил маршрутизации из Clash API...')));
 			return;
 		}
 
 		if (curData && curData.ok === false && curData.error) {
 			countBadge.textContent = '0';
-			tbodyEl.appendChild(E('tr', {}, E('td', { 'colspan': '4', 'style': 'padding:12px;' }, [
+			tbodyEl.appendChild(E('tr', {}, E('td', { 'colspan': '4' }, [
 				obsAlertBox('error', 'Не удалось загрузить правила', String(curData.error), [
 					E('button', {
 						'type': 'button',
 						'class': 'obs-chip',
 						'click': function() { if (typeof h.fetchProxyRules === 'function') h.fetchProxyRules(true); }
 					}, 'Повторить')
-				], null)
+				])
 			])));
 			return;
 		}
@@ -578,7 +599,7 @@ function buildProxyRulesPanel(ctx, helpers) {
 		countBadge.textContent = q ? (filtered.length + ' / ' + curTotal) : String(curTotal);
 
 		if (!filtered.length) {
-			tbodyEl.appendChild(E('tr', {}, E('td', { 'colspan': '4', 'style': 'padding:22px;text-align:center;color:var(--obs-text3);' },
+			tbodyEl.appendChild(E('tr', {}, E('td', { 'colspan': '4', 'class': 'obs-px-empty' },
 				curRules.length ? 'Правила по запросу не найдены — измените строку поиска' : 'Ядро не вернуло правил маршрутизации')));
 			return;
 		}
@@ -588,19 +609,17 @@ function buildProxyRulesPanel(ctx, helpers) {
 		visible.forEach(function(r, i) {
 			var idxVal = r.idx != null ? r.idx : i;
 			tbodyEl.appendChild(E('tr', {}, [
-				E('td', { 'class': 'obs-mono', 'style': 'color:var(--obs-text3);' }, String(idxVal)),
-				E('td', {}, obsTintPill(String(r.type || '—'), 'info')),
-				E('td', { 'class': 'obs-mono', 'style': 'word-break:break-all;' }, String(r.payload || '—')),
-				E('td', {}, obsTintPill(String(r.proxy || '—'), 'violet'))
+				E('td', { 'class': 'obs-mono sm-text-muted', 'data-label': '#' }, String(idxVal)),
+				E('td', { 'data-label': 'Тип' }, E('span', { 'class': 'obs-pill info' }, String(r.type || '—'))),
+				E('td', { 'class': 'obs-mono', 'data-label': 'Шаблон', 'style': 'word-break:break-all;' }, String(r.payload || '—')),
+				E('td', { 'data-label': 'Outbound' }, E('span', { 'class': 'obs-pill violet' }, String(r.proxy || '—')))
 			]));
 		});
 
 		if (filtered.length > 0) {
-			footHost.appendChild(E('div', {
-				'style': 'display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:8px 14px;border-top:1px solid var(--obs-line);font-size:11.5px;background:var(--obs-bg2);'
-			}, [
-				E('span', { 'class': 'obs-mono', 'style': 'color:var(--obs-text3);' }, 'Показано ' + visible.length + ' из ' + filtered.length + (q ? (' (всего ' + curTotal + ')') : '')),
-				E('div', { 'style': 'display:flex;gap:6px;flex-wrap:wrap;' }, utils.notNull([
+			footHost.appendChild(E('div', { 'class': 'sm-table-foot' }, [
+				E('span', { 'class': 'obs-mono sm-text-muted' }, 'Показано ' + visible.length + ' из ' + filtered.length + (q ? (' (всего ' + curTotal + ')') : '')),
+				E('div', { 'class': 'obs-px-filter-chips' }, utils.notNull([
 					(!showAll && filtered.length > 200) ? E('button', {
 						'type': 'button',
 						'class': 'obs-chip',
@@ -623,16 +642,16 @@ function buildProxyRulesPanel(ctx, helpers) {
 
 	renderRulesRows();
 
-	var rulesCard = E('div', { 'class': 'obs-panel', 'style': 'margin-bottom:14px;' }, [
+	var rulesCard = E('div', { 'class': 'obs-panel' }, [
 		E('div', { 'class': 'obs-panel-head' }, [
-			E('div', { 'style': 'display:flex;align-items:center;gap:8px;' }, [
+			E('div', { 'class': 'obs-px-filter-chips' }, [
 				E('span', { 'class': 'obs-label' }, 'Правила маршрутизации'),
 				countBadge
 			]),
 			E('div', { 'class': 'right' }, [rulesSearchIn, refreshBtn])
 		]),
-		E('div', { 'style': 'overflow-x:auto;max-height:540px;overflow-y:auto;' }, [
-			E('table', { 'class': 'obs-tbl' }, [
+		E('div', { 'class': 'obs-px-table-wrap' }, [
+			E('table', { 'class': 'obs-tbl sm-table sm-table-responsive-cards' }, [
 				E('thead', {}, E('tr', {}, [
 					E('th', {}, '#'),
 					E('th', {}, 'Тип'),
@@ -658,7 +677,7 @@ function buildProxyProvidersPanel(ctx, helpers) {
 	var data = state.proxyProvidersData || null;
 	var loading = !!state.proxyProvidersLoading;
 
-	var container = E('div', { 'id': 'sm-proxy-providers-panel' });
+	var container = E('div', { 'id': 'sm-proxy-providers-panel', 'class': 'obs-col-stack' });
 
 	function triggerUpdate(kind, name) {
 		var uKey = kind + ':' + name;
@@ -679,7 +698,7 @@ function buildProxyProvidersPanel(ctx, helpers) {
 	}
 
 	if (loading && !data) {
-		container.appendChild(obsAlertBox('info', 'Загрузка провайдеров и подписок', 'Запрос Proxy Providers и Rule Providers из Clash API...', null, '14px'));
+		container.appendChild(obsAlertBox('info', 'Загрузка провайдеров и подписок', 'Запрос Proxy Providers и Rule Providers из Clash API...', null));
 		return container;
 	}
 
@@ -690,7 +709,7 @@ function buildProxyProvidersPanel(ctx, helpers) {
 				'class': 'obs-chip',
 				'click': function() { if (typeof h.fetchProxyProviders === 'function') h.fetchProxyProviders(true); }
 			}, 'Повторить')
-		], '14px'));
+		]));
 		return container;
 	}
 
@@ -698,9 +717,6 @@ function buildProxyProvidersPanel(ctx, helpers) {
 	var rList = (data && Array.isArray(data.rule_providers)) ? data.rule_providers : [];
 	var pSupported = !(data && data.proxy_providers_supported === false);
 	var rSupported = !(data && data.rule_providers_supported === false);
-
-	var cardStyle = 'border:1px solid var(--obs-line2);border-radius:var(--obs-r);background:var(--obs-bg2);padding:12px 14px;display:flex;flex-direction:column;gap:8px;';
-	var gridStyle = 'display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px;padding:14px;';
 
 	// 1) Proxy Providers
 	var pAllKey = 'proxies:all';
@@ -716,16 +732,16 @@ function buildProxyProvidersPanel(ctx, helpers) {
 			'class': 'obs-chip',
 			'disabled': loading ? 'disabled' : null,
 			'click': function() { if (typeof h.fetchProxyProviders === 'function') h.fetchProxyProviders(true); }
-		}, loading ? [icons.svg('spinner', { class: 'obs-inline-icon obs-icon-spin' }), '...'] : 'Обновить')
+		}, loading ? [icons.svg('spinner', { class: 'obs-inline-icon obs-icon-spin' }), '...'] : [icons.svg('refresh', { class: 'obs-inline-icon' }), 'Обновить'])
 	]);
 
 	var pBody;
 	if (!pSupported) {
-		pBody = E('div', { 'class': 'obs-panel-body', 'style': 'color:var(--obs-text3);font-size:12px;' }, 'Proxy Providers недоступны: не поддерживается текущим ядром или не настроены провайдеры.');
+		pBody = E('div', { 'class': 'obs-px-empty' }, 'Proxy Providers недоступны: не поддерживается текущим ядром или не настроены провайдеры.');
 	} else if (!pList.length) {
-		pBody = E('div', { 'class': 'obs-panel-body', 'style': 'color:var(--obs-text3);font-size:12px;' }, 'Нет подписок / Proxy Providers.');
+		pBody = E('div', { 'class': 'obs-px-empty' }, 'Нет подписок / Proxy Providers.');
 	} else {
-		pBody = E('div', { 'style': gridStyle }, pList.map(function(p) {
+		pBody = E('div', { 'class': 'obs-px-cards-grid' }, pList.map(function(p) {
 			var uKey = 'proxies:' + p.name;
 			var isUpd = !!updatingMap[uKey] || !!updatingMap[pAllKey];
 			var sub = (p.subscription_info && Number(p.subscription_info.total) > 0) ? p.subscription_info : null;
@@ -737,42 +753,43 @@ function buildProxyProvidersPanel(ctx, helpers) {
 				var rem = Math.max(0, tot - used);
 				var expStr = formatExpireDate(sub.expire);
 				var fillCol = pct >= 95 ? 'var(--obs-red)' : (pct >= 80 ? 'var(--obs-amber)' : 'var(--obs-cyan)');
-				subEl = E('div', { 'style': 'display:flex;flex-direction:column;gap:4px;padding-top:6px;border-top:1px dashed var(--obs-line2);' }, utils.notNull([
-					E('div', { 'class': 'obs-bar-row', 'style': 'padding:0;' }, [
-						E('span', { 'class': 'bt', 'style': 'background:var(--obs-bg0);' }, E('span', { 'class': 'bf', 'style': 'width:' + pct + '%;background:' + fillCol + ';' }))
+				subEl = E('div', { 'class': 'obs-px-detail-cell' }, utils.notNull([
+					E('div', { 'class': 'obs-bar-row' }, [
+						E('span', { 'class': 'bt' }, E('span', { 'class': 'bf', 'style': 'width:' + pct + '%;background:' + fillCol + ';' }))
 					]),
-					E('div', { 'class': 'obs-mono', 'style': 'display:flex;justify-content:space-between;gap:6px;font-size:11px;' }, [
+					E('div', { 'class': 'obs-px-group-head obs-mono' }, [
 						E('span', {}, utils.fmtBytes(used) + ' / ' + utils.fmtBytes(tot) + ' (' + pct + '%)'),
-						E('span', { 'style': 'color:var(--obs-text3);' }, 'Ост.: ' + utils.fmtBytes(rem))
+						E('span', { 'class': 'sm-text-muted' }, 'Ост.: ' + utils.fmtBytes(rem))
 					]),
-					expStr ? E('div', { 'class': 'obs-mono', 'style': 'font-size:11px;color:var(--obs-text3);' }, 'Истекает: ' + expStr) : null
+					expStr ? E('div', { 'class': 'obs-mono obs-px-field-hint' }, 'Истекает: ' + expStr) : null
 				]));
 			}
-			return E('div', { 'style': cardStyle }, utils.notNull([
-				E('div', { 'style': 'display:flex;justify-content:space-between;align-items:flex-start;gap:8px;' }, [
-					E('strong', { 'style': 'font-size:13px;word-break:break-word;color:var(--obs-text);' }, String(p.name || '—')),
-					obsTintPill(String(p.count != null ? p.count : 0) + ' узлов', 'violet')
+			return E('div', { 'class': 'obs-px-card' }, utils.notNull([
+				E('div', { 'class': 'obs-px-card-head' }, [
+					E('strong', { 'class': 'obs-set-title' }, String(p.name || '—')),
+					E('span', { 'class': 'obs-pill violet' }, String(p.count != null ? p.count : 0) + ' узлов')
 				]),
-				E('div', { 'style': 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;' }, utils.notNull([
-					p.vehicle_type ? obsTintPill(String(p.vehicle_type), 'info') : null,
-					E('span', { 'class': 'obs-mono', 'style': 'font-size:11px;color:var(--obs-text3);' }, 'Обновл.: ' + formatIsoShort(p.updated_at))
+				E('div', { 'class': 'obs-px-card-meta' }, utils.notNull([
+					p.vehicle_type ? E('span', { 'class': 'obs-pill info' }, String(p.vehicle_type)) : null,
+					E('span', { 'class': 'obs-mono sm-text-muted' }, 'Обновл.: ' + formatIsoShort(p.updated_at))
 				])),
 				subEl,
-				E('div', { 'style': 'display:flex;justify-content:flex-end;margin-top:auto;' }, [
+				E('div', { 'class': 'obs-px-card-foot' }, [
+					E('span'),
 					E('button', {
 						'type': 'button',
 						'class': 'obs-chip',
 						'disabled': isUpd ? 'disabled' : null,
 						'click': function() { triggerUpdate('proxies', p.name); }
-					}, isUpd ? [icons.svg('spinner', { class: 'obs-inline-icon obs-icon-spin' }), 'Обновление...'] : 'Обновить')
+					}, isUpd ? [icons.svg('spinner', { class: 'obs-inline-icon obs-icon-spin' }), 'Обновление...'] : [icons.svg('refresh', { class: 'obs-inline-icon' }), 'Обновить'])
 				])
 			]));
 		}));
 	}
 
-	var proxyProvPanel = E('div', { 'class': 'obs-panel', 'style': 'margin-bottom:14px;' }, [
+	var proxyProvPanel = E('div', { 'class': 'obs-panel' }, [
 		E('div', { 'class': 'obs-panel-head' }, [
-			E('div', { 'style': 'display:flex;align-items:center;gap:8px;' }, [
+			E('div', { 'class': 'obs-px-filter-chips' }, [
 				E('span', { 'class': 'obs-label' }, 'Подписки / Proxy Providers'),
 				E('span', { 'class': 'obs-pill dim' }, String(pList.length))
 			]),
@@ -794,38 +811,39 @@ function buildProxyProvidersPanel(ctx, helpers) {
 
 	var rBody;
 	if (!rSupported) {
-		rBody = E('div', { 'class': 'obs-panel-body', 'style': 'color:var(--obs-text3);font-size:12px;' }, 'Rule Providers недоступны: не поддерживается текущим ядром или не настроены провайдеры.');
+		rBody = E('div', { 'class': 'obs-px-empty' }, 'Rule Providers недоступны: не поддерживается текущим ядром или не настроены провайдеры.');
 	} else if (!rList.length) {
-		rBody = E('div', { 'class': 'obs-panel-body', 'style': 'color:var(--obs-text3);font-size:12px;' }, 'Нет наборов правил / Rule Providers.');
+		rBody = E('div', { 'class': 'obs-px-empty' }, 'Нет наборов правил / Rule Providers.');
 	} else {
-		rBody = E('div', { 'style': gridStyle }, rList.map(function(r) {
+		rBody = E('div', { 'class': 'obs-px-cards-grid' }, rList.map(function(r) {
 			var uKey = 'rules:' + r.name;
 			var isUpd = !!updatingMap[uKey] || !!updatingMap[rAllKey];
-			return E('div', { 'style': cardStyle }, [
-				E('div', { 'style': 'display:flex;justify-content:space-between;align-items:flex-start;gap:8px;' }, [
-					E('strong', { 'style': 'font-size:13px;word-break:break-word;color:var(--obs-text);' }, String(r.name || '—')),
-					obsTintPill(String(r.rule_count != null ? r.rule_count : 0) + ' правил', 'info')
+			return E('div', { 'class': 'obs-px-card' }, [
+				E('div', { 'class': 'obs-px-card-head' }, [
+					E('strong', { 'class': 'obs-set-title' }, String(r.name || '—')),
+					E('span', { 'class': 'obs-pill info' }, String(r.rule_count != null ? r.rule_count : 0) + ' правил')
 				]),
-				E('div', { 'style': 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;' }, utils.notNull([
-					r.vehicle_type ? obsTintPill(String(r.vehicle_type), 'info') : null,
-					r.behavior ? obsTintPill(String(r.behavior), 'dim') : null
+				E('div', { 'class': 'obs-px-card-meta' }, utils.notNull([
+					r.vehicle_type ? E('span', { 'class': 'obs-pill info' }, String(r.vehicle_type)) : null,
+					r.behavior ? E('span', { 'class': 'obs-pill dim' }, String(r.behavior)) : null
 				])),
-				E('div', { 'class': 'obs-mono', 'style': 'font-size:11px;color:var(--obs-text3);' }, 'Обновл.: ' + formatIsoShort(r.updated_at)),
-				E('div', { 'style': 'display:flex;justify-content:flex-end;margin-top:auto;' }, [
+				E('div', { 'class': 'obs-mono obs-px-field-hint' }, 'Обновл.: ' + formatIsoShort(r.updated_at)),
+				E('div', { 'class': 'obs-px-card-foot' }, [
+					E('span'),
 					E('button', {
 						'type': 'button',
 						'class': 'obs-chip',
 						'disabled': isUpd ? 'disabled' : null,
 						'click': function() { triggerUpdate('rules', r.name); }
-					}, isUpd ? [icons.svg('spinner', { class: 'obs-inline-icon obs-icon-spin' }), 'Обновление...'] : 'Обновить')
+					}, isUpd ? [icons.svg('spinner', { class: 'obs-inline-icon obs-icon-spin' }), 'Обновление...'] : [icons.svg('refresh', { class: 'obs-inline-icon' }), 'Обновить'])
 				])
 			]);
 		}));
 	}
 
-	var ruleProvPanel = E('div', { 'class': 'obs-panel', 'style': 'margin-bottom:14px;' }, [
+	var ruleProvPanel = E('div', { 'class': 'obs-panel' }, [
 		E('div', { 'class': 'obs-panel-head' }, [
-			E('div', { 'style': 'display:flex;align-items:center;gap:8px;' }, [
+			E('div', { 'class': 'obs-px-filter-chips' }, [
 				E('span', { 'class': 'obs-label' }, 'Наборы правил / Rule Providers'),
 				E('span', { 'class': 'obs-pill dim' }, String(rList.length))
 			]),
@@ -892,7 +910,7 @@ function buildProxyLogsPanel(ctx, helpers) {
 		'click': function() {
 			if (typeof h.fetchProxyLogs === 'function') h.fetchProxyLogs(true);
 		}
-	}, loading ? [icons.svg('spinner', { class: 'obs-inline-icon obs-icon-spin' }), 'Загрузка...'] : 'Обновить');
+	}, loading ? [icons.svg('spinner', { class: 'obs-inline-icon obs-icon-spin' }), 'Загрузка...'] : [icons.svg('refresh', { class: 'obs-inline-icon' }), 'Обновить']);
 
 	var lvlBtns = [
 		{ id: 'info', label: 'Все / Info' },
@@ -916,16 +934,14 @@ function buildProxyLogsPanel(ctx, helpers) {
 	var searchIn = E('input', {
 		'id': 'sm-proxy-logs-search',
 		'type': 'search',
-		'class': 'obs-inp',
-		'style': 'flex:1 1 240px;min-width:180px;',
+		'class': 'obs-inp obs-ctx-search',
 		'placeholder': 'Поиск по логам...',
 		'value': state.proxyLogsSearch || ''
 	});
 
 	var logBox = E('div', {
 		'id': 'sm-proxy-log-box',
-		'class': 'obs-mono',
-		'style': 'max-height:480px;overflow:auto;padding:8px 10px;background:var(--obs-bg0);font-size:11.5px;line-height:1.45;display:flex;flex-direction:column;gap:2px;'
+		'class': 'obs-px-log-box obs-mono'
 	});
 	logBox.addEventListener('scroll', function() {
 		state.proxyLogsScrollTop = logBox.scrollTop;
@@ -940,7 +956,7 @@ function buildProxyLogsPanel(ctx, helpers) {
 
 		if (state.proxyLogsLoading && !d) {
 			countBadge.textContent = '...';
-			logBox.appendChild(E('div', { 'style': 'padding:16px;color:var(--obs-text3);text-align:center;' }, 'Загрузка логов Proxy-ядра (Clash API / logread)...'));
+			logBox.appendChild(E('div', { 'class': 'obs-px-empty' }, 'Загрузка логов Proxy-ядра (Clash API / logread)...'));
 			return;
 		}
 
@@ -952,7 +968,7 @@ function buildProxyLogsPanel(ctx, helpers) {
 					'class': 'obs-chip',
 					'click': function() { if (typeof h.fetchProxyLogs === 'function') h.fetchProxyLogs(true); }
 				}, 'Повторить')
-			], null));
+			]));
 			return;
 		}
 
@@ -968,7 +984,7 @@ function buildProxyLogsPanel(ctx, helpers) {
 		countBadge.textContent = q ? (filtered.length + ' / ' + lines.length) : String(lines.length);
 
 		if (!filtered.length) {
-			logBox.appendChild(E('div', { 'style': 'padding:18px;color:var(--obs-text3);text-align:center;' },
+			logBox.appendChild(E('div', { 'class': 'obs-px-empty' },
 				lines.length ? 'Совпадений в логах нет — измените поисковый запрос или уровень важности.' : 'Нет записей для выбранного уровня.'));
 			return;
 		}
@@ -977,14 +993,12 @@ function buildProxyLogsPanel(ctx, helpers) {
 			var lvlCls = getLogLevelClass(ln.level);
 			var lvlPillCls = lvlCls === 'lvl-error' ? 'crit' : (lvlCls === 'lvl-warn' ? 'warn' : 'ok');
 			var lvlText = String(ln.level || 'info').toUpperCase();
-			var lineBg = lvlCls === 'lvl-error' ? 'background:var(--sm-danger-bg);' : (lvlCls === 'lvl-warn' ? 'background:var(--sm-warning-bg);' : '');
-			var lineCol = lvlCls === 'lvl-error' ? 'var(--obs-red)' : (lvlCls === 'lvl-warn' ? 'var(--obs-amber)' : 'var(--obs-text)');
 			logBox.appendChild(E('div', {
-				'style': 'display:flex;align-items:flex-start;gap:8px;padding:4px 6px;border-radius:4px;border-bottom:1px dashed var(--obs-line);word-break:break-word;color:' + lineCol + ';' + lineBg
+				'class': 'obs-px-log-line ' + lvlCls
 			}, utils.notNull([
-				ln.ts ? E('span', { 'style': 'flex-shrink:0;color:var(--obs-text3);' }, String(ln.ts)) : null,
-				E('span', { 'class': 'obs-pill ' + lvlPillCls, 'style': 'flex-shrink:0;' }, lvlText),
-				E('span', { 'style': 'flex:1;min-width:0;' }, String(ln.payload || ''))
+				ln.ts ? E('span', { 'class': 'sm-text-muted' }, String(ln.ts)) : null,
+				E('span', { 'class': 'obs-pill ' + lvlPillCls }, lvlText),
+				E('span', {}, String(ln.payload || ''))
 			])));
 		});
 
@@ -1003,17 +1017,17 @@ function buildProxyLogsPanel(ctx, helpers) {
 
 	renderLogLines();
 
-	return E('div', { 'id': 'sm-proxy-logs-panel', 'class': 'obs-panel', 'style': 'margin-bottom:14px;' }, [
+	return E('div', { 'id': 'sm-proxy-logs-panel', 'class': 'obs-panel' }, [
 		E('div', { 'class': 'obs-panel-head' }, [
-			E('div', { 'style': 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' }, [
+			E('div', { 'class': 'obs-px-filter-chips' }, [
 				E('span', { 'class': 'obs-label' }, 'Логи Proxy-ядра'),
 				countBadge,
 				srcBadge
 			]),
 			E('div', { 'class': 'right' }, [pauseBtn, refreshBtn])
 		]),
-		E('div', { 'style': 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--obs-line);background:var(--obs-bg2);' }, [
-			E('div', { 'style': 'display:inline-flex;gap:4px;flex-wrap:wrap;' }, lvlBtns),
+		E('div', { 'class': 'obs-px-toolbar' }, [
+			E('div', { 'class': 'obs-px-filter-chips' }, lvlBtns),
 			searchIn
 		]),
 		logBox

@@ -83,6 +83,18 @@ return baseclass.extend({
 		}
 		env.rebuildGraphData = rebuildGraphData;
 		var topoPopoverOutsideBound = false;
+		var topoPopoverClickHandler = null;
+		var topoPopoverKeyHandler = null;
+		function unbindTopoPopoverOutsideClose() {
+			if (!topoPopoverOutsideBound) return;
+			topoPopoverOutsideBound = false;
+			if (typeof document !== 'undefined' && document.removeEventListener) {
+				if (topoPopoverClickHandler) document.removeEventListener('click', topoPopoverClickHandler);
+				if (topoPopoverKeyHandler) document.removeEventListener('keydown', topoPopoverKeyHandler);
+			}
+			topoPopoverClickHandler = null;
+			topoPopoverKeyHandler = null;
+		}
 		function closeTopoPopoverDomOnly() {
 			ctx.state.topoPopoverOpen = false;
 			if (typeof document === 'undefined') return;
@@ -94,11 +106,24 @@ return baseclass.extend({
 				btn.setAttribute('aria-expanded', 'false');
 			}
 		}
-		function bindTopoPopoverOutsideClose() {
-			if (topoPopoverOutsideBound || typeof document === 'undefined' || !document.addEventListener) return;
+		function bindTopoPopoverOutsideClose(panelEl) {
+			if (typeof document === 'undefined' || !document.addEventListener) return;
+			if (topoPopoverOutsideBound) unbindTopoPopoverOutsideClose();
 			topoPopoverOutsideBound = true;
-			document.addEventListener('click', function(ev) {
-				if (ctx.root && !ctx.root.isConnected) return;
+			var panelMounted = false;
+			function isTopoDetached() {
+				if (ctx.root && !ctx.root.isConnected) return true;
+				if (panelEl) {
+					if (panelEl.isConnected) panelMounted = true;
+					else if (panelMounted || (ctx.state && ctx.state.activeTab && ctx.state.activeTab !== 'topology')) return true;
+				}
+				return false;
+			}
+			topoPopoverClickHandler = function(ev) {
+				if (isTopoDetached()) {
+					unbindTopoPopoverOutsideClose();
+					return;
+				}
 				if (!ctx.state.topoPopoverOpen) return;
 				var el = ev ? ev.target : null;
 				while (el && el !== document) {
@@ -106,12 +131,17 @@ return baseclass.extend({
 					el = el.parentNode;
 				}
 				closeTopoPopoverDomOnly();
-			});
-			document.addEventListener('keydown', function(ev) {
-				if (ctx.root && !ctx.root.isConnected) return;
+			};
+			topoPopoverKeyHandler = function(ev) {
+				if (isTopoDetached()) {
+					unbindTopoPopoverOutsideClose();
+					return;
+				}
 				if (ev && ev.key === 'Escape' && ctx.state.topoPopoverOpen)
 					closeTopoPopoverDomOnly();
-			});
+			};
+			document.addEventListener('click', topoPopoverClickHandler);
+			document.addEventListener('keydown', topoPopoverKeyHandler);
 		}
 		function buildTopologyTab() {
 			var snap = ctx.state.snapshot;
@@ -121,7 +151,6 @@ return baseclass.extend({
 					title: 'Ожидание снимка сети…',
 					body: 'Данные топологии и потоков появятся сразу после получения первого снимка.'
 				});
-			bindTopoPopoverOutsideClose();
 			var pal = utils.getChartPalette();
 			var topo = snap.topology || {};
 			var conns = snap.connections || [];
@@ -783,6 +812,7 @@ return baseclass.extend({
 				a11yBarEl,
 				splitWrap
 			]));
+			bindTopoPopoverOutsideClose(panel);
 			setTimeout(function() {
 				if (ctx.state.topoMode !== 'sankey') {
 					rebuildGraphData();
@@ -799,6 +829,7 @@ return baseclass.extend({
 			graphCtrl: graphCtrl,
 			isReducedMotion: isReducedMotion,
 			stopGraphAnim: stopGraphAnim,
+			unbindTopoPopoverOutsideClose: unbindTopoPopoverOutsideClose,
 			linkThicknessFromLoad: linkThicknessFromLoad,
 			linkColorFromHealth: linkColorFromHealth,
 			applyTopoCanvasHeight: applyTopoCanvasHeight,

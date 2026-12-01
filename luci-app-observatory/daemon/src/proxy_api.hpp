@@ -11,6 +11,7 @@
 #include <stop_token>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace sm {
@@ -49,8 +50,8 @@ public:
 	/// Monitoring is enabled by default for backwards compatibility; disabling preserves URL/secret.
 	void configure(std::string url_or_hostport, std::string secret, bool monitoring_enabled = true);
 
-	/// Provide a verified reachable Clash API URL hint discovered by ubus getProxyData.
-	void set_discovered_hint(std::string_view api_url);
+	/// Provide a verified reachable Clash API URL hint (and optional secret) discovered by ubus getProxyData.
+	void set_discovered_hint(std::string_view api_url, std::string_view secret = {});
 	uint64_t endpoint_epoch() const noexcept { return endpoint_epoch_.load(std::memory_order_acquire); }
 	bool has_endpoint() const;
 	bool monitoring_enabled() const;
@@ -58,6 +59,7 @@ public:
 	std::string configured_secret() const;
 
 	// Control plane endpoints (schema_version: 2)
+	std::string get_proxy_data_json(bool* ok_out = nullptr);
 	std::string get_rules_json();
 	std::string test_domain_json(std::string_view target, std::string_view qtype = "A");
 	std::string get_providers_json();
@@ -83,6 +85,7 @@ public:
 	static bool match_cidr_v6(std::string_view ip, std::string_view cidr) noexcept;
 	static std::string url_encode(std::string_view sv);
 	static bool is_valid_conn_id(std::string_view id) noexcept;
+	static bool is_valid_delay_test_url(std::string_view url) noexcept;
 
 private:
 	struct Endpoint {
@@ -111,6 +114,7 @@ private:
 	bool cfg_monitoring_enabled_{true};
 	std::string hint_host_;
 	uint16_t hint_port_{0};
+	std::string hint_secret_;
 	std::string disc_host_;
 	uint16_t disc_port_{0};
 	std::string disc_secret_;
@@ -126,6 +130,17 @@ private:
 	uint64_t live_total_ul_{0};
 	uint64_t live_active_conns_{0};
 	std::deque<ProxyLiveSample> live_ring_;
+
+	struct PrevConnBytes {
+		uint64_t dl{0};
+		uint64_t ul{0};
+	};
+
+	bool has_prev_data_{false};
+	uint64_t prev_data_dl_{0};
+	uint64_t prev_data_ul_{0};
+	int64_t prev_data_ts_ms_{0};
+	std::unordered_map<std::string, PrevConnBytes> prev_conns_;
 
 	std::deque<ProxyLogEntry> log_ring_;
 };

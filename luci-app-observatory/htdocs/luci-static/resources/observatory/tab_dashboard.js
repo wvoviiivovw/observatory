@@ -103,8 +103,13 @@ return baseclass.extend({
 				}
 			}
 			if (typeof document !== 'undefined' && document.querySelectorAll) {
-				var rls = document.querySelectorAll('.obs-rl');
+				var dashRoot = (ctx.root && ctx.root.querySelector)
+					? (ctx.root.querySelector('.sm-dash-root') || ctx.root)
+					: document.querySelector('.sm-dash-root');
+				var scopeEl = dashRoot || document;
+				var rls = scopeEl.querySelectorAll('.obs-rl');
 				for (var i = 0; i < rls.length; i++) {
+					if (rls[i].getAttribute && rls[i].getAttribute('data-fixed-range') === '1') continue;
 					rls[i].textContent = meta.label;
 				}
 			}

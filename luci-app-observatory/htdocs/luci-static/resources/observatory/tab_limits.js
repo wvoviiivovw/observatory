@@ -46,12 +46,15 @@ return baseclass.extend({
 				'type': 'button',
 				'class': 'obs-btn',
 				'click': function() {
-					var isAcct = !!(rtr.acct_enabled != null ? rtr.acct_enabled : (rtr.nf_conntrack_acct !== 0));
+					var curSnap = ctx.state.snapshot || {};
+					var curRtr = curSnap.router || rtr || {};
+					var dnsLogArg = (typeof curRtr.dns_log_enabled === 'boolean') ? curRtr.dns_log_enabled : undefined;
+					var acctArg = (typeof curRtr.acct_enabled === 'boolean') ? curRtr.acct_enabled : undefined;
 					api.callSetConfig(
-						!!rtr.dns_log_enabled,
-						isAcct,
+						dnsLogArg,
+						acctArg,
 						ctx.state.pollMs,
-						rtr.history_path || '/tmp/observatory_history.json',
+						curRtr.history_path || undefined,
 						true
 					).then(function(res) {
 						ui.addNotification(null, E('p', (res && res.message) || 'Flow Offloading отключен, QoS переприменён'), 'info');
@@ -656,12 +659,13 @@ return baseclass.extend({
 							if (active) return;
 							var curSnap = ctx.state.snapshot || {};
 							var curRtr = curSnap.router || ctx.state.routerStatus || {};
-							var isAcct = !!(curRtr.acct_enabled != null ? curRtr.acct_enabled : (curRtr.nf_conntrack_acct !== 0));
+							var dnsLogArg = (typeof curRtr.dns_log_enabled === 'boolean') ? curRtr.dns_log_enabled : undefined;
+							var acctArg = (typeof curRtr.acct_enabled === 'boolean') ? curRtr.acct_enabled : undefined;
 							api.callSetConfig(
-								!!curRtr.dns_log_enabled,
-								isAcct,
+								dnsLogArg,
+								acctArg,
 								ctx.state.pollMs,
-								curRtr.history_path || '/tmp/observatory_history.json',
+								curRtr.history_path || undefined,
 								false,
 								undefined,
 								undefined,

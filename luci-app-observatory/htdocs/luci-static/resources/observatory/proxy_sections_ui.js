@@ -18,15 +18,43 @@ function splitTokens(val) {
 	return String(val).split(/[\n,;\s]+/).map(function(x) { return x.trim(); }).filter(Boolean);
 }
 
-function obsTintPill(text, tone, title) {
-	var style = '';
-	if (tone === 'violet') style = 'background:var(--sm-violet-bg);color:var(--obs-magenta);';
-	else if (tone === 'info') style = 'background:var(--sm-info-bg);color:var(--obs-cyan);';
-	var cls = 'obs-pill ' + (tone === 'ok' || tone === 'warn' || tone === 'crit' ? tone : 'dim');
-	var attrs = { 'class': cls };
-	if (style) attrs.style = style;
-	if (title) attrs.title = title;
-	return E('span', attrs, text);
+function setSwitchState(btn, checked, onLabel, offLabel) {
+	if (!btn) return;
+	var on = !!checked;
+	btn._smChecked = on;
+	btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+	var lblEl = btn.querySelector('.lbl');
+	if (lblEl) {
+		lblEl.textContent = on ? (onLabel || 'Вкл') : (offLabel || 'Выкл');
+	}
+}
+
+function makeSwitchBtn(opts) {
+	opts = opts || {};
+	var onLabel = opts.onLabel || 'Вкл';
+	var offLabel = opts.offLabel || 'Выкл';
+	var lblEl = E('span', { 'class': 'lbl' }, opts.checked ? onLabel : offLabel);
+	var attrs = {
+		'type': 'button',
+		'class': 'obs-set-switch',
+		'aria-pressed': opts.checked ? 'true' : 'false'
+	};
+	if (opts.id) attrs.id = opts.id;
+	if (opts.title) attrs.title = opts.title;
+	if (opts.disabled) attrs.disabled = 'disabled';
+	var btn = E('button', attrs, [
+		E('span', { 'class': 'track', 'aria-hidden': 'true' }),
+		lblEl
+	]);
+	btn._smChecked = !!opts.checked;
+	btn._smOnLabel = onLabel;
+	btn._smOffLabel = offLabel;
+	btn.addEventListener('click', function() {
+		var next = !btn._smChecked;
+		setSwitchState(btn, next, onLabel, offLabel);
+		if (typeof opts.onChange === 'function') opts.onChange(next, btn);
+	});
+	return btn;
 }
 
 function buildOutboundOptions(cfg) {
@@ -62,6 +90,11 @@ function resolveOutboundLabel(cfg, ref) {
 	for (var j = 0; j < outs.length; j++) {
 		var oid = outs[j].id || outs[j]['.name'] || outs[j].tag;
 		if (oid === ref) return (outs[j].name || oid) + ' (' + (outs[j].type || 'node') + ')';
+	}
+	var secs = (cfg && Array.isArray(cfg.sections)) ? cfg.sections : [];
+	for (var k = 0; k < secs.length; k++) {
+		var secId = secs[k].id || secs[k]['.name'];
+		if (secId === ref) return 'Секция: ' + (secs[k].name || secId);
 	}
 	return String(ref);
 }
@@ -105,7 +138,6 @@ function buildSectionEditorEl(ctx, helpers, editItem, onClose) {
 	var nameIn = E('input', {
 		'type': 'text',
 		'class': 'obs-inp',
-		'style': 'width:100%;',
 		'placeholder': 'Например: AI и Медиа, Игры, Стриминг...',
 		'value': draft.name
 	});
@@ -114,20 +146,20 @@ function buildSectionEditorEl(ctx, helpers, editItem, onClose) {
 	var prioIn = E('input', {
 		'type': 'number',
 		'class': 'obs-inp',
-		'style': 'width:100px;',
 		'min': '1',
 		'max': '999',
 		'value': draft.priority
 	});
 	prioIn.addEventListener('input', function() { draft.priority = prioIn.value; });
 
-	var enabledChk = E('input', {
-		'type': 'checkbox',
-		'checked': draft.enabled ? 'checked' : null
+	var enabledSw = makeSwitchBtn({
+		checked: draft.enabled,
+		onLabel: 'Включена',
+		offLabel: 'Отключена',
+		onChange: function(next) { draft.enabled = next; }
 	});
-	enabledChk.addEventListener('change', function() { draft.enabled = !!enabledChk.checked; });
 
-	var outSel = E('select', { 'class': 'obs-inp', 'style': 'width:100%;' }, outOpts.map(function(o) {
+	var outSel = E('select', { 'class': 'obs-inp' }, outOpts.map(function(o) {
 		return E('option', {
 			'value': o.value,
 			'selected': o.value === draft.outbound_ref ? 'selected' : null
@@ -137,8 +169,8 @@ function buildSectionEditorEl(ctx, helpers, editItem, onClose) {
 
 	var portsIn = E('input', {
 		'type': 'text',
-		'class': 'obs-inp',
-		'style': 'flex:1;min-width:160px;',
+		'class': 'obs-inp obs-mono',
+		'style': 'flex:1 1 200px;',
 		'placeholder': 'Порты секции: 443, 50000-50100',
 		'value': draft.ports
 	});
@@ -152,11 +184,11 @@ function buildSectionEditorEl(ctx, helpers, editItem, onClose) {
 	portProtoSel.addEventListener('change', function() { draft.port_proto = portProtoSel.value; });
 
 	var catItems = getCatalogItems(state);
-	var catChipsHost = E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:6px;' });
+	var catChipsHost = E('div', { 'class': 'obs-px-filter-chips' });
 	function renderCatChips() {
 		catChipsHost.innerHTML = '';
 		if (!catItems.length) {
-			catChipsHost.appendChild(E('span', { 'style': 'font-size:12px;color:var(--obs-text3);' }, 'Каталог пресетов загружается или пуст...'));
+			catChipsHost.appendChild(E('span', { 'class': 'obs-px-field-hint' }, 'Каталог пресетов загружается или пуст...'));
 			return;
 		}
 		catItems.forEach(function(ci) {
@@ -180,18 +212,21 @@ function buildSectionEditorEl(ctx, helpers, editItem, onClose) {
 					}
 					renderCatChips();
 				}
-			}, (active ? '✓ ' : '+ ') + (ci.title || cid));
+			}, [
+				icons.svg(active ? 'check' : 'plus', { size: 12, class: 'obs-inline-icon' }),
+				ci.title || cid
+			]);
 			catChipsHost.appendChild(btn);
 		});
 	}
 	renderCatChips();
 
 	var customRulesets = (cfg && Array.isArray(cfg.custom_rulesets)) ? cfg.custom_rulesets : [];
-	var customChipsHost = E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:6px;' });
+	var customChipsHost = E('div', { 'class': 'obs-px-filter-chips' });
 	function renderCustomChips() {
 		customChipsHost.innerHTML = '';
 		if (!customRulesets.length) {
-			customChipsHost.appendChild(E('span', { 'style': 'font-size:12px;color:var(--obs-text3);' }, 'Нет пользовательских наборов (создаются во вкладке «Списки и Geo»)'));
+			customChipsHost.appendChild(E('span', { 'class': 'obs-px-field-hint' }, 'Нет пользовательских наборов (создаются во вкладке «Списки и Geo»)'));
 			return;
 		}
 		customRulesets.forEach(function(cr) {
@@ -208,7 +243,10 @@ function buildSectionEditorEl(ctx, helpers, editItem, onClose) {
 					else draft.custom_rulesets.push(crId);
 					renderCustomChips();
 				}
-			}, (active ? '✓ ' : '+ ') + (cr.name || crId) + ' (' + (cr.type || 'srs') + ')'));
+			}, [
+				icons.svg(active ? 'check' : 'plus', { size: 12, class: 'obs-inline-icon' }),
+				(cr.name || crId) + ' (' + (cr.type || 'srs') + ')'
+			]));
 		});
 	}
 	renderCustomChips();
@@ -216,7 +254,6 @@ function buildSectionEditorEl(ctx, helpers, editItem, onClose) {
 	var domainsArea = E('textarea', {
 		'class': 'obs-inp obs-mono',
 		'rows': '3',
-		'style': 'width:100%;font-size:11.5px;',
 		'placeholder': 'chatgpt.com\nopenai.com\n*.claude.ai'
 	}, draft.domains);
 	domainsArea.addEventListener('input', function() { draft.domains = domainsArea.value; });
@@ -224,7 +261,6 @@ function buildSectionEditorEl(ctx, helpers, editItem, onClose) {
 	var subnetsArea = E('textarea', {
 		'class': 'obs-inp obs-mono',
 		'rows': '3',
-		'style': 'width:100%;font-size:11.5px;',
 		'placeholder': '149.154.160.0/20\n91.108.4.0/22'
 	}, draft.subnets);
 	subnetsArea.addEventListener('input', function() { draft.subnets = subnetsArea.value; });
@@ -232,7 +268,6 @@ function buildSectionEditorEl(ctx, helpers, editItem, onClose) {
 	var excDomainsArea = E('textarea', {
 		'class': 'obs-inp obs-mono',
 		'rows': '2',
-		'style': 'width:100%;font-size:11.5px;',
 		'placeholder': 'Домены-исключения (пойдут в Direct)...'
 	}, draft.exclude_domains);
 	excDomainsArea.addEventListener('input', function() { draft.exclude_domains = excDomainsArea.value; });
@@ -240,7 +275,6 @@ function buildSectionEditorEl(ctx, helpers, editItem, onClose) {
 	var excSubnetsArea = E('textarea', {
 		'class': 'obs-inp obs-mono',
 		'rows': '2',
-		'style': 'width:100%;font-size:11.5px;',
 		'placeholder': 'Подсети-исключения (CIDR)...'
 	}, draft.exclude_subnets);
 	excSubnetsArea.addEventListener('input', function() { draft.exclude_subnets = excSubnetsArea.value; });
@@ -248,7 +282,6 @@ function buildSectionEditorEl(ctx, helpers, editItem, onClose) {
 	var fullClientsIn = E('input', {
 		'type': 'text',
 		'class': 'obs-inp obs-mono',
-		'style': 'width:100%;',
 		'placeholder': 'IP/MAC клиентов для полного маршрута через эту секцию (например 192.168.1.50)',
 		'value': draft.full_route_clients
 	});
@@ -257,7 +290,6 @@ function buildSectionEditorEl(ctx, helpers, editItem, onClose) {
 	var excClientsIn = E('input', {
 		'type': 'text',
 		'class': 'obs-inp obs-mono',
-		'style': 'width:100%;',
 		'placeholder': 'IP/MAC клиентов, исключённых из этой секции',
 		'value': draft.exclude_clients
 	});
@@ -293,8 +325,8 @@ function buildSectionEditorEl(ctx, helpers, editItem, onClose) {
 			};
 			truba_api.saveSection(payload).then(function(res) {
 				saveBtn.disabled = false;
-				if (res && res.ok === false) {
-					ui.addNotification(null, E('p', 'Ошибка сохранения секции: ' + (res.error || '')), 'danger');
+				if (!res || res.ok === false) {
+					ui.addNotification(null, E('p', 'Ошибка сохранения секции: ' + ((res && (res.error || res.message)) || 'некорректный ответ')), 'danger');
 					return;
 				}
 				ui.addNotification(null, E('p', 'Секция «' + nm + '» сохранена'), 'info');
@@ -314,79 +346,72 @@ function buildSectionEditorEl(ctx, helpers, editItem, onClose) {
 		'click': function() { if (typeof onClose === 'function') onClose(); }
 	}, 'Отмена');
 
-	var fieldLblStyle = 'font-size:11.5px;font-weight:600;color:var(--obs-text2);margin-bottom:4px;display:block;';
-
-	return E('div', { 'class': 'obs-panel', 'style': 'margin-bottom:14px;border:1px solid var(--obs-cyan);' }, [
+	return E('div', { 'class': 'obs-panel' }, [
 		E('div', { 'class': 'obs-panel-head' }, [
 			E('span', { 'class': 'obs-label' }, isNew ? 'Новая секция маршрутизации' : ('Редактирование секции: ' + (item.name || secId))),
-			E('div', { 'class': 'right' }, [
-				E('label', { 'style': 'display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;' }, [
-					enabledChk,
-					E('span', {}, 'Включена')
-				])
-			])
+			E('div', { 'class': 'right' }, [enabledSw])
 		]),
-		E('div', { 'class': 'obs-panel-body', 'style': 'display:flex;flex-direction:column;gap:12px;' }, [
-			E('div', { 'style': 'display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;' }, [
-				E('div', {}, [
-					E('label', { 'style': fieldLblStyle }, 'Название секции'),
+		E('div', { 'class': 'obs-px-editor' }, [
+			E('div', { 'class': 'obs-px-form-grid' }, [
+				E('div', { 'class': 'obs-px-field' }, [
+					E('label', { 'class': 'obs-px-field-label' }, 'Название секции'),
 					nameIn
 				]),
-				E('div', {}, [
-					E('label', { 'style': fieldLblStyle }, 'Целевой Outbound / Подписка'),
+				E('div', { 'class': 'obs-px-field' }, [
+					E('label', { 'class': 'obs-px-field-label' }, 'Целевой Outbound / Подписка'),
 					outSel
 				]),
-				E('div', {}, [
-					E('label', { 'style': fieldLblStyle }, 'Приоритет (меньше = выше)'),
+				E('div', { 'class': 'obs-px-field' }, [
+					E('label', { 'class': 'obs-px-field-label' }, 'Приоритет (меньше = выше)'),
 					prioIn
 				])
 			]),
-			E('div', {}, [
-				E('label', { 'style': fieldLblStyle }, 'Готовые списки правил (Forkozz Community Rule-Sets, .srs)'),
+			E('div', { 'class': 'obs-px-field' }, [
+				E('label', { 'class': 'obs-px-field-label' }, 'Готовые списки правил (Forkozz Community Rule-Sets, .srs)'),
 				catChipsHost
 			]),
-			E('div', {}, [
-				E('label', { 'style': fieldLblStyle }, 'Свои списки и категории Geo (.dat / .srs / .txt)'),
+			E('div', { 'class': 'obs-px-field' }, [
+				E('label', { 'class': 'obs-px-field-label' }, 'Свои списки и категории Geo (.dat / .srs / .txt)'),
 				customChipsHost
 			]),
-			E('div', { 'style': 'display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;' }, [
-				E('div', {}, [
-					E('label', { 'style': fieldLblStyle }, 'Свои домены (по одному в строке или через запятую)'),
+			E('div', { 'class': 'obs-px-form-grid' }, [
+				E('div', { 'class': 'obs-px-field' }, [
+					E('label', { 'class': 'obs-px-field-label' }, 'Свои домены (по одному в строке или через запятую)'),
 					domainsArea
 				]),
-				E('div', {}, [
-					E('label', { 'style': fieldLblStyle }, 'Свои IP / CIDR подсети назначения'),
+				E('div', { 'class': 'obs-px-field' }, [
+					E('label', { 'class': 'obs-px-field-label' }, 'Свои IP / CIDR подсети назначения'),
 					subnetsArea
 				])
 			]),
-			E('div', {}, [
-				E('label', { 'style': fieldLblStyle }, 'Локальные порты секции (опционально, например 50000-50100 для голосовых чатов)'),
-				E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;' }, [
+			E('div', { 'class': 'obs-px-field' }, [
+				E('label', { 'class': 'obs-px-field-label' }, 'Локальные порты секции (опционально, например 50000-50100 для голосовых чатов)'),
+				E('div', { 'class': 'obs-px-form-row' }, [
 					portsIn,
 					portProtoSel
 				])
 			]),
-			E('div', { 'style': 'display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;' }, [
-				E('div', {}, [
-					E('label', { 'style': fieldLblStyle }, 'Исключить домены (Exclude → Direct)'),
+			E('div', { 'class': 'obs-px-form-grid' }, [
+				E('div', { 'class': 'obs-px-field' }, [
+					E('label', { 'class': 'obs-px-field-label' }, 'Исключить домены (Exclude → Direct)'),
 					excDomainsArea
 				]),
-				E('div', {}, [
-					E('label', { 'style': fieldLblStyle }, 'Исключить подсети (Exclude CIDR → Direct)'),
+				E('div', { 'class': 'obs-px-field' }, [
+					E('label', { 'class': 'obs-px-field-label' }, 'Исключить подсети (Exclude CIDR → Direct)'),
 					excSubnetsArea
 				])
 			]),
-			E('div', { 'style': 'display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;' }, [
-				E('div', {}, [
-					E('label', { 'style': fieldLblStyle }, 'Устройства с полным маршрутом в секцию (IP/MAC)'),
+			E('div', { 'class': 'obs-px-form-grid' }, [
+				E('div', { 'class': 'obs-px-field' }, [
+					E('label', { 'class': 'obs-px-field-label' }, 'Устройства с полным маршрутом в секцию (IP/MAC)'),
 					fullClientsIn
 				]),
-				E('div', {}, [
-					E('label', { 'style': fieldLblStyle }, 'Устройства-исключения для секции (IP/MAC)'),
+				E('div', { 'class': 'obs-px-field' }, [
+					E('label', { 'class': 'obs-px-field-label' }, 'Устройства-исключения для секции (IP/MAC)'),
 					excClientsIn
 				])
 			]),
-			E('div', { 'style': 'display:flex;justify-content:flex-end;gap:8px;padding-top:6px;border-top:1px solid var(--obs-line);' }, [
+			E('div', { 'class': 'obs-px-editor-foot' }, [
 				cancelBtn,
 				saveBtn
 			])
@@ -426,7 +451,6 @@ function buildPortRuleEditorEl(ctx, helpers, editRule, onClose) {
 	var nameIn = E('input', {
 		'type': 'text',
 		'class': 'obs-inp',
-		'style': 'width:100%;',
 		'placeholder': 'Например: Discord Voice UDP, SSH Direct, Торренты...',
 		'value': draft.name
 	});
@@ -435,27 +459,27 @@ function buildPortRuleEditorEl(ctx, helpers, editRule, onClose) {
 	var prioIn = E('input', {
 		'type': 'number',
 		'class': 'obs-inp',
-		'style': 'width:90px;',
 		'min': '1',
 		'max': '999',
 		'value': draft.priority
 	});
 	prioIn.addEventListener('input', function() { draft.priority = prioIn.value; });
 
-	var enabledChk = E('input', {
-		'type': 'checkbox',
-		'checked': draft.enabled ? 'checked' : null
+	var enabledSw = makeSwitchBtn({
+		checked: draft.enabled,
+		onLabel: 'Включено',
+		offLabel: 'Отключено',
+		onChange: function(next) { draft.enabled = next; }
 	});
-	enabledChk.addEventListener('change', function() { draft.enabled = !!enabledChk.checked; });
 
-	var protoSel = E('select', { 'class': 'obs-inp', 'style': 'width:100%;' }, [
+	var protoSel = E('select', { 'class': 'obs-inp' }, [
 		E('option', { 'value': 'tcp', 'selected': draft.proto === 'tcp' ? 'selected' : null }, 'TCP'),
 		E('option', { 'value': 'udp', 'selected': draft.proto === 'udp' ? 'selected' : null }, 'UDP'),
 		E('option', { 'value': 'both', 'selected': draft.proto === 'both' ? 'selected' : null }, 'TCP + UDP (both)')
 	]);
 	protoSel.addEventListener('change', function() { draft.proto = protoSel.value; });
 
-	var dirSel = E('select', { 'class': 'obs-inp', 'style': 'width:100%;' }, [
+	var dirSel = E('select', { 'class': 'obs-inp' }, [
 		E('option', { 'value': 'dst', 'selected': draft.direction === 'dst' ? 'selected' : null }, 'Порт назначения (dst)'),
 		E('option', { 'value': 'src', 'selected': draft.direction === 'src' ? 'selected' : null }, 'Порт источника (src)')
 	]);
@@ -464,7 +488,6 @@ function buildPortRuleEditorEl(ctx, helpers, editRule, onClose) {
 	var portsIn = E('input', {
 		'type': 'text',
 		'class': 'obs-inp obs-mono',
-		'style': 'width:100%;',
 		'placeholder': '22, 443, 25565, 27015-27030, 50000-50100',
 		'value': draft.ports
 	});
@@ -473,7 +496,6 @@ function buildPortRuleEditorEl(ctx, helpers, editRule, onClose) {
 	var clientsIn = E('input', {
 		'type': 'text',
 		'class': 'obs-inp obs-mono',
-		'style': 'width:100%;',
 		'placeholder': 'Пусто = вся LAN, либо IP/MAC/CIDR (192.168.1.10, 192.168.1.0/24)',
 		'value': draft.clients
 	});
@@ -482,13 +504,12 @@ function buildPortRuleEditorEl(ctx, helpers, editRule, onClose) {
 	var dstCidrsIn = E('input', {
 		'type': 'text',
 		'class': 'obs-inp obs-mono',
-		'style': 'width:100%;',
 		'placeholder': 'Пусто = любой IP назначения, либо CIDR',
 		'value': draft.dst_cidrs
 	});
 	dstCidrsIn.addEventListener('input', function() { draft.dst_cidrs = dstCidrsIn.value; });
 
-	var outSel = E('select', { 'class': 'obs-inp', 'style': 'width:100%;' }, outOpts.map(function(o) {
+	var outSel = E('select', { 'class': 'obs-inp' }, outOpts.map(function(o) {
 		return E('option', {
 			'value': o.value,
 			'selected': o.value === draft.outbound_ref ? 'selected' : null
@@ -496,13 +517,15 @@ function buildPortRuleEditorEl(ctx, helpers, editRule, onClose) {
 	}));
 	outSel.addEventListener('change', function() { draft.outbound_ref = outSel.value; });
 
-	var bypassChk = E('input', {
-		'type': 'checkbox',
-		'checked': draft.bypass_kernel ? 'checked' : null
+	var bypassSw = makeSwitchBtn({
+		checked: draft.bypass_kernel,
+		onLabel: 'Вкл (nft 0x2)',
+		offLabel: 'Выкл',
+		title: 'При включении и действии Direct трафик этих портов пропускается напрямую в таблице nftables (ct mark 0x2) до попадания в TUN/TPROXY.',
+		onChange: function(next) { draft.bypass_kernel = next; }
 	});
-	bypassChk.addEventListener('change', function() { draft.bypass_kernel = !!bypassChk.checked; });
 
-	var actionSel = E('select', { 'class': 'obs-inp', 'style': 'width:100%;' }, [
+	var actionSel = E('select', { 'class': 'obs-inp' }, [
 		E('option', { 'value': 'route', 'selected': draft.action === 'route' ? 'selected' : null }, 'В прокси / Outbound (route)'),
 		E('option', { 'value': 'direct', 'selected': draft.action === 'direct' ? 'selected' : null }, 'Напрямую мимо прокси (direct)'),
 		E('option', { 'value': 'reject', 'selected': draft.action === 'reject' ? 'selected' : null }, 'Блокировать порт (reject)')
@@ -546,8 +569,8 @@ function buildPortRuleEditorEl(ctx, helpers, editRule, onClose) {
 			};
 			truba_api.savePortRule(payload).then(function(res) {
 				saveBtn.disabled = false;
-				if (res && res.ok === false) {
-					ui.addNotification(null, E('p', 'Ошибка сохранения правила портов: ' + (res.error || '')), 'danger');
+				if (!res || res.ok === false) {
+					ui.addNotification(null, E('p', 'Ошибка сохранения правила портов: ' + ((res && (res.error || res.message)) || 'некорректный ответ')), 'danger');
 					return;
 				}
 				ui.addNotification(null, E('p', 'Правило портов «' + nm + '» сохранено'), 'info');
@@ -567,73 +590,65 @@ function buildPortRuleEditorEl(ctx, helpers, editRule, onClose) {
 		'click': function() { if (typeof onClose === 'function') onClose(); }
 	}, 'Отмена');
 
-	var fieldLblStyle = 'font-size:11.5px;font-weight:600;color:var(--obs-text2);margin-bottom:4px;display:block;';
-
-	return E('div', { 'class': 'obs-panel', 'style': 'margin-bottom:14px;border:1px solid var(--obs-magenta);' }, [
+	return E('div', { 'class': 'obs-panel' }, [
 		E('div', { 'class': 'obs-panel-head' }, [
 			E('span', { 'class': 'obs-label' }, isNew ? 'Новое правило портов (Port-Based Routing)' : ('Редактирование правила: ' + (rule.name || ruleId))),
-			E('div', { 'class': 'right' }, [
-				E('label', { 'style': 'display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;' }, [
-					enabledChk,
-					E('span', {}, 'Включено')
-				])
-			])
+			E('div', { 'class': 'right' }, [enabledSw])
 		]),
-		E('div', { 'class': 'obs-panel-body', 'style': 'display:flex;flex-direction:column;gap:12px;' }, [
-			E('div', { 'style': 'display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;' }, [
-				E('div', {}, [
-					E('label', { 'style': fieldLblStyle }, 'Название правила'),
+		E('div', { 'class': 'obs-px-editor' }, [
+			E('div', { 'class': 'obs-px-form-grid' }, [
+				E('div', { 'class': 'obs-px-field' }, [
+					E('label', { 'class': 'obs-px-field-label' }, 'Название правила'),
 					nameIn
 				]),
-				E('div', {}, [
-					E('label', { 'style': fieldLblStyle }, 'Протокол'),
+				E('div', { 'class': 'obs-px-field' }, [
+					E('label', { 'class': 'obs-px-field-label' }, 'Протокол'),
 					protoSel
 				]),
-				E('div', {}, [
-					E('label', { 'style': fieldLblStyle }, 'Направление портов'),
+				E('div', { 'class': 'obs-px-field' }, [
+					E('label', { 'class': 'obs-px-field-label' }, 'Направление портов'),
 					dirSel
 				]),
-				E('div', {}, [
-					E('label', { 'style': fieldLblStyle }, 'Приоритет'),
+				E('div', { 'class': 'obs-px-field' }, [
+					E('label', { 'class': 'obs-px-field-label' }, 'Приоритет'),
 					prioIn
 				])
 			]),
-			E('div', { 'style': 'display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;' }, [
-				E('div', {}, [
-					E('label', { 'style': fieldLblStyle }, 'Порты и диапазоны (через запятую)'),
+			E('div', { 'class': 'obs-px-form-grid' }, [
+				E('div', { 'class': 'obs-px-field' }, [
+					E('label', { 'class': 'obs-px-field-label' }, 'Порты и диапазоны (через запятую)'),
 					portsIn
 				]),
-				E('div', {}, [
-					E('label', { 'style': fieldLblStyle }, 'Действие'),
+				E('div', { 'class': 'obs-px-field' }, [
+					E('label', { 'class': 'obs-px-field-label' }, 'Действие'),
 					actionSel
 				]),
-				E('div', {}, [
-					E('label', { 'style': fieldLblStyle }, 'Целевой Outbound / Подписка'),
+				E('div', { 'class': 'obs-px-field' }, [
+					E('label', { 'class': 'obs-px-field-label' }, 'Целевой Outbound / Подписка / Секция'),
 					outSel
 				])
 			]),
-			E('div', { 'style': 'display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;' }, [
-				E('div', {}, [
-					E('label', { 'style': fieldLblStyle }, 'Фильтр клиентов источника (IP / MAC / CIDR)'),
+			E('div', { 'class': 'obs-px-form-grid' }, [
+				E('div', { 'class': 'obs-px-field' }, [
+					E('label', { 'class': 'obs-px-field-label' }, 'Фильтр клиентов источника (IP / MAC / CIDR)'),
 					clientsIn
 				]),
-				E('div', {}, [
-					E('label', { 'style': fieldLblStyle }, 'Фильтр подсетей назначения (CIDR)'),
+				E('div', { 'class': 'obs-px-field' }, [
+					E('label', { 'class': 'obs-px-field-label' }, 'Фильтр подсетей назначения (CIDR)'),
 					dstCidrsIn
 				])
 			]),
-			E('label', {
-				'style': 'display:flex;align-items:flex-start;gap:8px;padding:8px 10px;border-radius:6px;background:var(--obs-bg2);border:1px solid var(--obs-line2);cursor:pointer;font-size:12px;',
-				'title': 'При включении и действии Direct трафик этих портов пропускается напрямую в таблице nftables (ct mark 0x2) до попадания в TUN/TPROXY, полностью разгружая процессор роутера и userspace sing-box.'
-			}, [
-				bypassChk,
-				E('div', {}, [
-					E('strong', { 'style': 'color:var(--obs-text);' }, 'Kernel Fast-Path Bypass в nftables (bypass_kernel)'),
-					E('div', { 'style': 'font-size:11px;color:var(--obs-text3);margin-top:2px;' },
-						'Пропускать трафик напрямую через ядро Linux в таблице inet truba_proxy до попадания в TUN/TPROXY (идеально для торрентов, Steam загрузок, iperf и бэкапов при действии Direct).')
+			E('div', { 'class': 'obs-panel' }, [
+				E('div', { 'class': 'obs-set-row' }, [
+					E('div', { 'class': 'obs-set-row-info' }, [
+						E('div', { 'class': 'obs-set-title' }, 'Kernel Fast-Path Bypass в nftables (bypass_kernel)'),
+						E('div', { 'class': 'obs-set-desc' },
+							'Пропускать трафик напрямую через ядро Linux в таблице inet truba_proxy (ct mark 0x2) до попадания в TUN/TPROXY. Идеально для торрентов, Steam-загрузок и бэкапов при действии Direct.')
+					]),
+					E('div', { 'class': 'obs-set-ctrl' }, [bypassSw])
 				])
 			]),
-			E('div', { 'style': 'display:flex;justify-content:flex-end;gap:8px;padding-top:6px;border-top:1px solid var(--obs-line);' }, [
+			E('div', { 'class': 'obs-px-editor-foot' }, [
 				cancelBtn,
 				saveBtn
 			])
@@ -661,24 +676,24 @@ function buildProxySectionsPanel(ctx, helpers) {
 		return (Number(a.priority) || 5) - (Number(b.priority) || 5);
 	});
 
-	var container = E('div', { 'id': 'sm-proxy-sections-panel' });
+	var container = E('div', {
+		'id': 'sm-proxy-sections-panel',
+		'style': 'display:flex;flex-direction:column;gap:12px;'
+	});
 
 	// Priority explainer banner
-	container.appendChild(E('div', {
-		'class': 'obs-panel',
-		'style': 'margin-bottom:14px;padding:10px 14px;background:var(--obs-bg2);display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;font-size:11.5px;'
-	}, [
-		E('div', { 'style': 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;' }, [
-			E('strong', { 'style': 'color:var(--obs-text);' }, 'Порядок приоритетов маршрутизации:'),
-			obsTintPill('1. Safety Guards (LAN/роутер)', 'dim'),
-			E('span', {}, '→'),
-			obsTintPill('2. Политики устройств', 'info'),
-			E('span', {}, '→'),
-			obsTintPill('3. Правила портов', 'violet'),
-			E('span', {}, '→'),
-			obsTintPill('4. Секции маршрутизации', 'ok'),
-			E('span', {}, '→'),
-			obsTintPill('5. РФ Direct / Fallback', 'dim')
+	container.appendChild(E('div', { 'class': 'obs-px-banner' }, [
+		E('div', { 'class': 'obs-px-topbar-main' }, [
+			E('strong', {}, 'Порядок приоритетов маршрутизации:'),
+			E('span', { 'class': 'obs-pill dim' }, '1. Safety Guards (LAN/роутер)'),
+			E('span', { 'class': 'sm-text-muted' }, '→'),
+			E('span', { 'class': 'obs-pill info' }, '2. Политики устройств'),
+			E('span', { 'class': 'sm-text-muted' }, '→'),
+			E('span', { 'class': 'obs-pill violet' }, '3. Правила портов'),
+			E('span', { 'class': 'sm-text-muted' }, '→'),
+			E('span', { 'class': 'obs-pill ok' }, '4. Секции маршрутизации'),
+			E('span', { 'class': 'sm-text-muted' }, '→'),
+			E('span', { 'class': 'obs-pill dim' }, '5. РФ Direct / Fallback')
 		]),
 		E('button', {
 			'type': 'button',
@@ -690,14 +705,14 @@ function buildProxySectionsPanel(ctx, helpers) {
 	]));
 
 	// Section editor host
-	var secEditorHost = E('div', { 'id': 'sm-truba-section-editor-host' });
 	if (state.trubaEditingSection) {
-		secEditorHost.appendChild(buildSectionEditorEl(ctx, h, state.trubaEditingSection === '__new__' ? {} : state.trubaEditingSection, function() {
-			state.trubaEditingSection = null;
-			if (typeof h.renderSubTabPanel === 'function') h.renderSubTabPanel();
-		}));
+		container.appendChild(E('div', { 'id': 'sm-truba-section-editor-host' }, [
+			buildSectionEditorEl(ctx, h, state.trubaEditingSection === '__new__' ? {} : state.trubaEditingSection, function() {
+				state.trubaEditingSection = null;
+				if (typeof h.renderSubTabPanel === 'function') h.renderSubTabPanel();
+			})
+		]));
 	}
-	container.appendChild(secEditorHost);
 
 	// 1) Routing Sections Cards
 	var addSecBtn = E('button', {
@@ -709,17 +724,14 @@ function buildProxySectionsPanel(ctx, helpers) {
 		}
 	}, [icons.svg('plus', { class: 'obs-inline-icon' }), 'Добавить секцию']);
 
-	var secGridStyle = 'display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:12px;padding:14px;';
-	var secCardStyle = 'border:1px solid var(--obs-line2);border-radius:var(--obs-r);background:var(--obs-bg2);padding:12px 14px;display:flex;flex-direction:column;gap:8px;';
-
 	var secBody;
 	if (state.trubaConfigLoading && !state.trubaConfig) {
-		secBody = E('div', { 'class': 'obs-panel-body', 'style': 'color:var(--obs-text3);font-size:12px;' }, 'Загрузка секций маршрутизации...');
+		secBody = E('div', { 'class': 'obs-px-empty' }, 'Загрузка секций маршрутизации...');
 	} else if (!sections.length) {
-		secBody = E('div', { 'class': 'obs-panel-body', 'style': 'color:var(--obs-text3);font-size:12px;' },
+		secBody = E('div', { 'class': 'obs-px-empty' },
 			'Секции маршрутизации пока не созданы. Нажмите «Добавить секцию», чтобы направить выбранные сервисы (YouTube, Discord, OpenAI и др.), домены или порты в нужный узел или подписку.');
 	} else {
-		secBody = E('div', { 'style': secGridStyle }, sections.map(function(sec) {
+		secBody = E('div', { 'class': 'obs-px-cards-grid' }, sections.map(function(sec) {
 			var sid = sec.id || sec['.name'] || '';
 			var isEn = sec.enabled !== '0' && sec.enabled !== false && sec.enabled !== 0;
 			var rsets = toArray(sec.rulesets);
@@ -729,17 +741,28 @@ function buildProxySectionsPanel(ctx, helpers) {
 			var pts = toArray(sec.ports);
 			var fClients = toArray(sec.full_route_clients);
 
-			var toggleBtn = E('button', {
-				'type': 'button',
-				'class': 'obs-chip',
-				'aria-pressed': isEn ? 'true' : 'false',
-				'click': function() {
-					var copy = Object.assign({}, sec, { id: sid, enabled: isEn ? '0' : '1' });
-					truba_api.saveSection(copy).then(function() {
+			var toggleSw = makeSwitchBtn({
+				checked: isEn,
+				onLabel: 'Вкл',
+				offLabel: 'Выкл',
+				onChange: function(next, btn) {
+					btn.disabled = true;
+					var copy = Object.assign({}, sec, { id: sid, enabled: next ? '1' : '0' });
+					truba_api.saveSection(copy).then(function(res) {
+						btn.disabled = false;
+						if (!res || res.ok === false) {
+							setSwitchState(btn, isEn, btn._smOnLabel, btn._smOffLabel);
+							ui.addNotification(null, E('p', 'Ошибка переключения секции: ' + ((res && (res.error || res.message)) || 'некорректный ответ')), 'danger');
+							return;
+						}
 						if (typeof h.fetchTrubaConfig === 'function') h.fetchTrubaConfig(true);
+					}).catch(function(err) {
+						btn.disabled = false;
+						setSwitchState(btn, isEn, btn._smOnLabel, btn._smOffLabel);
+						ui.addNotification(null, E('p', 'Ошибка RPC saveSection: ' + (err ? err.message : '')), 'danger');
 					});
 				}
-			}, isEn ? 'Вкл' : 'Выкл');
+			});
 
 			var editBtn = E('button', {
 				'type': 'button',
@@ -748,86 +771,87 @@ function buildProxySectionsPanel(ctx, helpers) {
 					state.trubaEditingSection = sec;
 					if (typeof h.renderSubTabPanel === 'function') h.renderSubTabPanel();
 				}
-			}, 'Изменить');
+			}, [icons.svg('edit', { size: 13, class: 'obs-inline-icon' }), 'Изменить']);
+
+			function doDeleteSection() {
+				truba_api.deleteSection(sid).then(function(res) {
+					if (!res || res.ok === false) {
+						ui.addNotification(null, E('p', 'Ошибка удаления секции: ' + ((res && (res.error || res.message)) || 'некорректный ответ')), 'danger');
+						return;
+					}
+					ui.addNotification(null, E('p', 'Секция удалена'), 'info');
+					if (typeof h.fetchTrubaConfig === 'function') h.fetchTrubaConfig(true);
+				}).catch(function(err) {
+					ui.addNotification(null, E('p', 'Ошибка RPC deleteSection: ' + (err ? err.message : '')), 'danger');
+				});
+			}
 
 			var delBtn = ctx.renderConfirmBtn ? ctx.renderConfirmBtn({
 				key: 'del_sec_' + sid,
 				label: 'Удалить',
 				promptText: 'Удалить?',
 				btnClass: 'obs-chip danger',
-				onConfirm: function() {
-					truba_api.deleteSection(sid).then(function(res) {
-						if (res && res.ok === false) {
-							ui.addNotification(null, E('p', 'Ошибка удаления: ' + (res.error || '')), 'danger');
-							return;
-						}
-						ui.addNotification(null, E('p', 'Секция удалена'), 'info');
-						if (typeof h.fetchTrubaConfig === 'function') h.fetchTrubaConfig(true);
-					});
-				}
+				onConfirm: doDeleteSection
 			}) : E('button', {
 				'type': 'button',
 				'class': 'obs-chip danger',
-				'click': function() {
-					truba_api.deleteSection(sid).then(function() {
-						if (typeof h.fetchTrubaConfig === 'function') h.fetchTrubaConfig(true);
-					});
-				}
-			}, 'Удалить');
+				'click': doDeleteSection
+			}, [icons.svg('trash', { size: 13, class: 'obs-inline-icon' }), 'Удалить']);
 
-			return E('div', { 'style': secCardStyle + (isEn ? '' : 'opacity:0.65;') }, utils.notNull([
-				E('div', { 'style': 'display:flex;justify-content:space-between;align-items:flex-start;gap:8px;' }, [
-					E('div', { 'style': 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;' }, [
-						E('strong', { 'style': 'font-size:13.5px;color:var(--obs-text);' }, sec.name || sid),
-						obsTintPill('Prio ' + (sec.priority != null ? sec.priority : 10), 'dim')
+			var counters = utils.notNull([
+				doms.length ? E('span', { 'class': 'obs-mono' }, 'Доменов: ' + doms.length) : null,
+				subs.length ? E('span', { 'class': 'obs-mono' }, 'Подсетей: ' + subs.length) : null,
+				pts.length ? E('span', { 'class': 'obs-mono' }, 'Порты (' + (sec.port_proto || 'both').toUpperCase() + '): ' + pts.join(', ')) : null,
+				fClients.length ? E('span', { 'class': 'obs-mono' }, 'Клиентов: ' + fClients.length) : null
+			]);
+
+			return E('div', { 'class': 'obs-px-card' + (isEn ? '' : ' is-disabled') }, utils.notNull([
+				E('div', { 'class': 'obs-px-card-head' }, [
+					E('div', { 'class': 'obs-px-card-meta' }, [
+						E('strong', { 'class': 'obs-set-title' }, sec.name || sid),
+						E('span', { 'class': 'obs-pill dim' }, 'Prio ' + (sec.priority != null ? sec.priority : 10))
 					]),
-					obsTintPill(isEn ? 'Активна' : 'Отключена', isEn ? 'ok' : 'dim')
+					E('span', { 'class': 'obs-pill ' + (isEn ? 'ok' : 'dim') }, isEn ? 'Активна' : 'Отключена')
 				]),
-				E('div', { 'style': 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;' }, [
-					E('span', { 'style': 'color:var(--obs-text3);' }, 'Маршрут →'),
-					obsTintPill(resolveOutboundLabel(cfg, sec.outbound_ref), 'violet')
+				E('div', { 'class': 'obs-px-card-meta' }, [
+					E('span', { 'class': 'sm-text-muted' }, 'Маршрут →'),
+					E('span', { 'class': 'obs-pill violet' }, resolveOutboundLabel(cfg, sec.outbound_ref))
 				]),
-				(rsets.length || crsets.length) ? E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:4px;' },
-					rsets.map(function(r) { return obsTintPill(r, 'info'); }).concat(
-						crsets.map(function(cr) { return obsTintPill(cr, 'violet'); })
+				(rsets.length || crsets.length) ? E('div', { 'class': 'obs-px-card-meta' },
+					rsets.map(function(r) { return E('span', { 'class': 'obs-pill info' }, r); }).concat(
+						crsets.map(function(cr) { return E('span', { 'class': 'obs-pill violet' }, cr); })
 					)
 				) : null,
-				E('div', { 'class': 'obs-mono', 'style': 'font-size:11px;color:var(--obs-text2);display:flex;flex-wrap:wrap;gap:8px;' }, utils.notNull([
-					doms.length ? E('span', {}, 'Доменов: ' + doms.length) : null,
-					subs.length ? E('span', {}, 'Подсетей: ' + subs.length) : null,
-					pts.length ? E('span', {}, 'Порты (' + (sec.port_proto || 'both').toUpperCase() + '): ' + pts.join(', ')) : null,
-					fClients.length ? E('span', {}, 'Клиентов: ' + fClients.length) : null
-				])),
-				E('div', { 'style': 'display:flex;justify-content:flex-end;gap:6px;margin-top:auto;padding-top:6px;border-top:1px dashed var(--obs-line2);' }, [
-					toggleBtn,
-					editBtn,
-					delBtn
+				counters.length ? E('div', { 'class': 'obs-px-card-meta' }, counters) : null,
+				E('div', { 'class': 'obs-px-card-foot' }, [
+					toggleSw,
+					E('div', { 'class': 'obs-px-form-row' }, [
+						editBtn,
+						delBtn
+					])
 				])
 			]));
 		}));
 	}
 
-	var sectionsPanel = E('div', { 'class': 'obs-panel', 'style': 'margin-bottom:14px;' }, [
+	container.appendChild(E('div', { 'class': 'obs-panel' }, [
 		E('div', { 'class': 'obs-panel-head' }, [
-			E('div', { 'style': 'display:flex;align-items:center;gap:8px;' }, [
-				E('span', { 'class': 'obs-label' }, 'Секции маршрутизации (Routing Sections)'),
-				E('span', { 'class': 'obs-pill dim' }, String(sections.length))
-			]),
+			E('span', { 'class': 'obs-label' }, 'Секции маршрутизации (Routing Sections)'),
+			E('span', { 'class': 'obs-pill dim' }, String(sections.length)),
 			E('div', { 'class': 'right' }, [addSecBtn])
 		]),
 		secBody
-	]);
-	container.appendChild(sectionsPanel);
+	]));
 
 	// Port rule editor host
-	var prEditorHost = E('div', { 'id': 'sm-truba-portrule-editor-host' });
 	if (state.trubaEditingPortRule) {
-		prEditorHost.appendChild(buildPortRuleEditorEl(ctx, h, state.trubaEditingPortRule === '__new__' ? {} : state.trubaEditingPortRule, function() {
-			state.trubaEditingPortRule = null;
-			if (typeof h.renderSubTabPanel === 'function') h.renderSubTabPanel();
-		}));
+		container.appendChild(E('div', { 'id': 'sm-truba-portrule-editor-host' }, [
+			buildPortRuleEditorEl(ctx, h, state.trubaEditingPortRule === '__new__' ? {} : state.trubaEditingPortRule, function() {
+				state.trubaEditingPortRule = null;
+				if (typeof h.renderSubTabPanel === 'function') h.renderSubTabPanel();
+			})
+		]));
 	}
-	container.appendChild(prEditorHost);
 
 	// 2) Dedicated Port Rules Table
 	var addPrBtn = E('button', {
@@ -841,8 +865,8 @@ function buildProxySectionsPanel(ctx, helpers) {
 
 	var prRows = [];
 	if (!portRules.length) {
-		prRows.push(E('tr', {}, E('td', { 'colspan': '8', 'style': 'padding:18px;text-align:center;color:var(--obs-text3);' },
-			'Нет выделенных правил портов. Добавьте правило для точечной маршрутизации TCP/UDP портов и диапазонов (например UDP 50000-50100 для Discord Voice или Direct bypass_kernel для торрентов).')));
+		prRows.push(E('tr', {}, E('td', { 'colspan': '8' }, E('div', { 'class': 'obs-px-empty' },
+			'Нет выделенных правил портов. Добавьте правило для точечной маршрутизации TCP/UDP портов и диапазонов (например UDP 50000-50100 для Discord Voice или Direct bypass_kernel для торрентов).'))));
 	} else {
 		portRules.forEach(function(pr) {
 			var pid = pr.id || pr['.name'] || '';
@@ -854,72 +878,74 @@ function buildProxySectionsPanel(ctx, helpers) {
 			var isBypass = pr.bypass_kernel === '1' || pr.bypass_kernel === true || pr.bypass_kernel === 1;
 
 			var actPill;
-			if (act === 'direct') actPill = obsTintPill('Direct', 'ok');
-			else if (act === 'reject') actPill = obsTintPill('Reject', 'crit');
-			else actPill = obsTintPill('→ ' + resolveOutboundLabel(cfg, pr.outbound_ref), 'violet');
+			if (act === 'direct') actPill = E('span', { 'class': 'obs-pill ok' }, 'Direct');
+			else if (act === 'reject') actPill = E('span', { 'class': 'obs-pill crit' }, 'Reject');
+			else actPill = E('span', { 'class': 'obs-pill violet' }, '→ ' + resolveOutboundLabel(cfg, pr.outbound_ref));
+
+			function doDeletePortRule() {
+				truba_api.deletePortRule(pid).then(function(res) {
+					if (!res || res.ok === false) {
+						ui.addNotification(null, E('p', 'Ошибка удаления правила портов: ' + ((res && (res.error || res.message)) || 'некорректный ответ')), 'danger');
+						return;
+					}
+					ui.addNotification(null, E('p', 'Правило портов удалено'), 'info');
+					if (typeof h.fetchTrubaConfig === 'function') h.fetchTrubaConfig(true);
+				}).catch(function(err) {
+					ui.addNotification(null, E('p', 'Ошибка RPC deletePortRule: ' + (err ? err.message : '')), 'danger');
+				});
+			}
 
 			var delBtn = ctx.renderConfirmBtn ? ctx.renderConfirmBtn({
 				key: 'del_pr_' + pid,
 				label: 'Удалить',
 				promptText: 'Удалить?',
 				btnClass: 'obs-chip danger',
-				onConfirm: function() {
-					truba_api.deletePortRule(pid).then(function() {
-						ui.addNotification(null, E('p', 'Правило портов удалено'), 'info');
-						if (typeof h.fetchTrubaConfig === 'function') h.fetchTrubaConfig(true);
-					});
-				}
+				onConfirm: doDeletePortRule
 			}) : E('button', {
 				'type': 'button',
 				'class': 'obs-chip danger',
-				'click': function() {
-					truba_api.deletePortRule(pid).then(function() {
-						if (typeof h.fetchTrubaConfig === 'function') h.fetchTrubaConfig(true);
-					});
-				}
-			}, 'Удалить');
+				'click': doDeletePortRule
+			}, [icons.svg('trash', { size: 13, class: 'obs-inline-icon' }), 'Удалить']);
 
-			prRows.push(E('tr', { 'style': isEn ? '' : 'opacity:0.6;' }, [
-				E('td', { 'class': 'obs-mono' }, String(pr.priority != null ? pr.priority : 5)),
-				E('td', {}, [
-					E('strong', { 'style': 'color:var(--obs-text);' }, pr.name || pid),
-					!isEn ? E('span', { 'class': 'obs-pill dim', 'style': 'margin-left:6px;' }, 'Выкл') : null
-				]),
-				E('td', {}, [
-					obsTintPill(String(pr.proto || 'udp').toUpperCase(), pr.proto === 'udp' ? 'violet' : 'info'),
-					' ',
-					obsTintPill(pr.direction === 'src' ? 'SRC' : 'DST', 'dim')
-				]),
-				E('td', { 'class': 'obs-mono', 'style': 'font-weight:600;' }, pts || '—'),
-				E('td', { 'class': 'obs-mono', 'style': 'font-size:11px;' }, cls + (cdrs ? (' → ' + cdrs) : '')),
-				E('td', {}, actPill),
-				E('td', {}, isBypass ? obsTintPill('nft fast-path (0x2)', 'ok', 'Прямой пропуск в ядре Linux через nftables до TUN/TPROXY') : E('span', { 'style': 'color:var(--obs-text3);font-size:11px;' }, 'Через ядро прокси')),
-				E('td', { 'style': 'white-space:nowrap;' }, [
+			prRows.push(E('tr', { 'class': isEn ? '' : 'obs-rule-off' }, [
+				E('td', { 'class': 'obs-mono', 'data-label': 'Prio' }, String(pr.priority != null ? pr.priority : 5)),
+				E('td', { 'class': 'h', 'data-label': 'Название' }, E('div', { 'class': 'obs-px-card-meta' }, utils.notNull([
+					E('strong', {}, pr.name || pid),
+					!isEn ? E('span', { 'class': 'obs-pill dim' }, 'Выкл') : null
+				]))),
+				E('td', { 'data-label': 'Протокол / Напр.' }, E('div', { 'class': 'obs-px-card-meta' }, [
+					E('span', { 'class': 'obs-pill ' + (pr.proto === 'udp' ? 'violet' : 'info') }, String(pr.proto || 'udp').toUpperCase()),
+					E('span', { 'class': 'obs-pill dim' }, pr.direction === 'src' ? 'SRC' : 'DST')
+				])),
+				E('td', { 'class': 'obs-mono h', 'data-label': 'Порты / Диапазоны' }, pts || '—'),
+				E('td', { 'class': 'obs-mono', 'data-label': 'Клиенты / Назначение' }, cls + (cdrs ? (' → ' + cdrs) : '')),
+				E('td', { 'data-label': 'Действие / Маршрут' }, actPill),
+				E('td', { 'data-label': 'Kernel Bypass' }, isBypass
+					? E('span', { 'class': 'obs-pill ok', 'title': 'Прямой пропуск в ядре Linux через nftables до TUN/TPROXY' }, 'nft fast-path (0x2)')
+					: E('span', { 'class': 'sm-text-muted' }, 'Через ядро прокси')),
+				E('td', { 'data-label': 'Управление' }, E('div', { 'class': 'obs-px-form-row' }, [
 					E('button', {
 						'type': 'button',
 						'class': 'obs-chip',
-						'style': 'margin-right:4px;',
 						'click': function() {
 							state.trubaEditingPortRule = pr;
 							if (typeof h.renderSubTabPanel === 'function') h.renderSubTabPanel();
 						}
-					}, 'Изменить'),
+					}, [icons.svg('edit', { size: 13, class: 'obs-inline-icon' }), 'Изменить']),
 					delBtn
-				])
+				]))
 			]));
 		});
 	}
 
-	var portRulesPanel = E('div', { 'class': 'obs-panel', 'style': 'margin-bottom:14px;' }, [
+	container.appendChild(E('div', { 'class': 'obs-panel' }, [
 		E('div', { 'class': 'obs-panel-head' }, [
-			E('div', { 'style': 'display:flex;align-items:center;gap:8px;' }, [
-				E('span', { 'class': 'obs-label' }, 'Правила портов (Port-Based Routing & Kernel Bypass)'),
-				E('span', { 'class': 'obs-pill dim' }, String(portRules.length))
-			]),
+			E('span', { 'class': 'obs-label' }, 'Правила портов (Port-Based Routing & Kernel Bypass)'),
+			E('span', { 'class': 'obs-pill dim' }, String(portRules.length)),
 			E('div', { 'class': 'right' }, [addPrBtn])
 		]),
-		E('div', { 'style': 'overflow-x:auto;' }, [
-			E('table', { 'class': 'obs-tbl' }, [
+		E('div', { 'class': 'obs-px-table-wrap' }, [
+			E('table', { 'class': 'obs-tbl sm-table sm-table-responsive-cards' }, [
 				E('thead', {}, E('tr', {}, [
 					E('th', {}, 'Prio'),
 					E('th', {}, 'Название'),
@@ -933,9 +959,8 @@ function buildProxySectionsPanel(ctx, helpers) {
 				E('tbody', {}, prRows)
 			])
 		])
-	]);
+	]));
 
-	container.appendChild(portRulesPanel);
 	return container;
 }
 

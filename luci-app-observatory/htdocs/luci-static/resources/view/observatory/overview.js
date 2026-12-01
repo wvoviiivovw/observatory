@@ -11,7 +11,6 @@
 'require observatory.drawer as drawer';
 'require observatory.tab_dashboard as tab_dashboard';
 'require observatory.tab_topology as tab_topology';
-'require observatory.tab_traffic as tab_traffic';
 'require observatory.tab_clients as tab_clients';
 'require observatory.tab_connections as tab_connections';
 'require observatory.tab_dns as tab_dns';
@@ -147,7 +146,7 @@ var VALID_TOPO_FLOW_REFRESH_MS = [3000, 5000, 10000];
 
 var savedTopoFlowRefreshMs = 3000;
 
-var savedUiTheme = 'dark';
+var savedUiTheme = styles.DEFAULT_THEME_ID || 'calm-slate';
 var savedUiDensity = 'normal';
 var savedObsFullscreen = true;
 var savedObsAnim = true;
@@ -205,7 +204,7 @@ var smStore = store.createStore({
 			shortcutsModalOpen: false,
 			lastError: initData && initData.error ? initData.error : null,
 			lastUpdatedMs: 0,
-			activeTab: 'dashboard', // dashboard | topology | traffic | clients | connections | proxy | dns | firewall | settings
+			activeTab: 'dashboard', // dashboard | topology | clients | connections | proxy | dns | firewall | settings
 			topoMode: (savedTopoLayout === 'flows' ? 'graph' : 'map'), // map | graph | sankey
 			topoLayout: savedTopoLayout, // hier | radial | flows
 			graphGrouping: 'domain', // domain | ip | service
@@ -789,7 +788,7 @@ utils.invalidateThemeCache();
 function syncShellFooterTheme() {
 			if (!footerThemeEl) return;
 			var th = (styles.THEMES || []).filter(function(t) { return t.id === state.uiTheme; })[0];
-			footerThemeEl.textContent = (th ? th.name : (state.uiTheme || 'dark')) + ' · v2.0';
+			footerThemeEl.textContent = (th ? th.name : (state.uiTheme || 'calm-slate')) + ' · v2.0';
 		}
 
 function setUiTheme(themeId) {
@@ -798,10 +797,21 @@ function setUiTheme(themeId) {
 			smStore.persist('uiTheme', norm);
 			utils.invalidateThemeCache();
 			syncShellFooterTheme();
+			if (typeof syncThemeSwitcher === 'function') syncThemeSwitcher();
+			var themeListEl = document.getElementById('theme-list');
+			if (themeListEl) {
+				var tBtns = themeListEl.querySelectorAll('[data-theme-id]');
+				for (var ti = 0; ti < tBtns.length; ti++) {
+					tBtns[ti].setAttribute('aria-pressed', tBtns[ti].getAttribute('data-theme-id') === norm ? 'true' : 'false');
+				}
+			}
 			redrawActiveCanvasesAfterLayout();
-			if (state.activeTab === 'topology' && state.topoMode === 'map' && ctx && ctx.renderTab) {
-				// Re-tint SVG nodes cleanly
+			if (state.activeTab === 'topology' && ctx && ctx.renderTab) {
+				// Re-tint SVG map nodes and legend SVGs cleanly
 				renderTab();
+			} else if (state.activeTab === 'dashboard' && ctx && ctx.updateDashboardInPlace && document.getElementById('sm-dash-kpi')) {
+				// Refresh chart legend swatches & primary legend colors
+				ctx.updateDashboardInPlace(true);
 			}
 			return norm;
 		}
@@ -907,8 +917,6 @@ function setObsRange(rangeId, opts) {
 			if (!opts.skipRender) {
 				if (state.activeTab === 'dashboard' && ctx && ctx.updateDashboardInPlace) {
 					ctx.updateDashboardInPlace();
-				} else if (state.activeTab === 'traffic' && ctx && ctx.updateTrafficInPlace) {
-					ctx.updateTrafficInPlace(contentEl);
 				} else if (state.activeTab === 'dns' && ctx && ctx.updateDnsInPlace) {
 					ctx.updateDnsInPlace();
 				} else if (ctx && ctx.refreshCurrentTabDataOnly) {
@@ -1037,7 +1045,7 @@ function resetLocalPrefs() {
 			state.dashPreset = null;
 			state.dashWifiFocus = false;
 			smStore.persist('topoLayout', 'hier');
-			setUiTheme('dark');
+			setUiTheme(styles.DEFAULT_THEME_ID || 'calm-slate');
 			setUiDensity('normal');
 			setObsFullscreen(true);
 			setObsAnim(true);
@@ -1147,10 +1155,103 @@ var shellActionsToggleBtn = E('button', {
 			}
 		}, 'Действия');
 
+var themePickerOpen = false;
+var themeDotEl = E('span', { 'class': 'obs-theme-dot', 'aria-hidden': 'true' });
+var themeTriggerLblEl = E('span', { 'class': 'obs-theme-trigger-lbl' }, '');
+var themeTriggerBtn = E('button', {
+			'type': 'button',
+			'class': 'obs-chip obs-theme-trigger',
+			'id': 'obs-theme-switcher-btn',
+			'aria-haspopup': 'menu',
+			'aria-expanded': 'false',
+			'aria-controls': 'obs-theme-switcher-pop',
+			'title': 'Переключить тему оформления',
+			'click': function(ev) {
+				if (ev && ev.stopPropagation) ev.stopPropagation();
+				setThemePickerOpen(!themePickerOpen);
+			}
+		}, [
+			themeDotEl,
+			themeTriggerLblEl,
+			icons.svg('chevronDown', { size: 14 })
+		]);
+
+function buildThemePopGroup(label, badgeText, list) {
+			if (!list || !list.length) return null;
+			return E('div', { 'class': 'obs-theme-pop-group' }, [
+				E('div', { 'class': 'obs-theme-pop-label' }, utils.notNull([
+					E('span', {}, label),
+					badgeText ? E('span', { 'class': 'obs-set-theme-group-badge' }, badgeText) : null
+				]))
+			].concat(list.map(function(th) {
+				var swEls = (th.swatches || []).slice(0, 4).map(function(col) {
+					return E('i', { 'style': 'background:' + col + ';' });
+				});
+				return E('button', {
+					'type': 'button',
+					'role': 'menuitemradio',
+					'class': 'obs-theme-pop-item',
+					'data-theme-id': th.id,
+					'aria-checked': (th.id === state.uiTheme) ? 'true' : 'false',
+					'click': function(ev) {
+						if (ev && ev.stopPropagation) ev.stopPropagation();
+						setUiTheme(th.id);
+						setThemePickerOpen(false);
+						if (shellActionsCompact && shellActionsOpen)
+							setShellActionsOpen(false);
+					}
+				}, [
+					E('span', { 'class': 'obs-theme-pop-swatches', 'aria-hidden': 'true' }, swEls),
+					E('span', { 'class': 'obs-theme-pop-name' }, th.name || th.id),
+					E('span', { 'class': 'obs-theme-pop-check', 'aria-hidden': 'true' }, icons.svg('check', { size: 14 }))
+				]);
+			})));
+		}
+
+var allShellThemes = styles.THEMES || [];
+var themePopEl = E('div', {
+			'class': 'obs-theme-pop',
+			'id': 'obs-theme-switcher-pop',
+			'role': 'menu',
+			'aria-label': 'Выбор темы оформления',
+			'hidden': 'hidden'
+		}, utils.notNull([
+			buildThemePopGroup('Спокойные', 'Рекомендуемые', allShellThemes.filter(function(t) { return t && t.group === 'calm'; })),
+			buildThemePopGroup('Классические', null, allShellThemes.filter(function(t) { return t && t.group !== 'calm'; }))
+		]));
+var themePickerEl = E('div', { 'class': 'obs-theme-picker' }, [themeTriggerBtn, themePopEl]);
+
+function syncThemeSwitcher() {
+			var norm = styles.normalizeThemeId ? styles.normalizeThemeId(state.uiTheme) : (state.uiTheme || 'calm-slate');
+			var meta = styles.getThemeMeta
+				? styles.getThemeMeta(norm)
+				: ((styles.THEMES || []).filter(function(t) { return t.id === norm; })[0] || null);
+			var dotColor = (meta && meta.swatches && meta.swatches[1]) ? meta.swatches[1] : 'var(--obs-cyan)';
+			themeDotEl.style.background = dotColor;
+			themeTriggerLblEl.textContent = (meta && (meta.shortName || meta.name)) ? (meta.shortName || meta.name) : norm;
+			themeTriggerBtn.title = 'Тема: ' + ((meta && meta.name) || norm);
+			var items = themePopEl.querySelectorAll('[data-theme-id]');
+			for (var i = 0; i < items.length; i++) {
+				items[i].setAttribute('aria-checked', items[i].getAttribute('data-theme-id') === norm ? 'true' : 'false');
+			}
+		}
+
+function setThemePickerOpen(open, opts) {
+			opts = opts || {};
+			themePickerOpen = !!open;
+			themePopEl.hidden = !themePickerOpen;
+			themeTriggerBtn.setAttribute('aria-expanded', themePickerOpen ? 'true' : 'false');
+			themeTriggerBtn.setAttribute('aria-pressed', themePickerOpen ? 'true' : 'false');
+			if (!themePickerOpen && opts.focusTrigger && typeof themeTriggerBtn.focus === 'function')
+				themeTriggerBtn.focus();
+		}
+
+syncThemeSwitcher();
+
 var shellActionsMenuEl = E('div', {
 			'class': 'obs-shell-actions-menu',
 			'id': 'obs-shell-actions-menu'
-		}, [fsToggleBtn, searchToggleBtn, refreshBtn, pauseBtn, helpBtn]);
+		}, [fsToggleBtn, themePickerEl, searchToggleBtn, refreshBtn, pauseBtn, helpBtn]);
 var shellActionsEl = E('div', { 'class': 'obs-shell-actions' }, [shellActionsToggleBtn, shellActionsMenuEl]);
 var shellActionsOpen = false;
 var shellActionsCompact = false;
@@ -1183,6 +1284,7 @@ function syncShellActions() {
 function setShellActionsOpen(open, opts) {
 			opts = opts || {};
 			shellActionsOpen = shellActionsCompact && !!open;
+			if (!shellActionsOpen && themePickerOpen) setThemePickerOpen(false);
 			syncShellActions();
 			if (!shellActionsOpen && opts.focusToggle && typeof shellActionsToggleBtn.focus === 'function')
 				shellActionsToggleBtn.focus();
@@ -1191,6 +1293,7 @@ function setShellActionsOpen(open, opts) {
 shellActionsMenuEl.addEventListener('click', function(ev) {
 			if (!shellActionsCompact || !shellActionsOpen) return;
 			var el = ev ? ev.target : null;
+			if (el && themePickerEl.contains(el)) return;
 			while (el && el !== shellActionsMenuEl) {
 				if (String(el.tagName || '').toUpperCase() === 'BUTTON') {
 					setShellActionsOpen(false, { focusToggle: true });
@@ -1391,28 +1494,40 @@ function updateShellClock() {
 			luciClockEl.textContent = p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds());
 		}
 updateShellClock();
+var fsCleanupObs = null;
 var shellClockTimer = setInterval(function() {
 			if (!root.isConnected) {
 				clearInterval(shellClockTimer);
 				shellClockTimer = null;
-				if (document && document.documentElement) document.documentElement.classList.remove('obs-fs-active');
-				if (document && document.body) document.body.classList.remove('obs-fs-active');
+				if (document && document.documentElement) document.documentElement.classList.remove('obs-fs-active', 'obs-anim-off');
+				if (document && document.body) document.body.classList.remove('obs-fs-active', 'obs-anim-off');
+				removeShellActionsMediaListener();
+				if (fsCleanupObs) { fsCleanupObs.disconnect(); fsCleanupObs = null; }
 				return;
 			}
 			updateShellClock();
 		}, 1000);
 
-if (typeof MutationObserver !== 'undefined' && document.body) {
-			var fsCleanupObs = new MutationObserver(function() {
-				if (!root.isConnected) {
-					if (document.documentElement) document.documentElement.classList.remove('obs-fs-active', 'obs-anim-off');
-					if (document.body) document.body.classList.remove('obs-fs-active', 'obs-anim-off');
-					if (shellClockTimer) { clearInterval(shellClockTimer); shellClockTimer = null; }
-					removeShellActionsMediaListener();
-					fsCleanupObs.disconnect();
+if (typeof MutationObserver !== 'undefined') {
+			var attachFsCleanupObs = function(attempt) {
+				if (fsCleanupObs) return;
+				if (root.parentNode) {
+					fsCleanupObs = new MutationObserver(function() {
+						if (!root.isConnected) {
+							if (document.documentElement) document.documentElement.classList.remove('obs-fs-active', 'obs-anim-off');
+							if (document.body) document.body.classList.remove('obs-fs-active', 'obs-anim-off');
+							if (shellClockTimer) { clearInterval(shellClockTimer); shellClockTimer = null; }
+							removeShellActionsMediaListener();
+							fsCleanupObs.disconnect();
+							fsCleanupObs = null;
+						}
+					});
+					fsCleanupObs.observe(root.parentNode, { childList: true });
+				} else if (attempt < 20) {
+					setTimeout(function() { attachFsCleanupObs(attempt + 1); }, 50);
 				}
-			});
-			fsCleanupObs.observe(document.body, { childList: true, subtree: true });
+			};
+			setTimeout(function() { attachFsCleanupObs(0); }, 0);
 		}
 
 function buildShortcutKbdGroup(keys) {
@@ -1565,7 +1680,6 @@ root.appendChild(shortcutBackdropEl);
 		var modCtxBar = context_bar.create(ctx);
 		var modDrawer = drawer.create(ctx);
 		var modTopology = tab_topology.create(ctx);
-		var modTraffic = tab_traffic.create(ctx);
 		var modDashboard = tab_dashboard.create(ctx);
 		var modClients = tab_clients.create(ctx);
 		var modConnections = tab_connections.create(ctx);
@@ -1641,7 +1755,6 @@ root.appendChild(shortcutBackdropEl);
 		ctx.syncConnPauseBadge = modConnections.syncConnPauseBadge;
 		ctx.buildConnectionsTableBody = modConnections.buildConnectionsTableBody;
 		ctx.updateDnsInPlace = modDns.updateDnsInPlace;
-		ctx.updateTrafficInPlace = modTraffic.updateTrafficInPlace;
 		ctx.updateClientsInPlace = modClients.updateClientsInPlace;
 		ctx.updateFirewallInPlace = modFirewall.updateFirewallInPlace;
 		ctx.updateTopologyInPlace = modTopology.updateTopologyInPlace;
@@ -1650,7 +1763,6 @@ root.appendChild(shortcutBackdropEl);
 		ctx.stopGraphAnim = modTopology.stopGraphAnim;
 		ctx.buildDashboardTab = modDashboard.buildDashboardTab;
 		ctx.buildTopologyTab = modTopology.buildTopologyTab;
-		ctx.buildTrafficTab = modTraffic.buildTrafficTab;
 		ctx.buildClientsTab = modClients.buildClientsTab;
 		ctx.buildConnectionsTab = modConnections.buildConnectionsTab;
 		ctx.buildProxyTab = modProxy.buildProxyTab;
@@ -1686,7 +1798,7 @@ ctxSearchIn.addEventListener('input', function() {
 		});
 
 function getWsChannelsForTab(tabId) {
-			if (tabId === 'dashboard' || tabId === 'topology' || tabId === 'traffic' || tabId === 'clients')
+			if (tabId === 'dashboard' || tabId === 'topology' || tabId === 'clients')
 				return ['fast', 'conntrack', 'slow', 'alerts'];
 			if (tabId === 'connections')
 				return ['fast', 'conntrack', 'alerts'];
@@ -2406,10 +2518,8 @@ function switchTab(tabId) {
 				startProxyLivePoller(true);
 				syncChartAnimLoop();
 			}
-			if ((normTab === 'connections' || normTab === 'topology' || normTab === 'traffic' || normTab === 'clients') && state.snapshot && !lastSnapshotHadSockets && !state.paused)
+			if ((normTab === 'connections' || normTab === 'topology' || normTab === 'clients') && state.snapshot && !lastSnapshotHadSockets && !state.paused)
 				setTimeout(function() { pollOnce(true); }, 10);
-			if (normTab === 'traffic' && (state.obsRange && state.obsRange !== 'live'))
-				ctx.fetchHistory(false);
 			if (normTab === 'topology' && state.snapshot && !lastSnapshotHadTopology && !state.paused)
 				setTimeout(function() { pollOnce(true); }, 10);
 			if (normTab === 'dns' && state.snapshot && !lastSnapshotHadDns && !state.paused)
@@ -2449,7 +2559,10 @@ function updateTopbar() {
 					hsWanEl.textContent = spTxt + prTxt;
 					hsWanEl.className = 'v ' + (wanInf.state === 'up' ? 'up' : 'crit');
 				} else {
-					var wanRx = Number((snap && snap.summary && (snap.summary.wan_transit_rx_bps != null ? snap.summary.wan_transit_rx_bps : snap.summary.rx_bps)) || 0);
+					var wanRx = Number((snap && snap.summary && (
+						snap.summary.wan_transit_rx_bps != null ? snap.summary.wan_transit_rx_bps :
+						(snap.summary.rx_bps != null ? snap.summary.rx_bps : snap.summary.total_rx_bps)
+					)) || 0);
 					hsWanEl.textContent = utils.fmtBitsSpeed(wanRx);
 					hsWanEl.className = 'v up';
 				}
@@ -2460,7 +2573,7 @@ function updateTopbar() {
 				hsMemEl.textContent = memTotalMb > 0 ? (memUsedMb + ' / ' + memTotalMb + ' МБ') : (memPct + '%');
 				hsMemEl.className = 'v ' + (memPct >= 88 ? 'crit' : (memPct >= 75 ? 'warn' : 'up'));
 
-				var ebpfFlag = (snap && snap.perf && snap.perf.ebpf_active) ? 'eBPF + ' : '';
+				var ebpfFlag = ((snap && snap.diagnostics && snap.diagnostics.ebpf_active) || (snap && snap.perf && snap.perf.ebpf_active)) ? 'eBPF + ' : '';
 				var daemonFlag = (ds && (ds.wsOpen || ds.active)) ? ' · observatory_d' : '';
 				headerSubEl.textContent = 'сетевая обсерватория · luci-app-observatory · v2.0 · ' + ebpfFlag + 'conntrack + dnsmasq' + daemonFlag;
 
@@ -2591,12 +2704,6 @@ function refreshCurrentTabDataOnly(opts) {
 					return;
 				}
 			}
-			if (state.activeTab === 'traffic') {
-				if (document.getElementById('obs-sankey-svg') && ctx.updateTrafficInPlace) {
-					ctx.updateTrafficInPlace(contentEl);
-					return;
-				}
-			}
 			if (state.activeTab === 'connections') {
 				var cBanWrap = document.getElementById('sm-conn-doh-banner');
 				if (cBanWrap) {
@@ -2706,8 +2813,6 @@ function renderTab() {
 				contentEl.appendChild(ctx.buildDashboardTab());
 			else if (state.activeTab === 'topology')
 				contentEl.appendChild(ctx.buildTopologyTab());
-			else if (state.activeTab === 'traffic')
-				contentEl.appendChild(ctx.buildTrafficTab());
 			else if (state.activeTab === 'clients')
 				contentEl.appendChild(ctx.buildClientsTab());
 			else if (state.activeTab === 'connections')
@@ -3629,6 +3734,8 @@ function pollOnce(force, userInitiated) {
 					if (!fastLoopActive) {
 						state.lastUpdatedMs = Date.now();
 						recordIfaceHistory(res);
+					} else if (!(ctx.daemonWs && ctx.daemonWs.isOpen())) {
+						recordEntityHistories(res);
 					}
 					updateTopbar();
 					fetchAlertsIfNeeded(false);
@@ -3762,6 +3869,11 @@ function onDocKeyDown(ev) {
 			if (!ev) return;
 			if (ev.ctrlKey || ev.metaKey || ev.altKey)
 				return;
+			if (ev.key === 'Escape' && themePickerOpen) {
+				if (ev.preventDefault) ev.preventDefault();
+				setThemePickerOpen(false, { focusTrigger: true });
+				return;
+			}
 			if (ev.key === 'Escape' && shellActionsCompact && shellActionsOpen) {
 				if (ev.preventDefault) ev.preventDefault();
 				setShellActionsOpen(false, { focusToggle: true });
@@ -3858,6 +3970,8 @@ function onDocClickOutside(ev) {
 				return;
 			}
 			var clickTarget = ev ? ev.target : null;
+			if (themePickerOpen && clickTarget && !themePickerEl.contains(clickTarget))
+				setThemePickerOpen(false);
 			if (shellActionsCompact && shellActionsOpen && clickTarget && !shellActionsEl.contains(clickTarget))
 				setShellActionsOpen(false);
 			if (!state.ifaceColsPopOpen) return;
@@ -4322,7 +4436,7 @@ if (shellActionsMedia) {
 					if (state.drawerEntity && ctx.updateEntityDrawerInPlace)
 						ctx.updateEntityDrawerInPlace();
 
-					if (state.activeTab === 'dashboard' || state.activeTab === 'clients' || state.activeTab === 'traffic' || state.activeTab === 'connections') {
+					if (state.activeTab === 'dashboard' || state.activeTab === 'clients' || state.activeTab === 'connections') {
 						refreshCurrentTabDataOnly({ fromLive: true });
 					} else if (state.activeTab === 'topology') {
 						if (state.topoMode === 'graph' || state.topoMode === 'sankey') {
@@ -4481,8 +4595,6 @@ if (shellActionsMedia) {
 							refreshCurrentTabDataOnly();
 					} else if (state.activeTab === 'topology') {
 						refreshCurrentTabDataOnly({ fromLive: true });
-					} else if (state.activeTab === 'traffic' && slow.ubus_snapshot) {
-						refreshCurrentTabDataOnly();
 					} else if (state.activeTab === 'clients' && slow.ubus_snapshot) {
 						refreshCurrentTabDataOnly();
 					} else if (state.activeTab === 'connections' && slow.ubus_snapshot) {
@@ -4535,7 +4647,6 @@ updateTopbar();
 renderTab();
 
 setTimeout(pollOnce, 20);
-setTimeout(function() { fetchFirewallData(false); }, 60);
 
 return root;
 	}

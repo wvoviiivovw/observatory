@@ -1003,9 +1003,11 @@ return baseclass.extend({
 				var meta = utils.resolveUplinkHealthMeta(u, snap);
 				var borderStyle = 'display:flex;flex-direction:column;gap:6px;background:var(--obs-bg2);';
 				if (!meta.isServer) {
-					if (meta.healthStatus === 'down') borderStyle += 'border-color:var(--sm-danger-border);';
-					else if (meta.healthStatus === 'stale' || meta.healthStatus === 'idle' || (u.loss_pct != null && Number(u.loss_pct) > 0 && meta.healthStatus !== 'icmp_filtered'))
+					if (meta.healthStatus === 'err' || meta.healthStatus === 'down') {
+						borderStyle += 'border-color:var(--sm-danger-border);box-shadow:inset 3px 0 0 var(--obs-red);';
+					} else if (meta.healthStatus === 'warn' || meta.healthStatus === 'stale' || meta.healthStatus === 'icmp_filtered' || (u.loss_pct != null && Number(u.loss_pct) > 0)) {
 						borderStyle += 'border-color:var(--sm-warning-border);';
+					}
 				}
 
 				if (meta.isServer) {
@@ -1034,9 +1036,9 @@ return baseclass.extend({
 
 				var stPillCls = 'ok';
 				if (meta.healthStatus === 'ok') stPillCls = 'ok';
-				else if (meta.healthStatus === 'icmp_filtered') stPillCls = 'dim';
-				else if (meta.healthStatus === 'stale' || meta.healthStatus === 'idle') stPillCls = 'warn';
-				else if (meta.healthStatus === 'down') stPillCls = 'crit';
+				else if (meta.healthStatus === 'err' || meta.healthStatus === 'down') stPillCls = 'crit';
+				else if (meta.healthStatus === 'warn' || meta.healthStatus === 'stale' || meta.healthStatus === 'icmp_filtered') stPillCls = 'warn';
+				else if (meta.healthStatus === 'idle') stPillCls = 'dim';
 
 				var isIcmpFiltered = meta.healthStatus === 'icmp_filtered';
 				var gwArpTitle = u.gw_neigh_state ? ('Соседство ARP/NDP до шлюза: ' + u.gw_neigh_state) : '';
@@ -1407,8 +1409,10 @@ return baseclass.extend({
 				var sevCls = (sevRaw === 'error' || sevRaw === 'err' || sevRaw === 'critical' || sevRaw === 'crit') ? 'crit'
 					: ((sevRaw === 'warning' || sevRaw === 'warn') ? 'warn'
 					: ((sevRaw === 'ok' || sevRaw === 'success') ? 'ok' : 'info'));
-				var tsSec = Number(a.ts || a.created_at || 0);
-				if (tsSec > 1e12) tsSec = Math.floor(tsSec / 1000);
+				var rawTs = Number(a.ts_ms || a.ts || a.created_at || 0);
+				if (!isFinite(rawTs) || rawTs < 0) rawTs = 0;
+				var tsMs = rawTs > 1e12 ? rawTs : (rawTs > 0 ? rawTs * 1000 : 0);
+				var tsSec = tsMs > 0 ? Math.floor(tsMs / 1000) : 0;
 				var tag = String(a.rule || a.tag || 'ALERT').toUpperCase();
 				var msg = [a.title, a.detail].filter(Boolean).join(' — ');
 				items.push({
@@ -1420,7 +1424,8 @@ return baseclass.extend({
 					sev: sevCls,
 					tag: tag,
 					ts: tsSec,
-					timeStr: tsSec > 0 ? new Date(tsSec * 1000).toTimeString().slice(0, 8) : '--:--:--',
+					tsMs: tsMs,
+					timeStr: tsMs > 0 ? new Date(tsMs).toTimeString().slice(0, 8) : '--:--:--',
 					msg: msg || tag
 				});
 			});
@@ -1431,8 +1436,10 @@ return baseclass.extend({
 				var sevRaw = String(ev.severity || 'info').toLowerCase();
 				var sevCls = (sevRaw === 'err' || sevRaw === 'crit') ? 'crit'
 					: (sevRaw === 'warn' ? 'warn' : (sevRaw === 'ok' ? 'ok' : 'info'));
-				var tsSec = Number(ev.ts || 0);
-				if (tsSec > 1e12) tsSec = Math.floor(tsSec / 1000);
+				var evRawTs = Number(ev.ts_ms || ev.ts || 0);
+				if (!isFinite(evRawTs) || evRawTs < 0) evRawTs = 0;
+				var evTsMs = evRawTs > 1e12 ? evRawTs : (evRawTs > 0 ? evRawTs * 1000 : 0);
+				var tsSec = evTsMs > 0 ? Math.floor(evTsMs / 1000) : 0;
 				var tag = ev.source === 'state' ? String(ev.tag || 'NET').toUpperCase() : String(ev.tag || 'SYS').toUpperCase();
 				items.push({
 					isDaemon: false,
@@ -1440,7 +1447,8 @@ return baseclass.extend({
 					sev: sevCls,
 					tag: tag,
 					ts: tsSec,
-					timeStr: tsSec > 0 ? new Date(tsSec * 1000).toTimeString().slice(0, 8) : '--:--:--',
+					tsMs: evTsMs,
+					timeStr: evTsMs > 0 ? new Date(evTsMs).toTimeString().slice(0, 8) : '--:--:--',
 					msg: ev.message || ''
 				});
 			});
@@ -1450,7 +1458,7 @@ return baseclass.extend({
 					if (a.isDaemon && !a.acked) return -1;
 					if (b.isDaemon && !b.acked) return 1;
 				}
-				return (b.ts || 0) - (a.ts || 0);
+				return (b.tsMs || 0) - (a.tsMs || 0);
 			});
 
 			var filtered = items.filter(function(it) {

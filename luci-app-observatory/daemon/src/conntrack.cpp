@@ -92,7 +92,7 @@ bool parse_host_port_str(std::string_view raw, std::string& host_out, uint16_t& 
             h = std::string(raw);
         }
     }
-    if (h == "0.0.0.0" || h == "*" || h == "::") h = "127.0.0.1";
+    if (h == "0.0.0.0" || h == "*" || h == "::" || to_lower_ascii(h) == "localhost") h = "127.0.0.1";
     if (!is_valid_ip(h)) return false;
     uint16_t port = 9090;
     if (!p.empty()) {
@@ -103,6 +103,41 @@ bool parse_host_port_str(std::string_view raw, std::string& host_out, uint16_t& 
     host_out = h;
     port_out = port;
     return true;
+}
+
+std::string extract_uci_opt_val_ct(std::string_view line, std::string_view& key_out) {
+    // Strip '#' comments outside quotes
+    bool in_sq = false, in_dq = false;
+    for (size_t i = 0; i < line.size(); ++i) {
+        char c = line[i];
+        if (c == '\\' && in_dq && i + 1 < line.size()) { ++i; continue; }
+        if (c == '\'' && !in_dq) in_sq = !in_sq;
+        else if (c == '"' && !in_sq) in_dq = !in_dq;
+        else if (c == '#' && !in_sq && !in_dq) {
+            line = line.substr(0, i);
+            break;
+        }
+    }
+    line = trim_sv(line);
+    if (!starts_with(line, "option") || line.size() <= 6 || (line[6] != ' ' && line[6] != '\t')) {
+        key_out = {};
+        return {};
+    }
+    std::string_view rest = trim_sv(line.substr(6));
+    size_t sp = rest.find_first_of(" \t");
+    if (sp == std::string_view::npos) {
+        key_out = {};
+        return {};
+    }
+    auto unq = [](std::string_view s) {
+        s = trim_sv(s);
+        if (s.size() >= 2 && ((s.front() == '\'' && s.back() == '\'') || (s.front() == '"' && s.back() == '"'))) {
+            return s.substr(1, s.size() - 2);
+        }
+        return s;
+    };
+    key_out = unq(rest.substr(0, sp));
+    return std::string(unq(rest.substr(sp + 1)));
 }
 
 std::string extract_quoted_uci_val(std::string_view line) {
@@ -417,9 +452,13 @@ void ConntrackCollector::configure_clash(std::string url_or_hostport, std::strin
     cfg_clash_url_ = std::move(url_or_hostport);
     cfg_clash_secret_ = std::move(secret);
     cfg_clash_monitor_enabled_ = monitoring_enabled;
+    hint_clash_host_.clear();
+    hint_clash_port_ = 0;
+    hint_clash_secret_.clear();
     last_clash_discover_ms_ = 0;
     clash_fail_until_ms_ = 0;
     if (reconfigured || !monitoring_enabled) {
+        last_clash_ok_ms_ = 0;
         prev_clash_ts_ms_ = 0;
         prev_clash_up_total_ = 0;
         prev_clash_down_total_ = 0;
@@ -428,6 +467,28 @@ void ConntrackCollector::configure_clash(std::string url_or_hostport, std::strin
         clash_host_.clear();
         clash_port_ = 0;
         clash_secret_.clear();
+    }
+}
+
+void ConntrackCollector::set_discovered_hint(const std::string& url, const std::string& secret) {
+    std::string h;
+    uint16_t p = 0;
+    if (!parse_host_port_str(url, h, p) || h.empty() || p == 0) return;
+
+    std::string clean_sec(trim_sv(secret));
+    if (has_crlf_or_nul(clean_sec)) clean_sec.clear();
+
+    std::lock_guard<std::mutex> lk(mu_);
+    if (!cfg_clash_monitor_enabled_ || !cfg_clash_url_.empty()) return;
+
+    const bool changed = (hint_clash_host_ != h) || (hint_clash_port_ != p) ||
+                         (!clean_sec.empty() && hint_clash_secret_ != clean_sec);
+    hint_clash_host_ = std::move(h);
+    hint_clash_port_ = p;
+    if (!clean_sec.empty()) hint_clash_secret_ = std::move(clean_sec);
+    if (changed) {
+        last_clash_discover_ms_ = 0;
+        clash_fail_until_ms_ = 0;
     }
 }
 
@@ -557,6 +618,39 @@ bool ConntrackCollector::parse_nf_conntrack_line(std::string_view line, Conntrac
     return true;
 }
 
+bool ConntrackCollector::extract_clash_config_from_json(
+    std::string_view json, std::string& host_out, uint16_t& port_out, std::string& secret_out) {
+    std::string ca_obj;
+    if (auto exp = json_extract_raw_field(json, "experimental")) {
+        if (auto ca = json_extract_raw_field(*exp, "clash_api")) ca_obj = std::move(*ca);
+        else if (auto ca2 = json_extract_raw_field(*exp, "clash-api")) ca_obj = std::move(*ca2);
+    }
+    if (ca_obj.empty()) {
+        if (auto ca = json_extract_raw_field(json, "clash_api")) ca_obj = std::move(*ca);
+        else if (auto ca2 = json_extract_raw_field(json, "clash-api")) ca_obj = std::move(*ca2);
+    }
+    if (!ca_obj.empty()) {
+        auto ctrl = json_extract_string_field(ca_obj, "external_controller");
+        if (!ctrl) ctrl = json_extract_string_field(ca_obj, "external-controller");
+        if (ctrl && parse_host_port_str(*ctrl, host_out, port_out)) {
+            if (auto s = json_extract_string_field(ca_obj, "secret")) {
+                secret_out = *s;
+            }
+            return true;
+        }
+        return false;
+    }
+    auto ctrl = json_extract_string_field(json, "external_controller");
+    if (!ctrl) ctrl = json_extract_string_field(json, "external-controller");
+    if (ctrl && parse_host_port_str(*ctrl, host_out, port_out)) {
+        if (auto s = json_extract_string_field(json, "secret")) {
+            secret_out = *s;
+        }
+        return true;
+    }
+    return false;
+}
+
 void ConntrackCollector::discover_clash_config_locked() {
     clash_host_.clear();
     clash_port_ = 0;
@@ -576,10 +670,11 @@ void ConntrackCollector::discover_clash_config_locked() {
         while (pos < sm_uci->size()) {
             size_t eol = sm_uci->find('\n', pos);
             if (eol == std::string::npos) eol = sm_uci->size();
-            std::string_view line = trim_sv(std::string_view(*sm_uci).substr(pos, eol - pos));
+            std::string_view key;
+            std::string val = extract_uci_opt_val_ct(std::string_view(*sm_uci).substr(pos, eol - pos), key);
             pos = eol + 1;
-            if (line.find("clash_api_url") != std::string_view::npos) uci_url = extract_quoted_uci_val(line);
-            else if (line.find("clash_secret") != std::string_view::npos) uci_sec = extract_quoted_uci_val(line);
+            if (key == "clash_api_url") uci_url = std::move(val);
+            else if (key == "clash_secret") uci_sec = std::move(val);
         }
         if (!uci_url.empty() && parse_host_port_str(uci_url, clash_host_, clash_port_)) {
             clash_secret_ = !cfg_clash_secret_.empty() ? cfg_clash_secret_ : uci_sec;
@@ -588,53 +683,101 @@ void ConntrackCollector::discover_clash_config_locked() {
         if (clash_secret_.empty()) clash_secret_ = uci_sec;
     }
 
-    // Auto-probe common local Mihomo / Nikki / OpenClash / Sing-box YAML configs
+    std::string cand_host;
+    uint16_t cand_port = 0;
+
+    // Auto-probe common local Truba / Mihomo / Nikki / OpenClash / Sing-box / Podkop / HomeProxy configs
     for (const char* path : {
+             "/tmp/truba_proxy/config.json",
              "/etc/nikki/run/config.yaml",
              "/etc/mihomo/config.yaml",
              "/etc/openclash/config.yaml",
              "/etc/sing-box/config.json",
+             "/var/etc/sing-box/config.json",
+             "/etc/podkop/config.json",
+             "/tmp/podkop/config.json",
+             "/etc/homeproxy/sing-box.json",
              "/var/etc/nikki/config.yaml",
              "/var/etc/mihomo/config.yaml"}) {
-        auto cfg = read_file_to_string(path, 131072);
+        auto cfg = read_file_to_string(path, 262144);
         if (!cfg) continue;
-        // YAML: external-controller: 127.0.0.1:9090 or JSON "external_controller": "127.0.0.1:9090"
-        if (auto v = json_extract_string_field(*cfg, "external_controller")) {
-            if (parse_host_port_str(*v, clash_host_, clash_port_)) {
-                if (auto s = json_extract_string_field(*cfg, "secret")) clash_secret_ = *s;
-                return;
+        std::string j_host, j_sec;
+        uint16_t j_port = 0;
+        if (extract_clash_config_from_json(*cfg, j_host, j_port, j_sec)) {
+            if (cand_port == 0) {
+                cand_host = std::move(j_host);
+                cand_port = j_port;
+            }
+            if (clash_secret_.empty() && !j_sec.empty()) clash_secret_ = std::move(j_sec);
+        } else {
+            size_t pos = 0;
+            while (pos < cfg->size()) {
+                size_t eol = cfg->find('\n', pos);
+                if (eol == std::string::npos) eol = cfg->size();
+                std::string_view line = trim_sv(std::string_view(*cfg).substr(pos, eol - pos));
+                pos = eol + 1;
+                if (line.empty() || line[0] == '#') continue;
+                if (cand_port == 0 && (starts_with(line, "external-controller:") || starts_with(line, "external_controller:"))) {
+                    size_t col = line.find(':');
+                    std::string val = std::string(trim_sv(line.substr(col + 1)));
+                    if (val.size() >= 2 && (val.front() == '\'' || val.front() == '"')) {
+                        val = val.substr(1, val.size() - 2);
+                    }
+                    (void)parse_host_port_str(val, cand_host, cand_port);
+                } else if (clash_secret_.empty() && starts_with(line, "secret:")) {
+                    std::string val = std::string(trim_sv(line.substr(7)));
+                    if (val.size() >= 2 && (val.front() == '\'' || val.front() == '"')) {
+                        val = val.substr(1, val.size() - 2);
+                    }
+                    clash_secret_ = val;
+                }
             }
         }
-        size_t pos = 0;
-        while (pos < cfg->size()) {
-            size_t eol = cfg->find('\n', pos);
-            if (eol == std::string::npos) eol = cfg->size();
-            std::string_view line = trim_sv(std::string_view(*cfg).substr(pos, eol - pos));
-            pos = eol + 1;
-            if (starts_with(line, "external-controller:") || starts_with(line, "external_controller:")) {
-                size_t col = line.find(':');
-                std::string val = std::string(trim_sv(line.substr(col + 1)));
-                if (val.size() >= 2 && (val.front() == '\'' || val.front() == '"')) {
-                    val = val.substr(1, val.size() - 2);
-                }
-                if (parse_host_port_str(val, clash_host_, clash_port_)) {
-                    // continue scanning for secret below
-                }
-            } else if (clash_secret_.empty() && starts_with(line, "secret:")) {
-                std::string val = std::string(trim_sv(line.substr(7)));
-                if (val.size() >= 2 && (val.front() == '\'' || val.front() == '"')) {
-                    val = val.substr(1, val.size() - 2);
-                }
-                clash_secret_ = val;
-            }
-        }
-        if (clash_port_ != 0) return;
+        if (cand_port != 0 && (!clash_secret_.empty() || !cfg_clash_secret_.empty())) break;
     }
 
-    // Last resort: check common Clash port 9090 on localhost when nothing explicit found?
+    // Check UCI /etc/config/truba_proxy (clash_api_listen / clash_api_secret)
+    if (cand_port == 0 || (clash_secret_.empty() && cfg_clash_secret_.empty())) {
+        if (auto truba_uci = read_file_to_string("/etc/config/truba_proxy", 65536)) {
+            std::string t_listen, t_sec;
+            size_t pos = 0;
+            while (pos < truba_uci->size()) {
+                size_t eol = truba_uci->find('\n', pos);
+                if (eol == std::string::npos) eol = truba_uci->size();
+                std::string_view key;
+                std::string val = extract_uci_opt_val_ct(std::string_view(*truba_uci).substr(pos, eol - pos), key);
+                pos = eol + 1;
+                if (key == "clash_api_listen" && t_listen.empty()) t_listen = std::move(val);
+                else if (key == "clash_api_secret" && t_sec.empty()) t_sec = std::move(val);
+            }
+            if (cand_port == 0 && !t_listen.empty()) {
+                (void)parse_host_port_str(t_listen, cand_host, cand_port);
+            }
+            if (clash_secret_.empty() && !t_sec.empty()) clash_secret_ = std::move(t_sec);
+        }
+    }
+
+    // Prefer verified discovered hint if provided
+    if (!hint_clash_host_.empty() && hint_clash_port_ != 0) {
+        clash_host_ = hint_clash_host_;
+        clash_port_ = hint_clash_port_;
+        if (!cfg_clash_secret_.empty()) clash_secret_ = cfg_clash_secret_;
+        else if (!hint_clash_secret_.empty()) clash_secret_ = hint_clash_secret_;
+        return;
+    }
+
+    if (cand_port != 0 && !cand_host.empty()) {
+        clash_host_ = std::move(cand_host);
+        clash_port_ = cand_port;
+        if (!cfg_clash_secret_.empty()) clash_secret_ = cfg_clash_secret_;
+        return;
+    }
+
+    // Last resort: check common Clash port 9090 on localhost when nothing explicit found.
     // Only mark probeable at runtime with quick backoff.
     clash_host_ = "127.0.0.1";
     clash_port_ = 9090;
+    if (!cfg_clash_secret_.empty()) clash_secret_ = cfg_clash_secret_;
 }
 
 void ConntrackCollector::fetch_clash_connections_locked(
@@ -650,6 +793,7 @@ void ConntrackCollector::fetch_clash_connections_locked(
         clash_host_.clear();
         clash_port_ = 0;
         clash_secret_.clear();
+        last_clash_ok_ms_ = 0;
         prev_clash_ts_ms_ = 0;
         prev_clash_up_total_ = 0;
         prev_clash_down_total_ = 0;
@@ -669,6 +813,8 @@ void ConntrackCollector::fetch_clash_connections_locked(
         clash_fail_until_ms_ = now_ms + 10000;
         return;
     }
+    last_clash_ok_ms_ = now_ms;
+    clash_fail_until_ms_ = 0;
 
     const std::string& body = resp.body;
     if (auto up_tot = json_extract_int_field(body, "uploadTotal")) {
@@ -1648,8 +1794,9 @@ ConntrackSnapshot ConntrackCollector::collect(const FastSnapshot& fast,
         clash_port = clash_port_;
     }
     clash_connected = clash_monitor_enabled &&
-                      ((mono_ms >= clash_fail_until_ms_ && !clash_conns.empty()) ||
-                       (prev_clash_ts_ms_ > 0 && (mono_ms - prev_clash_ts_ms_) < 5000));
+                      last_clash_ok_ms_ > 0 &&
+                      mono_ms >= clash_fail_until_ms_ &&
+                      (mono_ms - last_clash_ok_ms_) < 15000;
 
     if (prev_ct_ts_ms_ > 0 && mono_ms > prev_ct_ts_ms_) {
         dt_sec = static_cast<double>(mono_ms - prev_ct_ts_ms_) / 1000.0;

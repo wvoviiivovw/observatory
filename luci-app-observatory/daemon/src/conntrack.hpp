@@ -159,6 +159,7 @@ public:
     ConntrackCollector();
 
     void configure_clash(std::string url_or_hostport, std::string secret, bool monitoring_enabled = true);
+    void set_discovered_hint(const std::string& url, const std::string& secret = "");
     void set_ctnetlink(CtNetlinkMonitor* mon);
     void set_ebpf_reader(EbpfReader* ebpf);
 
@@ -182,6 +183,10 @@ public:
 
     // Pure parsing & classification helpers exposed for unit tests
     static bool parse_nf_conntrack_line(std::string_view line, ConntrackFlow& out);
+    static bool extract_clash_config_from_json(std::string_view json,
+                                               std::string& host_out,
+                                               uint16_t& port_out,
+                                               std::string& secret_out);
     static std::vector<TunnelEndpoint> parse_uci_tunnel_endpoints(std::string_view content);
     static void classify_and_enrich_flow(
         ConntrackFlow& f,
@@ -237,11 +242,15 @@ private:
     std::string cfg_clash_url_;
     std::string cfg_clash_secret_;
     bool cfg_clash_monitor_enabled_{true};
+    std::string hint_clash_host_;
+    uint16_t hint_clash_port_{0};
+    std::string hint_clash_secret_;
     std::string clash_host_;
     uint16_t clash_port_{0};
     std::string clash_secret_;
     int64_t last_clash_discover_ms_{0};
     int64_t clash_fail_until_ms_{0};
+    int64_t last_clash_ok_ms_{0};
     int64_t last_tunnel_refresh_ms_{0};
     std::vector<TunnelEndpoint> known_tunnel_endpoints_;
     int64_t prev_ct_ts_ms_{0};

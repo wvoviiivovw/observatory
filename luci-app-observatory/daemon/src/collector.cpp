@@ -543,16 +543,14 @@ void CollectorEngine::apply_set_config_json(std::string_view param_json) {
         }
         ct_.configure_clash(next_url, next_sec, monitoring_enabled);
         proxy_api_.configure(next_url, next_sec, monitoring_enabled);
-        if (monitoring_changed) {
-            if (!monitoring_enabled) {
-                std::lock_guard<std::mutex> lk(state_mu_);
-                slow_proxy_json_ = build_disabled_proxy_json(next_url, !next_sec.empty());
-                latest_slow_json_ = build_slow_json_locked(alerts_.active_unacked_count());
-            }
-            trigger_proxy_live_refresh();
-            trigger_active_refresh();
-            trigger_slow_refresh();
+        if (!monitoring_enabled) {
+            std::lock_guard<std::mutex> lk(state_mu_);
+            slow_proxy_json_ = build_disabled_proxy_json(next_url, !next_sec.empty());
+            latest_slow_json_ = build_slow_json_locked(alerts_.active_unacked_count());
         }
+        trigger_proxy_live_refresh();
+        trigger_active_refresh();
+        trigger_slow_refresh();
     }
     if (auto hp = json_extract_string_field(param_json, "history_path")) {
         history_store_.set_path(map_history_bin_path(*hp));
@@ -637,10 +635,21 @@ void CollectorEngine::register_routes() {
     });
 
     server_.set_ws_auth_ex([this](const HttpRequest& req) -> WsAuthResult {
+        if (!require_auth_.load(std::memory_order_acquire)) {
+            return WsAuthResult{true, true};
+        }
+        std::string ticket_raw = req.query_param("ticket");
+        std::string_view ticket = trim_sv(unquote_sv(trim_sv(ticket_raw)));
+        if (!ticket.empty()) {
+            bool ticket_can_write = false;
+            if (consume_ws_ticket(ticket, &ticket_can_write)) {
+                return WsAuthResult{true, ticket_can_write};
+            }
+        }
         if (is_authorized(req, false, "setConfig")) {
             return WsAuthResult{true, true};
         }
-        if (is_authorized(req, true)) {
+        if (is_authorized(req, false)) {
             return WsAuthResult{true, false};
         }
         return WsAuthResult{false, false};
@@ -1227,14 +1236,27 @@ void CollectorEngine::run_slow_loop(std::stop_token st) {
             if (st.stop_requested()) break;
 
             UbusCallResult proxy_r, limits_r, inc_r;
-            bool called_proxy = false;
-            if (pull_extras) {
-                if (proxy_api_.monitoring_enabled() && !proxy_api_.has_endpoint()) {
-                    called_proxy = true;
+            bool called_proxy_ubus = false;
+            std::string direct_proxy_json;
+            bool direct_proxy_ok = false;
+
+            if (proxy_api_.monitoring_enabled()) {
+                if (proxy_api_.has_endpoint()) {
+                    direct_proxy_json = proxy_api_.get_proxy_data_json(&direct_proxy_ok);
+                    if (st.stop_requested()) break;
+                    if (!direct_proxy_ok) {
+                        called_proxy_ubus = true;
+                        proxy_r = ubus_.call_detailed("luci.observatory", "getProxyData", "{}", 3500);
+                        if (st.stop_requested()) break;
+                    }
+                } else {
+                    called_proxy_ubus = true;
                     proxy_r = ubus_.call_detailed("luci.observatory", "getProxyData", "{}", 3500);
                     if (st.stop_requested()) break;
                 }
+            }
 
+            if (pull_extras) {
                 limits_r = ubus_.call_detailed("luci.observatory", "getLimits", "{}", 3500);
                 if (st.stop_requested()) break;
 
@@ -1246,7 +1268,8 @@ void CollectorEngine::run_slow_loop(std::stop_token st) {
             size_t unacked = alerts_.active_unacked_count();
 
             std::string discovered_proxy_url;
-            if (called_proxy) {
+            std::string discovered_proxy_secret;
+            if (called_proxy_ubus) {
                 std::string_view valid_proxy;
                 if (is_valid_json_object_output(proxy_r, valid_proxy)) {
                     if (auto st_obj = json_extract_raw_field(valid_proxy, "status")) {
@@ -1254,6 +1277,11 @@ void CollectorEngine::run_slow_loop(std::stop_token st) {
                         auto api_u = json_extract_string_field(*st_obj, "api_url");
                         if (reach && *reach == "true" && api_u && !api_u->empty()) {
                             discovered_proxy_url = *api_u;
+                            if (auto sec = json_extract_string_field(*st_obj, "secret")) {
+                                discovered_proxy_secret = *sec;
+                            } else if (auto sec2 = json_extract_string_field(*st_obj, "api_secret")) {
+                                discovered_proxy_secret = *sec2;
+                            }
                         }
                     }
                 }
@@ -1267,13 +1295,15 @@ void CollectorEngine::run_slow_loop(std::stop_token st) {
                 if (is_valid_json_object_output(snap_r, valid_json)) {
                     slow_ubus_snapshot_json_.assign(valid_json.data(), valid_json.size());
                 }
+                if (!proxy_api_.monitoring_enabled()) {
+                    slow_proxy_json_ = build_disabled_proxy_json(
+                        proxy_api_.configured_url(), !proxy_api_.configured_secret().empty());
+                } else if (direct_proxy_ok && !direct_proxy_json.empty()) {
+                    slow_proxy_json_ = std::move(direct_proxy_json);
+                } else if (called_proxy_ubus && is_valid_json_object_output(proxy_r, valid_json)) {
+                    slow_proxy_json_.assign(valid_json.data(), valid_json.size());
+                }
                 if (pull_extras) {
-                    if (!proxy_api_.monitoring_enabled()) {
-                        slow_proxy_json_ = build_disabled_proxy_json(
-                            proxy_api_.configured_url(), !proxy_api_.configured_secret().empty());
-                    } else if (called_proxy && is_valid_json_object_output(proxy_r, valid_json)) {
-                        slow_proxy_json_.assign(valid_json.data(), valid_json.size());
-                    }
                     if (is_valid_json_object_output(limits_r, valid_json)) {
                         slow_limits_json_.assign(valid_json.data(), valid_json.size());
                     }
@@ -1287,9 +1317,11 @@ void CollectorEngine::run_slow_loop(std::stop_token st) {
 
             if (!discovered_proxy_url.empty()) {
                 uint64_t before_epoch = proxy_api_.endpoint_epoch();
-                proxy_api_.set_discovered_hint(discovered_proxy_url);
+                proxy_api_.set_discovered_hint(discovered_proxy_url, discovered_proxy_secret);
+                ct_.set_discovered_hint(discovered_proxy_url, discovered_proxy_secret);
                 if (proxy_api_.endpoint_epoch() != before_epoch) {
                     trigger_proxy_live_refresh();
+                    trigger_active_refresh();
                 }
             }
 
@@ -1508,7 +1540,7 @@ bool CollectorEngine::verify_session_id(const std::string& sid, std::string_view
     return false;
 }
 
-std::string CollectorEngine::issue_ws_ticket() {
+std::string CollectorEngine::issue_ws_ticket(bool can_write) {
     uint8_t raw[16]{};
     UniqueFd fd(::open("/dev/urandom", O_RDONLY | O_CLOEXEC));
     if (!fd) return {};
@@ -1534,7 +1566,7 @@ std::string CollectorEngine::issue_ws_ticket() {
     int64_t now = now_steady_ms();
     std::lock_guard<std::mutex> lk(ticket_mu_);
     for (auto it = ws_tickets_.begin(); it != ws_tickets_.end(); ) {
-        if (it->second <= now) {
+        if (it->second.expiry_ms <= now) {
             it = ws_tickets_.erase(it);
         } else {
             ++it;
@@ -1542,17 +1574,18 @@ std::string CollectorEngine::issue_ws_ticket() {
     }
     if (ws_tickets_.size() >= 64) {
         auto oldest = std::ranges::min_element(ws_tickets_, [](const auto& a, const auto& b) {
-            return a.second < b.second;
+            return a.second.expiry_ms < b.second.expiry_ms;
         });
         if (oldest != ws_tickets_.end()) {
             ws_tickets_.erase(oldest);
         }
     }
-    ws_tickets_[token] = now + 30000;
+    ws_tickets_[token] = WsTicketEntry{now + 30000, can_write};
     return token;
 }
 
-bool CollectorEngine::consume_ws_ticket(std::string_view ticket) {
+bool CollectorEngine::consume_ws_ticket(std::string_view ticket, bool* can_write_out) {
+    if (can_write_out) *can_write_out = false;
     if (ticket.size() != 32) return false;
     for (char c : ticket) {
         if (!std::isxdigit(static_cast<unsigned char>(c))) return false;
@@ -1561,8 +1594,10 @@ bool CollectorEngine::consume_ws_ticket(std::string_view ticket) {
     std::lock_guard<std::mutex> lk(ticket_mu_);
     auto it = ws_tickets_.find(std::string(ticket));
     if (it == ws_tickets_.end()) return false;
-    bool valid = (it->second > now);
+    bool valid = (it->second.expiry_ms > now);
+    bool cw = it->second.can_write;
     ws_tickets_.erase(it);
+    if (valid && can_write_out) *can_write_out = cw;
     return valid;
 }
 
@@ -1693,7 +1728,8 @@ HttpResponse CollectorEngine::handle_ws_ticket(const HttpRequest& req) {
         return HttpResponse{405, "application/json; charset=utf-8", R"({"ok":false,"error":"method_not_allowed"})", {}};
     }
     mark_api_activity();
-    std::string ticket = issue_ws_ticket();
+    const bool can_write = is_authorized(req, false, "setConfig");
+    std::string ticket = issue_ws_ticket(can_write);
     if (ticket.empty()) {
         return HttpResponse{500, "application/json; charset=utf-8", R"({"ok":false,"error":"ticket_generation_failed"})", {}};
     }
@@ -2110,7 +2146,7 @@ HttpResponse CollectorEngine::handle_proxy_providers(const HttpRequest& req) {
 }
 
 HttpResponse CollectorEngine::handle_proxy_provider_update(const HttpRequest& req) {
-    if (!is_authorized(req, false, "setConfig")) {
+    if (!is_authorized(req, false, "updateProxyProvider")) {
         return HttpResponse{401, "application/json; charset=utf-8", R"({"ok":false,"error":"unauthorized"})", {}};
     }
     if (req.method != "POST") {
@@ -2130,7 +2166,7 @@ HttpResponse CollectorEngine::handle_proxy_provider_update(const HttpRequest& re
 }
 
 HttpResponse CollectorEngine::handle_proxy_maintenance(const HttpRequest& req) {
-    if (!is_authorized(req, false, "setConfig")) {
+    if (!is_authorized(req, false, "proxyMaintenance")) {
         return HttpResponse{401, "application/json; charset=utf-8", R"({"ok":false,"error":"unauthorized"})", {}};
     }
     if (req.method != "POST") {

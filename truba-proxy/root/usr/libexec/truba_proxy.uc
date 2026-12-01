@@ -5,7 +5,7 @@ import * as fs from 'fs';
 import * as uci from 'uci';
 import { find_bin, run_cmd, run_cmd_status, sh_quote, read_trimmed, write_if_changed, read_memtotal_kb, is_low_ram_effective } from 'truba_proxy.common';
 import { parse_proxy_uri, parse_subscription_payload } from 'truba_proxy.uri_parser';
-import { get_raw_config, sub_meta_path, sub_nodes_path, SUBS_DIR, GEO_PATH_PREFIXES } from 'truba_proxy.config';
+import { get_raw_config, save_outbound, sub_meta_path, sub_nodes_path, SUBS_DIR, GEO_PATH_PREFIXES } from 'truba_proxy.config';
 import { gather_ctx, prepare_rulesets, build as compile_build, RUN_DIR, OBSERVATORY_D, TPROXY_MARK, TUN_MARK, TPROXY_TABLE, TUN_TABLE } from 'truba_proxy.compiler';
 
 const LOCK_PATH = '/tmp/truba_proxy.lock';
@@ -22,7 +22,7 @@ const MARK_MASK_HEX = '0x000000ff';
 const RT_TABLE_MIN = 100;
 const RT_TABLE_MAX = 119;
 const RT_TABLE_DEFAULT = 105;
-const CONFLICT_SERVICES = ['podkop', 'homeproxy', 'openclash', 'nikki', 'passwall', 'tachyon'];
+const CONFLICT_SERVICES = ['podkop', 'homeproxy', 'openclash', 'nikki', 'passwall', 'tachyon', 'sing-box'];
 const SINGBOX_BINS = ['/usr/bin/sing-box-extended', '/usr/bin/podkop-engine', '/usr/bin/sing-box', '/usr/sbin/sing-box', '/opt/bin/sing-box', '/opt/sing-box/sing-box'];
 const STAGE_FILES = ['config.json', 'truba_proxy.nft', 'truba_proxy_dns.conf', 'net.json'];
 
@@ -71,6 +71,12 @@ function acquire_lock(max_wait_ms) {
 
 function release_lock() {
 	try { fs.rmdir(LOCK_PATH); } catch (e) {}
+}
+
+function run_init_unlocked(action) {
+	if (!fs.access(INIT_SCRIPT, 'x'))
+		return -1;
+	return run_cmd_status('TRUBA_APPLYING=1 ' + sh_quote(INIT_SCRIPT) + ' ' + sh_quote(action) + ' >/dev/null 2>&1');
 }
 
 function emit(obj) {
@@ -157,8 +163,25 @@ function service_running(svc) {
 	return false;
 }
 
+function detect_external_singbox_running() {
+	let mpid = managed_pid();
+	let pids_raw = run_cmd('pidof sing-box sing-box-extended podkop-engine 2>/dev/null') || '';
+	let parts = split(trim(pids_raw), /[ \t\r\n]+/);
+	for (let i = 0; i < length(parts); i++) {
+		let p = trim(parts[i]);
+		if (!match(p, /^[0-9]+$/))
+			continue;
+		let pid = int(p);
+		if (pid <= 1 || pid == mpid)
+			continue;
+		return true;
+	}
+	return false;
+}
+
 function detect_conflicts() {
 	let list = [];
+	let singbox_entry = null;
 	for (let i = 0; i < length(CONFLICT_SERVICES); i++) {
 		let s = CONFLICT_SERVICES[i];
 		let inst = service_installed(s);
@@ -166,7 +189,28 @@ function detect_conflicts() {
 			continue;
 		let en = service_enabled(s);
 		let rn = service_running(s);
-		push(list, { service: s, installed: true, enabled: en, running: rn, active: (en || rn) });
+		let item = { service: s, installed: true, enabled: en, running: rn, active: (en || rn) };
+		push(list, item);
+		if (s == 'sing-box')
+			singbox_entry = item;
+	}
+	let ext_sb = detect_external_singbox_running();
+	if (ext_sb) {
+		let covered = false;
+		for (let i = 0; i < length(list); i++) {
+			if (list[i].running) {
+				covered = true;
+				break;
+			}
+		}
+		if (singbox_entry != null && !singbox_entry.running && !covered) {
+			singbox_entry.running = true;
+			singbox_entry.active = true;
+			covered = true;
+		}
+		if (!covered) {
+			push(list, { service: 'sing-box', installed: true, enabled: false, running: true, active: true });
+		}
 	}
 	return list;
 }
@@ -565,15 +609,13 @@ function health_check(cfg, net) {
 function rollback_last_good(actions) {
 	if (!fs.access(LAST_GOOD_DIR + '/config.json', 'r')) {
 		push(actions, 'rollback: no last_good snapshot, restoring native internet');
-		if (fs.access(INIT_SCRIPT, 'x'))
-			system([INIT_SCRIPT, 'stop']);
+		run_init_unlocked('stop');
 		teardown_net(actions);
 		return false;
 	}
 	push(actions, 'rollback: restoring last_good snapshot');
 	swap_dir(LAST_GOOD_DIR, RUN_DIR);
-	if (fs.access(INIT_SCRIPT, 'x'))
-		system([INIT_SCRIPT, 'restart']);
+	run_init_unlocked('restart');
 	let net = read_json_file(RUN_DIR + '/net.json');
 	if (net) {
 		apply_ip_routing(net, actions);
@@ -617,8 +659,8 @@ function cmd_compile() {
 		return;
 	}
 	let built = do_compile(true, false, true);
-	// On first boot (called by init.d), also populate RUN_DIR/config.json if absent.
-	if (built.ok && !fs.access(RUN_DIR + '/config.json', 'r'))
+	// On first boot (called by init.d), also populate RUN_DIR artifacts if absent.
+	if (built.ok && (!fs.access(RUN_DIR + '/config.json', 'r') || !fs.access(RUN_DIR + '/net.json', 'r') || !fs.access(RUN_DIR + '/truba_proxy.nft', 'r')))
 		swap_dir(STAGE_DIR, RUN_DIR);
 	release_lock();
 	emit({
@@ -668,7 +710,7 @@ function cmd_apply() {
 		if (g.mode != 'managed' || g.enabled != '1') {
 			teardown_net(actions);
 			if (fs.access(INIT_SCRIPT, 'x')) {
-				system([INIT_SCRIPT, 'stop']);
+				run_init_unlocked('stop');
 				push(actions, 'service: stopped (mode=' + (g.mode || 'external') + ', enabled=' + (g.enabled || '0') + ')');
 			}
 			do_sync_cron(cfg, actions);
@@ -692,7 +734,7 @@ function cmd_apply() {
 		push(actions, 'swap: activated staged config');
 
 		if (fs.access(INIT_SCRIPT, 'x')) {
-			system([INIT_SCRIPT, 'restart']);
+			run_init_unlocked('restart');
 			push(actions, 'service: restarted truba_proxy');
 		}
 		apply_ip_routing(built.net, actions);
@@ -734,10 +776,11 @@ function cmd_apply() {
 
 // ---------- updates & geo ----------
 
-function http_fetch_with_headers(url, body_out, hdr_out) {
+function http_fetch_with_headers(url, body_out, hdr_out, ua) {
 	let curl = find_bin(['/usr/bin/curl']);
+	let user_agent = (type(ua) == 'string' && ua != '') ? ua : 'sing-box';
 	if (curl) {
-		let rc = run_cmd_status(sh_quote(curl) + ' -fsSL --max-time 30 -A sing-box -D ' + sh_quote(hdr_out) + ' -o ' + sh_quote(body_out) + ' ' + sh_quote(url) + ' >/dev/null 2>&1');
+		let rc = run_cmd_status(sh_quote(curl) + ' -fsSL --max-time 30 -A ' + sh_quote(user_agent) + ' -D ' + sh_quote(hdr_out) + ' -o ' + sh_quote(body_out) + ' ' + sh_quote(url) + ' >/dev/null 2>&1');
 		return rc == 0;
 	}
 	let rc = run_cmd_status('uclient-fetch -q -T 30 -O ' + sh_quote(body_out) + ' ' + sh_quote(url) + ' >/dev/null 2>&1');
@@ -765,20 +808,33 @@ function filter_sub_nodes(nodes, inc, exc) {
 	return out;
 }
 
-function cmd_update_subs(target_id) {
+function do_update_subs(target_id, respect_interval) {
 	ensure_dir(SUBS_DIR);
 	let cfg = get_raw_config();
 	let results = [];
 	let any_ok = false;
+	let now_ts = time();
 	for (let i = 0; i < length(cfg.subscriptions); i++) {
 		let s = cfg.subscriptions[i];
 		if (target_id && target_id != '' && s.id != target_id)
 			continue;
 		if (!target_id && s.enabled == '0')
 			continue;
+		if (respect_interval && s.update_interval_h && int(s.update_interval_h) > 0) {
+			let prev_meta = read_json_file(sub_meta_path(s.id));
+			if (type(prev_meta) == 'object' && prev_meta.last_error == null &&
+				int(prev_meta.last_updated || 0) > 0 &&
+				(now_ts - int(prev_meta.last_updated)) < (int(s.update_interval_h) * 3600) &&
+				fs.access(sub_nodes_path(s.id), 'r')) {
+				push(results, { id: s.id, ok: true, skipped: true, node_count: int(prev_meta.node_count || 0) });
+				any_ok = true;
+				continue;
+			}
+		}
 		let body_tmp = SUBS_DIR + '/' + s.id + '.body.tmp';
 		let hdr_tmp = SUBS_DIR + '/' + s.id + '.hdr.tmp';
-		let fetched = http_fetch_with_headers(s.url, body_tmp, hdr_tmp);
+		let ua = (s.format == 'clash') ? 'clash-verge/v1.7.7' : 'sing-box';
+		let fetched = http_fetch_with_headers(s.url, body_tmp, hdr_tmp, ua);
 		let r = { id: s.id, ok: false, node_count: 0 };
 		if (!fetched) {
 			r.error = 'download_failed';
@@ -788,7 +844,7 @@ function cmd_update_subs(target_id) {
 			let hdr = '';
 			try { body = fs.readfile(body_tmp); } catch (e) { body = null; }
 			try { hdr = fs.readfile(hdr_tmp) || ''; } catch (e) { hdr = ''; }
-			let parsed = parse_subscription_payload(body || '', hdr);
+			let parsed = parse_subscription_payload(body || '', hdr, s.format || 'auto');
 			if (!parsed.ok) {
 				r.error = length(parsed.errors) ? (parsed.errors[0].error || 'parse_failed') : 'parse_failed';
 				write_if_changed(sub_meta_path(s.id), sprintf('%.2J\n', { last_updated: time(), node_count: 0, last_error: r.error, sub_info: parsed.sub_info }));
@@ -808,11 +864,13 @@ function cmd_update_subs(target_id) {
 		try { fs.unlink(hdr_tmp); } catch (e) {}
 		push(results, r);
 	}
-	if (target_id && !length(results)) {
-		emit({ ok: false, error: 'subscription_not_found', id: target_id });
-		return;
-	}
-	emit({ ok: length(results) == 0 ? true : any_ok, results: results });
+	if (target_id && !length(results))
+		return { ok: false, error: 'subscription_not_found', id: target_id };
+	return { ok: length(results) == 0 ? true : any_ok, results: results };
+}
+
+function cmd_update_subs(target_id) {
+	emit(do_update_subs(target_id, false));
 }
 
 function cmd_update_rulesets() {
@@ -834,10 +892,11 @@ function free_kb_for_dir(dir) {
 	return -1;
 }
 
-function cmd_update_geo(target_id) {
+function do_update_geo(target_id, respect_interval) {
 	let cfg = get_raw_config();
 	let results = [];
 	let any_ok = false;
+	let now_ts = time();
 	for (let i = 0; i < length(cfg.geo_assets); i++) {
 		let a = cfg.geo_assets[i];
 		if (target_id && target_id != '' && a.id != target_id)
@@ -845,6 +904,15 @@ function cmd_update_geo(target_id) {
 		if (a.source_type != 'url' || !a.url)
 			continue;
 		let dest = (a.local_path && a.local_path != '') ? a.local_path : (RUN_DIR + '/geo/' + a.id + '.dat');
+		if (respect_interval && a.update_interval_h && int(a.update_interval_h) > 0) {
+			let cur_st = null;
+			try { cur_st = fs.stat(dest); } catch (e) { cur_st = null; }
+			if (cur_st && cur_st.size >= 16 && (now_ts - int(cur_st.mtime || 0)) < (int(a.update_interval_h) * 3600)) {
+				push(results, { id: a.id, path: dest, ok: true, skipped: true, size: cur_st.size });
+				any_ok = true;
+				continue;
+			}
+		}
 		let slash = rindex(dest, '/');
 		let dir = slash > 0 ? substr(dest, 0, slash) : (RUN_DIR + '/geo');
 		ensure_dir(dir);
@@ -884,7 +952,11 @@ function cmd_update_geo(target_id) {
 		}
 		push(results, r);
 	}
-	emit({ ok: length(results) == 0 ? true : any_ok, results: results });
+	return { ok: length(results) == 0 ? true : any_ok, results: results };
+}
+
+function cmd_update_geo(target_id) {
+	emit(do_update_geo(target_id, false));
 }
 
 function is_allowed_geo_path(p) {
@@ -986,23 +1058,143 @@ function cmd_gen_warp() {
 		'Endpoint = ' + ep + '\n' +
 		'AllowedIPs = 0.0.0.0/0, ::/0\n';
 	let parsed = parse_proxy_uri(conf);
+	let cfg = get_raw_config();
+	let base_name = 'Cloudflare WARP';
+	let has_base = false;
+	for (let i = 0; i < length(cfg.outbounds); i++) {
+		if (cfg.outbounds[i].name == base_name) {
+			has_base = true;
+			break;
+		}
+	}
+	let short_id = (type(j.id) == 'string' && length(j.id) >= 6) ? substr(j.id, 0, 6) : sprintf('%x', time() % 65536);
+	let warp_name = has_base ? (base_name + ' ' + short_id) : base_name;
+	let saved = save_outbound({
+		name: warp_name,
+		enabled: '1',
+		type: 'warp',
+		raw_uri: conf
+	});
+	if (!saved.ok) {
+		emit({
+			ok: false,
+			saved: false,
+			error: saved.error || 'save_outbound_failed',
+			raw_uri: conf,
+			outbound: parsed.ok ? parsed.outbound : null,
+			account_id: j.id || ''
+		});
+		return;
+	}
 	emit({
 		ok: true,
+		saved: true,
+		id: saved.id,
+		name: warp_name,
 		raw_uri: conf,
 		outbound: parsed.ok ? parsed.outbound : null,
 		account_id: j.id || ''
 	});
 }
 
-function cmd_stop_net() {
+function has_flag(args, flag) {
+	if (type(args) != 'array')
+		return false;
+	for (let i = 0; i < length(args); i++) {
+		if (args[i] == flag)
+			return true;
+	}
+	return false;
+}
+
+function cmd_apply_net(args) {
 	let actions = [];
-	if (!acquire_lock(5000)) {
+	let no_lock = has_flag(args, '--no-lock');
+	let cfg = get_raw_config();
+	let g = cfg.global || {};
+	if (g.mode != 'managed' || g.enabled != '1') {
+		emit({ ok: true, skipped: true, reason: 'not_managed_or_disabled', actions: actions });
+		return;
+	}
+	// Wait outside lock for procd to spawn sing-box after start_service() returns.
+	let pid = managed_pid();
+	for (let i = 0; i < 40 && pid <= 0; i++) {
+		sleep_ms(250);
+		pid = managed_pid();
+	}
+	if (pid <= 0) {
+		emit({ ok: false, error: 'process_not_started', actions: actions });
+		return;
+	}
+	if (!no_lock && !acquire_lock(10000)) {
+		emit({ ok: false, error: 'lock busy', actions: actions });
+		return;
+	}
+	try {
+		cfg = get_raw_config();
+		g = cfg.global || {};
+		pid = managed_pid();
+		if (g.mode != 'managed' || g.enabled != '1' || pid <= 0) {
+			if (!no_lock) release_lock();
+			emit({ ok: false, error: 'service_not_active', actions: actions });
+			return;
+		}
+		if (!fs.access(RUN_DIR + '/net.json', 'r') || !fs.access(RUN_DIR + '/truba_proxy.nft', 'r')) {
+			let built = do_compile(true, false, true);
+			if (built.ok) {
+				swap_dir(STAGE_DIR, RUN_DIR);
+				push(actions, 'compile: populated runtime artifacts');
+			}
+		}
+		let net = read_json_file(RUN_DIR + '/net.json');
+		if (!net) {
+			if (!no_lock) release_lock();
+			emit({ ok: false, error: 'net_metadata_missing', actions: actions });
+			return;
+		}
+		apply_ip_routing(net, actions);
+		let nft_ok = apply_nft(RUN_DIR + '/truba_proxy.nft', actions);
+		apply_dnsmasq_dropin(RUN_DIR + '/truba_proxy_dns.conf', actions);
+		do_sync_cron(cfg, actions);
+		if (!no_lock) release_lock();
+		emit({ ok: nft_ok, pid: pid, actions: actions });
+		return;
+	} catch (e) {
+		push(actions, 'error: ' + e);
+	}
+	if (!no_lock) release_lock();
+	emit({ ok: false, error: 'apply_net_exception', actions: actions });
+}
+
+function cmd_stop_net(args) {
+	let actions = [];
+	let no_lock = has_flag(args, '--no-lock');
+	if (!no_lock && !acquire_lock(5000)) {
 		emit({ ok: false, error: 'lock busy', actions: actions });
 		return;
 	}
 	try { teardown_net(actions); } catch (e) { push(actions, 'error: ' + e); }
-	release_lock();
+	if (!no_lock) release_lock();
 	emit({ ok: true, actions: actions });
+}
+
+function cmd_update_all() {
+	let cfg = get_raw_config();
+	let subs_res = null;
+	let geo_res = null;
+	if (length(cfg.subscriptions) > 0) {
+		try { subs_res = do_update_subs('', true); } catch (e) { subs_res = { ok: false, error: '' + e }; }
+	}
+	if (length(cfg.geo_assets) > 0) {
+		try { geo_res = do_update_geo('', true); } catch (e) { geo_res = { ok: false, error: '' + e }; }
+	}
+	let eng = detect_engine();
+	let ctx = gather_ctx(cfg, eng, is_low_ram_effective(cfg.global));
+	try { prepare_rulesets(cfg, ctx, true); } catch (e) {}
+	if (cfg.global && cfg.global.mode == 'managed' && cfg.global.enabled == '1')
+		cmd_apply();
+	else
+		emit({ ok: true, skipped_apply: true, subscriptions: subs_res, geo: geo_res });
 }
 
 function cmd_restore() {
@@ -1063,23 +1255,17 @@ else if (sub == 'inspect-geo')
 	cmd_inspect_geo(rest[0] || '', rest[1] || 'auto');
 else if (sub == 'sync-cron')
 	emit(do_sync_cron(get_raw_config(), null));
-else if (sub == 'update-all') {
-	let cfg = get_raw_config();
-	let eng = detect_engine();
-	let ctx = gather_ctx(cfg, eng, is_low_ram_effective(cfg.global));
-	prepare_rulesets(cfg, ctx, true);
-	if (cfg.global && cfg.global.mode == 'managed' && cfg.global.enabled == '1')
-		cmd_apply();
-	else
-		emit({ ok: true, skipped_apply: true });
-}
+else if (sub == 'update-all')
+	cmd_update_all();
 else if (sub == 'gen-warp')
 	cmd_gen_warp();
 else if (sub == 'restore')
 	cmd_restore();
+else if (sub == 'apply-net')
+	cmd_apply_net(rest);
 else if (sub == 'stop-net')
-	cmd_stop_net();
+	cmd_stop_net(rest);
 else {
-	emit({ ok: false, error: 'usage: truba_proxy.uc status|conflicts|parse-uri|compile|validate|preview|apply|reload|update-subs|update-rulesets|update-geo|inspect-geo|sync-cron|update-all|gen-warp|restore|stop-net' });
+	emit({ ok: false, error: 'usage: truba_proxy.uc status|conflicts|parse-uri|compile|validate|preview|apply|reload|update-subs|update-rulesets|update-geo|inspect-geo|sync-cron|update-all|gen-warp|restore|apply-net|stop-net' });
 	exit(1);
 }

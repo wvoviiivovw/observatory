@@ -1,9 +1,31 @@
 (() => {
   'use strict';
 
+  const KNOWN_THEMES = ['calm-slate', 'nord-mist', 'sage-dusk', 'warm-paper', 'dark', 'light'];
+
+  function normalizeTheme(t) {
+    const id = String(t || '').toLowerCase().trim();
+    if (KNOWN_THEMES.includes(id)) return id;
+    if (id === 'nord') return 'nord-mist';
+    if (id === 'emerald') return 'sage-dusk';
+    if (id === 'warm') return 'warm-paper';
+    if (id === 'terminal' || id === 'midnight' || id === 'graphite') return 'dark';
+    return 'calm-slate';
+  }
+
+  function readStoredTheme() {
+    try {
+      const v1 = localStorage.getItem('sm_theme_v1');
+      if (v1) return normalizeTheme(v1);
+      const legacy = localStorage.getItem('sm_theme');
+      if (legacy) return normalizeTheme(legacy);
+    } catch (_) {}
+    return 'calm-slate';
+  }
+
   const STATE = {
     tab: localStorage.getItem('sm_tab') || 'overview',
-    theme: localStorage.getItem('sm_theme') || 'dark',
+    theme: readStoredTheme(),
     search: '',
     showDsaConduit: false,
     connFilter: 'all',
@@ -26,6 +48,7 @@
       wsGap: []
     },
     lastWsMsgTs: 0,
+    lastTabDomRenderTs: 0,
     hoverIdx: -1,
     rafPending: false,
     fullRenderTab: '',
@@ -105,9 +128,62 @@
   }
 
   function applyTheme(t) {
-    STATE.theme = (t === 'light') ? 'light' : 'dark';
+    STATE.theme = normalizeTheme(t);
     document.documentElement.setAttribute('data-theme', STATE.theme);
-    localStorage.setItem('sm_theme', STATE.theme);
+    try {
+      localStorage.setItem('sm_theme_v1', STATE.theme);
+      localStorage.setItem('sm_theme', STATE.theme);
+    } catch (_) {}
+    const sel = $('theme-select');
+    if (sel && sel.value !== STATE.theme) sel.value = STATE.theme;
+  }
+
+  function colorWithAlpha(color, alpha) {
+    const c = String(color || '').trim();
+    if (c.startsWith('#')) {
+      let hex = c.slice(1);
+      if (hex.length === 3) hex = hex[0] + hex[0] + hex[1] + hex[1] + hex[2] + hex[2];
+      if (hex.length === 6) {
+        const r = parseInt(hex.slice(0, 2), 16);
+        const g = parseInt(hex.slice(2, 4), 16);
+        const b = parseInt(hex.slice(4, 6), 16);
+        if (Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b)) {
+          return `rgba(${r},${g},${b},${alpha})`;
+        }
+      }
+    }
+    const m = c.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+    if (m) return `rgba(${m[1]},${m[2]},${m[3]},${alpha})`;
+    return c || `rgba(110,168,214,${alpha})`;
+  }
+
+  function getThemePalette() {
+    const cs = getComputedStyle(document.documentElement);
+    const read = (name, fallback) => {
+      const v = cs.getPropertyValue(name);
+      return (v && v.trim()) ? v.trim() : fallback;
+    };
+    const isLight = STATE.theme === 'light' || STATE.theme === 'warm-paper';
+    const rx = read('--rx', '#6ea8d6');
+    const tx = read('--tx', '#5fb896');
+    const accent = read('--accent', rx);
+    const accent2 = read('--accent-2', '#8c9fd4');
+    const green = read('--green', '#5fb896');
+    const amber = read('--amber', '#d9a95c');
+    const red = read('--red', '#d97782');
+    const textMuted = read('--text-muted', isLight ? '#61584d' : '#98a8be');
+    const border = read('--border', isLight ? 'rgba(45,39,32,0.11)' : 'rgba(148,174,214,0.13)');
+    const bgHover = read('--bg-hover', isLight ? 'rgba(45,39,32,0.045)' : 'rgba(148,174,214,0.07)');
+    return {
+      isLight, rx, tx, accent, accent2, green, amber, red, textMuted, border, bgHover,
+      rxFill: colorWithAlpha(rx, isLight ? 0.14 : 0.13),
+      txFill: colorWithAlpha(tx, isLight ? 0.12 : 0.11),
+      greenFill: colorWithAlpha(green, isLight ? 0.13 : 0.12),
+      amberFill: colorWithAlpha(amber, isLight ? 0.11 : 0.09),
+      accentFill: colorWithAlpha(accent, isLight ? 0.12 : 0.13),
+      accent2Fill: colorWithAlpha(accent2, isLight ? 0.13 : 0.14),
+      crosshair: colorWithAlpha(textMuted, 0.5)
+    };
   }
 
   function initSessionFromUrl() {
@@ -227,6 +303,7 @@
       if (msg.dns) STATE.dns = msg.dns;
       if (msg.slow) STATE.slow = msg.slow;
       if (msg.perf) STATE.perf = msg.perf;
+      STATE.lastTabDomRenderTs = 0;
       setWsPill('live', `LIVE WS • ${STATE.pollMs}мс`);
     } else if (msg.type === 'fast') {
       if (msg.data) ingestFast(msg.data, false);
@@ -332,6 +409,7 @@
       if (snap.dns) STATE.dns = snap.dns;
       if (snap.slow) STATE.slow = snap.slow;
       if (snap.perf) STATE.perf = snap.perf;
+      STATE.lastTabDomRenderTs = 0;
       scheduleRender();
       connectWs();
     } catch (_) {
@@ -428,9 +506,9 @@
       maxY *= 1.15;
     }
 
-    const isLight = STATE.theme === 'light';
-    const gridCol = isLight ? 'rgba(15,23,42,0.08)' : 'rgba(255,255,255,0.07)';
-    const textCol = isLight ? '#475569' : '#94a3b8';
+    const pal = getThemePalette();
+    const gridCol = pal.border;
+    const textCol = pal.textMuted;
 
     ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, monospace';
     let maxLabelW = 0;
@@ -490,7 +568,7 @@
         ctx.beginPath();
         ctx.moveTo(hx, padT);
         ctx.lineTo(hx, padT + ph);
-        ctx.strokeStyle = isLight ? 'rgba(15,23,42,0.35)' : 'rgba(255,255,255,0.35)';
+        ctx.strokeStyle = pal.crosshair;
         ctx.setLineDash([4, 4]);
         ctx.stroke();
         ctx.setLineDash([]);
@@ -539,13 +617,14 @@
   }
 
   function renderOverviewCharts() {
+    const pal = getThemePalette();
     drawLineChart('chart-wan', [
-      { label: 'RX', color: '#38bdf8', fill: 'rgba(56,189,248,0.12)', get: (p) => p.wanRxBps },
-      { label: 'TX', color: '#a78bfa', fill: 'rgba(167,139,250,0.10)', get: (p) => p.wanTxBps }
+      { label: 'RX', color: pal.rx, fill: pal.rxFill, get: (p) => p.wanRxBps },
+      { label: 'TX', color: pal.tx, fill: pal.txFill, get: (p) => p.wanTxBps }
     ], (v) => fmtBps(v), false);
     drawLineChart('chart-sys', [
-      { label: 'CPU', color: '#34d399', fill: 'rgba(52,211,153,0.12)', get: (p) => p.cpu },
-      { label: 'RAM', color: '#fbbf24', fill: 'rgba(251,191,36,0.08)', get: (p) => p.mem }
+      { label: 'CPU', color: pal.green, fill: pal.greenFill, get: (p) => p.cpu },
+      { label: 'RAM', color: pal.amber, fill: pal.amberFill, get: (p) => p.mem }
     ], (v) => Math.round(v) + '%', true);
     bindChartHover('chart-wan');
     bindChartHover('chart-sys');
@@ -606,8 +685,8 @@
                 <div class="card-sub">Один явный источник — счётчик WAN-интерфейса (без суммирования LAN+WAN)</div>
               </div>
               <div class="chart-legend">
-                <span><span class="legend-dot" style="background:#38bdf8"></span>RX</span>
-                <span><span class="legend-dot" style="background:#a78bfa"></span>TX</span>
+                <span><span class="legend-dot" style="background:var(--rx)"></span>RX</span>
+                <span><span class="legend-dot" style="background:var(--tx)"></span>TX</span>
               </div>
             </div>
             <div class="chart-wrap"><canvas id="chart-wan"></canvas></div>
@@ -619,8 +698,8 @@
                 <div class="card-sub">Быстрый поток procfs</div>
               </div>
               <div class="chart-legend">
-                <span><span class="legend-dot" style="background:#34d399"></span>CPU %</span>
-                <span><span class="legend-dot" style="background:#fbbf24"></span>RAM %</span>
+                <span><span class="legend-dot" style="background:var(--green)"></span>CPU %</span>
+                <span><span class="legend-dot" style="background:var(--amber)"></span>RAM %</span>
               </div>
             </div>
             <div class="chart-wrap"><canvas id="chart-sys"></canvas></div>
@@ -654,8 +733,19 @@
     $('ov-svc-val').innerHTML = `↓ ${esc(fmtBps(sum.service_tunnel_rx_bps || f.service_rx_bps))} <span class="muted" style="font-size:14px">↑ ${esc(fmtBps(sum.service_tunnel_tx_bps || f.service_tx_bps))}</span>`;
     $('ov-ct-cnt').textContent = `${r.conntrack_count || 0} потоков`;
     $('ov-sys-val').textContent = `CPU ${(r.cpu_pct || 0).toFixed(1)}% • RAM ${(r.mem_used_pct || 0).toFixed(1)}%`;
+    const rClash = STATE.slow?.ubus_snapshot?.router?.clash_status || {};
+    const pStatus = STATE.slow?.proxy?.status || {};
+    const topoProxy = STATE.slow?.ubus_snapshot?.topology?.proxy || {};
+    const clashReachable = !!(rClash.reachable || pStatus.reachable || sum.clash_connected);
     const hasTruba = isTrubaProxyDetected();
-    $('ov-sys-sub').textContent = `${r.hostname || 'OpenWrt'} • ${hasTruba ? 'truba-proxy' : 'Clash'} ${sum.clash_connected ? 'подключён' : 'не обнаружен'} • Offload ${sum.offloaded_flows || 0}`;
+    const engineName = rClash.engine || pStatus.engine || topoProxy.engine || rClash.name || topoProxy.name || '';
+    const proxyLabel = hasTruba
+      ? (engineName && !String(engineName).toLowerCase().includes('truba') ? `truba-proxy (${engineName})` : 'truba-proxy')
+      : (engineName || 'Clash');
+    const proxyStateTxt = !isClashMonitoringEnabled()
+      ? 'мониторинг выкл.'
+      : (clashReachable ? 'подключён' : 'не обнаружен');
+    $('ov-sys-sub').textContent = `${r.hostname || 'OpenWrt'} • ${proxyLabel} ${proxyStateTxt} • Offload ${sum.offloaded_flows || 0}`;
 
     $('ov-clients-body').innerHTML = clients.length ? clients.map((c) => `
       <tr>
@@ -993,14 +1083,38 @@
       </div>`;
   }
 
+  function formatEventTime(ev) {
+    if (!ev) return '—';
+    if (ev.time) return String(ev.time);
+    const raw = Number(ev.ts_ms || ev.ts || 0);
+    if (!Number.isFinite(raw) || raw <= 0) return '—';
+    const ms = raw > 1e12 ? raw : raw * 1000;
+    try { return new Date(ms).toLocaleTimeString(); } catch (_) { return '—'; }
+  }
+
   function renderTopologyTab(root) {
     const usnap = STATE.slow?.ubus_snapshot || {};
-    const health = usnap.uplink_health || {};
-    const uplinks = Array.isArray(health.uplinks) ? health.uplinks : (Array.isArray(usnap.uplinks) ? usnap.uplinks : []);
-    const incidents = STATE.slow?.incidents?.incidents || usnap.incidents || [];
+    const rawHealth = usnap.uplink_health;
+    const uplinks = Array.isArray(rawHealth)
+      ? rawHealth
+      : (Array.isArray(rawHealth?.uplinks) ? rawHealth.uplinks : (Array.isArray(usnap.uplinks) ? usnap.uplinks : []));
+    const incObj = STATE.slow?.incidents || {};
+    const stateEvents = Array.isArray(incObj.state_events)
+      ? incObj.state_events
+      : (Array.isArray(usnap.state_incidents) ? usnap.state_incidents : []);
+    const syslogEvents = Array.isArray(incObj.syslog_events) ? incObj.syslog_events : [];
+    const mergedEvents = stateEvents.concat(syslogEvents);
+    const incidents = mergedEvents.length
+      ? mergedEvents.slice().sort((a, b) => {
+          const ta = Number(a?.ts_ms || a?.ts || 0);
+          const tb = Number(b?.ts_ms || b?.ts || 0);
+          return (tb > 1e12 ? tb : tb * 1000) - (ta > 1e12 ? ta : ta * 1000);
+        })
+      : (Array.isArray(incObj.incidents) ? incObj.incidents : (Array.isArray(usnap.incidents) ? usnap.incidents : []));
     const hostname = STATE.fast?.router?.hostname || 'OpenWrt';
     const wanIf = STATE.fast?.wan_iface || 'wan';
     const ifaces = (STATE.fast?.interfaces || []).filter((i) => !i.is_dsa_conduit && (i.role === 'wan' || i.role === 'vpn_uplink' || i.role === 'bridge'));
+    const pal = getThemePalette();
 
     STATE.fullRenderTab = 'topology';
     root.innerHTML = `
@@ -1014,23 +1128,23 @@
         </div>
         <div style="overflow-x:auto;padding:8px 0">
           <svg viewBox="0 0 760 220" style="width:100%;max-width:760px;height:210px;display:block">
-            <rect x="20" y="78" width="130" height="64" rx="12" fill="rgba(56,189,248,0.12)" stroke="#38bdf8" stroke-width="1.5"/>
+            <rect x="20" y="78" width="130" height="64" rx="12" fill="${esc(pal.accentFill)}" stroke="${esc(pal.accent)}" stroke-width="1.5"/>
             <text x="85" y="106" text-anchor="middle" fill="currentColor" font-size="13" font-weight="700">LAN Клиенты</text>
-            <text x="85" y="126" text-anchor="middle" fill="#94a3b8" font-size="11">${(STATE.conntrack?.clients || []).filter((c) => c.online).length} онлайн</text>
+            <text x="85" y="126" text-anchor="middle" fill="${esc(pal.textMuted)}" font-size="11">${(STATE.conntrack?.clients || []).filter((c) => c.online).length} онлайн</text>
 
-            <line x1="150" y1="110" x2="275" y2="110" stroke="#38bdf8" stroke-width="2"/>
-            <rect x="275" y="68" width="170" height="84" rx="14" fill="rgba(129,140,248,0.14)" stroke="#818cf8" stroke-width="1.8"/>
+            <line x1="150" y1="110" x2="275" y2="110" stroke="${esc(pal.accent)}" stroke-width="2"/>
+            <rect x="275" y="68" width="170" height="84" rx="14" fill="${esc(pal.accent2Fill)}" stroke="${esc(pal.accent2)}" stroke-width="1.8"/>
             <text x="360" y="104" text-anchor="middle" fill="currentColor" font-size="14" font-weight="700">${esc(hostname)}</text>
-            <text x="360" y="126" text-anchor="middle" fill="#94a3b8" font-size="11">WAN: ${esc(wanIf)}</text>
+            <text x="360" y="126" text-anchor="middle" fill="${esc(pal.textMuted)}" font-size="11">WAN: ${esc(wanIf)}</text>
 
             ${ifaces.slice(0, 4).map((inf, idx) => {
               const y = 26 + idx * 52;
-              const col = inf.state === 'up' ? '#34d399' : '#fb7185';
+              const col = inf.state === 'up' ? pal.green : pal.red;
               return `
-                <line x1="445" y1="110" x2="545" y2="${y + 18}" stroke="${col}" stroke-width="1.6"/>
-                <rect x="545" y="${y}" width="195" height="36" rx="9" fill="rgba(255,255,255,0.03)" stroke="${col}" stroke-width="1.3"/>
+                <line x1="445" y1="110" x2="545" y2="${y + 18}" stroke="${esc(col)}" stroke-width="1.6"/>
+                <rect x="545" y="${y}" width="195" height="36" rx="9" fill="${esc(pal.bgHover)}" stroke="${esc(col)}" stroke-width="1.3"/>
                 <text x="557" y="${y + 15}" fill="currentColor" font-size="12" font-weight="700">${esc(inf.name)} (${esc(inf.role)})</text>
-                <text x="557" y="${y + 29}" fill="#94a3b8" font-size="10.5">↓ ${esc(fmtBps(inf.rx_bps))}  ↑ ${esc(fmtBps(inf.tx_bps))}</text>
+                <text x="557" y="${y + 29}" fill="${esc(pal.textMuted)}" font-size="10.5">↓ ${esc(fmtBps(inf.rx_bps))}  ↑ ${esc(fmtBps(inf.tx_bps))}</text>
               `;
             }).join('')}
           </svg>
@@ -1044,12 +1158,27 @@
           <div class="table-wrap"><table>
             <thead><tr><th>Аплинк</th><th>Статус</th><th>Детали</th></tr></thead>
             <tbody>
-              ${uplinks.map((u) => `
+              ${uplinks.map((u) => {
+                const name = u.dev || u.iface || u.name || '—';
+                const hs = String(u.health_status || '').toLowerCase();
+                const isCrit = hs === 'err' || hs === 'down' || (u.reachable === false && hs !== 'icmp_filtered');
+                const isWarn = !isCrit && (hs === 'warn' || hs === 'stale' || hs === 'icmp_filtered' || (u.loss_pct != null && Number(u.loss_pct) > 0));
+                const isOk = !isCrit && !isWarn && (hs === 'ok' || u.reachable === true || u.ok || u.up);
+                const tagCls = isCrit ? 'tag-red' : (isWarn ? 'tag-amber' : (isOk ? 'tag-green' : ''));
+                const statusTxt = u.status_label || u.status || (isCrit ? 'Offline' : (isOk ? 'OK' : 'Check'));
+                const detailParts = [];
+                if (u.rtt_ms != null && Number.isFinite(Number(u.rtt_ms))) detailParts.push(`RTT ${Number(u.rtt_ms).toFixed(1)} мс`);
+                if (u.loss_pct != null && Number.isFinite(Number(u.loss_pct))) detailParts.push(`Loss ${Number(u.loss_pct)}%`);
+                if (u.gateway) detailParts.push(String(u.gateway));
+                else if (u.endpoint) detailParts.push(String(u.endpoint));
+                else if (u.detail) detailParts.push(String(u.detail));
+                return `
                 <tr>
-                  <td><strong>${esc(u.name || u.iface)}</strong></td>
-                  <td><span class="tag ${u.ok || u.up ? 'tag-green' : 'tag-amber'}">${esc(u.status || (u.ok ? 'OK' : 'Check'))}</span></td>
-                  <td class="wrap muted">${esc(u.detail || u.endpoint || u.gateway || '—')}</td>
-                </tr>`).join('') || '<tr><td colspan="3" class="muted">Сведения об аплинках подгружаются с фона…</td></tr>'}
+                  <td><strong>${esc(name)}</strong></td>
+                  <td><span class="tag ${tagCls}">${esc(statusTxt)}</span></td>
+                  <td class="wrap muted">${esc(detailParts.join(' · ') || '—')}</td>
+                </tr>`;
+              }).join('') || '<tr><td colspan="3" class="muted">Сведения об аплинках подгружаются с фона…</td></tr>'}
             </tbody>
           </table></div>
         </div>
@@ -1058,12 +1187,21 @@
           <div class="table-wrap"><table>
             <thead><tr><th>Время</th><th>Событие</th><th>Описание</th></tr></thead>
             <tbody>
-              ${incidents.slice(0, 20).map((inc) => `
+              ${incidents.slice(0, 20).map((ev) => {
+                const sev = String(ev.severity || '').toLowerCase();
+                const sevCls = (sev === 'err' || sev === 'error' || sev === 'crit' || sev === 'critical')
+                  ? 'tag-red'
+                  : ((sev === 'warn' || sev === 'warning')
+                    ? 'tag-amber'
+                    : ((sev === 'ok' || sev === 'success') ? 'tag-green' : 'tag-blue'));
+                const tagLabel = ev.tag || ev.type || ev.severity || 'info';
+                return `
                 <tr>
-                  <td class="mono muted">${esc(inc.time || inc.ts || '—')}</td>
-                  <td><span class="tag tag-amber">${esc(inc.type || inc.severity || 'info')}</span></td>
-                  <td class="wrap">${esc(inc.message || inc.summary || '—')}</td>
-                </tr>`).join('') || '<tr><td colspan="3" class="muted">Инцидентов не зафиксировано</td></tr>'}
+                  <td class="mono muted">${esc(formatEventTime(ev))}</td>
+                  <td><span class="tag ${sevCls}">${esc(tagLabel)}</span></td>
+                  <td class="wrap">${esc(ev.message || ev.summary || '—')}</td>
+                </tr>`;
+              }).join('') || '<tr><td colspan="3" class="muted">Инцидентов не зафиксировано</td></tr>'}
             </tbody>
           </table></div>
         </div>
@@ -1107,7 +1245,7 @@
     const warnEl = $('limits-offload-warn');
     if (warnEl) {
       warnEl.innerHTML = flowOn
-        ? '<div class="card" style="border-color:rgba(251,191,36,0.45)"><strong style="color:var(--amber)">Внимание: Flow Offloading включён</strong><p class="muted" style="margin:4px 0 0">Аппаратное/программное ускорение пакетов может обходить шейпер tc-HTB. Для гарантированного соблюдения лимитов скорости отключите Flow Offloading в Настройках (с возможным ростом нагрузки на CPU).</p></div>'
+        ? '<div class="card" style="border-color:color-mix(in srgb, var(--amber) 45%, transparent)"><strong style="color:var(--amber)">Внимание: Flow Offloading включён</strong><p class="muted" style="margin:4px 0 0">Аппаратное/программное ускорение пакетов может обходить шейпер tc-HTB. Для гарантированного соблюдения лимитов скорости отключите Flow Offloading в Настройках (с возможным ростом нагрузки на CPU).</p></div>'
         : '';
     }
     const titleEl = $('limits-rules-title');
@@ -1156,7 +1294,9 @@
           </div>
           <label class="check-field"><input id="cfg-dns-log" type="checkbox" ${STATE.dns?.logging_enabled ? 'checked' : ''} /><span>Включить логирование DNS в dnsmasq (log-queries)</span></label>
           <label class="check-field"><input id="cfg-acct" type="checkbox" ${r.nf_conntrack_acct !== 0 ? 'checked' : ''} /><span>Включить учёт байтов ядра (net.netfilter.nf_conntrack_acct = 1)</span></label>
-          <label class="check-field"><input id="cfg-no-offload" type="checkbox" ${!r.flow_offloading ? 'checked' : ''} /><span>Отключить Flow Offloading для полного учёта трафика (предупреждение: увеличивает нагрузку на CPU)</span></label>
+          ${(r.flow_offloading || r.flow_offloading_hw)
+            ? '<label class="check-field"><input id="cfg-no-offload" type="checkbox" /><span>Отключить Flow Offloading для полного учёта трафика (предупреждение: увеличивает нагрузку на CPU)</span></label>'
+            : '<label class="check-field"><input id="cfg-no-offload" type="checkbox" checked disabled /><span>Flow Offloading уже отключён (полный учёт трафика активен)</span></label>'}
           <div><button type="submit" class="btn btn-primary">Сохранить и применить</button></div>
         </form>
       </div>`;
@@ -1164,27 +1304,69 @@
     if (newForm && STATE.fast) newForm.dataset.hydrated = '1';
   }
 
-  function renderAll() {
+  function renderAll(force = false) {
     const t0 = performance.now();
     updateChrome();
 
     const root = $('content');
     if (!root) return;
     const activeEl = document.activeElement;
-    const editingForm = !!(activeEl && root.contains(activeEl) &&
-      (activeEl.tagName === 'INPUT' || activeEl.tagName === 'SELECT' || activeEl.tagName === 'TEXTAREA' || activeEl.closest('form')));
-    // Live-patching tabs (overview) only rebuild once, others re-render cleanly when active
-    if (STATE.tab === 'overview') renderOverviewTab(root);
-    else if (STATE.tab === 'interfaces') renderInterfacesTab(root);
-    else if (STATE.tab === 'clients') renderClientsTab(root);
-    else if (STATE.tab === 'connections') renderConnectionsTab(root);
-    else if (STATE.tab === 'dns') renderDnsTab(root);
-    else if (STATE.tab === 'proxy') renderProxyTab(root);
-    else if (STATE.tab === 'topology') renderTopologyTab(root);
-    else if (STATE.tab === 'limits') {
-      if (!(STATE.fullRenderTab === 'limits' && editingForm)) renderLimitsTab(root);
+    const hasFormFocus = !!(activeEl && root.contains(activeEl) &&
+      (activeEl.tagName === 'INPUT' || activeEl.tagName === 'SELECT' || activeEl.tagName === 'TEXTAREA'));
+    const editingForm = hasFormFocus || !!(activeEl && root.contains(activeEl) && activeEl.closest('form'));
+
+    // Live-patching tabs (overview) only rebuild once; full-rebuild tabs skip while focused/selecting and throttle cleanly
+    if (STATE.tab === 'overview') {
+      renderOverviewTab(root);
+    } else if (STATE.tab === 'limits') {
+      if (force || !(STATE.fullRenderTab === 'limits' && editingForm)) renderLimitsTab(root);
     } else if (STATE.tab === 'settings') {
-      if (!(STATE.fullRenderTab === 'settings' && editingForm)) renderSettingsTab(root);
+      if (force || !(STATE.fullRenderTab === 'settings' && editingForm)) renderSettingsTab(root);
+    } else {
+      const sameTab = STATE.fullRenderTab === STATE.tab;
+      if (!force && sameTab) {
+        if (hasFormFocus || editingForm) {
+          pushSample(STATE.clientPerf.dom, performance.now() - t0, 120);
+          if (!$('perf-modal')?.classList.contains('hidden')) renderPerfModal();
+          return;
+        }
+        const sel = window.getSelection ? window.getSelection() : null;
+        if (sel && !sel.isCollapsed && sel.anchorNode && root.contains(sel.anchorNode)) {
+          pushSample(STATE.clientPerf.dom, performance.now() - t0, 120);
+          if (!$('perf-modal')?.classList.contains('hidden')) renderPerfModal();
+          return;
+        }
+        if (t0 - STATE.lastTabDomRenderTs < 1500) {
+          pushSample(STATE.clientPerf.dom, performance.now() - t0, 120);
+          if (!$('perf-modal')?.classList.contains('hidden')) renderPerfModal();
+          return;
+        }
+      }
+
+      const prevWinX = window.scrollX;
+      const prevWinY = window.scrollY;
+      const prevWrapScrolls = sameTab
+        ? Array.from(root.querySelectorAll('.table-wrap')).map((el) => [el.scrollLeft, el.scrollTop])
+        : [];
+
+      if (STATE.tab === 'interfaces') renderInterfacesTab(root);
+      else if (STATE.tab === 'clients') renderClientsTab(root);
+      else if (STATE.tab === 'connections') renderConnectionsTab(root);
+      else if (STATE.tab === 'dns') renderDnsTab(root);
+      else if (STATE.tab === 'proxy') renderProxyTab(root);
+      else if (STATE.tab === 'topology') renderTopologyTab(root);
+
+      STATE.lastTabDomRenderTs = t0;
+      if (sameTab) {
+        const nextWraps = root.querySelectorAll('.table-wrap');
+        for (let i = 0; i < prevWrapScrolls.length && i < nextWraps.length; i++) {
+          nextWraps[i].scrollLeft = prevWrapScrolls[i][0];
+          nextWraps[i].scrollTop = prevWrapScrolls[i][1];
+        }
+        if (window.scrollX !== prevWinX || window.scrollY !== prevWinY) {
+          window.scrollTo(prevWinX, prevWinY);
+        }
+      }
     }
 
     pushSample(STATE.clientPerf.dom, performance.now() - t0, 120);
@@ -1226,12 +1408,13 @@
   function switchTab(tab) {
     STATE.tab = tab;
     STATE.fullRenderTab = '';
+    STATE.lastTabDomRenderTs = 0;
     localStorage.setItem('sm_tab', tab);
     document.querySelectorAll('.nav-item').forEach((b) => {
       b.classList.toggle('active', b.getAttribute('data-tab') === tab);
     });
     $('sidebar')?.classList.remove('open');
-    renderAll();
+    renderAll(true);
   }
 
   function bindGlobalEvents() {
@@ -1249,15 +1432,21 @@
     });
 
     $('btn-menu')?.addEventListener('click', () => $('sidebar')?.classList.toggle('open'));
+    $('theme-select')?.addEventListener('change', (ev) => {
+      applyTheme(ev.target.value);
+      renderAll(true);
+    });
     $('btn-theme')?.addEventListener('click', () => {
-      applyTheme(STATE.theme === 'dark' ? 'light' : 'dark');
-      renderAll();
+      const idx = KNOWN_THEMES.indexOf(STATE.theme);
+      applyTheme(KNOWN_THEMES[(idx + 1) % KNOWN_THEMES.length]);
+      renderAll(true);
     });
 
     $('global-search')?.addEventListener('input', (ev) => {
       STATE.search = (ev.target.value || '').trim().toLowerCase();
       STATE.fullRenderTab = '';
-      renderAll();
+      STATE.lastTabDomRenderTs = 0;
+      renderAll(true);
     });
 
     function openPerfModal(triggerEl) {
@@ -1344,7 +1533,7 @@
       if (goto) { switchTab(goto.getAttribute('data-goto')); return; }
 
       const cf = ev.target.closest('[data-cfilter]');
-      if (cf) { STATE.connFilter = cf.getAttribute('data-cfilter'); renderAll(); return; }
+      if (cf) { STATE.connFilter = cf.getAttribute('data-cfilter'); renderAll(true); return; }
 
       const killBtn = ev.target.closest('[data-kill-flow]');
       if (killBtn) {
@@ -1456,7 +1645,7 @@
       if (form) form.dataset.dirty = '1';
       if (ev.target.id === 'chk-dsa') {
         STATE.showDsaConduit = ev.target.checked;
-        renderAll();
+        renderAll(true);
       }
     });
 
@@ -1511,21 +1700,30 @@
           });
           ev.target.dataset.dirty = '';
           STATE.fullRenderTab = '';
-          renderAll();
+          renderAll(true);
           toast(res.message || 'Настройки Clash API применены');
         } catch (e) { toast(e.message, false); }
         finally { if (submitBtn) submitBtn.disabled = false; }
       } else if (ev.target.id === 'cfg-form') {
         try {
+          const rNow = STATE.fast?.router || {};
+          const offloadCurrentlyOn = !!(rNow.flow_offloading || rNow.flow_offloading_hw);
+          const noOffloadEl = $('cfg-no-offload');
           const payload = {
             poll_ms: Number($('cfg-poll').value) || 1000,
             enable_dns_log: $('cfg-dns-log').checked,
-            enable_acct: $('cfg-acct').checked,
-            disable_flow_offloading: $('cfg-no-offload').checked
+            enable_acct: $('cfg-acct').checked
           };
+          if (offloadCurrentlyOn && noOffloadEl && !noOffloadEl.disabled && noOffloadEl.checked) {
+            payload.disable_flow_offloading = true;
+          }
           await rpcCall('setConfig', payload);
           ev.target.dataset.dirty = '';
           STATE.pollMs = payload.poll_ms;
+          if (payload.disable_flow_offloading) {
+            STATE.fullRenderTab = '';
+            renderAll(true);
+          }
           toast('Настройки применены');
         } catch (e) { toast(e.message, false); }
       }

@@ -423,8 +423,10 @@ function createClientsTab(ctx) {
 
 		var filterDefs = [
 			{ id: 'all', label: 'все' },
+			{ id: 'active', label: 'Активные' },
 			{ id: 'wifi', label: 'wi-fi' },
 			{ id: 'wired', label: 'проводные' },
+			{ id: 'vpn', label: 'VPN' },
 			{ id: 'guest', label: 'гостевые' }
 		];
 

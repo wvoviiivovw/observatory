@@ -301,7 +301,7 @@ return baseclass.extend({
 			list.forEach(function(b, idx) {
 				var cx = padL + idx * slotW + slotW * 0.5;
 				if (hoverIdx === idx) {
-					c2d.fillStyle = dark ? 'rgba(255,255,255,0.06)' : 'rgba(37,99,235,0.06)';
+					c2d.fillStyle = pal.accentSubtle || utils.colorWithAlpha(pal.info, 0.08);
 					c2d.fillRect(padL + idx * slotW, padT, slotW, plotH);
 				}
 				var curY = padT + plotH;
@@ -1235,7 +1235,7 @@ return baseclass.extend({
 				E('div', { 'class': 'obs-panel-head' }, [
 					E('span', { 'class': 'obs-label' }, [
 						'Топ доменов · ',
-						E('span', { 'class': 'obs-rl', 'style': 'color:var(--obs-mint);' }, 'live')
+						E('span', { 'data-fixed-range': '1', 'style': 'font-family:var(--obs-sans);font-variant-numeric:tabular-nums;color:var(--obs-mint);' }, 'live')
 					]),
 					E('div', { 'class': 'right' }, [E('span', { 'class': 'obs-pill dim' }, String(topDoms.length))])
 				]),

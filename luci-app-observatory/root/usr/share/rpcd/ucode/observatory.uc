@@ -897,6 +897,7 @@ const methods = {
 						p_cur.delete('observatory', 'settings', 'clash_api_url');
 						push(msgs, 'clash_api_url=auto');
 					}
+					daemon_cfg_changed = true;
 					proxy_changed = true;
 				}
 				if (update_cs) {
@@ -907,6 +908,7 @@ const methods = {
 						p_cur.set('observatory', 'settings', 'clash_secret', raw_cs);
 						push(msgs, 'clash_secret=updated');
 					}
+					daemon_cfg_changed = true;
 					proxy_changed = true;
 				}
 				if (has_cm) {

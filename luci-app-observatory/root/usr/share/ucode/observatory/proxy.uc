@@ -1944,7 +1944,8 @@ const PROXY_INIT_ALLOWLIST = [
 	'homeproxy',
 	'nikki',
 	'openclash',
-	'passwall'
+	'passwall',
+	'truba_proxy'
 ];
 
 function has_ctrl_chars(s, reject_ws) {
@@ -2004,6 +2005,249 @@ function get_proxy_rules() {
 		rules: out_rules,
 		total: length(out_rules)
 	};
+}
+
+function match_domain_suffix_val(dom, raw_suf) {
+	let suf = lc(strip_dot(raw_suf));
+	while (length(suf) > 0 && substr(suf, 0, 1) == '.')
+		suf = substr(suf, 1);
+	if (suf == '')
+		return false;
+	let suf_len = length(suf);
+	let dom_len = length(dom);
+	return (dom == suf) ||
+		(dom_len > suf_len && substr(dom, dom_len - suf_len - 1) == ('.' + suf));
+}
+
+function extract_singbox_rule_tokens(payload, key) {
+	let out = [];
+	if (type(payload) != 'string' || payload == '')
+		return out;
+	let cond = payload;
+	let arrow = index(cond, '=>');
+	if (arrow >= 0)
+		cond = trim(substr(cond, 0, arrow));
+	if (cond == '')
+		return out;
+	let needle = key + '=';
+	let nlen = length(needle);
+	let clen = length(cond);
+	let pos = 0;
+	while (pos < clen) {
+		let sub = substr(cond, pos);
+		let rel = index(sub, needle);
+		if (rel < 0)
+			break;
+		let idx = pos + rel;
+		if (idx > 0) {
+			let prev = substr(cond, idx - 1, 1);
+			if (prev != ' ' && prev != '\t' && prev != '(' && prev != ',') {
+				pos = idx + nlen;
+				continue;
+			}
+		}
+		let vstart = idx + nlen;
+		if (vstart >= clen)
+			break;
+		if (substr(cond, vstart, 1) == '[') {
+			let vtail = substr(cond, vstart + 1);
+			let vend_rel = index(vtail, ']');
+			if (vend_rel < 0)
+				break;
+			let inner = trim(substr(vtail, 0, vend_rel));
+			if (inner != '') {
+				let parts = split(replace(inner, ',', ' '), /[ \t]+/);
+				for (let j = 0; j < length(parts); j++) {
+					let tok = trim(parts[j]);
+					if (tok != '')
+						push(out, tok);
+				}
+			}
+			pos = vstart + 1 + vend_rel + 1;
+		} else {
+			let tail = substr(cond, vstart);
+			let m = match(tail, /^([^ \t\r\n\),]+)/);
+			if (m && trim(m[1]) != '') {
+				push(out, trim(m[1]));
+				pos = vstart + length(m[1]);
+			} else {
+				pos = vstart + 1;
+			}
+		}
+	}
+	return out;
+}
+
+function strip_singbox_outer_parens(expr) {
+	let s = trim(expr);
+	while (length(s) >= 2 && substr(s, 0, 1) == '(' && substr(s, length(s) - 1, 1) == ')') {
+		let depth = 0;
+		let in_br = 0;
+		let wraps = true;
+		for (let i = 0; i < length(s); i++) {
+			let ch = substr(s, i, 1);
+			if (ch == '[') in_br++;
+			else if (ch == ']' && in_br > 0) in_br--;
+			else if (in_br == 0) {
+				if (ch == '(') depth++;
+				else if (ch == ')') {
+					depth--;
+					if (depth == 0 && i + 1 < length(s)) {
+						wraps = false;
+						break;
+					}
+				}
+			}
+		}
+		if (!wraps)
+			break;
+		s = trim(substr(s, 1, length(s) - 2));
+	}
+	return s;
+}
+
+function split_singbox_top_level(expr, op) {
+	let parts = [];
+	let depth = 0;
+	let in_br = 0;
+	let start = 0;
+	let olen = length(op);
+	let elen = length(expr);
+	for (let i = 0; i <= elen - olen; i++) {
+		let ch = substr(expr, i, 1);
+		if (ch == '[') in_br++;
+		else if (ch == ']' && in_br > 0) in_br--;
+		else if (in_br == 0) {
+			if (ch == '(') depth++;
+			else if (ch == ')' && depth > 0) depth--;
+			else if (depth == 0 && substr(expr, i, olen) == op) {
+				push(parts, trim(substr(expr, start, i - start)));
+				i += olen - 1;
+				start = i + 1;
+			}
+		}
+	}
+	if (length(parts) > 0) {
+		push(parts, trim(substr(expr, start)));
+	}
+	return parts;
+}
+
+function eval_singbox_rule_expr(expr, target_dom, target_ip, target_is_ip, depth) {
+	if (depth > 8)
+		return 'unknown';
+	let s = trim(expr);
+	let arrow = index(s, '=>');
+	if (arrow >= 0)
+		s = trim(substr(s, 0, arrow));
+	s = strip_singbox_outer_parens(s);
+	if (s == '')
+		return 'unknown';
+
+	// Top-level OR (lowest precedence)
+	let or_parts = split_singbox_top_level(s, '||');
+	if (length(or_parts) > 1) {
+		let all_false = true;
+		for (let i = 0; i < length(or_parts); i++) {
+			let r = eval_singbox_rule_expr(or_parts[i], target_dom, target_ip, target_is_ip, depth + 1);
+			if (r == 'true')
+				return 'true';
+			if (r != 'false')
+				all_false = false;
+		}
+		return all_false ? 'false' : 'unknown';
+	}
+
+	// Top-level AND
+	let and_parts = split_singbox_top_level(s, '&&');
+	if (length(and_parts) > 1) {
+		let any_true = false;
+		let has_ruleset = false;
+		for (let i = 0; i < length(and_parts); i++) {
+			let br = and_parts[i];
+			if (length(extract_singbox_rule_tokens(br, 'rule_set')) > 0)
+				has_ruleset = true;
+			let r = eval_singbox_rule_expr(br, target_dom, target_ip, target_is_ip, depth + 1);
+			if (r == 'false')
+				return 'false';
+			if (r == 'true')
+				any_true = true;
+		}
+		if (has_ruleset)
+			return 'unknown';
+		return any_true ? 'true' : 'unknown';
+	}
+
+	// Negation !(...) or !clause
+	if (substr(s, 0, 1) == '!') {
+		let inner = eval_singbox_rule_expr(substr(s, 1), target_dom, target_ip, target_is_ip, depth + 1);
+		if (inner == 'true')
+			return 'false';
+		if (inner == 'false')
+			return 'true';
+		return 'unknown';
+	}
+
+	// Atomic default clause: all present keys are implicitly ANDed, list values inside one key are ORed
+	if (length(extract_singbox_rule_tokens(s, 'rule_set')) > 0)
+		return 'unknown';
+
+	let doms = extract_singbox_rule_tokens(s, 'domain');
+	let sufs = extract_singbox_rule_tokens(s, 'domain_suffix');
+	let kws = extract_singbox_rule_tokens(s, 'domain_keyword');
+	let cidrs = extract_singbox_rule_tokens(s, 'ip_cidr');
+	let has_any = false;
+
+	if (length(doms) > 0) {
+		has_any = true;
+		if (target_is_ip || target_dom == '')
+			return 'false';
+		let ok = false;
+		for (let j = 0; !ok && j < length(doms); j++) {
+			if (target_dom == lc(strip_dot(doms[j])))
+				ok = true;
+		}
+		if (!ok)
+			return 'false';
+	}
+	if (length(sufs) > 0) {
+		has_any = true;
+		if (target_is_ip || target_dom == '')
+			return 'false';
+		let ok = false;
+		for (let j = 0; !ok && j < length(sufs); j++) {
+			if (match_domain_suffix_val(target_dom, sufs[j]))
+				ok = true;
+		}
+		if (!ok)
+			return 'false';
+	}
+	if (length(kws) > 0) {
+		has_any = true;
+		if (target_is_ip || target_dom == '')
+			return 'false';
+		let ok = false;
+		for (let j = 0; !ok && j < length(kws); j++) {
+			let kw = lc(kws[j]);
+			if (kw != '' && index(target_dom, kw) >= 0)
+				ok = true;
+		}
+		if (!ok)
+			return 'false';
+	}
+	if (length(cidrs) > 0) {
+		has_any = true;
+		if (!target_is_ip)
+			return 'false';
+		let ok = false;
+		for (let j = 0; !ok && j < length(cidrs); j++) {
+			if (cidrs[j] != '' && ip_in_cidr(target_ip, cidrs[j]))
+				ok = true;
+		}
+		if (!ok)
+			return 'false';
+	}
+	return has_any ? 'true' : 'unknown';
 }
 
 function test_proxy_domain(target, qtype) {
@@ -2106,33 +2350,48 @@ function test_proxy_domain(target, qtype) {
 
 		if (rtype_uc == 'RULE-SET' || rtype_uc == 'GEOSITE' || rtype_uc == 'GEOIP') {
 			let rs_name = (rpayload != '') ? rpayload : rtype_orig;
-			if (rs_name != '' && !exists(seen_rulesets, rs_name) && length(possible_rulesets) < 12) {
+			if (rs_name != '' && !exists(seen_rulesets, rs_name) && length(possible_rulesets) < 24) {
 				seen_rulesets[rs_name] = true;
 				push(possible_rulesets, rs_name);
 			}
 			continue;
 		}
 
-		if (rtype_uc == 'MATCH') {
+		let rproxy_lc = lc(rproxy);
+		let rpayload_lc = lc(rpayload);
+		let is_non_route_action = (rproxy_lc == 'sniff' || rproxy_lc == 'hijack-dns' ||
+			index(rpayload_lc, '=> sniff') >= 0 || index(rpayload_lc, '=> hijack-dns') >= 0);
+
+		if (rtype_uc == 'MATCH' || rtype_uc == 'FINAL' ||
+			(!is_non_route_action && (rtype_uc == 'DEFAULT' || rtype_uc == 'LOGICAL' || rtype_uc == '') &&
+			 (rpayload == '' || rpayload_lc == 'final' || match(rpayload, /^=>[ \t]*route\(/) != null))) {
 			if (fallback_match_rule == null)
 				fallback_match_rule = rule_obj;
 			continue;
 		}
 
 		let hit = false;
-		if (!target_is_ip && target_dom != '') {
+		if (rtype_uc == 'DEFAULT' || rtype_uc == 'LOGICAL') {
+			if (!is_non_route_action) {
+				let ev = eval_singbox_rule_expr(rpayload, target_dom, t, target_is_ip, 0);
+				if (ev == 'true') {
+					hit = true;
+				} else if (ev == 'unknown') {
+					let rsets = extract_singbox_rule_tokens(rpayload, 'rule_set');
+					for (let j = 0; j < length(rsets); j++) {
+						let rs_label = (rproxy != '') ? (rsets[j] + ' -> ' + rproxy) : rsets[j];
+						if (rs_label != '' && !exists(seen_rulesets, rs_label) && length(possible_rulesets) < 24) {
+							seen_rulesets[rs_label] = true;
+							push(possible_rulesets, rs_label);
+						}
+					}
+				}
+			}
+		} else if (!target_is_ip && target_dom != '') {
 			if (rtype_uc == 'DOMAIN') {
 				hit = (target_dom == lc(strip_dot(rpayload)));
 			} else if (rtype_uc == 'DOMAIN-SUFFIX') {
-				let suf = lc(strip_dot(rpayload));
-				while (length(suf) > 0 && substr(suf, 0, 1) == '.')
-					suf = substr(suf, 1);
-				if (suf != '') {
-					let suf_len = length(suf);
-					let dom_len = length(target_dom);
-					hit = (target_dom == suf) ||
-						(dom_len > suf_len && substr(target_dom, dom_len - suf_len - 1) == ('.' + suf));
-				}
+				hit = match_domain_suffix_val(target_dom, rpayload);
 			} else if (rtype_uc == 'DOMAIN-KEYWORD') {
 				let kw = lc(rpayload);
 				if (kw != '')
@@ -2449,8 +2708,18 @@ function update_proxy_provider(kind, name) {
 function detect_proxy_init_service() {
 	let pinfo = detect_proxy_meta_cached(null, null);
 	let ordered = [];
-	if (pinfo && pinfo.package && index(PROXY_INIT_ALLOWLIST, pinfo.package) >= 0)
-		push(ordered, pinfo.package);
+	try {
+		let cur = uci.cursor();
+		if (cur && cur.get('truba_proxy', 'settings', 'mode') == 'managed' &&
+			cur.get('truba_proxy', 'settings', 'enabled') == '1') {
+			push(ordered, 'truba_proxy');
+		}
+	} catch (e) {}
+	if (pinfo && pinfo.package) {
+		let pkg_svc = (pinfo.package == 'truba-proxy') ? 'truba_proxy' : pinfo.package;
+		if (index(PROXY_INIT_ALLOWLIST, pkg_svc) >= 0 && index(ordered, pkg_svc) < 0)
+			push(ordered, pkg_svc);
+	}
 	if (pinfo && pinfo.engine && index(PROXY_INIT_ALLOWLIST, pinfo.engine) >= 0 && index(ordered, pinfo.engine) < 0)
 		push(ordered, pinfo.engine);
 	for (let i = 0; i < length(PROXY_INIT_ALLOWLIST); i++) {
@@ -2666,7 +2935,9 @@ function get_proxy_logs(level, limit) {
 	if (lim > 200) lim = 200;
 
 	let lr_bin = find_bin(['/sbin/logread', '/usr/sbin/logread', '/bin/logread', '/usr/bin/logread']);
-	let raw = lr_bin ? run_cmd(lr_bin + ' -l 200 2>/dev/null') : null;
+	let raw = lr_bin
+		? run_cmd(sh_quote(lr_bin) + " 2>/dev/null | grep -iE 'sing-box|mihomo|clash|podkop|homeproxy|nikki|truba_proxy|truba-proxy' 2>/dev/null | tail -n 400")
+		: null;
 	let matched_lines = [];
 
 	if (raw && trim(raw) != '') {
@@ -2678,7 +2949,8 @@ function get_proxy_logs(level, limit) {
 			let lline = lc(line);
 			if (index(lline, 'sing-box') < 0 && index(lline, 'mihomo') < 0 &&
 				index(lline, 'clash') < 0 && index(lline, 'podkop') < 0 &&
-				index(lline, 'homeproxy') < 0 && index(lline, 'nikki') < 0)
+				index(lline, 'homeproxy') < 0 && index(lline, 'nikki') < 0 &&
+				index(lline, 'truba_proxy') < 0 && index(lline, 'truba-proxy') < 0)
 				continue;
 
 			let line_lvl = parse_logread_level(lline);

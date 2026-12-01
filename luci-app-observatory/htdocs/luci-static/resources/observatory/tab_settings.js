@@ -172,7 +172,7 @@ return baseclass.extend({
 		function syncBrowserPrefControls() {
 			var themeListEl = document.getElementById('theme-list');
 			if (themeListEl) {
-				var curTheme = styles.normalizeThemeId ? styles.normalizeThemeId(ctx.state.uiTheme) : (ctx.state.uiTheme || 'dark');
+				var curTheme = styles.normalizeThemeId ? styles.normalizeThemeId(ctx.state.uiTheme) : (ctx.state.uiTheme || 'calm-slate');
 				var btns = themeListEl.querySelectorAll('[data-theme-id]');
 				for (var ti = 0; ti < btns.length; ti++) {
 					var tid = btns[ti].getAttribute('data-theme-id');
@@ -446,11 +446,13 @@ return baseclass.extend({
 			}
 
 			// ==================== Section 1: Оформление и интерфейс ====================
-			var curThemeId = styles.normalizeThemeId ? styles.normalizeThemeId(ctx.state.uiTheme) : (ctx.state.uiTheme || 'dark');
-			var themeGridEl = E('div', {
-				'class': 'obs-set-theme-grid',
-				'id': 'theme-list'
-			}, (styles.THEMES || []).map(function(th) {
+			var curThemeId = styles.normalizeThemeId ? styles.normalizeThemeId(ctx.state.uiTheme) : (ctx.state.uiTheme || 'calm-slate');
+			var allThemes = styles.THEMES || [];
+			var calmThemes = allThemes.filter(function(th) { return th && th.group === 'calm'; });
+			var classicThemes = allThemes.filter(function(th) { return th && th.group !== 'calm'; });
+			var themeGridEl = null;
+
+			function makeThemeCard(th) {
 				var isAct = (th.id === curThemeId);
 				var swatches = (th.swatches || []).slice(0, 4);
 				var swEls = swatches.map(function(col) {
@@ -464,9 +466,11 @@ return baseclass.extend({
 					'aria-pressed': isAct ? 'true' : 'false',
 					'click': function() {
 						var applied = ctx.setUiTheme ? ctx.setUiTheme(th.id) : styles.applyTheme(th.id, ctx.root);
-						var btns = themeGridEl.querySelectorAll('[data-theme-id]');
-						for (var i = 0; i < btns.length; i++) {
-							btns[i].setAttribute('aria-pressed', btns[i].getAttribute('data-theme-id') === applied ? 'true' : 'false');
+						if (themeGridEl) {
+							var btns = themeGridEl.querySelectorAll('[data-theme-id]');
+							for (var i = 0; i < btns.length; i++) {
+								btns[i].setAttribute('aria-pressed', btns[i].getAttribute('data-theme-id') === applied ? 'true' : 'false');
+							}
 						}
 					}
 				}, [
@@ -476,7 +480,31 @@ return baseclass.extend({
 						E('span', {}, th.desc || '')
 					])
 				]);
-			}));
+			}
+
+			var themeGroups = [];
+			if (calmThemes.length) {
+				themeGroups.push(E('div', { 'class': 'obs-set-theme-group' }, [
+					E('div', { 'class': 'obs-set-theme-group-head' }, [
+						E('span', { 'class': 'obs-set-theme-group-title' }, 'Спокойные темы'),
+						E('span', { 'class': 'obs-set-theme-group-badge' }, 'Рекомендуемые')
+					]),
+					E('div', { 'class': 'obs-set-theme-grid is-calm' }, calmThemes.map(makeThemeCard))
+				]));
+			}
+			if (classicThemes.length) {
+				themeGroups.push(E('div', { 'class': 'obs-set-theme-group' }, [
+					E('div', { 'class': 'obs-set-theme-group-head' }, [
+						E('span', { 'class': 'obs-set-theme-group-title' }, 'Классические темы')
+					]),
+					E('div', { 'class': 'obs-set-theme-grid' }, classicThemes.map(makeThemeCard))
+				]));
+			}
+
+			themeGridEl = E('div', {
+				'class': 'obs-set-theme-wrap',
+				'id': 'theme-list'
+			}, themeGroups);
 
 			var fsSw = makeSwitchBtn({
 				id: 'sm-set-fullscreen',
@@ -1228,7 +1256,7 @@ return baseclass.extend({
 						try { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) { el.scrollIntoView(true); }
 						var prevShadow = el.style.boxShadow;
 						el.style.transition = 'box-shadow 0.35s ease';
-						el.style.boxShadow = '0 0 0 2px var(--obs-cyan, #22d3ee)';
+						el.style.boxShadow = '0 0 0 2px var(--obs-cyan)';
 						setTimeout(function() { el.style.boxShadow = prevShadow; }, 1800);
 					}
 				}, 80);

@@ -300,6 +300,26 @@ function isAuthFailure(err) {
 	return m.indexOf('http_401') >= 0 || m.indexOf('http_403') >= 0 || m.indexOf('unauthorized') >= 0;
 }
 
+function shouldFallbackToRpcdOnMutationError(err) {
+	if (!err) return false;
+	var msg = err.message ? String(err.message) : '';
+	var name = err.name ? String(err.name) : '';
+	var status = Number(err.status) || 0;
+	if (!status) {
+		var hm = msg.match(/\bhttp_(\d{3})\b/);
+		if (hm) status = Number(hm[1]) || 0;
+	}
+	if (name === 'AbortError' || status === 504 || /timeout/i.test(msg)) return false;
+	if (isAuthFailure(err)) return false;
+	if (status >= 400 && status < 500) return status === 404;
+	if (status >= 500) return status === 502 || status === 503;
+	if (msg.indexOf('daemon_') === 0 || msg === 'invalid_json') return false;
+	if (msg === 'preview_mode' || msg === 'unavailable' || msg === 'https_no_cgi' || msg === 'direct_backoff' || msg === 'https') return true;
+	if (name === 'TypeError' || /failed to fetch|networkerror|load failed|connection refused|econnrefused|err_connection/i.test(msg)) return true;
+	if (!daemonState.active && !daemonState.wsOpen) return true;
+	return false;
+}
+
 function daemonFetch(directPath, cgiEp, cgiQuery, opts) {
 	if (isPreviewMode()) {
 		daemonState.active = false;
@@ -402,6 +422,9 @@ function daemonFetch(directPath, cgiEp, cgiQuery, opts) {
 			daemonState.backoffUntilMs = Date.now() + daemonState.backoffStepMs;
 			daemonState.backoffStepMs = Math.min(8000, daemonState.backoffStepMs * 2);
 		}
+		if (opts.mutating && !shouldFallbackToRpcdOnMutationError(err)) {
+			throw err;
+		}
 		return tryCgi(msg);
 	});
 }
@@ -459,21 +482,45 @@ function mapDaemonFastToLuci(df) {
 function mapDaemonConnections(conns) {
 	if (!Array.isArray(conns)) return [];
 	return conns.map(function(f) {
+		var origSrc = (f.orig_src != null && f.orig_src !== '') ? f.orig_src : (f.src_ip || f.src || '');
+		var origDst = (f.orig_dst != null && f.orig_dst !== '') ? f.orig_dst : (f.dst_ip || f.dst || '');
+		var origSport = (f.orig_sport != null) ? f.orig_sport : ((f.src_port != null) ? f.src_port : (f.sport != null ? f.sport : null));
+		var origDport = (f.orig_dport != null) ? f.orig_dport : ((f.dst_port != null) ? f.dst_port : (f.dport != null ? f.dport : null));
+		var replySrc = (f.reply_src != null && f.reply_src !== '') ? f.reply_src : null;
+		var replyDst = (f.reply_dst != null && f.reply_dst !== '') ? f.reply_dst : null;
+		var replySport = (f.reply_sport != null) ? f.reply_sport : null;
+		var replyDport = (f.reply_dport != null) ? f.reply_dport : null;
+		var timeoutVal = (f.timeout != null) ? f.timeout : ((f.timeout_sec != null) ? f.timeout_sec : (f.ttl != null ? f.ttl : 0));
+		var natType = f.nat_type || null;
+		if (!natType && (replySrc || replyDst)) {
+			var hasSnat = !!(replyDst && (replyDst !== origSrc || (origSport != null && replyDport != null && Number(replyDport) !== Number(origSport))));
+			var hasDnat = !!(replySrc && (replySrc !== origDst || (origDport != null && replySport != null && Number(replySport) !== Number(origDport))));
+			natType = (hasSnat && hasDnat) ? 'SNAT+DNAT' : (hasSnat ? 'SNAT' : (hasDnat ? 'DNAT' : null));
+		}
 		return {
 			id: f.id,
 			proto: f.proto,
 			state: f.state,
-			timeout: f.timeout,
-			orig_src: f.orig_src,
-			orig_dst: f.orig_dst,
-			orig_sport: f.orig_sport,
-			orig_dport: f.orig_dport,
-			src_ip: f.orig_src,
-			dst_ip: f.orig_dst,
-			src_port: f.orig_sport,
-			dst_port: f.orig_dport,
-			reply_src: f.reply_src || null,
-			reply_dst: f.reply_dst || null,
+			timeout: timeoutVal,
+			timeout_sec: timeoutVal,
+			ttl: timeoutVal,
+			orig_src: origSrc,
+			orig_dst: origDst,
+			orig_sport: origSport,
+			orig_dport: origDport,
+			src: origSrc,
+			dst: origDst,
+			sport: origSport,
+			dport: origDport,
+			src_ip: origSrc,
+			dst_ip: origDst,
+			src_port: origSport,
+			dst_port: origDport,
+			reply_src: replySrc,
+			reply_dst: replyDst,
+			reply_sport: replySport,
+			reply_dport: replyDport,
+			nat_type: natType,
 			client_ip: f.client_ip,
 			client_name: f.client_name,
 			remote_ip: f.remote_ip,
@@ -1134,6 +1181,25 @@ function historyAccelerated(range) {
 	});
 }
 
+function clearHistoryAccelerated() {
+	return daemonFetch('/api/history/clear', 'history_clear', '', {
+		method: 'POST',
+		timeoutMs: 4000,
+		mutating: true,
+		headers: { 'Content-Type': 'application/json' },
+		body: '{}'
+	}).then(function(dRes) {
+		return callClearHistory().catch(function() { return null; }).then(function() {
+			return dRes || { ok: true };
+		});
+	}).catch(function(err) {
+		if (!shouldFallbackToRpcdOnMutationError(err)) {
+			throw err;
+		}
+		return callClearHistory();
+	});
+}
+
 function callGetAlerts() {
 	return daemonFetch('/api/alerts', 'alerts', '', { timeoutMs: 2000 }).catch(function() {
 		return { alerts: [], unacked: 0, schema_version: 2 };
@@ -1173,6 +1239,7 @@ function setConfigAccelerated(enable_dns_log, enable_acct, poll_ms, history_path
 	return daemonFetch('/api/rpc', 'rpc', '', {
 		method: 'POST',
 		timeoutMs: 8500,
+		mutating: true,
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify({
 			method: 'setConfig',
@@ -1180,7 +1247,10 @@ function setConfigAccelerated(enable_dns_log, enable_acct, poll_ms, history_path
 		})
 	}).then(function(res) {
 		return (res && res.result) ? res.result : res;
-	}).catch(function() {
+	}).catch(function(err) {
+		if (!shouldFallbackToRpcdOnMutationError(err)) {
+			throw err;
+		}
 		return callSetConfig(
 			enable_dns_log, enable_acct, poll_ms, history_path,
 			disable_flow_offloading, clash_api_url, clash_secret,
@@ -1215,6 +1285,7 @@ function callInstallSystemPackages(packages, group, updateIndex) {
 	return daemonFetch('/api/rpc', 'rpc', '', {
 		method: 'POST',
 		timeoutMs: 65000,
+		mutating: true,
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify({
 			method: 'installSystemPackages',
@@ -1226,7 +1297,10 @@ function callInstallSystemPackages(packages, group, updateIndex) {
 		})
 	}).then(function(res) {
 		return (res && res.result) ? res.result : res;
-	}).catch(function() {
+	}).catch(function(err) {
+		if (!shouldFallbackToRpcdOnMutationError(err)) {
+			throw err;
+		}
 		return callInstallSystemPackagesRpc(pkgsArg, groupArg, updArg);
 	});
 }
@@ -1253,6 +1327,7 @@ function callToggleFirewallRule(id, enabled) {
 	return daemonFetch('/api/rpc', 'rpc', '', {
 		method: 'POST',
 		timeoutMs: 16000,
+		mutating: true,
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify({
 			method: 'toggleFirewallRule',
@@ -1263,7 +1338,10 @@ function callToggleFirewallRule(id, enabled) {
 		})
 	}).then(function(res) {
 		return (res && res.result) ? res.result : res;
-	}).catch(function() {
+	}).catch(function(err) {
+		if (!shouldFallbackToRpcdOnMutationError(err)) {
+			throw err;
+		}
 		return callToggleFirewallRuleRpc(idArg, enArg);
 	});
 }
@@ -1292,6 +1370,7 @@ function callSaveFirewallZone(payload) {
 	return daemonFetch('/api/rpc', 'rpc', '', {
 		method: 'POST',
 		timeoutMs: 16000,
+		mutating: true,
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify({
 			method: 'saveFirewallZone',
@@ -1299,7 +1378,10 @@ function callSaveFirewallZone(payload) {
 		})
 	}).then(function(res) {
 		return (res && res.result) ? res.result : res;
-	}).catch(function() {
+	}).catch(function(err) {
+		if (!shouldFallbackToRpcdOnMutationError(err)) {
+			throw err;
+		}
 		return hasFwdTo
 			? callSaveFirewallZoneRpc(idArg, inArg, outArg, fwdArg, masqArg, mtuArg, fwdToArg)
 			: callSaveFirewallZoneRpc(idArg, inArg, outArg, fwdArg, masqArg, mtuArg);
@@ -1313,6 +1395,7 @@ function callToggleFirewallForwarding(src, dest, enabled) {
 	return daemonFetch('/api/rpc', 'rpc', '', {
 		method: 'POST',
 		timeoutMs: 16000,
+		mutating: true,
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify({
 			method: 'toggleFirewallForwarding',
@@ -1324,7 +1407,10 @@ function callToggleFirewallForwarding(src, dest, enabled) {
 		})
 	}).then(function(res) {
 		return (res && res.result) ? res.result : res;
-	}).catch(function() {
+	}).catch(function(err) {
+		if (!shouldFallbackToRpcdOnMutationError(err)) {
+			throw err;
+		}
 		return callToggleFirewallForwardingRpc(srcArg, destArg, enArg);
 	});
 }
@@ -1559,7 +1645,8 @@ return baseclass.extend({
 	callDeleteLimitRule: callDeleteLimitRule,
 	callApplyLimitsNow: callApplyLimitsNow,
 	callGetHistory: historyAccelerated,
-	callClearHistory: callClearHistory,
+	callClearHistory: clearHistoryAccelerated,
+	clearHistoryAccelerated: clearHistoryAccelerated,
 	callGetAlerts: callGetAlerts,
 	callAckAlert: callAckAlert,
 	callClearAlerts: callClearAlerts,

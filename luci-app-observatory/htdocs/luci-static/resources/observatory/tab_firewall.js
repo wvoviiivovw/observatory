@@ -11,6 +11,14 @@ function createFirewallTab(ctx) {
 	var state = ctx.state;
 	if (!state.fwToggling) state.fwToggling = {};
 	if (!state.fwFwdToggling) state.fwFwdToggling = {};
+	if (!state.fwPendingToggle) state.fwPendingToggle = {};
+
+	function clearFwPendingToggle(ruleId) {
+		if (!ruleId || !state.fwPendingToggle) return;
+		var cur = state.fwPendingToggle[ruleId];
+		if (cur && cur.timer) clearTimeout(cur.timer);
+		delete state.fwPendingToggle[ruleId];
+	}
 
 	var activeModalKeyHandler = null;
 
@@ -572,44 +580,97 @@ function createFirewallTab(ctx) {
 		return rows.map(function(r) {
 			var busy = !!(r.id && state.fwToggling[r.id]);
 			var canToggle = !!(r.id && api.callToggleFirewallRule);
-			var toggleBtn = E('button', {
-				'type': 'button',
-				'class': 'obs-fw-toggle',
-				'aria-pressed': r.enabled ? 'true' : 'false',
-				'aria-label': (r.enabled ? 'Выключить' : 'Включить') + ' правило ' + (r.name || r.id || ''),
-				'title': busy ? 'Применение правила...' : (r.enabled ? 'Отключить правило' : 'Включить правило'),
-				'disabled': (busy || !canToggle) ? 'disabled' : null,
-				'style': busy ? 'opacity:0.5;cursor:wait;' : null,
-				'click': function() {
-					if (!r.id || state.fwToggling[r.id] || !api.callToggleFirewallRule) return;
-					var nextEnabled = !r.enabled;
-					state.fwToggling[r.id] = true;
-					updateFirewallInPlace();
+			var pendingEntry = (r.id && state.fwPendingToggle) ? state.fwPendingToggle[r.id] : null;
+			var isConfirming = !!(pendingEntry && pendingEntry.expiresAt > Date.now() && !busy);
+			if (pendingEntry && !isConfirming) clearFwPendingToggle(r.id);
 
-					api.callToggleFirewallRule(r.id, nextEnabled).then(function(res) {
-						delete state.fwToggling[r.id];
-						if (res && res.ok === false) {
-							ui.addNotification(null, E('p', res.message || res.error || 'Не удалось переключить правило фаервола'), 'danger');
-							updateFirewallInPlace();
-							return;
-						}
-						r.enabled = nextEnabled;
-						ui.addNotification(null, E('p', (res && res.message) || ('Правило «' + (r.name || r.id) + '» ' + (nextEnabled ? 'включено' : 'отключено'))), 'info');
-						ensureFirewallData(true);
-						if (ctx.pollOnce) ctx.pollOnce();
-					}).catch(function(err) {
-						delete state.fwToggling[r.id];
-						ui.addNotification(null, E('p', 'Ошибка переключения правила: ' + (err && err.message ? err.message : String(err))), 'danger');
+			function executeRuleToggle(nextEnabled) {
+				if (!r.id || state.fwToggling[r.id] || !api.callToggleFirewallRule) return;
+				clearFwPendingToggle(r.id);
+				state.fwToggling[r.id] = true;
+				updateFirewallInPlace();
+
+				api.callToggleFirewallRule(r.id, nextEnabled).then(function(res) {
+					delete state.fwToggling[r.id];
+					if (res && res.ok === false) {
+						ui.addNotification(null, E('p', res.message || res.error || 'Не удалось переключить правило фаервола'), 'danger');
 						updateFirewallInPlace();
-					});
-				}
-			});
+						return;
+					}
+					r.enabled = nextEnabled;
+					ui.addNotification(null, E('p', (res && res.message) || ('Правило «' + (r.name || r.id) + '» ' + (nextEnabled ? 'включено' : 'отключено'))), 'info');
+					ensureFirewallData(true);
+					if (ctx.pollOnce) ctx.pollOnce();
+				}).catch(function(err) {
+					delete state.fwToggling[r.id];
+					ui.addNotification(null, E('p', 'Ошибка переключения правила: ' + (err && err.message ? err.message : String(err))), 'danger');
+					updateFirewallInPlace();
+				});
+			}
+
+			var toggleCellContent;
+			if (isConfirming) {
+				toggleCellContent = [
+					E('span', {
+						'class': 'obs-confirm-wrap sm-confirm-wrap',
+						'style': 'display:inline-flex;align-items:center;gap:4px;white-space:nowrap;'
+					}, [
+						E('span', { 'class': 'sm-confirm-prompt', 'style': 'font-size:11px;' }, pendingEntry.nextEnabled ? 'Вкл?' : 'Выкл?'),
+						E('button', {
+							'type': 'button',
+							'class': 'obs-btn danger',
+							'style': 'padding:3px 8px;font-size:10.5px;',
+							'title': 'Подтвердить переключение правила «' + (r.name || r.id) + '»',
+							'click': function(ev) {
+								if (ev && ev.stopPropagation) ev.stopPropagation();
+								executeRuleToggle(pendingEntry.nextEnabled);
+							}
+						}, 'Да'),
+						E('button', {
+							'type': 'button',
+							'class': 'obs-btn ghost',
+							'style': 'padding:3px 8px;font-size:10.5px;',
+							'click': function(ev) {
+								if (ev && ev.stopPropagation) ev.stopPropagation();
+								clearFwPendingToggle(r.id);
+								refreshFwRowsOnly();
+							}
+						}, 'Нет')
+					])
+				];
+			} else {
+				toggleCellContent = [E('button', {
+					'type': 'button',
+					'class': 'obs-fw-toggle',
+					'aria-pressed': r.enabled ? 'true' : 'false',
+					'aria-label': (r.enabled ? 'Выключить' : 'Включить') + ' правило ' + (r.name || r.id || ''),
+					'title': busy ? 'Применение правила...' : (r.enabled ? 'Отключить правило (потребуется подтверждение)' : 'Включить правило (потребуется подтверждение)'),
+					'disabled': (busy || !canToggle) ? 'disabled' : null,
+					'style': busy ? 'opacity:0.5;cursor:wait;' : null,
+					'click': function(ev) {
+						if (ev && ev.stopPropagation) ev.stopPropagation();
+						if (!r.id || state.fwToggling[r.id] || !api.callToggleFirewallRule) return;
+						clearFwPendingToggle(r.id);
+						var nextEnabled = !r.enabled;
+						var timer = setTimeout(function() {
+							delete state.fwPendingToggle[r.id];
+							refreshFwRowsOnly();
+						}, 5000);
+						state.fwPendingToggle[r.id] = {
+							nextEnabled: nextEnabled,
+							expiresAt: Date.now() + 5000,
+							timer: timer
+						};
+						refreshFwRowsOnly();
+					}
+				})];
+			}
 
 			var zoneTxt = r.zone_label || [r.src || '*', r.dest || '*'].join(' → ');
 			var actStr = String(r.action || (r.kind === 'redirect' ? 'DNAT' : '—')).toUpperCase();
 
 			return E('tr', { 'class': r.enabled ? '' : 'obs-rule-off' }, [
-				E('td', {}, [toggleBtn]),
+				E('td', { 'style': 'white-space:nowrap;' }, toggleCellContent),
 				E('td', { 'class': 'h' }, utils.notNull([
 					E('span', {}, r.name || r.id || '—'),
 					r.kind === 'redirect' ? E('span', {

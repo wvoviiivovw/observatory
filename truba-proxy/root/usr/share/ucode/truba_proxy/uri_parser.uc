@@ -603,33 +603,405 @@ function parse_uri_lines(text, outbounds, errors) {
 	return n;
 }
 
-export function parse_subscription_payload(raw_body, headers_str) {
+function parse_singbox_json_body(body, res) {
+	let j = null;
+	try { j = json(body); } catch (e) { j = null; }
+	let list = null;
+	if (type(j) == 'object' && type(j.outbounds) == 'array')
+		list = j.outbounds;
+	else if (type(j) == 'array')
+		list = j;
+	if (list == null)
+		return false;
+	res.format = 'singbox-json';
+	for (let i = 0; i < length(list); i++) {
+		let o = list[i];
+		if (type(o) == 'object' && o.type && !NON_PROXY_TYPES[o.type] && o.tag)
+			push(res.outbounds, o);
+	}
+	res.ok = length(res.outbounds) > 0;
+	if (!res.ok)
+		push(res.errors, { error: 'singbox-json: no proxy outbounds found' });
+	return true;
+}
+
+function yaml_unquote(s) {
+	s = trim('' + (s == null ? '' : s));
+	let n = length(s);
+	if (n >= 2) {
+		let f = substr(s, 0, 1);
+		let l = substr(s, n - 1, 1);
+		if ((f == '"' && l == '"') || (f == "'" && l == "'"))
+			return substr(s, 1, n - 2);
+	}
+	return s;
+}
+
+function parse_flow_map(text) {
+	let obj = {};
+	let s = trim(text);
+	if (length(s) >= 2 && substr(s, 0, 1) == '{' && substr(s, length(s) - 1, 1) == '}')
+		s = trim(substr(s, 1, length(s) - 2));
+	if (s == '')
+		return obj;
+	let parts = [];
+	let cur = '';
+	let depth = 0;
+	let in_q = '';
+	let n = length(s);
+	for (let i = 0; i < n; i++) {
+		let ch = substr(s, i, 1);
+		if (in_q != '') {
+			cur += ch;
+			if (ch == in_q && (i == 0 || substr(s, i - 1, 1) != '\\'))
+				in_q = '';
+			continue;
+		}
+		if (ch == '"' || ch == "'") {
+			in_q = ch;
+			cur += ch;
+		} else if (ch == '{' || ch == '[') {
+			depth++;
+			cur += ch;
+		} else if (ch == '}' || ch == ']') {
+			if (depth > 0) depth--;
+			cur += ch;
+		} else if (ch == ',' && depth == 0) {
+			push(parts, cur);
+			cur = '';
+		} else {
+			cur += ch;
+		}
+	}
+	if (trim(cur) != '')
+		push(parts, cur);
+	for (let i = 0; i < length(parts); i++) {
+		let item = trim(parts[i]);
+		let col = index(item, ':');
+		if (col < 1)
+			continue;
+		let k = lc(yaml_unquote(substr(item, 0, col)));
+		let v = trim(substr(item, col + 1));
+		if (substr(v, 0, 1) == '{' && substr(v, length(v) - 1, 1) == '}')
+			obj[k] = parse_flow_map(v);
+		else if (substr(v, 0, 1) == '[' && substr(v, length(v) - 1, 1) == ']') {
+			let inner = trim(substr(v, 1, length(v) - 2));
+			let arr = [];
+			if (inner != '') {
+				let a = split(inner, ',');
+				for (let j = 0; j < length(a); j++) {
+					let av = yaml_unquote(a[j]);
+					if (av != '') push(arr, av);
+				}
+			}
+			obj[k] = arr;
+		} else {
+			obj[k] = yaml_unquote(v);
+		}
+	}
+	return obj;
+}
+
+function clash_proxy_to_outbound(p) {
+	if (type(p) != 'object')
+		return null;
+	let t = lc('' + (p.type || ''));
+	let host = '' + (p.server || '');
+	let port = int(p.port || 0);
+	if (t == '' || host == '' || port < 1 || port > 65535)
+		return null;
+	let tag = default_name(p.name ? ('' + p.name) : '', host, port);
+
+	let build_clash_tls = function(force) {
+		let ro = (type(p['reality-opts']) == 'object') ? p['reality-opts'] : null;
+		let enabled = force || is_true(p.tls) || ro != null;
+		if (!enabled)
+			return null;
+		let tls = { enabled: true };
+		let sni = p.servername || p.sni || p.peer || '';
+		if (sni != '')
+			tls.server_name = '' + sni;
+		else if (!is_valid_ip(host))
+			tls.server_name = host;
+		if (is_true(p['skip-cert-verify']))
+			tls.insecure = true;
+		if (type(p.alpn) == 'array' && length(p.alpn) > 0)
+			tls.alpn = p.alpn;
+		let fp = p['client-fingerprint'] || (ro ? 'chrome' : '');
+		if (fp != '' && fp != 'none')
+			tls.utls = { enabled: true, fingerprint: '' + fp };
+		if (ro) {
+			tls.reality = {
+				enabled: true,
+				public_key: '' + (ro['public-key'] || ''),
+				short_id: '' + (ro['short-id'] || '')
+			};
+		}
+		return tls;
+	};
+
+	let build_clash_transport = function() {
+		let net = lc('' + (p.network || 'tcp'));
+		if (net == 'ws') {
+			let wo = (type(p['ws-opts']) == 'object') ? p['ws-opts'] : {};
+			let tr = { type: 'ws', path: '' + (wo.path || '/') };
+			let wh = (type(wo.headers) == 'object') ? wo.headers : null;
+			if (wh && (wh.host || wh.Host))
+				tr.headers = { Host: '' + (wh.Host || wh.host) };
+			return tr;
+		}
+		if (net == 'grpc') {
+			let go = (type(p['grpc-opts']) == 'object') ? p['grpc-opts'] : {};
+			return { type: 'grpc', service_name: '' + (go['grpc-service-name'] || go['service-name'] || '') };
+		}
+		if (net == 'h2' || net == 'http') {
+			let ho = (type(p['h2-opts']) == 'object') ? p['h2-opts'] : {};
+			let tr = { type: 'http', path: '' + (ho.path || '/') };
+			if (type(ho.host) == 'array' && length(ho.host) > 0)
+				tr.host = ho.host;
+			else if (type(ho.host) == 'string' && ho.host != '')
+				tr.host = [ho.host];
+			return tr;
+		}
+		return null;
+	};
+
+	if (t == 'vless') {
+		if (!p.uuid) return null;
+		let ob = { type: 'vless', tag: tag, server: host, server_port: port, uuid: '' + p.uuid };
+		if (p.flow) ob.flow = '' + p.flow;
+		let tls = build_clash_tls(false);
+		if (tls) ob.tls = tls;
+		let tr = build_clash_transport();
+		if (tr) ob.transport = tr;
+		return ob;
+	}
+	if (t == 'vmess') {
+		if (!p.uuid) return null;
+		let ob = {
+			type: 'vmess', tag: tag, server: host, server_port: port,
+			uuid: '' + p.uuid,
+			security: p.cipher ? ('' + p.cipher) : 'auto',
+			alter_id: int(p.alterid || p.alterId || 0)
+		};
+		let tls = build_clash_tls(false);
+		if (tls) ob.tls = tls;
+		let tr = build_clash_transport();
+		if (tr) ob.transport = tr;
+		return ob;
+	}
+	if (t == 'trojan') {
+		if (!p.password) return null;
+		let ob = { type: 'trojan', tag: tag, server: host, server_port: port, password: '' + p.password };
+		ob.tls = build_clash_tls(true);
+		let tr = build_clash_transport();
+		if (tr) ob.transport = tr;
+		return ob;
+	}
+	if (t == 'ss') {
+		if (!p.cipher || !p.password) return null;
+		return {
+			type: 'shadowsocks', tag: tag, server: host, server_port: port,
+			method: '' + p.cipher, password: '' + p.password
+		};
+	}
+	if (t == 'hysteria2') {
+		if (!p.password) return null;
+		let ob = { type: 'hysteria2', tag: tag, server: host, server_port: port, password: '' + p.password };
+		if (p.obfs && p.obfs != 'none')
+			ob.obfs = { type: '' + p.obfs, password: '' + (p['obfs-password'] || '') };
+		ob.tls = build_clash_tls(true);
+		if (!ob.tls.alpn) ob.tls.alpn = ['h3'];
+		return ob;
+	}
+	if (t == 'tuic') {
+		if (!p.uuid) return null;
+		let ob = {
+			type: 'tuic', tag: tag, server: host, server_port: port,
+			uuid: '' + p.uuid, password: '' + (p.password || '')
+		};
+		if (p['congestion-controller']) ob.congestion_control = '' + p['congestion-controller'];
+		if (p['udp-relay-mode']) ob.udp_relay_mode = '' + p['udp-relay-mode'];
+		ob.tls = build_clash_tls(true);
+		return ob;
+	}
+	if (t == 'socks5' || t == 'socks' || t == 'http') {
+		let ob = { type: (t == 'http') ? 'http' : 'socks', tag: tag, server: host, server_port: port };
+		if (ob.type == 'socks') ob.version = '5';
+		if (p.username) ob.username = '' + p.username;
+		if (p.password) ob.password = '' + p.password;
+		let tls = build_clash_tls(false);
+		if (tls) ob.tls = tls;
+		return ob;
+	}
+	return null;
+}
+
+function parse_clash_payload(body, res) {
+	// Support JSON Clash payload { proxies: [...] } as well as YAML proxies:
+	let first = substr(body, 0, 1);
+	if (first == '{') {
+		let j = null;
+		try { j = json(body); } catch (e) { j = null; }
+		if (type(j) == 'object' && type(j.proxies) == 'array') {
+			res.format = 'clash-json';
+			for (let i = 0; i < length(j.proxies); i++) {
+				let ob = clash_proxy_to_outbound(j.proxies[i]);
+				if (ob) push(res.outbounds, ob);
+			}
+			res.ok = length(res.outbounds) > 0;
+			return true;
+		}
+		return false;
+	}
+	let lines = split(replace(body, '\r', ''), '\n');
+	let in_proxies = false;
+	let entries = [];
+	let cur = null;
+	let sub_key = null;
+	let sub_indent = -1;
+	for (let i = 0; i < length(lines); i++) {
+		let raw = lines[i];
+		let tline = trim(raw);
+		if (tline == '' || substr(tline, 0, 1) == '#')
+			continue;
+		let indent = 0;
+		while (indent < length(raw) && (substr(raw, indent, 1) == ' ' || substr(raw, indent, 1) == '\t'))
+			indent++;
+		if (indent == 0 && match(tline, /^[A-Za-z0-9_-]+:/)) {
+			if (match(tline, /^proxies:[ \t]*$/)) {
+				in_proxies = true;
+				continue;
+			}
+			if (in_proxies)
+				break;
+			continue;
+		}
+		if (!in_proxies)
+			continue;
+		if (substr(tline, 0, 2) == '- ') {
+			let rest = trim(substr(tline, 2));
+			sub_key = null;
+			sub_indent = -1;
+			if (substr(rest, 0, 1) == '{') {
+				cur = parse_flow_map(rest);
+				push(entries, cur);
+				cur = null;
+			} else {
+				cur = {};
+				push(entries, cur);
+				let col = index(rest, ':');
+				if (col > 0) {
+					let k = lc(yaml_unquote(substr(rest, 0, col)));
+					let v = trim(substr(rest, col + 1));
+					if (v == '') {
+						cur[k] = {};
+						sub_key = k;
+						sub_indent = indent + 2;
+					} else {
+						cur[k] = yaml_unquote(v);
+					}
+				}
+			}
+		} else if (cur != null) {
+			let col = index(tline, ':');
+			if (col < 1)
+				continue;
+			let k = lc(yaml_unquote(substr(tline, 0, col)));
+			let v = trim(substr(tline, col + 1));
+			if (sub_key != null && indent > sub_indent) {
+				if (type(cur[sub_key]) != 'object')
+					cur[sub_key] = {};
+				if (substr(v, 0, 1) == '{' && substr(v, length(v) - 1, 1) == '}')
+					cur[sub_key][k] = parse_flow_map(v);
+				else
+					cur[sub_key][k] = yaml_unquote(v);
+			} else {
+				sub_key = null;
+				sub_indent = -1;
+				if (v == '') {
+					cur[k] = {};
+					sub_key = k;
+					sub_indent = indent;
+				} else if (substr(v, 0, 1) == '{' && substr(v, length(v) - 1, 1) == '}') {
+					cur[k] = parse_flow_map(v);
+				} else {
+					cur[k] = yaml_unquote(v);
+				}
+			}
+		}
+	}
+	if (!length(entries))
+		return false;
+	res.format = 'clash-yaml';
+	for (let i = 0; i < length(entries); i++) {
+		let ob = clash_proxy_to_outbound(entries[i]);
+		if (ob)
+			push(res.outbounds, ob);
+	}
+	res.ok = length(res.outbounds) > 0;
+	return true;
+}
+
+export function parse_subscription_payload(raw_body, headers_str, format_hint) {
 	let res = { ok: false, format: 'unknown', outbounds: [], sub_info: parse_userinfo_header(headers_str), errors: [] };
 	if (type(raw_body) != 'string' || trim(raw_body) == '') {
 		push(res.errors, { error: 'empty body' });
 		return res;
 	}
 	let body = trim(raw_body);
-	let first = substr(body, 0, 1);
-	if (first == '{' || first == '[') {
-		let j = null;
-		try { j = json(body); } catch (e) { j = null; }
-		let list = null;
-		if (type(j) == 'object' && type(j.outbounds) == 'array')
-			list = j.outbounds;
-		else if (type(j) == 'array')
-			list = j;
-		if (list == null) {
-			push(res.errors, { error: 'JSON without outbounds array' });
+	let fmt = (type(format_hint) == 'string' && trim(format_hint) != '') ? lc(trim(format_hint)) : 'auto';
+
+	if (fmt == 'singbox') {
+		if (!parse_singbox_json_body(body, res))
+			push(res.errors, { error: 'singbox: JSON without outbounds array' });
+		return res;
+	}
+
+	if (fmt == 'base64') {
+		let dec = base64_decode(body);
+		if (dec == null || trim(dec) == '') {
+			push(res.errors, { error: 'base64: invalid base64 payload' });
 			return res;
 		}
-		res.format = 'singbox-json';
-		for (let i = 0; i < length(list); i++) {
-			let o = list[i];
-			if (type(o) == 'object' && o.type && !NON_PROXY_TYPES[o.type] && o.tag)
-				push(res.outbounds, o);
+		let dbody = trim(dec);
+		let dfirst = substr(dbody, 0, 1);
+		if (dfirst == '{' || dfirst == '[') {
+			if (parse_singbox_json_body(dbody, res))
+				return res;
+			if (parse_clash_payload(dbody, res))
+				return res;
 		}
-		res.ok = length(res.outbounds) > 0;
+		if (match(dbody, /(^|\n)proxies:[ \t]*(\r?\n|$)/) != null && parse_clash_payload(dbody, res))
+			return res;
+		if (index(dbody, '://') >= 0) {
+			res.format = 'base64-uri-list';
+			parse_uri_lines(dbody, res.outbounds, res.errors);
+			res.ok = length(res.outbounds) > 0;
+			return res;
+		}
+		push(res.errors, { error: 'base64: decoded payload contains no recognized proxy URIs or Clash/sing-box nodes' });
+		return res;
+	}
+
+	if (fmt == 'clash') {
+		if (parse_clash_payload(body, res)) {
+			if (!res.ok)
+				push(res.errors, { error: 'clash: no supported proxies found' });
+			return res;
+		}
+		push(res.errors, { error: 'clash: proxies section not found' });
+		return res;
+	}
+
+	// Auto-detect
+	let first = substr(body, 0, 1);
+	if (first == '{' || first == '[') {
+		if (parse_singbox_json_body(body, res))
+			return res;
+		if (parse_clash_payload(body, res))
+			return res;
+		push(res.errors, { error: 'JSON without outbounds or proxies array' });
 		return res;
 	}
 	if (index(body, '[Interface]') >= 0) {
@@ -642,6 +1014,8 @@ export function parse_subscription_payload(raw_body, headers_str) {
 		res.ok = r.ok;
 		return res;
 	}
+	if (match(body, /(^|\n)proxies:[ \t]*(\r?\n|$)/) != null && parse_clash_payload(body, res))
+		return res;
 	if (index(body, '://') >= 0) {
 		res.format = 'uri-list';
 		parse_uri_lines(body, res.outbounds, res.errors);
@@ -649,12 +1023,26 @@ export function parse_subscription_payload(raw_body, headers_str) {
 		return res;
 	}
 	let dec = base64_decode(body);
-	if (dec == null || index(dec, '://') < 0) {
+	if (dec == null) {
 		push(res.errors, { error: 'not a recognized subscription format' });
 		return res;
 	}
-	res.format = 'base64-uri-list';
-	parse_uri_lines(dec, res.outbounds, res.errors);
-	res.ok = length(res.outbounds) > 0;
+	let dbody = trim(dec);
+	let dfirst = substr(dbody, 0, 1);
+	if (dfirst == '{' || dfirst == '[') {
+		if (parse_singbox_json_body(dbody, res))
+			return res;
+		if (parse_clash_payload(dbody, res))
+			return res;
+	}
+	if (index(dbody, '://') >= 0) {
+		res.format = 'base64-uri-list';
+		parse_uri_lines(dbody, res.outbounds, res.errors);
+		res.ok = length(res.outbounds) > 0;
+		return res;
+	}
+	if (match(dbody, /(^|\n)proxies:[ \t]*(\r?\n|$)/) != null && parse_clash_payload(dbody, res))
+		return res;
+	push(res.errors, { error: 'not a recognized subscription format' });
 	return res;
 }

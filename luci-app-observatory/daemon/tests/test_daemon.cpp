@@ -1902,6 +1902,7 @@ void test_proxy_api_and_ws_channel() {
 
     // 9) GET /api/proxy/live & localhost configure path
     {
+        conn_polls.store(0);
         std::string l1 = http_auth_get("/api/proxy/live");
         assert(l1.find("\"ok\":true") != std::string::npos);
         assert(l1.find("\"total_dl_bytes\":10000") != std::string::npos);
@@ -2892,6 +2893,433 @@ void test_proxy_geo_http_and_watchdog() {
     std::printf("[PASS] test_proxy_geo_http_and_watchdog\n");
 }
 
+void test_wave1_fixes() {
+    // 1) ConntrackCollector JSON secret scoping & idle clash_connected + set_discovered_hint
+    {
+        std::string h, sec;
+        uint16_t p = 0;
+        const char* sb_no_clash_sec =
+            R"({"outbounds":[{"type":"shadowsocks","secret":"wrong_outbound_sec"}],)"
+            R"("experimental":{"clash_api":{"external_controller":"127.0.0.1:9090"}}})";
+        assert(sm::ConntrackCollector::extract_clash_config_from_json(sb_no_clash_sec, h, p, sec));
+        assert(h == "127.0.0.1" && p == 9090 && sec.empty());
+
+        h.clear(); p = 0; sec.clear();
+        const char* sb_with_clash_sec =
+            R"({"outbounds":[{"type":"shadowsocks","secret":"wrong_outbound_sec"}],)"
+            R"("experimental":{"clash_api":{"external_controller":"0.0.0.0:9091","secret":"right_clash_sec"}}})";
+        assert(sm::ConntrackCollector::extract_clash_config_from_json(sb_with_clash_sec, h, p, sec));
+        assert(h == "127.0.0.1" && p == 9091 && sec == "right_clash_sec");
+    }
+
+    // 2) Mock Clash/sing-box HTTP server for idle clash_connected, get_proxy_data_json,
+    //    monitoring guards, SSRF checks, vehicleType=URL, sing-box default/logical rules,
+    //    WS ticket write ACL, and per-method ACLs (updateProxyProvider / proxyMaintenance).
+    sm::UniqueFd listen_fd(::socket(AF_INET, SOCK_STREAM, 0));
+    assert(static_cast<bool>(listen_fd));
+    int yes = 1;
+    ::setsockopt(listen_fd.get(), SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = 0;
+    assert(::bind(listen_fd.get(), reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0);
+    assert(::listen(listen_fd.get(), 16) == 0);
+    socklen_t alen = sizeof(addr);
+    assert(::getsockname(listen_fd.get(), reinterpret_cast<sockaddr*>(&addr), &alen) == 0);
+    const uint16_t clash_port = ntohs(addr.sin_port);
+
+    std::atomic<bool> stop_mock{false};
+    std::atomic<int> mock_hits{0};
+    std::atomic<bool> idle_empty_conns{false};
+    std::atomic<bool> use_mode_global{false};
+    std::mutex req_mu;
+    std::vector<std::string> seen_reqs;
+
+    std::thread mock_thr([&]() {
+        while (!stop_mock.load(std::memory_order_acquire)) {
+            struct pollfd pfd{listen_fd.get(), POLLIN, 0};
+            if (::poll(&pfd, 1, 40) <= 0) continue;
+            sm::UniqueFd c(::accept(listen_fd.get(), nullptr, nullptr));
+            if (!c) continue;
+            char buf[4096];
+            std::string raw;
+            int64_t dl = sm::now_steady_ms() + 1000;
+            while (sm::now_steady_ms() < dl) {
+                struct pollfd cp{c.get(), POLLIN, 0};
+                if (::poll(&cp, 1, 40) <= 0) break;
+                ssize_t r = ::recv(c.get(), buf, sizeof(buf), 0);
+                if (r <= 0) break;
+                raw.append(buf, static_cast<size_t>(r));
+                if (raw.find("\r\n\r\n") != std::string::npos) break;
+            }
+            size_t he = raw.find("\r\n\r\n");
+            if (he == std::string::npos) continue;
+            std::string_view hdr(raw.data(), he);
+            size_t le = hdr.find("\r\n");
+            std::string_view rline = (le == std::string::npos) ? hdr : hdr.substr(0, le);
+            size_t sp1 = rline.find(' ');
+            size_t sp2 = (sp1 != std::string_view::npos) ? rline.find(' ', sp1 + 1) : std::string_view::npos;
+            if (sp1 == std::string_view::npos || sp2 == std::string_view::npos) continue;
+            std::string method(rline.substr(0, sp1));
+            std::string target(rline.substr(sp1 + 1, sp2 - sp1 - 1));
+            mock_hits.fetch_add(1);
+            {
+                std::lock_guard<std::mutex> lk(req_mu);
+                seen_reqs.push_back(method + " " + target);
+            }
+            auto reply = [&](int st, const char* reason, std::string_view body) {
+                std::string out = "HTTP/1.1 " + std::to_string(st) + " " + reason +
+                    "\r\nContent-Type: application/json\r\nContent-Length: " +
+                    std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n";
+                out.append(body);
+                (void)::send(c.get(), out.data(), out.size(), MSG_NOSIGNAL);
+            };
+            if (hdr.find("Authorization: Bearer wave1_sec") == std::string_view::npos) {
+                reply(401, "Unauthorized", R"({"message":"unauthorized"})");
+                continue;
+            }
+            if (method == "GET" && target == "/connections") {
+                if (idle_empty_conns.load()) {
+                    reply(200, "OK", R"({"connections":[]})");
+                } else {
+                    reply(200, "OK",
+                        R"({"downloadTotal":50000,"uploadTotal":12000,"memory":4096,)"
+                        R"("connections":[{"id":"c1","upload":1000,"download":5000,"rule":"MATCH","rulePayload":"",)"
+                        R"("chains":["Node-A","Proxy"],"start":"2026-12-01T10:00:00Z",)"
+                        R"("metadata":{"sourceIP":"192.168.1.50","sourcePort":"55555","destinationIP":"1.1.1.1",)"
+                        R"("destinationPort":"443","host":"example.com","network":"tcp","type":"HTTP"}}]})");
+                }
+            } else if (method == "GET" && target == "/proxies") {
+                reply(200, "OK",
+                    R"({"proxies":{"Proxy":{"type":"Selector","now":"Node-A","all":["Node-A","DIRECT"]},)"
+                    R"("Node-A":{"type":"VLESS","history":[{"delay":35}]}}})");
+            } else if (method == "GET" && target == "/configs") {
+                reply(200, "OK", use_mode_global.load() ? R"({"mode":"global"})" : R"({"mode":"rule"})");
+            } else if (method == "GET" && target == "/version") {
+                reply(200, "OK", R"({"version":"1.10.0","meta":true})");
+            } else if (method == "GET" && target == "/rules") {
+                reply(200, "OK",
+                    R"({"rules":[)"
+                    R"({"type":"default","payload":"rule_set=[geosite-youtube geoip-us]","proxy":"Proxy"},)"
+                    R"({"type":"default","payload":"domain=exact.sb.test","proxy":"SB-Exact"},)"
+                    R"({"type":"default","payload":"domain_suffix=[.sb-suf.org .alt.org]","proxy":"SB-Suffix"},)"
+                    R"({"type":"default","payload":"domain_keyword=sbstream","proxy":"SB-Keyword"},)"
+                    R"({"type":"default","payload":"ip_cidr=[10.99.0.0/16 2001:db8:1::/48]","proxy":"SB-CIDR"},)"
+                    R"json({"type":"logical","payload":"(clash_mode=rule && domain_suffix=logic-and.net)","proxy":"SB-And"},)json"
+                    R"json({"type":"logical","payload":"(domain=or1.net || domain_keyword=or2kw)","proxy":"SB-Or"},)json"
+                    R"({"type":"final","payload":"","proxy":"DIRECT"})"
+                    R"(]})");
+            } else if (method == "GET" && target.starts_with("/dns/query")) {
+                reply(404, "Not Found", R"({"message":"not found"})");
+            } else if (method == "GET" && target == "/providers/proxies") {
+                reply(200, "OK",
+                    R"({"providers":{"SubUrl":{"name":"SubUrl","vehicleType":"URL","proxies":[{"name":"A"}]},)"
+                    R"("SubHttp":{"name":"SubHttp","vehicleType":"HTTP","proxies":[{"name":"B"}]},)"
+                    R"("LocalF":{"name":"LocalF","vehicleType":"File","proxies":[{"name":"C"}]}}})");
+            } else if (method == "PUT" && target.starts_with("/providers/")) {
+                reply(204, "No Content", "");
+            } else if (method == "POST" && target == "/cache/fakeip/flush") {
+                reply(204, "No Content", "");
+            } else if (method == "GET" && target.starts_with("/proxies/") && target.find("/delay") != std::string::npos) {
+                reply(200, "OK", R"({"delay":55})");
+            } else {
+                reply(404, "Not Found", R"({"message":"unknown"})");
+            }
+        }
+    });
+
+    const std::string clash_url = "http://127.0.0.1:" + std::to_string(clash_port);
+
+    // 2a) ConntrackCollector set_discovered_hint + idle 0-connection clash_connected=true
+    {
+        idle_empty_conns.store(true);
+        sm::ConntrackCollector ct;
+        ct.set_discovered_hint(clash_url, "wave1_sec");
+        sm::FastSnapshot empty_fast;
+        sm::DnsLogCollector empty_dns;
+        auto snap = ct.collect(empty_fast, empty_dns);
+        assert(snap.summary.clash_monitor_enabled);
+        assert(snap.summary.clash_connected);
+        assert(snap.summary.clash_conns_count == 0);
+        assert(snap.summary.clash_api_host == "127.0.0.1");
+        assert(snap.summary.clash_api_port == clash_port);
+        idle_empty_conns.store(false);
+    }
+
+    // 2b) ProxyApiClient: sing-box default/logical test_domain, vehicleType=URL, SSRF check, monitoring guards
+    {
+        sm::ProxyApiClient pcli;
+        pcli.configure(clash_url, "wave1_sec", true);
+
+        // Sing-box rules matching
+        std::string r_ex = pcli.test_domain_json("exact.sb.test", "A");
+        assert(r_ex.find("\"ok\":true") != std::string::npos);
+        assert(r_ex.find("SB-Exact") != std::string::npos);
+        assert(r_ex.find("geosite-youtube") != std::string::npos);
+
+        std::string r_suf = pcli.test_domain_json("sub.sb-suf.org", "A");
+        assert(r_suf.find("SB-Suffix") != std::string::npos);
+
+        std::string r_kw = pcli.test_domain_json("cdn-sbstream-01.io", "A");
+        assert(r_kw.find("SB-Keyword") != std::string::npos);
+
+        std::string r_v4 = pcli.test_domain_json("10.99.5.6", "A");
+        assert(r_v4.find("SB-CIDR") != std::string::npos);
+
+        std::string r_v6 = pcli.test_domain_json("2001:db8:1::9", "AAAA");
+        assert(r_v6.find("SB-CIDR") != std::string::npos);
+
+        std::string r_and = pcli.test_domain_json("app.logic-and.net", "A");
+        assert(r_and.find("SB-And") != std::string::npos);
+
+        std::string r_or = pcli.test_domain_json("hello-or2kw.dev", "A");
+        assert(r_or.find("SB-Or") != std::string::npos);
+
+        std::string r_fb = pcli.test_domain_json("unmatched.example", "A");
+        assert(r_fb.find("DIRECT") != std::string::npos);
+        assert(r_fb.find("\"match_note\":\"ruleset_possible\"") != std::string::npos);
+        assert(r_fb.find("geoip-us") != std::string::npos);
+
+        // vehicleType == "URL" and "HTTP" both updated, File skipped
+        std::string r_upd = pcli.update_provider_json("proxies", "all");
+        assert(r_upd.find("\"ok\":true") != std::string::npos);
+        assert(r_upd.find("\"updated\":2") != std::string::npos);
+        {
+            std::lock_guard<std::mutex> lk(req_mu);
+            bool saw_url = false, saw_http = false, saw_file = false;
+            for (const auto& s : seen_reqs) {
+                if (s == "PUT /providers/proxies/SubUrl") saw_url = true;
+                if (s == "PUT /providers/proxies/SubHttp") saw_http = true;
+                if (s == "PUT /providers/proxies/LocalF") saw_file = true;
+            }
+            assert(saw_url && saw_http && !saw_file);
+        }
+
+        // SSRF validation in is_valid_delay_test_url and test_delay_json
+        assert(!sm::ProxyApiClient::is_valid_delay_test_url("http://127.0.0.1:9090/"));
+        assert(!sm::ProxyApiClient::is_valid_delay_test_url("http://localhost/test"));
+        assert(!sm::ProxyApiClient::is_valid_delay_test_url("http://169.254.169.254/latest/meta-data/"));
+        assert(!sm::ProxyApiClient::is_valid_delay_test_url("http://192.168.1.1/"));
+        assert(!sm::ProxyApiClient::is_valid_delay_test_url("http://10.0.0.1/"));
+        assert(!sm::ProxyApiClient::is_valid_delay_test_url("http://172.16.0.1/"));
+        assert(!sm::ProxyApiClient::is_valid_delay_test_url("http://[::1]:9090/"));
+        assert(!sm::ProxyApiClient::is_valid_delay_test_url("http://[fe80::1]/"));
+        assert(!sm::ProxyApiClient::is_valid_delay_test_url("http://[fc00::1]/"));
+        assert(!sm::ProxyApiClient::is_valid_delay_test_url("file:///etc/passwd"));
+        assert(!sm::ProxyApiClient::is_valid_delay_test_url("http://router/x"));
+        assert(sm::ProxyApiClient::is_valid_delay_test_url("https://www.gstatic.com/generate_204"));
+        assert(sm::ProxyApiClient::is_valid_delay_test_url("http://1.1.1.1/"));
+
+        int hits_before_ssrf = mock_hits.load();
+        std::string r_ssrf = pcli.test_delay_json("Node-A", "http://127.0.0.1:9090/configs", 1000);
+        assert(r_ssrf.find("\"ok\":false") != std::string::npos);
+        assert(mock_hits.load() == hits_before_ssrf);
+
+        std::string r_ok_delay = pcli.test_delay_json("Node-A", "https://www.gstatic.com/generate_204", 1000);
+        assert(r_ok_delay.find("\"ok\":true") != std::string::npos);
+        assert(r_ok_delay.find("\"delay\":55") != std::string::npos);
+
+        // Monitoring disabled guard on ALL read/action methods (zero HTTP hits!)
+        pcli.configure(clash_url, "wave1_sec", false);
+        int hits_before_dis = mock_hits.load();
+        auto check_dis = [](const std::string& resp) {
+            assert(resp.find("\"ok\":false") != std::string::npos);
+            assert(resp.find("\"monitoring_enabled\":false") != std::string::npos);
+            assert(resp.find("Clash API monitoring is disabled") != std::string::npos);
+        };
+        check_dis(pcli.test_domain_json("example.com", "A"));
+        check_dis(pcli.update_provider_json("proxies", "all"));
+        check_dis(pcli.maintenance_json("flush_fakeip"));
+        check_dis(pcli.close_batch_json({"c1"}));
+        check_dis(pcli.set_mode_json("rule"));
+        check_dis(pcli.select_node_json("Proxy", "Node-A"));
+        check_dis(pcli.test_delay_json("Node-A", "https://www.gstatic.com/generate_204", 1000));
+        check_dis(pcli.close_conn_json("c1"));
+        check_dis(pcli.get_logs_json("info", 50));
+        assert(mock_hits.load() == hits_before_dis);
+    }
+
+    // 3) CollectorEngine: slow_proxy_json_ updates (no 503 warming_up & refreshes on config change),
+    //    WS ticket ws_can_write, and per-method ACLs (updateProxyProvider / proxyMaintenance)
+    {
+        const std::string write_sid = "11112222333344445555666677778888";
+        const std::string ro_sid    = "22223333444455556666777788889999";
+        const std::string prov_sid  = "3333444455556666777788889999aaaa";
+        const std::string maint_sid = "444455556666777788889999aaaabbbb";
+
+        // Custom mock ubus supporting fine-grained per-method ACLs
+        const char* old_p = ::getenv("PATH");
+        std::string orig_path = old_p ? old_p : "";
+        std::string udir = "/tmp/sm_mock_ubus_w1_" + std::to_string(::getpid());
+        ::mkdir(udir.c_str(), 0755);
+        std::string ubin = udir + "/ubus";
+        {
+            FILE* f = std::fopen(ubin.c_str(), "w");
+            assert(f != nullptr);
+            std::fprintf(f,
+                "#!/bin/sh\n"
+                "if [ \"$3\" = \"call\" ] && [ \"$4\" = \"session\" ] && [ \"$5\" = \"access\" ]; then\n"
+                "  case \"$6\" in\n"
+                "    *\"%s\"*) echo '{\"access\":true}'; exit 0 ;;\n"
+                "    *\"%s\"*)\n"
+                "      case \"$6\" in\n"
+                "        *\"\\\"function\\\":\\\"getSnapshot\\\"\"*) echo '{\"access\":true}'; exit 0 ;;\n"
+                "        *) echo '{\"access\":false}'; exit 0 ;;\n"
+                "      esac ;;\n"
+                "    *\"%s\"*)\n"
+                "      case \"$6\" in\n"
+                "        *\"\\\"function\\\":\\\"updateProxyProvider\\\"\"*) echo '{\"access\":true}'; exit 0 ;;\n"
+                "        *) echo '{\"access\":false}'; exit 0 ;;\n"
+                "      esac ;;\n"
+                "    *\"%s\"*)\n"
+                "      case \"$6\" in\n"
+                "        *\"\\\"function\\\":\\\"proxyMaintenance\\\"\"*) echo '{\"access\":true}'; exit 0 ;;\n"
+                "        *) echo '{\"access\":false}'; exit 0 ;;\n"
+                "      esac ;;\n"
+                "  esac\n"
+                "  echo '{\"access\":false}'; exit 0\n"
+                "fi\n"
+                "if [ \"$3\" = \"call\" ] && [ \"$4\" = \"luci.observatory\" ]; then\n"
+                "  echo '{}'; exit 0\n"
+                "fi\n"
+                "exit 4\n",
+                write_sid.c_str(), ro_sid.c_str(), prov_sid.c_str(), maint_sid.c_str());
+            std::fclose(f);
+            ::chmod(ubin.c_str(), 0755);
+            std::string np = udir + ":" + orig_path;
+            ::setenv("PATH", np.c_str(), 1);
+        }
+
+        sm::HttpWsServer srv("127.0.0.1", 0, "/tmp");
+        sm::CollectorEngine eng(srv);
+        eng.set_require_auth(true);
+        eng.set_poll_ms(250);
+        eng.proxy_api().configure(clash_url, "wave1_sec", true);
+        assert(srv.start());
+        const uint16_t port = srv.bound_port();
+        assert(port != 0);
+        eng.start();
+        std::thread srv_thread([&]() { srv.run_loop(); });
+
+        // Wait up to 3s for slow_loop tick 1 to populate /api/luci/proxy directly via proxy_api_
+        std::string lp;
+        for (int i = 0; i < 60; ++i) {
+            lp = http_exchange_close(port,
+                "GET /api/luci/proxy HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Session-Id: " + write_sid + "\r\nConnection: close\r\n\r\n");
+            if (lp.find("200 OK") != std::string::npos) break;
+            ::usleep(50000);
+        }
+        assert(lp.find("200 OK") != std::string::npos);
+        assert(lp.find("\"reachable\":true") != std::string::npos);
+        assert(lp.find("\"mode\":\"rule\"") != std::string::npos);
+        assert(lp.find("Mihomo 1.10.0") != std::string::npos);
+
+        // Changing clash_api_url without toggling clash_monitor_enabled triggers slow refresh & updates slow_proxy_json_
+        use_mode_global.store(true);
+        eng.apply_set_config_json("{\"clash_api_url\":\"" + clash_url + "\"}");
+        std::string lp2;
+        for (int i = 0; i < 60; ++i) {
+            lp2 = http_exchange_close(port,
+                "GET /api/luci/proxy HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Session-Id: " + write_sid + "\r\nConnection: close\r\n\r\n");
+            if (lp2.find("\"mode\":\"global\"") != std::string::npos) break;
+            ::usleep(50000);
+        }
+        assert(lp2.find("\"mode\":\"global\"") != std::string::npos);
+
+        // Per-method ACL check: /api/proxy/provider/update checks updateProxyProvider; /api/proxy/maintenance checks proxyMaintenance
+        {
+            std::string p_ok = http_exchange_close(port,
+                "POST /api/proxy/provider/update HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Session-Id: " + prov_sid +
+                "\r\nContent-Type: application/json\r\nContent-Length: 31\r\nConnection: close\r\n\r\n"
+                R"({"kind":"proxies","name":"all"})");
+            assert(p_ok.find("200 OK") != std::string::npos);
+
+            std::string p_deny = http_exchange_close(port,
+                "POST /api/proxy/provider/update HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Session-Id: " + maint_sid +
+                "\r\nContent-Type: application/json\r\nContent-Length: 31\r\nConnection: close\r\n\r\n"
+                R"({"kind":"proxies","name":"all"})");
+            assert(p_deny.find("401 Unauthorized") != std::string::npos);
+
+            std::string m_ok = http_exchange_close(port,
+                "POST /api/proxy/maintenance HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Session-Id: " + maint_sid +
+                "\r\nContent-Type: application/json\r\nContent-Length: 25\r\nConnection: close\r\n\r\n"
+                R"({"action":"flush_fakeip"})");
+            assert(m_ok.find("200 OK") != std::string::npos);
+
+            std::string m_deny = http_exchange_close(port,
+                "POST /api/proxy/maintenance HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Session-Id: " + prov_sid +
+                "\r\nContent-Type: application/json\r\nContent-Length: 25\r\nConnection: close\r\n\r\n"
+                R"({"action":"flush_fakeip"})");
+            assert(m_deny.find("401 Unauthorized") != std::string::npos);
+        }
+
+        // WS ticket issued to write_sid grants ws_can_write (set_poll_ms succeeds); ro_sid ticket denies it
+        auto get_ticket = [&](const std::string& sid) {
+            std::string tr = http_exchange_close(port,
+                "POST /api/ws-ticket HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Session-Id: " + sid +
+                "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            assert(tr.find("200 OK") != std::string::npos);
+            size_t bp = tr.find("\r\n\r\n");
+            assert(bp != std::string::npos);
+            auto tk = sm::json_extract_string_field(tr.substr(bp + 4), "ticket");
+            assert(tk.has_value());
+            return *tk;
+        };
+
+        auto ws_try_set_poll = [&](const std::string& ticket, int target_ms) {
+            sm::UniqueFd fd(::socket(AF_INET, SOCK_STREAM, 0));
+            assert(static_cast<bool>(fd));
+            sockaddr_in sa{};
+            sa.sin_family = AF_INET;
+            sa.sin_port = htons(port);
+            ::inet_pton(AF_INET, "127.0.0.1", &sa.sin_addr);
+            assert(::connect(fd.get(), reinterpret_cast<sockaddr*>(&sa), sizeof(sa)) == 0);
+            std::string wreq =
+                "GET /ws?ticket=" + ticket + " HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                "Upgrade: websocket\r\nConnection: Upgrade\r\n"
+                "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n";
+            assert(::send(fd.get(), wreq.c_str(), wreq.size(), 0) > 0);
+            std::string rx;
+            char b[8192];
+            for (int i = 0; i < 20; ++i) {
+                struct pollfd pfd{fd.get(), POLLIN, 0};
+                if (::poll(&pfd, 1, 100) > 0) {
+                    ssize_t n = ::recv(fd.get(), b, sizeof(b), 0);
+                    if (n > 0) rx.append(b, static_cast<size_t>(n));
+                    if (rx.find("\"type\":\"hello\"") != std::string::npos) break;
+                }
+            }
+            assert(rx.find("101 Switching Protocols") != std::string::npos);
+            ws_send_masked_text(fd.get(), "{\"cmd\":\"set_poll_ms\",\"poll_ms\":" + std::to_string(target_ms) + "}");
+            for (int i = 0; i < 15 && eng.poll_ms() != target_ms; ++i) {
+                ::usleep(20000);
+            }
+        };
+
+        std::string wr_ticket = get_ticket(write_sid);
+        ws_try_set_poll(wr_ticket, 750);
+        assert(eng.poll_ms() == 750);
+
+        std::string ro_ticket = get_ticket(ro_sid);
+        ws_try_set_poll(ro_ticket, 950);
+        assert(eng.poll_ms() == 750);
+
+        eng.stop();
+        srv.stop();
+        srv_thread.join();
+
+        if (orig_path.empty()) ::unsetenv("PATH");
+        else ::setenv("PATH", orig_path.c_str(), 1);
+        ::unlink(ubin.c_str());
+        ::rmdir(udir.c_str());
+    }
+
+    stop_mock.store(true, std::memory_order_release);
+    mock_thr.join();
+    std::printf("[PASS] test_wave1_fixes\n");
+}
+
 }  // namespace
 
 int main() {
@@ -2914,6 +3342,7 @@ int main() {
     test_p0_security_and_bugfixes();
     test_proxy_geo();
     test_proxy_geo_http_and_watchdog();
+    test_wave1_fixes();
     std::printf("ALL C++ DAEMON TESTS PASSED!\n");
     return 0;
 }

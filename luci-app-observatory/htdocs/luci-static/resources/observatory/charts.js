@@ -56,6 +56,8 @@ function getObsThemeColors() {
 	_cachedObsThemeKey = themeKey;
 	_cachedObsThemeColors = {
 		pal: pal,
+		dark: !!pal.dark,
+		series: pal.series || [],
 		line: readVar('--obs-line', pal.grid),
 		line2: readVar('--obs-line2', pal.zeroAxis),
 		text: readVar('--obs-text', pal.text),
