@@ -410,12 +410,25 @@ ConntrackCollector::FileStatSig ConntrackCollector::stat_file_sig(const char* pa
 
 ConntrackCollector::ConntrackCollector() = default;
 
-void ConntrackCollector::configure_clash(std::string url_or_hostport, std::string secret) {
+void ConntrackCollector::configure_clash(std::string url_or_hostport, std::string secret, bool monitoring_enabled) {
     std::lock_guard<std::mutex> lk(mu_);
+    const bool reconfigured = cfg_clash_url_ != url_or_hostport || cfg_clash_secret_ != secret ||
+                              cfg_clash_monitor_enabled_ != monitoring_enabled;
     cfg_clash_url_ = std::move(url_or_hostport);
     cfg_clash_secret_ = std::move(secret);
+    cfg_clash_monitor_enabled_ = monitoring_enabled;
     last_clash_discover_ms_ = 0;
     clash_fail_until_ms_ = 0;
+    if (reconfigured || !monitoring_enabled) {
+        prev_clash_ts_ms_ = 0;
+        prev_clash_up_total_ = 0;
+        prev_clash_down_total_ = 0;
+    }
+    if (!monitoring_enabled) {
+        clash_host_.clear();
+        clash_port_ = 0;
+        clash_secret_.clear();
+    }
 }
 
 void ConntrackCollector::set_ctnetlink(CtNetlinkMonitor* mon) {
@@ -632,6 +645,16 @@ void ConntrackCollector::fetch_clash_connections_locked(
     out.clear();
     up_bps_out = 0.0;
     down_bps_out = 0.0;
+
+    if (!cfg_clash_monitor_enabled_) {
+        clash_host_.clear();
+        clash_port_ = 0;
+        clash_secret_.clear();
+        prev_clash_ts_ms_ = 0;
+        prev_clash_up_total_ = 0;
+        prev_clash_down_total_ = 0;
+        return;
+    }
 
     if (last_clash_discover_ms_ == 0 || (now_ms - last_clash_discover_ms_) >= 15000) {
         discover_clash_config_locked();
@@ -1619,10 +1642,14 @@ ConntrackSnapshot ConntrackCollector::collect(const FastSnapshot& fast,
     refresh_tunnel_endpoints_locked(mono_ms);
     tunnel_endpoints = known_tunnel_endpoints_;
     fetch_clash_connections_locked(mono_ms, clash_conns, clash_up_bps, clash_down_bps);
-    clash_host = clash_host_;
-    clash_port = clash_port_;
-    clash_connected = (mono_ms >= clash_fail_until_ms_ && !clash_conns.empty()) ||
-                      (prev_clash_ts_ms_ > 0 && (mono_ms - prev_clash_ts_ms_) < 5000);
+    const bool clash_monitor_enabled = cfg_clash_monitor_enabled_;
+    if (clash_monitor_enabled) {
+        clash_host = clash_host_;
+        clash_port = clash_port_;
+    }
+    clash_connected = clash_monitor_enabled &&
+                      ((mono_ms >= clash_fail_until_ms_ && !clash_conns.empty()) ||
+                       (prev_clash_ts_ms_ > 0 && (mono_ms - prev_clash_ts_ms_) < 5000));
 
     if (prev_ct_ts_ms_ > 0 && mono_ms > prev_ct_ts_ms_) {
         dt_sec = static_cast<double>(mono_ms - prev_ct_ts_ms_) / 1000.0;
@@ -1667,6 +1694,7 @@ ConntrackSnapshot ConntrackCollector::collect(const FastSnapshot& fast,
         clash_connected, clash_host, clash_port, clash_up_bps, clash_down_bps,
         wall_ms, mono_ms, dt_sec, &prev_flows_, max_flows);
 
+    snap.summary.clash_monitor_enabled = clash_monitor_enabled;
     snap.summary.ctnetlink_active = nl_active;
     snap.summary.ctnetlink_events = nl_events;
     snap.summary.ebpf_active = ebpf_active;
@@ -1699,6 +1727,8 @@ void ConntrackCollector::write_conntrack_json(JsonWriter& w, const ConntrackSnap
     w.kv_bool("ctnetlink_active", snap.summary.ctnetlink_active);
     w.kv_uint("ctnetlink_events", snap.summary.ctnetlink_events);
     w.kv_bool("ebpf_active", snap.summary.ebpf_active);
+    w.kv_bool("clash_monitor_enabled", snap.summary.clash_monitor_enabled);
+    w.kv_bool("monitoring_enabled", snap.summary.clash_monitor_enabled);
     w.kv_bool("clash_connected", snap.summary.clash_connected);
     w.kv_string("clash_api_host", snap.summary.clash_api_host);
     w.kv_uint("clash_api_port", snap.summary.clash_api_port);

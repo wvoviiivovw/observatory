@@ -215,11 +215,6 @@ return baseclass.extend({
 					diagEl.appendChild(badge);
 				});
 			}
-			var clashEl = document.getElementById('sm-settings-clash-diag');
-			if (clashEl) {
-				clashEl.innerHTML = '';
-				clashEl.appendChild(buildSettingsClashStatusEl(r));
-			}
 			if (r.dns_log_enabled !== undefined) {
 				var dnsEl = document.getElementById('sm-settings-dns-chk');
 				if (dnsEl && document.activeElement !== dnsEl && !dnsEl._smDirty)
@@ -238,23 +233,6 @@ return baseclass.extend({
 			if (qosSelEl && document.activeElement !== qosSelEl && !qosSelEl._smDirty && cfg.qos_engine !== undefined) {
 				qosSelEl.value = cfg.qos_engine || 'auto';
 			}
-			var clashUrlEl = document.getElementById('sm-settings-clash-url');
-			if (clashUrlEl && document.activeElement !== clashUrlEl && !clashUrlEl._smDirty && cfg.clash_api_url !== undefined)
-				clashUrlEl.value = cfg.clash_api_url || '';
-			var clashSecretEl = document.getElementById('sm-settings-clash-secret');
-			var secretSet = !!(cfg.clash_secret_set !== undefined ? cfg.clash_secret_set : r.clash_secret_set);
-			if (clashSecretEl) {
-				clashSecretEl._smSecretSet = secretSet;
-				if (document.activeElement !== clashSecretEl && !clashSecretEl._smDirty && !clashSecretEl._smClear) {
-					clashSecretEl.value = '';
-					clashSecretEl.placeholder = secretSet ? '•••••••• (сохранён)' : 'Secret (если настроен)';
-				}
-			}
-			var clashSecretClearBtn = document.getElementById('sm-settings-clash-secret-clear');
-			if (clashSecretClearBtn) {
-				clashSecretClearBtn.style.display = (secretSet || (clashSecretEl && clashSecretEl.value !== '')) ? '' : 'none';
-			}
-
 			function syncAlertSwitch(id, key) {
 				var el = document.getElementById(id);
 				if (el && document.activeElement !== el && !el._smDirty && cfg[key] !== undefined)
@@ -322,60 +300,6 @@ return baseclass.extend({
 				if (curQos === o.v) opt.selected = true;
 				return opt;
 			}));
-
-			var initClashUrl = (curCfg.clash_api_url !== undefined ? curCfg.clash_api_url : r.clash_api_url) || '';
-			var initClashSecretSet = !!(curCfg.clash_secret_set !== undefined ? curCfg.clash_secret_set : r.clash_secret_set);
-
-			var clashUrlIn = E('input', {
-				'type': 'text',
-				'id': 'sm-settings-clash-url',
-				'class': 'obs-inp obs-mono',
-				'style': 'width:100%;',
-				'placeholder': 'http://192.168.1.1:9090 (автоопределение, если пусто)',
-				'value': initClashUrl
-			});
-			clashUrlIn.addEventListener('input', function() { clashUrlIn._smDirty = true; });
-
-			var clashSecretIn = E('input', {
-				'type': 'password',
-				'id': 'sm-settings-clash-secret',
-				'class': 'obs-inp obs-mono',
-				'placeholder': initClashSecretSet ? '•••••••• (сохранён)' : 'Secret (если настроен)',
-				'value': '',
-				'autocomplete': 'off'
-			});
-			clashSecretIn._smSecretSet = initClashSecretSet;
-
-			var clashSecretToggleBtn = E('button', {
-				'type': 'button',
-				'class': 'obs-chip',
-				'click': function() {
-					var isPwd = clashSecretIn.type === 'password';
-					clashSecretIn.type = isPwd ? 'text' : 'password';
-					clashSecretToggleBtn.textContent = isPwd ? 'Скрыть' : 'Показать';
-				}
-			}, 'Показать');
-
-			var clashSecretClearBtn = E('button', {
-				'type': 'button',
-				'id': 'sm-settings-clash-secret-clear',
-				'class': 'obs-chip danger',
-				'style': initClashSecretSet ? '' : 'display:none;',
-				'title': 'Очистить сохранённый Clash API Secret',
-				'click': function() {
-					clashSecretIn.value = '';
-					clashSecretIn._smDirty = false;
-					clashSecretIn._smClear = true;
-					clashSecretIn.placeholder = 'Secret (если настроен)';
-					saveSettingsConfig(false, { clearClashSecret: true });
-				}
-			}, 'Очистить');
-
-			clashSecretIn.addEventListener('input', function() {
-				clashSecretIn._smDirty = true;
-				clashSecretIn._smClear = false;
-				clashSecretClearBtn.style.display = (clashSecretIn._smSecretSet || clashSecretIn.value !== '') ? '' : 'none';
-			});
 
 			var alertsEnabledSw = makeSwitchBtn({
 				id: 'sm-settings-alerts-enabled',
@@ -449,13 +373,9 @@ return baseclass.extend({
 			});
 			alertCtIn.addEventListener('input', function() { alertCtIn._smDirty = true; });
 
-			function saveSettingsConfig(disableFlowOffloading, saveOpts) {
+			function saveSettingsConfig(disableFlowOffloading) {
 				var newPoll = Number(ctx.state.pollMs) || 2000;
 				var histPath = historyPathIn.value.trim() || '/tmp/observatory_history.json';
-				var clashUrlVal = clashUrlIn.value.trim();
-				var clearSecret = !!((saveOpts && saveOpts.clearClashSecret) || clashSecretIn._smClear);
-				var secretModified = !!clashSecretIn._smDirty && clashSecretIn.value !== '';
-				var clashSecretVal = secretModified ? clashSecretIn.value : undefined;
 				var webhookUrlVal = alertWebhookIn.value.trim();
 				if (webhookUrlVal !== '' && !/^https?:\/\/[^\s]+$/i.test(webhookUrlVal)) {
 					ui.addNotification(null, E('p', 'Webhook URL должен начинаться с http:// или https://'), 'warning');
@@ -472,17 +392,14 @@ return baseclass.extend({
 					alert_doh_threshold: Math.max(1, Math.min(1000, parseInt(alertDohIn.value, 10) || 5)),
 					alert_ct_pct: Math.max(10, Math.min(100, parseInt(alertCtIn.value, 10) || 80))
 				};
-				if (clearSecret) {
-					extraOpts.clear_clash_secret = true;
-				}
 				api.callSetConfig(
 					!!dnsSw._smChecked,
 					!!acctSw._smChecked,
 					newPoll,
 					histPath,
 					!!disableFlowOffloading,
-					clashUrlVal,
-					clashSecretVal,
+					undefined,
+					undefined,
 					extraOpts
 				).then(function(res) {
 					if (res && res.ok === false) {
@@ -496,14 +413,6 @@ return baseclass.extend({
 					dnsSw._smDirty = false;
 					historyPathIn._smDirty = false;
 					qosEngineSel._smDirty = false;
-					clashUrlIn._smDirty = false;
-					clashSecretIn._smDirty = false;
-					clashSecretIn._smClear = false;
-					var nextSecretSet = clearSecret ? false : (secretModified ? true : !!clashSecretIn._smSecretSet);
-					clashSecretIn._smSecretSet = nextSecretSet;
-					clashSecretIn.value = '';
-					clashSecretIn.placeholder = nextSecretSet ? '•••••••• (сохранён)' : 'Secret (если настроен)';
-					clashSecretClearBtn.style.display = nextSecretSet ? '' : 'none';
 					alertsEnabledSw._smDirty = false;
 					alertSyslogSw._smDirty = false;
 					alertWebhookIn._smDirty = false;
@@ -512,16 +421,10 @@ return baseclass.extend({
 					alertRttIn._smDirty = false;
 					alertDohIn._smDirty = false;
 					alertCtIn._smDirty = false;
-					var cfgPatch = Object.assign({
-						clash_api_url: clashUrlVal,
-						clash_secret_set: nextSecretSet
-					}, extraOpts);
-					delete cfgPatch.clear_clash_secret;
-					ctx.state.config = Object.assign(ctx.state.config || {}, cfgPatch);
+					ctx.state.config = Object.assign(ctx.state.config || {}, extraOpts);
 					if (ctx.state.snapshot) {
-						ctx.state.snapshot.config = Object.assign(ctx.state.snapshot.config || {}, cfgPatch);
+						ctx.state.snapshot.config = Object.assign(ctx.state.snapshot.config || {}, extraOpts);
 					}
-					ctx.state.proxyData = null;
 					if (res && res.status) {
 						ctx.state.routerStatus = res.status;
 						if (ctx.state.snapshot) ctx.state.snapshot.router = res.status;
@@ -943,10 +846,10 @@ return baseclass.extend({
 				])
 			]));
 
-			// ==================== Section 4: Прокси и алерты демона ====================
+			// ==================== Section 4: Алерты демона ====================
 			var secProxyAlerts = E('section', { 'class': 'obs-panel obs-set-section', 'data-set-cat': 'proxy_alerts', 'id': 'obs-set-sec-proxy-alerts' }, [
 				E('div', { 'class': 'obs-panel-head' }, [
-					E('span', { 'class': 'obs-label' }, 'Прокси и алерты демона'),
+					E('span', { 'class': 'obs-label' }, 'Алерты демона'),
 					E('div', { 'class': 'right' }, [
 						E('button', {
 							'type': 'button',
@@ -955,22 +858,17 @@ return baseclass.extend({
 						}, 'Применить и сохранить')
 					])
 				]),
-				E('div', { 'id': 'sm-settings-clash-diag' }, [buildSettingsClashStatusEl(r)]),
 				makeSettingRow(
-					'Clash / Mihomo API URL',
-					'Адрес REST-контроллера Clash / Sing-box. Оставьте пустым для автоматического определения.',
-					clashUrlIn,
-					{ stacked: true }
-				),
-				makeSettingRow(
-					'Clash API Secret',
-					'Bearer-токен для авторизации в контроллере. Сохранённый секрет не передаётся обратно в браузер.',
-					E('div', { 'class': 'obs-set-input-row' }, [
-						clashSecretIn,
-						clashSecretToggleBtn,
-						clashSecretClearBtn
-					]),
-					{ stacked: true }
+					'Clash API и мониторинг прокси',
+					'URL, Secret и отключение мониторинга находятся в Proxy → API, ядро и DNS.',
+					E('button', {
+						'type': 'button',
+						'class': 'obs-btn ghost',
+						'click': function() {
+							ctx.state.proxySubTab = 'core';
+							ctx.switchTab('proxy');
+						}
+					}, 'Открыть настройки Proxy')
 				),
 				makeSettingRow(
 					'Движок алертов в демоне',
@@ -1277,7 +1175,7 @@ return baseclass.extend({
 				{ id: 'ui', label: 'Оформление и интерфейс' },
 				{ id: 'polling', label: 'Опрос и хранение' },
 				{ id: 'telemetry', label: 'Телеметрия, DNS и QoS' },
-				{ id: 'proxy_alerts', label: 'Прокси и алерты демона' },
+				{ id: 'proxy_alerts', label: 'Алерты демона' },
 				{ id: 'system', label: 'Система и пакеты' }
 			];
 

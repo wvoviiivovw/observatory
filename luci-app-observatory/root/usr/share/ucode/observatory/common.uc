@@ -483,15 +483,20 @@ function read_observatory_proxy_settings() {
 	let cur = uci.cursor();
 	let api_url = '';
 	let secret = '';
+	let monitoring_enabled = true;
 	if (cur && cur.load('observatory')) {
 		let u = uci_get_safe(cur, 'observatory', 'settings', 'clash_api_url');
 		let s = uci_get_safe(cur, 'observatory', 'settings', 'clash_secret');
+		let m = uci_get_safe(cur, 'observatory', 'settings', 'clash_monitor_enabled');
 		if (u != null) api_url = trim('' + u);
 		if (s != null) secret = trim('' + s);
+		if (m != null) monitoring_enabled = (trim('' + m) != '0');
 	}
 	return {
 		clash_api_url: api_url,
-		clash_secret: secret
+		clash_secret: secret,
+		clash_monitor_enabled: monitoring_enabled ? '1' : '0',
+		monitoring_enabled: monitoring_enabled
 	};
 }
 

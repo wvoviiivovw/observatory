@@ -1986,6 +1986,108 @@ void test_proxy_api_and_ws_channel() {
         assert(saw_proxy_live);
     }
 
+    // 11) clash_monitor_enabled: absent/default true, disabled means zero Clash requests,
+    //     flag-only updates preserve credentials, and re-enable restores polling.
+    {
+        sm::ProxyApiClient default_cli;
+        assert(default_cli.monitoring_enabled());
+        default_cli.configure("http://127.0.0.1:" + std::to_string(clash_port), "test_secret_123");
+        assert(default_cli.monitoring_enabled());
+
+        const std::string saved_url = "http://127.0.0.1:" + std::to_string(clash_port);
+        eng.apply_set_config_json(R"({"clash_monitor_enabled":false})");
+        assert(!eng.proxy_api().monitoring_enabled());
+        assert(eng.proxy_api().configured_url() == saved_url);
+        assert(eng.proxy_api().configured_secret() == "test_secret_123");
+
+        // Let any request that was already in flight before the toggle finish before sampling counters.
+        ::usleep(150000);
+        size_t disabled_req_count = 0;
+        {
+            std::lock_guard<std::mutex> lk(req_mu);
+            disabled_req_count = seen_requests.size();
+        }
+        const int disabled_conn_polls = conn_polls.load();
+
+        std::string disabled_rules = http_auth_get("/api/proxy/rules");
+        assert(disabled_rules.find("\"ok\":false") != std::string::npos);
+        assert(disabled_rules.find("\"monitoring_enabled\":false") != std::string::npos);
+        assert(disabled_rules.find("\"status\":\"disabled\"") != std::string::npos);
+        assert(disabled_rules.find("\"total\":0") != std::string::npos);
+
+        std::string disabled_providers = http_auth_get("/api/proxy/providers");
+        assert(disabled_providers.find("\"monitoring_enabled\":false") != std::string::npos);
+        assert(disabled_providers.find("\"proxy_providers\":[]") != std::string::npos);
+
+        std::string disabled_live = http_auth_get("/api/proxy/live?include_ring=1");
+        assert(disabled_live.find("\"ok\":false") != std::string::npos);
+        assert(disabled_live.find("\"monitoring_enabled\":false") != std::string::npos);
+        assert(disabled_live.find("\"clash_monitor_enabled\":false") != std::string::npos);
+        assert(disabled_live.find("\"status\":\"disabled\"") != std::string::npos);
+        assert(disabled_live.find("\"total_dl_bytes\":0") != std::string::npos);
+        assert(disabled_live.find("\"total_ul_bytes\":0") != std::string::npos);
+        assert(disabled_live.find("\"active_connections\":0") != std::string::npos);
+        assert(disabled_live.find("\"ring\":[]") != std::string::npos);
+        assert(eng.proxy_api().build_live_ring_json().find("\"ring\":[]") != std::string::npos);
+
+        size_t disabled_stream_frames = 0;
+        std::stop_source disabled_stream_stop;
+        auto disabled_stream_rc = eng.proxy_api().stream_traffic_live(
+            disabled_stream_stop.get_token(), [&](std::string&&) { ++disabled_stream_frames; });
+        assert(disabled_stream_rc == sm::ProxyApiClient::TrafficStreamStatus::Stopped);
+        assert(disabled_stream_frames == 0);
+
+        std::string disabled_proxy = http_auth_post(
+            "/api/rpc", R"({"method":"getProxyData","params":{}})");
+        assert(disabled_proxy.find("\"monitoring_enabled\":false") != std::string::npos);
+        assert(disabled_proxy.find("\"status\":\"disabled\"") != std::string::npos);
+        assert(disabled_proxy.find(saved_url) != std::string::npos);
+        assert(disabled_proxy.find("\"has_secret\":true") != std::string::npos);
+
+        sm::ConntrackCollector gated_ct;
+        gated_ct.configure_clash(saved_url, "test_secret_123", false);
+        sm::FastSnapshot empty_fast;
+        sm::DnsLogCollector empty_dns;
+        auto disabled_snap = gated_ct.collect(empty_fast, empty_dns);
+        assert(!disabled_snap.summary.clash_monitor_enabled);
+        assert(!disabled_snap.summary.clash_connected);
+        assert(disabled_snap.summary.clash_api_host.empty());
+        assert(disabled_snap.summary.clash_api_port == 0);
+        assert(disabled_snap.summary.clash_up_bps == 0.0);
+        assert(disabled_snap.summary.clash_down_bps == 0.0);
+        assert(disabled_snap.summary.clash_conns_count == 0);
+        sm::JsonWriter disabled_ct_json;
+        sm::ConntrackCollector::write_conntrack_json(disabled_ct_json, disabled_snap);
+        assert(disabled_ct_json.view().find("\"clash_monitor_enabled\":false") != std::string_view::npos);
+        assert(disabled_ct_json.view().find("\"monitoring_enabled\":false") != std::string_view::npos);
+
+        {
+            std::lock_guard<std::mutex> lk(req_mu);
+            assert(seen_requests.size() == disabled_req_count);
+        }
+        assert(conn_polls.load() == disabled_conn_polls);
+
+        eng.apply_set_config_json(R"({"clash_monitor_enabled":"true"})");
+        assert(eng.proxy_api().monitoring_enabled());
+        assert(eng.proxy_api().configured_url() == saved_url);
+        assert(eng.proxy_api().configured_secret() == "test_secret_123");
+        std::string reenabled_rules = http_auth_get("/api/proxy/rules");
+        assert(reenabled_rules.find("\"ok\":true") != std::string::npos);
+        assert(reenabled_rules.find("\"total\":7") != std::string::npos);
+
+        gated_ct.configure_clash(saved_url, "test_secret_123");
+        auto reenabled_snap = gated_ct.collect(empty_fast, empty_dns);
+        assert(reenabled_snap.summary.clash_monitor_enabled);
+        assert(reenabled_snap.summary.clash_connected);
+        assert(reenabled_snap.summary.clash_api_host == "127.0.0.1");
+        assert(reenabled_snap.summary.clash_api_port == clash_port);
+        assert(conn_polls.load() > disabled_conn_polls);
+        {
+            std::lock_guard<std::mutex> lk(req_mu);
+            assert(seen_requests.size() > disabled_req_count);
+        }
+    }
+
     eng.stop();
     srv.stop();
     srv_thread.join();

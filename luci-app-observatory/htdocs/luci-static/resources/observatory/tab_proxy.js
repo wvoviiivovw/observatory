@@ -19,8 +19,42 @@ return baseclass.extend({
 			return ctx.state.proxySubTab || 'overview';
 		}
 
+		function isClashMonitoringEnabled(data) {
+			var snapCfg = (ctx.state.snapshot && ctx.state.snapshot.config) || {};
+			var stateCfg = ctx.state.config || {};
+			var current = ctx.state.proxyData || {};
+			var values = [
+				data && data.monitoring_enabled,
+				data && data.status && data.status.monitoring_enabled,
+				data && data.config && data.config.monitoring_enabled,
+				data && data.config && data.config.clash_monitor_enabled,
+				snapCfg.monitoring_enabled,
+				snapCfg.clash_monitor_enabled,
+				stateCfg.monitoring_enabled,
+				stateCfg.clash_monitor_enabled,
+				current.monitoring_enabled,
+				current.status && current.status.monitoring_enabled,
+				current.config && current.config.monitoring_enabled,
+				current.config && current.config.clash_monitor_enabled
+			];
+			for (var i = 0; i < values.length; i++) {
+				var v = values[i];
+				if (v === undefined || v === null || v === '') continue;
+				return !(v === false || v === 0 || v === '0' || v === 'false' || v === 'off');
+			}
+			return true;
+		}
+
+		function openProxyCore() {
+			ctx.state.proxySubTab = 'core';
+			if (ctx.state.activeTab === 'proxy')
+				switchProxySubTab('core');
+			else
+				ctx.switchTab('proxy');
+		}
+
 		function recordProxyHistoryFallback(data) {
-			if (!data || !data.summary) return;
+			if (!isClashMonitoringEnabled(data) || !data || !data.summary) return;
 			var cs = data.status || {};
 			if (!cs.reachable || cs.auth_ok === false) return;
 			if (!Array.isArray(ctx.state.proxyHistory)) ctx.state.proxyHistory = [];
@@ -42,12 +76,37 @@ return baseclass.extend({
 		}
 
 		function fetchProxyData(force) {
-		if (ctx.proxyInFlight && !force) return;
+		var monitoringEnabled = isClashMonitoringEnabled();
+		if (api.setProxyMonitoringEnabled) api.setProxyMonitoringEnabled(monitoringEnabled);
+		if (!monitoringEnabled) {
+			ctx.proxyFetchSeq = (Number(ctx.proxyFetchSeq) || 0) + 1;
+			ctx.proxyInFlight = false;
+			ctx.state.proxyLoading = false;
+			ctx.state.proxyError = null;
+			var prev = ctx.state.proxyData || {};
+			var neutralStatus = Object.assign({}, prev.status || {}, {
+				reachable: false,
+				auth_ok: null,
+				error: null,
+				monitoring_enabled: false
+			});
+			ctx.state.proxyData = Object.assign({}, prev, {
+				monitoring_enabled: false,
+				status: neutralStatus,
+				summary: { active_connections: 0, dl_bps: 0, ul_bps: 0, total_dl_bytes: 0, total_ul_bytes: 0, memory_inuse: 0 },
+				groups: [], connections: [], by_client: [], by_outbound: [], by_rule: []
+			});
+			ctx.state.proxyHistory = [];
+			if (ctx.state.activeTab === 'proxy') updateProxyInPlace(ctx.contentEl, ctx.state.proxyData);
+			return Promise.resolve(ctx.state.proxyData);
+		}
+		if (ctx.proxyInFlight && !force) return Promise.resolve(ctx.state.proxyData);
 		ctx.proxyInFlight = true;
-		var mySeq = ++ctx.proxyFetchSeq;
+		ctx.proxyFetchSeq = (Number(ctx.proxyFetchSeq) || 0) + 1;
+		var mySeq = ctx.proxyFetchSeq;
 		if (!ctx.state.proxyData) ctx.state.proxyLoading = true;
-		api.callGetProxyData().then(function(res) {
-			if (!ctx.root.isConnected || mySeq !== ctx.proxyFetchSeq) return;
+		return api.callGetProxyData().then(function(res) {
+			if (!ctx.root.isConnected || mySeq !== ctx.proxyFetchSeq) return null;
 			ctx.proxyInFlight = false;
 			ctx.state.proxyLoading = false;
 			if (res && typeof res === 'object') {
@@ -59,17 +118,20 @@ return baseclass.extend({
 			}
 			if (ctx.state.activeTab === 'proxy')
 				updateProxyInPlace(ctx.contentEl, ctx.state.proxyData);
+			return res;
 		}).catch(function(err) {
-			if (!ctx.root.isConnected || mySeq !== ctx.proxyFetchSeq) return;
+			if (!ctx.root.isConnected || mySeq !== ctx.proxyFetchSeq) return null;
 			ctx.proxyInFlight = false;
 			ctx.state.proxyLoading = false;
 			ctx.state.proxyError = err ? err.message : 'Ошибка вызова getProxyData';
 			if (ctx.state.activeTab === 'proxy')
 				updateProxyInPlace(ctx.contentEl, ctx.state.proxyData);
+			return null;
 		});
 	}
 
 		function fetchProxyRules(force) {
+			if (!isClashMonitoringEnabled()) return Promise.resolve(ctx.state.proxyRulesData);
 			if (ctx.proxyRulesInFlight && !force) return;
 			ctx.proxyRulesInFlight = true;
 			ctx.state.proxyRulesLoading = true;
@@ -93,6 +155,7 @@ return baseclass.extend({
 		}
 
 		function fetchProxyProviders(force) {
+			if (!isClashMonitoringEnabled()) return Promise.resolve(ctx.state.proxyProvidersData);
 			if (ctx.proxyProvidersInFlight && !force) return;
 			ctx.proxyProvidersInFlight = true;
 			ctx.state.proxyProvidersLoading = true;
@@ -116,6 +179,7 @@ return baseclass.extend({
 		}
 
 		function fetchProxyLogs(force) {
+			if (!isClashMonitoringEnabled()) return Promise.resolve(ctx.state.proxyLogsData);
 			if (ctx.proxyLogsInFlight && !force) return;
 			ctx.proxyLogsInFlight = true;
 			ctx.state.proxyLogsLoading = true;
@@ -140,6 +204,10 @@ return baseclass.extend({
 		}
 
 		function runTestDomain() {
+			if (!isClashMonitoringEnabled()) {
+				ui.addNotification(null, E('p', 'Мониторинг Clash API отключён'), 'info');
+				return;
+			}
 			var target = String(ctx.state.proxyTestTarget || '').trim();
 			var qtype = ctx.state.proxyTestQtype || 'A';
 			if (!target) return;
@@ -172,6 +240,7 @@ return baseclass.extend({
 			fetchTrubaStatus: fetchTrubaStatus,
 			fetchTrubaConfig: fetchTrubaConfig,
 			fetchTrubaCatalog: fetchTrubaCatalog,
+			isClashMonitoringEnabled: isClashMonitoringEnabled,
 			switchProxySubTab: function(id) { switchProxySubTab(id); }
 		};
 
@@ -183,7 +252,7 @@ return baseclass.extend({
 					{ id: 'nodes', label: 'Узлы и подписки' },
 					{ id: 'geo', label: 'Списки и Geo' },
 					{ id: 'devices', label: 'Устройства' },
-					{ id: 'core', label: 'Ядро и DNS' },
+					{ id: 'core', label: 'API, ядро и DNS' },
 					{ id: 'rules', label: 'Правила и тест' },
 					{ id: 'providers', label: 'Провайдеры' },
 					{ id: 'logs', label: 'Логи' }
@@ -191,6 +260,7 @@ return baseclass.extend({
 			}
 			return [
 				{ id: 'overview', label: 'Обзор и сессии' },
+				{ id: 'core', label: 'Clash API' },
 				{ id: 'rules', label: 'Правила и тест' },
 				{ id: 'providers', label: 'Провайдеры' },
 				{ id: 'logs', label: 'Логи' }
@@ -263,13 +333,24 @@ return baseclass.extend({
 		}
 
 		function fetchTrubaConfig(force) {
-			if (ctx.state.trubaConfigLoading && !force) return;
+			if (ctx.state.trubaConfigLoading && !force)
+				return ctx.state.trubaConfigPromise || Promise.resolve(ctx.state.trubaConfig);
+			var requestId = (Number(ctx.state.trubaConfigRequestId) || 0) + 1;
+			ctx.state.trubaConfigRequestId = requestId;
 			ctx.state.trubaConfigLoading = true;
-			truba_api.getConfig().then(function(res) {
+			var requestPromise = Promise.resolve().then(function() {
+				return truba_api.getConfig();
+			}).then(function(res) {
+				if (requestId !== ctx.state.trubaConfigRequestId) return null;
 				ctx.state.trubaConfigLoading = false;
-				if (!ctx.root.isConnected) return;
-				if (res && typeof res === 'object' && res.ok !== false) {
+				if (!ctx.root.isConnected) return res;
+				if (!res || typeof res !== 'object' || Array.isArray(res) || res.ok === false) {
+					var responseErr = String((res && (res.error || res.message)) || 'Пустой или некорректный ответ getConfig');
+					ctx.state.trubaConfigError = responseErr;
+					ui.addNotification(null, E('p', 'Не удалось обновить конфигурацию truba-proxy: ' + responseErr), 'danger');
+				} else {
 					ctx.state.trubaConfig = res;
+					ctx.state.trubaConfigError = null;
 					ctx.state.trubaConfigSeq = (Number(ctx.state.trubaConfigSeq) || 0) + 1;
 				}
 				if (ctx.state.activeTab === 'proxy') {
@@ -277,9 +358,18 @@ return baseclass.extend({
 					if (getProxySubTab() !== 'overview')
 						renderSubTabPanel();
 				}
-			}).catch(function() {
+				return res;
+			}).catch(function(err) {
+				if (requestId !== ctx.state.trubaConfigRequestId) return null;
 				ctx.state.trubaConfigLoading = false;
+				var errText = String((err && err.message) || err || 'Ошибка вызова getConfig');
+				ctx.state.trubaConfigError = errText;
+				if (ctx.root.isConnected)
+					ui.addNotification(null, E('p', 'Ошибка обновления конфигурации truba-proxy: ' + errText), 'danger');
+				return { ok: false, error: errText };
 			});
+			ctx.state.trubaConfigPromise = requestPromise;
+			return requestPromise;
 		}
 
 		function fetchTrubaCatalog(force) {
@@ -402,7 +492,7 @@ return baseclass.extend({
 				subHost.appendChild(proxy_geo_ui.buildProxyGeoPanel(ctx, panelHelpers));
 			} else if (subTab === 'devices' && ctx.state.trubaAvailable) {
 				subHost.appendChild(proxy_settings_ui.buildProxyDevicesPanel(ctx, panelHelpers));
-			} else if (subTab === 'core' && ctx.state.trubaAvailable) {
+			} else if (subTab === 'core') {
 				subHost.appendChild(proxy_settings_ui.buildProxyCoreSettingsPanel(ctx, panelHelpers));
 			} else if (subTab === 'rules') {
 				var rPanel = proxy_panels.buildProxyRulesPanel(ctx, panelHelpers);
@@ -471,7 +561,7 @@ return baseclass.extend({
 				fetchProxyProviders(false);
 			else if (ctx.state.proxySubTab === 'logs' && !ctx.state.proxyLogsData && !ctx.state.proxyLogsLoading)
 				fetchProxyLogs(false);
-			else if ((ctx.state.proxySubTab === 'sections' || ctx.state.proxySubTab === 'nodes' || ctx.state.proxySubTab === 'geo' || ctx.state.proxySubTab === 'devices' || ctx.state.proxySubTab === 'core') && !ctx.state.trubaConfig && !ctx.state.trubaConfigLoading)
+			else if (ctx.state.trubaAvailable && (ctx.state.proxySubTab === 'sections' || ctx.state.proxySubTab === 'nodes' || ctx.state.proxySubTab === 'geo' || ctx.state.proxySubTab === 'devices' || ctx.state.proxySubTab === 'core') && !ctx.state.trubaConfig && !ctx.state.trubaConfigLoading)
 				fetchTrubaConfig(false);
 			renderSubTabPanel(rootNode);
 		}
@@ -566,6 +656,10 @@ function syncProxyPauseBadge(scopeNode) {
 	}
 
 function runProxyDelayTest(targetName) {
+		if (!isClashMonitoringEnabled()) {
+			ui.addNotification(null, E('p', 'Мониторинг Clash API отключён'), 'info');
+			return;
+		}
 		if (!targetName || ctx.state.proxyDelaysTesting[targetName]) return;
 		ctx.state.proxyDelaysTesting[targetName] = true;
 		if (ctx.state.activeTab === 'proxy')
@@ -609,6 +703,10 @@ function buildProxyClientMap(data) {
 	}
 
 		function runMaintenanceAction(action, label, btnEl) {
+			if (!isClashMonitoringEnabled()) {
+				ui.addNotification(null, E('p', 'Мониторинг Clash API отключён'), 'info');
+				return;
+			}
 			if (btnEl) btnEl.disabled = true;
 			api.callProxyMaintenance(action).then(function(res) {
 				if (btnEl) btnEl.disabled = false;
@@ -633,25 +731,35 @@ function buildProxyClientMap(data) {
 
 function buildProxyTopbarEl(data) {
 		var cs = (data && data.status) || {};
-		var engineLbl = [cs.engine, cs.pkg].filter(Boolean).join(' / ') || 'Proxy';
-		if (cs.version) {
-			var verStr = String(cs.version).trim();
-			engineLbl += ' ' + (/^\d/.test(verStr) ? ('v' + verStr) : verStr);
-		}
+		var tStat = ctx.state.trubaStatus || truba_api.getLastStatus() || {};
+		var tCfgG = (ctx.state.trubaConfig && ctx.state.trubaConfig.global) || {};
+		var isManaged = String(tCfgG.mode || tStat.mode || '') === 'managed';
+		var managedEngine = (isManaged && tStat.engine && typeof tStat.engine === 'object') ? tStat.engine : null;
+		var engineLbl = managedEngine
+			? (managedEngine.engine_variant || managedEngine.path || 'Managed sing-box')
+			: ([cs.engine, cs.pkg].filter(Boolean).join(' / ') || 'Proxy');
+		var verStr = String((managedEngine && managedEngine.version) || cs.version || '').trim();
+		if (verStr) engineLbl += ' ' + (/^v/i.test(verStr) ? verStr : (/^\d/.test(verStr) ? ('v' + verStr) : verStr));
+		if (managedEngine && managedEngine.version_family) engineLbl += ' [' + managedEngine.version_family + ']';
 
+		var monitoringEnabled = isClashMonitoringEnabled(data);
 		var stBadge;
-		if (!cs.detected && !cs.reachable) {
-			stBadge = E('span', { 'class': 'obs-pill dim' }, 'Не обнаружен');
+		if (!monitoringEnabled) {
+			stBadge = E('span', { 'class': 'obs-pill dim' }, 'Мониторинг Clash API отключён');
 		} else if (cs.reachable && cs.auth_ok !== false) {
 			stBadge = E('span', { 'class': 'obs-pill ok' }, 'Подключено');
 		} else if (cs.reachable && cs.auth_ok === false) {
 			stBadge = E('span', { 'class': 'obs-pill warn' }, 'Требуется Secret (401)');
+		} else if (isManaged) {
+			stBadge = E('span', { 'class': 'obs-pill warn', 'title': 'Недоступна только телеметрия/Clash API; это не означает отказ Managed-ядра' }, 'Телеметрия API недоступна');
+		} else if (!cs.detected && !cs.reachable) {
+			stBadge = E('span', { 'class': 'obs-pill dim' }, 'Не обнаружен');
 		} else {
-			stBadge = E('span', { 'class': 'obs-pill crit', 'title': 'Clash API недоступен — атрибуция прокси-потоков на вкладках Дашборд/Соединения работает в режиме «оценка»' }, 'Недоступен (оценка)');
+			stBadge = E('span', { 'class': 'obs-pill warn', 'title': 'Clash API недоступен — атрибуция прокси-потоков на вкладках Дашборд/Соединения работает в режиме «оценка»' }, 'API недоступен (оценка)');
 		}
 
 		var curMode = String(cs.mode || '').toLowerCase();
-		var apiReady = !!(cs.reachable && cs.auth_ok !== false);
+		var apiReady = !!(monitoringEnabled && cs.reachable && cs.auth_ok !== false);
 		var modeBtns = [
 			{ id: 'rule', label: 'Rule' },
 			{ id: 'global', label: 'Global' },
@@ -755,16 +863,13 @@ function buildProxyTopbarEl(data) {
 		var settingsBtn = E('button', {
 			'type': 'button',
 			'class': 'obs-btn ghost',
-			'click': function() { ctx.switchTab('settings'); }
+			'click': openProxyCore
 		}, 'Настроить API');
 
 		var trubaModePill = null;
 		var trubaApplyTopBtn = null;
 		var trubaDirectTopBtn = null;
 		if (ctx.state.trubaAvailable) {
-			var tCfgG = (ctx.state.trubaConfig && ctx.state.trubaConfig.global) || {};
-			var tStat = ctx.state.trubaStatus || truba_api.getLastStatus() || {};
-			var isManaged = (tCfgG.mode === 'managed');
 			var iModeTxt = String(tCfgG.intercept_mode || (tStat.low_ram_effective ? 'tproxy' : 'tun')).toUpperCase();
 			if (isManaged) {
 				trubaModePill = E('span', {
@@ -861,19 +966,29 @@ function buildProxyDiagCardEl(data, errText) {
 		var cs = (data && data.status) || {};
 		var zUrl = utils.resolveZashboardUrl(cs);
 		var isError = !!(errText && !data);
+		var monitoringEnabled = isClashMonitoringEnabled(data);
+		var tStat = ctx.state.trubaStatus || truba_api.getLastStatus() || {};
+		var tCfg = (ctx.state.trubaConfig && ctx.state.trubaConfig.global) || {};
+		var isManaged = String(tCfg.mode || tStat.mode || '') === 'managed';
 		var title;
 		var desc;
-		if (isError) {
-			title = 'Ошибка получения данных Proxy / Clash API';
+		if (!monitoringEnabled) {
+			title = 'Мониторинг Clash API отключён';
+			desc = 'Live/proxy-опросы и API-действия приостановлены. Managed-ядро не останавливается; настройки доступны в разделе Clash API / API, ядро и DNS.';
+		} else if (isError) {
+			title = 'Ошибка получения телеметрии Proxy / Clash API';
 			desc = String(errText);
 		} else if (cs.reachable && cs.auth_ok === false) {
 			title = 'Требуется авторизация Clash API (HTTP 401/403)';
-			desc = 'Контроллер отвечает по адресу ' + (cs.api_url || '—') + ', но отклоняет запросы без верного Secret. Укажите Clash API Secret в Настройках или откройте Zashboard.';
+			desc = 'Контроллер отвечает по адресу ' + (cs.api_url || '—') + ', но отклоняет запросы без верного Secret. Укажите Secret в настройках Proxy или откройте Zashboard.';
+		} else if (isManaged) {
+			title = 'Телеметрия / Clash API недоступны';
+			desc = 'Это не означает отказ Managed-ядра. Проверьте external-controller и Secret; фактическое ядро, его путь и состояние показаны в разделе API, ядро и DNS.' + (cs.error ? (' Ошибка API: ' + cs.error) : '');
 		} else if (!cs.detected) {
 			title = 'Proxy-движок с Clash API не обнаружен';
-			desc = 'Не найден запущенный sing-box / podkop / mihomo с включённым Clash API. Если контроллер работает на другом порту или IP, задайте Clash API URL в Настройках.';
+			desc = 'Не найден запущенный sing-box / podkop / mihomo с включённым Clash API. Если контроллер работает на другом порту или IP, задайте URL в настройках Proxy.';
 		} else {
-			title = 'Clash API временно недоступен';
+			title = 'Телеметрия / Clash API временно недоступны';
 			desc = 'Не удалось подключиться к ' + (cs.api_url || 'Clash API') + (cs.error ? (': ' + cs.error) : '. Проверьте конфигурацию external-controller и настройки API.');
 		}
 
@@ -881,23 +996,24 @@ function buildProxyDiagCardEl(data, errText) {
 			E('button', {
 				'type': 'button',
 				'class': 'obs-btn',
-				'click': function() { ctx.switchTab('settings'); }
-			}, 'Настроить API в Настройках'),
-			E('button', {
+				'click': openProxyCore
+			}, 'Настроить API в Proxy'),
+			monitoringEnabled ? E('button', {
 				'type': 'button',
 				'class': 'obs-btn ghost',
 				'click': function() { fetchProxyData(true); }
-			}, 'Повторить проверку'),
-			zUrl ? E('button', {
+			}, 'Повторить проверку') : null,
+			(monitoringEnabled && zUrl) ? E('button', {
 				'type': 'button',
 				'class': 'obs-btn ghost',
 				'click': function() { window.open(zUrl, '_blank', 'noopener,noreferrer'); }
 			}, 'Открыть Zashboard (/ui/)') : null
 		]);
+		var severity = !monitoringEnabled ? 'info' : (isError ? 'crit' : 'warn');
 
 		return E('div', { 'class': 'obs-panel', 'style': 'margin-bottom:14px;overflow:hidden;' }, [
-			E('div', { 'class': 'obs-alert ' + (isError ? 'crit' : 'warn') }, [
-				E('span', { 'class': 'sev' }, isError ? 'ERROR' : 'WARN'),
+			E('div', { 'class': 'obs-alert ' + severity }, [
+				E('span', { 'class': 'sev' }, !monitoringEnabled ? 'INFO' : (isError ? 'ERROR' : 'WARN')),
 				E('div', { 'style': 'flex:1;min-width:0;display:flex;flex-direction:column;gap:6px;' }, [
 					E('div', { 'style': 'font-weight:600;color:var(--obs-text);' }, title),
 					E('div', { 'style': 'font-size:12px;color:var(--obs-text2);' }, desc),
@@ -1033,6 +1149,10 @@ function buildProxyGroupsEl(data) {
 					'click': function() {
 						if (isSelector) {
 							if (isCur) return;
+							if (!isClashMonitoringEnabled()) {
+								ui.addNotification(null, E('p', 'Мониторинг Clash API отключён'), 'info');
+								return;
+							}
 							api.callSelectProxyNode(gName, nodeName).then(function(res) {
 								if (!ctx.root.isConnected) return;
 								if (res && res.status === 'error') {
@@ -1312,7 +1432,7 @@ function getFilteredProxyConns(data) {
 			if (!host) return;
 			host.innerHTML = '';
 			var cs = (data && data.status) || {};
-			var apiReady = !!(cs.reachable && cs.auth_ok !== false);
+			var apiReady = !!(isClashMonitoringEnabled(data) && cs.reachable && cs.auth_ok !== false);
 			var list = Array.isArray(filteredList) ? filteredList : [];
 			var ids = list.map(function(c) { return c && c.id; }).filter(Boolean);
 			if (!apiReady || !hasActiveProxyFilter() || list.length <= 0 || ids.length <= 0)
@@ -1325,6 +1445,10 @@ function getFilteredProxyConns(data) {
 				btnClass: 'obs-chip danger',
 				title: 'Закрыть отфильтрованные proxy-соединения (' + ids.length + ')',
 				onConfirm: function() {
+					if (!isClashMonitoringEnabled()) {
+						ui.addNotification(null, E('p', 'Мониторинг Clash API отключён'), 'info');
+						return;
+					}
 					api.callCloseProxyConns(ids).then(function(resClose) {
 						if (!ctx.root.isConnected) return;
 						var ok = !resClose || resClose.ok !== false;
@@ -1520,6 +1644,10 @@ function buildProxyConnsTableEl(data) {
 						'title': 'Закрыть proxy-соединение',
 						'click': function(ev) {
 							if (ev && ev.stopPropagation) ev.stopPropagation();
+							if (!isClashMonitoringEnabled()) {
+								ui.addNotification(null, E('p', 'Мониторинг Clash API отключён'), 'info');
+								return;
+							}
 							var btn = ev.currentTarget;
 							if (btn) btn.disabled = true;
 							api.callCloseProxyConn(c.id).then(function(resClose) {
@@ -1806,32 +1934,21 @@ function updateProxyInPlace(contentNode, data) {
 			if (ctx.state.proxyError) {
 				if (loadingEl) loadingEl.style.display = 'none';
 				if (topbarEl) {
-					if (ctx.state.trubaAvailable) {
-						topbarEl.style.display = '';
-						updateProxyTopbarInPlace(proxyRoot, null);
-					} else {
-						topbarEl.style.display = 'none';
-					}
+					topbarEl.style.display = '';
+					updateProxyTopbarInPlace(proxyRoot, null);
 				}
 				if (diagEl) {
 					diagEl.style.display = '';
 					diagEl.innerHTML = '';
 					diagEl.appendChild(buildProxyDiagCardEl(null, ctx.state.proxyError));
 				}
-				if (activeWrap) {
-					if (ctx.state.trubaAvailable) {
-						activeWrap.style.display = '';
-						syncSubTabsVisibility(proxyRoot);
-					} else {
-						activeWrap.style.display = 'none';
-					}
-				}
 			} else {
 				if (loadingEl) loadingEl.style.display = '';
 				if (topbarEl) topbarEl.style.display = 'none';
 				if (diagEl) diagEl.style.display = 'none';
-				if (activeWrap) activeWrap.style.display = 'none';
 			}
+			if (activeWrap) activeWrap.style.display = '';
+			syncSubTabsVisibility(proxyRoot);
 			return;
 		}
 
@@ -1842,19 +1959,15 @@ function updateProxyInPlace(contentNode, data) {
 		}
 
 		var cs = data.status || {};
-		var apiReady = !!(cs.reachable && cs.auth_ok !== false);
+		var apiReady = !!(isClashMonitoringEnabled(data) && cs.reachable && cs.auth_ok !== false);
 		if (!apiReady) {
 			if (diagEl) {
 				diagEl.style.display = '';
 				diagEl.innerHTML = '';
 				diagEl.appendChild(buildProxyDiagCardEl(data, null));
 			}
-			if (ctx.state.trubaAvailable) {
-				if (activeWrap) activeWrap.style.display = '';
-				syncSubTabsVisibility(proxyRoot);
-			} else {
-				if (activeWrap) activeWrap.style.display = 'none';
-			}
+			if (activeWrap) activeWrap.style.display = '';
+			syncSubTabsVisibility(proxyRoot);
 			return;
 		}
 

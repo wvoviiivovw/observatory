@@ -47,16 +47,12 @@ return baseclass.extend({
 				'class': 'obs-btn',
 				'click': function() {
 					var isAcct = !!(rtr.acct_enabled != null ? rtr.acct_enabled : (rtr.nf_conntrack_acct !== 0));
-					var clashUrl = rtr.clash_api_url || (snap.diagnostics && snap.diagnostics.clash_status && snap.diagnostics.clash_status.api_url) || null;
-					var clashSec = rtr.clash_secret || null;
 					api.callSetConfig(
 						!!rtr.dns_log_enabled,
 						isAcct,
 						ctx.state.pollMs,
 						rtr.history_path || '/tmp/observatory_history.json',
-						true,
-						clashUrl,
-						clashSec
+						true
 					).then(function(res) {
 						ui.addNotification(null, E('p', (res && res.message) || 'Flow Offloading отключен, QoS переприменён'), 'info');
 						ctx.fetchLimits();
@@ -660,18 +656,15 @@ return baseclass.extend({
 							if (active) return;
 							var curSnap = ctx.state.snapshot || {};
 							var curRtr = curSnap.router || ctx.state.routerStatus || {};
-							var curCfg = curSnap.config || ctx.state.config || {};
 							var isAcct = !!(curRtr.acct_enabled != null ? curRtr.acct_enabled : (curRtr.nf_conntrack_acct !== 0));
-							var clashUrl = curCfg.clash_api_url || curRtr.clash_api_url || (curSnap.diagnostics && curSnap.diagnostics.clash_status && curSnap.diagnostics.clash_status.api_url) || null;
-							var clashSec = curCfg.clash_secret || curRtr.clash_secret || null;
 							api.callSetConfig(
 								!!curRtr.dns_log_enabled,
 								isAcct,
 								ctx.state.pollMs,
 								curRtr.history_path || '/tmp/observatory_history.json',
 								false,
-								clashUrl,
-								clashSec,
+								undefined,
+								undefined,
 								{ qos_engine: opt.id }
 							).then(function(res) {
 								if (res && res.ok === false) {

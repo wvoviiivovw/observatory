@@ -486,6 +486,8 @@ const methods = {
 					history_path: hpath,
 					clash_api_url: p_cfg.clash_api_url,
 					clash_secret_set: (p_cfg.clash_secret != ''),
+					clash_monitor_enabled: p_cfg.clash_monitor_enabled,
+					monitoring_enabled: p_cfg.monitoring_enabled,
 					qos_engine: router_info.qos_engine,
 					alerts_enabled: router_info.alerts_enabled,
 					alert_syslog: router_info.alert_syslog,
@@ -534,7 +536,8 @@ const methods = {
 			alert_new_client: true,
 			alert_doh_threshold: 5,
 			alert_rtt_ms: 150,
-			alert_ct_pct: 80
+			alert_ct_pct: 80,
+			clash_monitor_enabled: true
 		},
 		call: function(req) {
 			let msgs = [];
@@ -613,6 +616,7 @@ const methods = {
 				raw_cs = trim(args.clash_secret);
 			}
 			let update_cs = (has_cs && raw_cs != '') || clear_cs;
+			let has_cm = exists(args, 'clash_monitor_enabled') && args.clash_monitor_enabled != null;
 
 			let has_qe = exists(args, 'qos_engine') && args.qos_engine != null && trim('' + args.qos_engine) != '';
 			let new_qe = '';
@@ -878,7 +882,7 @@ const methods = {
 			}
 
 			let proxy_changed = false;
-			if (has_cu || update_cs) {
+			if (has_cu || update_cs || has_cm) {
 				ensure_uci_file();
 				let p_cur = uci.cursor();
 				if (!p_cur.load('observatory'))
@@ -905,6 +909,16 @@ const methods = {
 					}
 					proxy_changed = true;
 				}
+				if (has_cm) {
+					let cm = parse_bool_arg(args.clash_monitor_enabled) ? '1' : '0';
+					let prev_cm = p_cur.get('observatory', 'settings', 'clash_monitor_enabled');
+					let prev_effective_cm = (prev_cm == null) ? '1' : ('' + prev_cm);
+					if (prev_effective_cm != cm)
+						daemon_cfg_changed = true;
+					p_cur.set('observatory', 'settings', 'clash_monitor_enabled', cm);
+					proxy_changed = true;
+					push(msgs, 'clash_monitor_enabled=' + cm);
+				}
 				if (!p_cur.save('observatory') || !p_cur.commit('observatory'))
 					return { ok: false, message: 'Failed to commit proxy settings: ' + uci_err_msg(p_cur) };
 			}
@@ -917,6 +931,7 @@ const methods = {
 			}
 
 			let ret_pinfo = null;
+			let live_proxy_cfg = read_observatory_proxy_settings();
 			if (proxy_changed) {
 				S.proxy_meta_cache = { ts: 0, data: null };
 				S.clash_api_cache = { ts_ms: 0, data: null, version: null };
@@ -937,10 +952,11 @@ const methods = {
 				};
 				let lr = scan_listening_ports();
 				ret_pinfo = detect_proxy_meta_cached(null, lr);
-				probe_clash_api(ret_pinfo, lr, null, true);
+				if (live_proxy_cfg.monitoring_enabled)
+					probe_clash_api(ret_pinfo, lr, null, true);
 			}
 			S.last_snapshot_cache.ts = 0;
-			let p_cfg_out = read_observatory_proxy_settings();
+			let p_cfg_out = live_proxy_cfg;
 			let st_out = merge_qos_into_status(get_router_info(ret_pinfo, true), qos_out || invoke_qos('status'));
 			return {
 				ok: true,
@@ -951,6 +967,8 @@ const methods = {
 				config: {
 					clash_api_url: p_cfg_out.clash_api_url,
 					clash_secret_set: (p_cfg_out.clash_secret != ''),
+					clash_monitor_enabled: p_cfg_out.clash_monitor_enabled,
+					monitoring_enabled: p_cfg_out.monitoring_enabled,
 					qos_engine: st_out.qos_engine,
 					alerts_enabled: st_out.alerts_enabled,
 					alert_syslog: st_out.alert_syslog,

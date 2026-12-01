@@ -1,6 +1,7 @@
 'use strict';
 'require baseclass';
 'require ui';
+'require observatory.api as api';
 'require observatory.truba_api as truba_api';
 'require observatory.utils as utils';
 'require observatory.icons as icons';
@@ -14,6 +15,57 @@ function obsTintPill(text, tone, title) {
 	if (style) attrs.style = style;
 	if (title) attrs.title = title;
 	return E('span', attrs, text);
+}
+
+function configFlagEnabled(value) {
+	return !(value === false || value === 0 || value === '0' || value === 'false' || value === 'off');
+}
+
+var DNS_PRESETS = {
+	remote_dns: [
+		{ label: 'Cloudflare DoH · 1.1.1.1', value: 'https://1.1.1.1/dns-query' },
+		{ label: 'Quad9 DoH · 9.9.9.9', value: 'https://9.9.9.9/dns-query' },
+		{ label: 'Google DoH', value: 'https://dns.google/dns-query' },
+		{ label: 'Cloudflare DoT · tls://1.1.1.1', value: 'tls://1.1.1.1' },
+		{ label: 'Cloudflare UDP · 1.1.1.1', value: 'udp://1.1.1.1' }
+	],
+	local_dns: [
+		{ label: 'Роутер · udp://192.168.1.1', value: 'udp://192.168.1.1' },
+		{ label: 'Loopback · udp://127.0.0.1', value: 'udp://127.0.0.1' },
+		{ label: 'Cloudflare UDP · 1.1.1.1', value: 'udp://1.1.1.1' },
+		{ label: 'Google UDP · 8.8.8.8', value: 'udp://8.8.8.8' },
+		{ label: 'Quad9 UDP · 9.9.9.9', value: 'udp://9.9.9.9' }
+	],
+	bootstrap_dns: [
+		{ label: 'Cloudflare · 1.1.1.1', value: '1.1.1.1' },
+		{ label: 'Cloudflare · 1.0.0.1', value: '1.0.0.1' },
+		{ label: 'Quad9 · 9.9.9.9', value: '9.9.9.9' },
+		{ label: 'Quad9 · 149.112.112.112', value: '149.112.112.112' },
+		{ label: 'Google · 8.8.8.8', value: '8.8.8.8' },
+		{ label: 'Google · 8.8.4.4', value: '8.8.4.4' }
+	]
+};
+
+function buildDnsInputWithPreset(draft, key, input) {
+	var presets = DNS_PRESETS[key] || [];
+	var select = E('select', {
+		'class': 'obs-inp',
+		'style': 'flex:0 1 230px;min-width:170px;',
+		'aria-label': 'Готовый пресет для ' + key,
+		'title': 'Выбор пресета меняет только существующее поле ' + key + '; для ручного значения используется Custom'
+	}, [E('option', { 'value': '' }, 'Custom / вручную')].concat(presets.map(function(p) {
+		return E('option', { 'value': p.value, 'selected': input.value === p.value ? 'selected' : null }, p.label);
+	})));
+	input.addEventListener('input', function() { select.value = ''; });
+	select.addEventListener('change', function() {
+		if (!select.value) return;
+		draft[key] = select.value;
+		input.value = select.value;
+	});
+	return E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;' }, [
+		select,
+		E('div', { 'style': 'flex:1 1 280px;min-width:220px;' }, input)
+	]);
 }
 
 function buildPolicyChoices(sections) {
@@ -377,8 +429,8 @@ function buildSetupWizardEl(ctx, helpers) {
 				});
 
 			step1Promise.then(function(savedTarget) {
-				if (savedTarget && savedTarget.ok === false)
-					throw new Error(savedTarget.error || 'Не удалось сохранить узел/подписку');
+				if (!savedTarget || typeof savedTarget !== 'object' || savedTarget.ok === false)
+					throw new Error((savedTarget && (savedTarget.error || savedTarget.message)) || 'RPC сохранения узла/подписки вернул пустой или некорректный ответ');
 				var refId = (savedTarget && savedTarget.id) || (isHttpSub ? 'sub_main' : 'node_main');
 				var hasDiscord = state.trubaWizPresets.indexOf('discord') >= 0;
 				return truba_api.saveSection({
@@ -441,9 +493,214 @@ function buildSetupWizardEl(ctx, helpers) {
 	]);
 }
 
+function buildObservatoryProxyPanel(ctx, helpers) {
+	var h = helpers || {};
+	var state = ctx.state || {};
+	var snap = state.snapshot || {};
+	var cfg = snap.config || state.config || {};
+	var router = snap.router || state.routerStatus || {};
+	var proxyStatus = (state.proxyData && state.proxyData.status) || {};
+	var configuredMonitoring = cfg.monitoring_enabled !== undefined ? cfg.monitoring_enabled : cfg.clash_monitor_enabled;
+	if (configuredMonitoring === undefined && proxyStatus.monitoring_enabled !== undefined)
+		configuredMonitoring = proxyStatus.monitoring_enabled;
+
+	if (!state.observatoryProxyDraft || !state.observatoryProxyDraftDirty) {
+		state.observatoryProxyDraft = {
+			url: cfg.clash_api_url !== undefined ? String(cfg.clash_api_url || '') : String(router.clash_api_url || ''),
+			secret: '',
+			secretSet: !!(cfg.clash_secret_set !== undefined ? cfg.clash_secret_set : router.clash_secret_set),
+			clearSecret: false,
+			monitoring: configFlagEnabled(configuredMonitoring)
+		};
+	}
+	var draft = state.observatoryProxyDraft;
+	var fieldLblStyle = 'font-size:11.5px;font-weight:600;color:var(--obs-text2);margin-bottom:4px;display:block;';
+	var statusHost = E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;' });
+
+	function renderMonitorStatus() {
+		statusHost.innerHTML = '';
+		if (!draft.monitoring) {
+			statusHost.appendChild(obsTintPill('Мониторинг Clash API отключён', 'dim'));
+			return;
+		}
+		if (proxyStatus.reachable && proxyStatus.auth_ok !== false) {
+			statusHost.appendChild(obsTintPill('Clash API доступен', 'ok'));
+		} else if (proxyStatus.reachable && proxyStatus.auth_ok === false) {
+			statusHost.appendChild(obsTintPill('Clash API: требуется Secret', 'warn'));
+		} else if (proxyStatus.detected || proxyStatus.api_url || draft.url) {
+			statusHost.appendChild(obsTintPill('Телеметрия / Clash API недоступны', 'warn', 'Это не означает отказ Managed-ядра'));
+		} else {
+			statusHost.appendChild(obsTintPill('Clash API не обнаружен', 'dim'));
+		}
+		if (proxyStatus.api_url || draft.url)
+			statusHost.appendChild(obsTintPill(proxyStatus.api_url || draft.url, 'info'));
+	}
+
+	var urlIn = E('input', {
+		'type': 'text',
+		'id': 'sm-proxy-observatory-clash-url',
+		'class': 'obs-inp obs-mono',
+		'style': 'width:100%;',
+		'placeholder': 'Пусто = автоматическое обнаружение (например http://127.0.0.1:9090)',
+		'value': draft.url
+	});
+	urlIn.addEventListener('input', function() {
+		draft.url = urlIn.value;
+		state.observatoryProxyDraftDirty = true;
+	});
+
+	var secretIn = E('input', {
+		'type': 'password',
+		'id': 'sm-proxy-observatory-clash-secret',
+		'class': 'obs-inp obs-mono',
+		'style': 'flex:1 1 240px;min-width:180px;',
+		'placeholder': draft.secretSet ? '•••••••• (сохранён; пусто = без изменений)' : 'Пусто = без изменений',
+		'value': draft.secret,
+		'autocomplete': 'off'
+	});
+	secretIn.addEventListener('input', function() {
+		draft.secret = secretIn.value;
+		draft.clearSecret = false;
+		state.observatoryProxyDraftDirty = true;
+	});
+
+	var showSecretBtn = E('button', {
+		'type': 'button',
+		'class': 'obs-chip',
+		'click': function() {
+			var show = secretIn.type === 'password';
+			secretIn.type = show ? 'text' : 'password';
+			showSecretBtn.textContent = show ? 'Скрыть' : 'Показать';
+		}
+	}, 'Показать');
+
+	var clearSecretBtn = E('button', {
+		'type': 'button',
+		'class': 'obs-chip danger',
+		'disabled': state.observatoryProxySaving ? 'disabled' : null,
+		'title': 'Явно удалить сохранённый Secret после нажатия «Сохранить и применить»',
+		'click': function() {
+			if (state.observatoryProxySaving) return;
+			draft.secret = '';
+			draft.clearSecret = true;
+			state.observatoryProxyDraftDirty = true;
+			secretIn.value = '';
+			secretIn.placeholder = 'Secret будет очищен после сохранения';
+		}
+	}, 'Очистить Secret');
+
+	var monitorChk = E('input', {
+		'type': 'checkbox',
+		'id': 'sm-proxy-clash-monitor-enabled',
+		'checked': draft.monitoring ? 'checked' : null
+	});
+	monitorChk.addEventListener('change', function() {
+		draft.monitoring = !!monitorChk.checked;
+		state.observatoryProxyDraftDirty = true;
+		renderMonitorStatus();
+	});
+
+	var saveBtn = E('button', {
+		'type': 'button',
+		'class': 'obs-btn',
+		'disabled': state.observatoryProxySaving ? 'disabled' : null,
+		'click': function() {
+			if (state.observatoryProxySaving) return;
+			state.observatoryProxySaving = true;
+			saveBtn.disabled = true;
+			clearSecretBtn.disabled = true;
+			saveBtn.replaceChildren.apply(saveBtn, [icons.svg('spinner', { class: 'obs-inline-icon obs-icon-spin' }), 'Сохранение...']);
+			var urlVal = String(draft.url || '').trim();
+			var secretVal = String(draft.secret || '');
+			var extraOpts = { clash_monitor_enabled: !!draft.monitoring };
+			if (draft.clearSecret) extraOpts.clear_clash_secret = true;
+			api.callSetConfig(undefined, undefined, undefined, undefined, undefined, urlVal, secretVal ? secretVal : undefined, extraOpts).then(function(res) {
+				if (!res || typeof res !== 'object' || Array.isArray(res) || res.ok !== true)
+					throw new Error((res && (res.error || res.message)) || 'Пустой или некорректный ответ setConfig');
+				var nextSecretSet = draft.clearSecret ? false : (secretVal ? true : !!draft.secretSet);
+				var responseCfg = (res.config && typeof res.config === 'object') ? res.config : {};
+				var responseMonitoring = responseCfg.monitoring_enabled !== undefined
+					? responseCfg.monitoring_enabled
+					: (responseCfg.clash_monitor_enabled !== undefined ? responseCfg.clash_monitor_enabled : draft.monitoring);
+				var cfgPatch = {
+					clash_api_url: responseCfg.clash_api_url !== undefined ? responseCfg.clash_api_url : urlVal,
+					clash_secret_set: responseCfg.clash_secret_set !== undefined ? !!responseCfg.clash_secret_set : nextSecretSet,
+					clash_monitor_enabled: responseCfg.clash_monitor_enabled !== undefined ? responseCfg.clash_monitor_enabled : !!draft.monitoring,
+					monitoring_enabled: configFlagEnabled(responseMonitoring)
+				};
+				state.config = Object.assign(state.config || {}, cfgPatch);
+				if (state.snapshot)
+					state.snapshot.config = Object.assign(state.snapshot.config || {}, cfgPatch);
+				draft.url = String(cfgPatch.clash_api_url || '');
+				draft.secret = '';
+				draft.secretSet = cfgPatch.clash_secret_set;
+				draft.clearSecret = false;
+				draft.monitoring = configFlagEnabled(responseMonitoring);
+				state.observatoryProxyDraftDirty = false;
+				urlIn.value = draft.url;
+				secretIn.value = '';
+				secretIn.placeholder = draft.secretSet ? '•••••••• (сохранён; пусто = без изменений)' : 'Пусто = без изменений';
+				monitorChk.checked = draft.monitoring;
+				if (res.status) {
+					state.routerStatus = res.status;
+					if (state.snapshot) state.snapshot.router = res.status;
+				}
+				ui.addNotification(null, E('p', res.message || 'Настройки Clash API и мониторинга сохранены'), 'info');
+				if (typeof h.fetchProxyData === 'function')
+					return Promise.resolve(h.fetchProxyData(true)).catch(function(err) {
+						ui.addNotification(null, E('p', 'Настройки сохранены, но статус Proxy не обновлён: ' + (err ? err.message : '')), 'warning');
+					});
+			}).catch(function(err) {
+				ui.addNotification(null, E('p', 'Ошибка сохранения Clash API: ' + (err ? err.message : '')), 'danger');
+			}).then(function() {
+				state.observatoryProxySaving = false;
+				saveBtn.disabled = false;
+				clearSecretBtn.disabled = false;
+				saveBtn.replaceChildren.apply(saveBtn, [icons.svg('check', { class: 'obs-inline-icon' }), 'Сохранить и применить']);
+				renderMonitorStatus();
+			});
+		}
+	}, state.observatoryProxySaving
+		? [icons.svg('spinner', { class: 'obs-inline-icon obs-icon-spin' }), 'Сохранение...']
+		: [icons.svg('check', { class: 'obs-inline-icon' }), 'Сохранить и применить']);
+
+	renderMonitorStatus();
+	return E('div', { 'class': 'obs-panel', 'style': 'margin-bottom:14px;' }, [
+		E('div', { 'class': 'obs-panel-head' }, [
+			E('div', { 'style': 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' }, [
+				E('span', { 'class': 'obs-label' }, 'Clash API и мониторинг Observatory'),
+				statusHost
+			])
+		]),
+		E('div', { 'class': 'obs-panel-body', 'style': 'display:flex;flex-direction:column;gap:12px;' }, [
+			E('div', {}, [
+				E('label', { 'style': fieldLblStyle, 'for': 'sm-proxy-observatory-clash-url' }, 'Clash / Mihomo API URL'),
+				urlIn,
+				E('div', { 'style': 'font-size:11px;color:var(--obs-text3);margin-top:4px;' }, 'Пустое поле включает auto-discovery. Это настройка Observatory, а не listen-адрес Managed-ядра.')
+			]),
+			E('div', {}, [
+				E('label', { 'style': fieldLblStyle, 'for': 'sm-proxy-observatory-clash-secret' }, 'Clash API Secret'),
+				E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:6px;' }, [secretIn, showSecretBtn, clearSecretBtn])
+			]),
+			E('label', { 'style': 'display:flex;align-items:flex-start;gap:8px;font-size:12px;cursor:pointer;' }, [
+				monitorChk,
+				E('span', {}, [
+					E('strong', { 'style': 'display:block;color:var(--obs-text);' }, 'Мониторинг Clash API'),
+					E('span', { 'style': 'display:block;color:var(--obs-text3);margin-top:3px;' }, 'Отключение останавливает live/proxy-опросы и действия телеметрии. Не связано с truba watchdog_enabled и не останавливает Managed-ядро.')
+				])
+			]),
+			E('div', { 'style': 'display:flex;justify-content:flex-end;' }, [saveBtn])
+		])
+	]);
+}
+
 function buildProxyCoreSettingsPanel(ctx, helpers) {
 	var h = helpers || {};
 	var state = ctx.state || {};
+	var hasTruba = state.trubaAvailable === true;
+	var container = E('div', { 'id': 'sm-proxy-core-settings-panel' });
+	container.appendChild(buildObservatoryProxyPanel(ctx, h));
+	if (!hasTruba) return container;
 
 	if (!state.trubaConfig && !state.trubaConfigLoading && typeof h.fetchTrubaConfig === 'function')
 		h.fetchTrubaConfig(false);
@@ -489,7 +746,6 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 	}
 
 	var draft = state.trubaGlobalDraft;
-	var container = E('div', { 'id': 'sm-proxy-core-settings-panel' });
 
 	// Show Primary Setup Wizard if external & no outbounds/subs/sections yet
 	if ((g.mode || 'external') === 'external' && outs.length === 0 && subs.length === 0 && secs.length === 0) {
@@ -607,16 +863,33 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 	gomemIn.addEventListener('input', function() { draft.gomemlimit = gomemIn.value; });
 
 	var memMb = st.mem_total_kb ? Math.round(Number(st.mem_total_kb) / 1024) : null;
-	var engInfo = st.engine || {};
-	var engText = engInfo.found
-		? ((engInfo.engine_variant || 'sing-box') + (engInfo.version ? (' v' + engInfo.version) : '') + (engInfo.version_family ? (' [' + engInfo.version_family + ']') : ''))
-		: 'Бинарник sing-box не найден';
+	var hasEngineInfo = !!(st.engine && typeof st.engine === 'object');
+	var engInfo = hasEngineInfo ? st.engine : {};
+	var engVersion = engInfo.version ? String(engInfo.version).trim() : '';
+	var engText = !hasEngineInfo
+		? 'Статус ядра загружается'
+		: (engInfo.found
+			? ((engInfo.engine_variant || 'sing-box') + (engVersion ? (' ' + (/^v/i.test(engVersion) ? engVersion : 'v' + engVersion)) : '') + (engInfo.version_family ? (' [' + engInfo.version_family + ']') : ''))
+			: 'Бинарник sing-box не найден');
+	var engCapabilities = [];
+	if (engInfo.features && typeof engInfo.features === 'object') {
+		Object.keys(engInfo.features).forEach(function(k) {
+			if (engInfo.features[k]) engCapabilities.push(k);
+		});
+	}
+	(Array.isArray(engInfo.tags) ? engInfo.tags : []).forEach(function(tag) {
+		var t = String(tag || '').trim();
+		if (t && engCapabilities.indexOf(t) < 0) engCapabilities.push(t);
+	});
 
 	var corePanel = E('div', { 'class': 'obs-panel', 'style': 'margin-bottom:14px;' }, [
 		E('div', { 'class': 'obs-panel-head' }, [
 			E('div', { 'style': 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' }, utils.notNull([
 				E('span', { 'class': 'obs-label' }, 'Ядро, перехват трафика (TUN / TPROXY) и Low-RAM профиль'),
-				obsTintPill(engText, engInfo.found ? 'violet' : 'warn'),
+				obsTintPill('Выбор: ' + (draft.engine || 'auto'), 'dim', 'Настроенное предпочтение; ниже показан фактически найденный бинарник'),
+				obsTintPill(engText, engInfo.found ? 'violet' : (hasEngineInfo ? 'warn' : 'dim')),
+				engInfo.path ? obsTintPill(engInfo.path, 'info', 'Точный путь обнаруженного бинарника') : null,
+				engCapabilities.length ? obsTintPill(engCapabilities.slice(0, 10).join(' · '), 'ok', 'Capabilities / build tags') : null,
 				memMb ? obsTintPill('RAM: ' + memMb + ' МБ' + (st.low_ram_effective ? ' · Low-RAM активен' : ''), st.low_ram_effective ? 'warn' : 'ok') : null,
 				obsTintPill('fwmark mask: ' + (st.mark_mask || '0x000000ff') + ' (QoS-safe)', 'info', 'Не пересекается с маской 0x0fff0000 шейпера observatory_qos.uc')
 			])),
@@ -752,16 +1025,16 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 					ipv6Sel
 				]),
 				E('div', {}, [
-					E('label', { 'style': fieldLblStyle }, 'Удалённый DNS через прокси (DoH/DoT)'),
-					remoteDnsIn
+					E('label', { 'style': fieldLblStyle }, 'Удалённый DNS через прокси (DoH/DoT/UDP)'),
+					buildDnsInputWithPreset(draft, 'remote_dns', remoteDnsIn)
 				]),
 				E('div', {}, [
 					E('label', { 'style': fieldLblStyle }, 'Локальный / РФ DNS (Direct)'),
-					localDnsIn
+					buildDnsInputWithPreset(draft, 'local_dns', localDnsIn)
 				]),
 				E('div', {}, [
-					E('label', { 'style': fieldLblStyle }, 'Bootstrap DNS (для резолва узлов)'),
-					bootDnsIn
+					E('label', { 'style': fieldLblStyle }, 'Bootstrap DNS (только IP, для резолва узлов)'),
+					buildDnsInputWithPreset(draft, 'bootstrap_dns', bootDnsIn)
 				]),
 				E('div', {}, [
 					E('label', { 'style': fieldLblStyle }, 'Расписание автообновления списков (Cron)'),

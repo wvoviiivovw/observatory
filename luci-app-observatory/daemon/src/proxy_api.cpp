@@ -996,18 +996,21 @@ void write_rule_obj(JsonWriter& w, const ParsedRule& r) {
 
 }  // namespace
 
-void ProxyApiClient::configure(std::string url_or_hostport, std::string secret) {
+void ProxyApiClient::configure(std::string url_or_hostport, std::string secret, bool monitoring_enabled) {
 	std::lock_guard<std::mutex> lk(mu_);
 	std::string next_url(trim_sv(url_or_hostport));
 	std::string next_sec(trim_sv(secret));
 	if (has_crlf_or_nul(next_sec)) {
 		next_sec.clear();
 	}
-	if (next_url != cfg_url_ || next_sec != cfg_secret_) {
+	const bool reconfigured = next_url != cfg_url_ || next_sec != cfg_secret_ ||
+	                          cfg_monitoring_enabled_ != monitoring_enabled;
+	if (reconfigured) {
 		endpoint_epoch_.fetch_add(1, std::memory_order_release);
 	}
 	cfg_url_ = std::move(next_url);
 	cfg_secret_ = std::move(next_sec);
+	cfg_monitoring_enabled_ = monitoring_enabled;
 	hint_host_.clear();
 	hint_port_ = 0;
 	disc_host_.clear();
@@ -1022,6 +1025,7 @@ void ProxyApiClient::configure(std::string url_or_hostport, std::string secret) 
 	live_total_dl_ = 0;
 	live_total_ul_ = 0;
 	live_active_conns_ = 0;
+	if (reconfigured || !monitoring_enabled) live_ring_.clear();
 }
 
 void ProxyApiClient::set_discovered_hint(std::string_view api_url) {
@@ -1030,7 +1034,7 @@ void ProxyApiClient::set_discovered_hint(std::string_view api_url) {
 	if (!parse_clash_url(api_url, h, p) || h.empty() || p == 0) return;
 
 	std::lock_guard<std::mutex> lk(mu_);
-	if (!cfg_url_.empty()) return;
+	if (!cfg_monitoring_enabled_ || !cfg_url_.empty()) return;
 	if (hint_host_ == h && hint_port_ == p) return;
 	hint_host_ = std::move(h);
 	hint_port_ = p;
@@ -1050,12 +1054,18 @@ void ProxyApiClient::invalidate_discovery() {
 
 bool ProxyApiClient::has_endpoint() const {
 	std::lock_guard<std::mutex> lk(mu_);
+	if (!cfg_monitoring_enabled_) return false;
 	if (!cfg_url_.empty()) {
 		std::string h;
 		uint16_t p = 0;
 		return parse_clash_url(cfg_url_, h, p);
 	}
 	return (!disc_host_.empty() && disc_port_ != 0) || (!hint_host_.empty() && hint_port_ != 0);
+}
+
+bool ProxyApiClient::monitoring_enabled() const {
+	std::lock_guard<std::mutex> lk(mu_);
+	return cfg_monitoring_enabled_;
 }
 
 std::string ProxyApiClient::configured_url() const {
@@ -1070,6 +1080,7 @@ std::string ProxyApiClient::configured_secret() const {
 
 ProxyApiClient::Endpoint ProxyApiClient::resolve_endpoint() {
 	std::lock_guard<std::mutex> lk(mu_);
+	if (!cfg_monitoring_enabled_) return Endpoint{};
 
 	if (!cfg_url_.empty()) {
 		Endpoint ep;
@@ -1247,7 +1258,7 @@ ProxyApiClient::Endpoint ProxyApiClient::resolve_endpoint() {
 HttpLocalResponse ProxyApiClient::request_clash(const Endpoint& ep, std::string_view method,
                                                 std::string_view path, std::string_view json_body,
                                                 int timeout_ms) {
-	if (ep.host.empty() || ep.port == 0) return HttpLocalResponse{};
+	if (!monitoring_enabled() || ep.host.empty() || ep.port == 0) return HttpLocalResponse{};
 
 	if (is_valid_ip(ep.host)) {
 		return http_local_request(ep.host, ep.port, method, path, ep.secret, json_body, timeout_ms);
@@ -1379,6 +1390,20 @@ std::vector<std::string> ProxyApiClient::parse_json_string_array_field(std::stri
 }
 
 std::string ProxyApiClient::get_rules_json() {
+	if (!monitoring_enabled()) {
+		JsonWriter w;
+		w.begin_object();
+		w.kv_bool("ok", false);
+		w.kv_int("schema_version", 2);
+		w.kv_bool("monitoring_enabled", false);
+		w.kv_bool("clash_monitor_enabled", false);
+		w.kv_string("status", "disabled");
+		w.kv_string("error", "Clash monitoring is disabled");
+		w.key("rules"); w.begin_array(); w.end_array();
+		w.kv_int("total", 0);
+		w.end_object();
+		return w.take();
+	}
 	Endpoint ep = resolve_endpoint();
 	auto resp = request_clash(ep, "GET", "/rules", "", 2500);
 	if (!resp.ok()) {
@@ -1664,6 +1689,22 @@ std::string ProxyApiClient::test_domain_json(std::string_view target_raw, std::s
 }
 
 std::string ProxyApiClient::get_providers_json() {
+	if (!monitoring_enabled()) {
+		JsonWriter w;
+		w.begin_object();
+		w.kv_bool("ok", false);
+		w.kv_int("schema_version", 2);
+		w.kv_bool("monitoring_enabled", false);
+		w.kv_bool("clash_monitor_enabled", false);
+		w.kv_string("status", "disabled");
+		w.kv_string("error", "Clash monitoring is disabled");
+		w.kv_bool("proxy_providers_supported", false);
+		w.kv_bool("rule_providers_supported", false);
+		w.key("proxy_providers"); w.begin_array(); w.end_array();
+		w.key("rule_providers"); w.begin_array(); w.end_array();
+		w.end_object();
+		return w.take();
+	}
 	Endpoint ep = resolve_endpoint();
 	auto px_resp = request_clash(ep, "GET", "/providers/proxies", "", 2200);
 	auto rl_resp = request_clash(ep, "GET", "/providers/rules", "", 2200);
@@ -2657,10 +2698,38 @@ bool ProxyApiClient::parse_connections_totals(std::string_view body,
 	return true;
 }
 
+namespace {
+
+std::string build_disabled_live_json(bool include_ring) {
+	JsonWriter w(include_ring ? 512 : 384);
+	w.begin_object();
+	w.kv_string("type", "proxy_live");
+	w.kv_int("schema_version", 2);
+	w.kv_int("ts_ms", now_wall_ms());
+	w.kv_double("dl_bps", 0.0, 1);
+	w.kv_double("ul_bps", 0.0, 1);
+	w.kv_uint("total_dl_bytes", 0);
+	w.kv_uint("total_ul_bytes", 0);
+	w.kv_uint("active_connections", 0);
+	w.kv_bool("monitoring_enabled", false);
+	w.kv_bool("clash_monitor_enabled", false);
+	w.kv_string("status", "disabled");
+	w.kv_bool("ok", false);
+	if (include_ring) {
+		w.key("ring");
+		w.begin_array();
+		w.end_array();
+	}
+	w.end_object();
+	return w.take();
+}
+
+}  // namespace
+
 std::string ProxyApiClient::build_live_sample_json(const ProxyLiveSample& sample,
                                                    bool include_ring,
                                                    const std::deque<ProxyLiveSample>* ring) {
-	JsonWriter w(include_ring ? 2048 : 256);
+	JsonWriter w(include_ring ? 2048 : 384);
 	w.begin_object();
 	w.kv_string("type", "proxy_live");
 	w.kv_int("schema_version", 2);
@@ -2670,6 +2739,8 @@ std::string ProxyApiClient::build_live_sample_json(const ProxyLiveSample& sample
 	w.kv_uint("total_dl_bytes", sample.total_dl_bytes);
 	w.kv_uint("total_ul_bytes", sample.total_ul_bytes);
 	w.kv_uint("active_connections", sample.active_connections);
+	w.kv_bool("monitoring_enabled", true);
+	w.kv_bool("clash_monitor_enabled", true);
 	w.kv_bool("ok", true);
 	if (include_ring && ring) {
 		w.key("ring");
@@ -2692,6 +2763,7 @@ std::string ProxyApiClient::build_live_ring_json() {
 	std::deque<ProxyLiveSample> ring_copy;
 	{
 		std::lock_guard<std::mutex> lk(mu_);
+		if (!cfg_monitoring_enabled_) return build_disabled_live_json(true);
 		if (live_ring_.empty()) return {};
 		ring_copy = live_ring_;
 	}
@@ -2702,10 +2774,12 @@ ProxyApiClient::TrafficStreamStatus ProxyApiClient::stream_traffic_live(
     std::stop_token st,
     std::function<void(std::string&&)> on_sample_json,
     std::function<bool()> keep_running) {
+	if (!monitoring_enabled()) return TrafficStreamStatus::Stopped;
 	Endpoint ep = resolve_endpoint();
 	const uint64_t start_epoch = endpoint_epoch_.load(std::memory_order_acquire);
 	auto should_abort = [&]() -> bool {
 		if (st.stop_requested()) return true;
+		if (!monitoring_enabled()) return true;
 		if (keep_running && !keep_running()) return true;
 		if (endpoint_epoch_.load(std::memory_order_acquire) != start_epoch) return true;
 		return false;
@@ -2809,6 +2883,7 @@ ProxyApiClient::TrafficStreamStatus ProxyApiClient::stream_traffic_live(
 				uint64_t act = 0;
 				if (parse_connections_totals(cresp.body, dl_tot, ul_tot, act)) {
 					std::lock_guard<std::mutex> lk(mu_);
+					if (!cfg_monitoring_enabled_) break;
 					live_total_dl_ = dl_tot;
 					live_total_ul_ = ul_tot;
 					live_active_conns_ = act;
@@ -2850,6 +2925,7 @@ ProxyApiClient::TrafficStreamStatus ProxyApiClient::stream_traffic_live(
 		ProxyLiveSample sample;
 		{
 			std::lock_guard<std::mutex> lk(mu_);
+			if (!cfg_monitoring_enabled_) return;
 			sample.ts_ms = wall_now;
 			sample.dl_bps = dl_bps;
 			sample.ul_bps = ul_bps;
@@ -2969,6 +3045,10 @@ ProxyApiClient::TrafficStreamStatus ProxyApiClient::stream_traffic_live(
 }
 
 std::string ProxyApiClient::collect_live_json(bool* ok_out, bool include_ring) {
+	if (!monitoring_enabled()) {
+		if (ok_out) *ok_out = false;
+		return build_disabled_live_json(include_ring);
+	}
 	{
 		ProxyLiveSample cached_sample;
 		std::deque<ProxyLiveSample> ring_copy;
@@ -2976,7 +3056,8 @@ std::string ProxyApiClient::collect_live_json(bool* ok_out, bool include_ring) {
 		{
 			std::lock_guard<std::mutex> lk(mu_);
 			const int64_t steady_now = now_steady_ms();
-			if (last_stream_sample_ms_ > 0 && (steady_now - last_stream_sample_ms_) <= 1500 && !live_ring_.empty()) {
+			if (cfg_monitoring_enabled_ && last_stream_sample_ms_ > 0 &&
+			    (steady_now - last_stream_sample_ms_) <= 1500 && !live_ring_.empty()) {
 				cached_sample = live_ring_.back();
 				if (include_ring) ring_copy = live_ring_;
 				use_cached = true;
@@ -3004,6 +3085,8 @@ std::string ProxyApiClient::collect_live_json(bool* ok_out, bool include_ring) {
 		w.kv_uint("total_dl_bytes", 0);
 		w.kv_uint("total_ul_bytes", 0);
 		w.kv_uint("active_connections", 0);
+		w.kv_bool("monitoring_enabled", true);
+		w.kv_bool("clash_monitor_enabled", true);
 		w.kv_bool("ok", false);
 		w.kv_string("error", format_http_error(resp));
 		w.end_object();
@@ -3025,6 +3108,8 @@ std::string ProxyApiClient::collect_live_json(bool* ok_out, bool include_ring) {
 		w.kv_uint("total_dl_bytes", 0);
 		w.kv_uint("total_ul_bytes", 0);
 		w.kv_uint("active_connections", 0);
+		w.kv_bool("monitoring_enabled", true);
+		w.kv_bool("clash_monitor_enabled", true);
 		w.kv_bool("ok", false);
 		w.kv_string("error", "Invalid JSON from Clash /connections");
 		w.end_object();
@@ -3038,6 +3123,10 @@ std::string ProxyApiClient::collect_live_json(bool* ok_out, bool include_ring) {
 	std::deque<ProxyLiveSample> ring_copy;
 	{
 		std::lock_guard<std::mutex> lk(mu_);
+		if (!cfg_monitoring_enabled_) {
+			if (ok_out) *ok_out = false;
+			return build_disabled_live_json(include_ring);
+		}
 		if (has_prev_live_ && steady_ms > prev_live_ts_ms_) {
 			double sec = static_cast<double>(steady_ms - prev_live_ts_ms_) / 1000.0;
 			if (sec >= 0.02) {

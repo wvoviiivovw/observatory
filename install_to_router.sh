@@ -133,6 +133,15 @@ if [ "${WITH_TRUBA_PROXY}" -eq 1 ] && [ -d "${TRUBA_DIR}/root" ]; then
 		"${PAYLOAD_DIR}/usr/share/ucode/truba_proxy" \
 		"${PAYLOAD_DIR}/usr/share/truba-proxy"
 	cp -a "${TRUBA_DIR}/root/"* "${PAYLOAD_DIR}/"
+	chmod 755 \
+		"${PAYLOAD_DIR}/usr/share/ucode/truba_proxy" \
+		"${PAYLOAD_DIR}/usr/share/truba-proxy"
+	chmod 644 \
+		"${PAYLOAD_DIR}/etc/config/truba_proxy" \
+		"${PAYLOAD_DIR}/usr/share/rpcd/acl.d/truba-proxy.json" \
+		"${PAYLOAD_DIR}/usr/share/rpcd/ucode/truba_proxy.uc" \
+		"${PAYLOAD_DIR}/usr/share/truba-proxy/rulesets_catalog.json" \
+		"${PAYLOAD_DIR}"/usr/share/ucode/truba_proxy/*.uc
 	[ -f "${PAYLOAD_DIR}/etc/init.d/truba_proxy" ] && chmod 755 "${PAYLOAD_DIR}/etc/init.d/truba_proxy"
 	[ -f "${PAYLOAD_DIR}/usr/libexec/truba_proxy.uc" ] && chmod 755 "${PAYLOAD_DIR}/usr/libexec/truba_proxy.uc"
 fi
@@ -295,6 +304,7 @@ if [ "${PURGE_CONFIG:-0}" = "1" ]; then
 	esac
 	rm -f /tmp/observatory_history.json /tmp/observatory_history.bin /tmp/super_monitor_history* 2>/dev/null || true
 	rm -rf /tmp/truba_proxy* 2>/dev/null || true
+	rm -f /tmp/observatory_truba_proxy_saved.conf 2>/dev/null || true
 	if [ -f /etc/crontabs/root ] && grep -qE 'observatory_qos\.uc|super_monitor_qos\.uc' /etc/crontabs/root; then
 		sed -i -E '/observatory_qos\.uc|super_monitor_qos\.uc/d' /etc/crontabs/root
 		/etc/init.d/cron reload </dev/null >/dev/null 2>&1 || true
@@ -308,7 +318,7 @@ else
 	fi
 	if [ -s /etc/config/truba_proxy ]; then
 		echo "==> Preserving existing /etc/config/truba_proxy..."
-		cp /etc/config/truba_proxy /tmp/truba_proxy_saved.conf 2>/dev/null || true
+		cp /etc/config/truba_proxy /tmp/observatory_truba_proxy_saved.conf 2>/dev/null || true
 	fi
 	if [ -f /etc/crontabs/root ] && grep -qs 'super_monitor_qos\.uc' /etc/crontabs/root; then
 		sed -i 's|/usr/libexec/super_monitor_qos\.uc|/usr/libexec/observatory_qos.uc|g' /etc/crontabs/root
@@ -357,10 +367,10 @@ rm -rf /www/luci-static/resources/view/observatory \
 
 echo "==> [2/2] Installing verified files to /..."
 (cd /tmp/obs_inst/payload && tar -cf - etc usr www) | tar -C / -xf -
-if [ "${PURGE_CONFIG:-0}" != "1" ] && [ -s /tmp/truba_proxy_saved.conf ]; then
+if [ "${PURGE_CONFIG:-0}" != "1" ] && [ -s /tmp/observatory_truba_proxy_saved.conf ]; then
 	echo "==> Restoring preserved /etc/config/truba_proxy..."
-	cp /tmp/truba_proxy_saved.conf /etc/config/truba_proxy
-	rm -f /tmp/truba_proxy_saved.conf 2>/dev/null || true
+	cp /tmp/observatory_truba_proxy_saved.conf /etc/config/truba_proxy
+	rm -f /tmp/observatory_truba_proxy_saved.conf 2>/dev/null || true
 fi
 touch /www/luci-static/resources/view/observatory/overview.js /www/luci-static/resources/observatory/*.js 2>/dev/null || true
 chmod 755 /usr/libexec/observatory_qos.uc /etc/init.d/observatory_d 2>/dev/null || true

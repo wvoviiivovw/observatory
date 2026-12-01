@@ -37,6 +37,13 @@ endef
 define Package/truba-proxy/install
 	$(INSTALL_DIR) $(1)
 	$(CP) $(CURDIR)/root/* $(1)/
+	chmod 0755 $(1)/usr/share/ucode/truba_proxy $(1)/usr/share/truba-proxy
+	chmod 0644 \
+		$(1)/etc/config/truba_proxy \
+		$(1)/usr/share/rpcd/acl.d/truba-proxy.json \
+		$(1)/usr/share/rpcd/ucode/truba_proxy.uc \
+		$(1)/usr/share/truba-proxy/rulesets_catalog.json \
+		$(1)/usr/share/ucode/truba_proxy/*.uc
 	if [ -f $(1)/etc/init.d/truba_proxy ]; then \
 		chmod 0755 $(1)/etc/init.d/truba_proxy; \
 	fi

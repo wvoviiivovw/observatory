@@ -355,6 +355,27 @@
 				history_path: '/tmp/observatory_history.json',
 				clash_secret_set: true
 			};
+			var observatoryConfig = {
+				poll_ms: 2000,
+				history_path: '/tmp/observatory_history.json',
+				clash_api_url: 'http://127.0.0.1:9090',
+				clash_secret_set: true,
+				clash_monitor_enabled: '1',
+				monitoring_enabled: true,
+				qos_engine: 'auto',
+				alerts_enabled: true,
+				alert_syslog: true,
+				alert_webhook_url: '',
+				alert_wan_down: true,
+				alert_new_client: true,
+				alert_doh_threshold: 5,
+				alert_rtt_ms: 150,
+				alert_ct_pct: 80
+			};
+
+			function previewFlagEnabled(value) {
+				return !(value === false || value === 0 || value === '0' || value === 'false' || value === 'off');
+			}
 
 			function validateHistoryPath(p) {
 				if (typeof p !== 'string') return false;
@@ -1947,34 +1968,38 @@
 					};
 				});
 
+				var monitoring = previewFlagEnabled(observatoryConfig.clash_monitor_enabled);
 				return {
+					monitoring_enabled: monitoring,
+					config: JSON.parse(JSON.stringify(observatoryConfig)),
 					status: {
 						detected: clashStatus.detected,
 						pkg: clashStatus.pkg,
 						engine: clashStatus.engine,
 						api_url: clashStatus.api_url,
 						ui_url: clashStatus.api_url + '/ui/',
-						reachable: clashStatus.reachable,
-						auth_ok: clashStatus.auth_ok,
-						error: clashStatus.error,
+						reachable: monitoring ? clashStatus.reachable : false,
+						auth_ok: monitoring ? clashStatus.auth_ok : null,
+						error: monitoring ? clashStatus.error : null,
+						monitoring_enabled: monitoring,
 						version: proxyState.version,
 						mode: proxyState.mode,
 						has_secret: false
 					},
 					summary: {
-						active_connections: outConns.length,
-						total_dl_bytes: totDlBytes,
-						total_ul_bytes: totUlBytes,
-						dl_bps: totDlBps,
-						ul_bps: totUlBps,
-						memory_inuse: proxyState.memory_inuse
+						active_connections: monitoring ? outConns.length : 0,
+						total_dl_bytes: monitoring ? totDlBytes : 0,
+						total_ul_bytes: monitoring ? totUlBytes : 0,
+						dl_bps: monitoring ? totDlBps : 0,
+						ul_bps: monitoring ? totUlBps : 0,
+						memory_inuse: monitoring ? proxyState.memory_inuse : 0
 					},
-					groups: groupsOut,
-					nodes_delay: JSON.parse(JSON.stringify(proxyState.nodes_delay)),
-					connections: outConns,
-					by_client: byClient,
-					by_outbound: byOutbound,
-					by_rule: byRule
+					groups: monitoring ? groupsOut : [],
+					nodes_delay: monitoring ? JSON.parse(JSON.stringify(proxyState.nodes_delay)) : {},
+					connections: monitoring ? outConns : [],
+					by_client: monitoring ? byClient : [],
+					by_outbound: monitoring ? byOutbound : [],
+					by_rule: monitoring ? byRule : []
 				};
 			}
 
@@ -2265,6 +2290,7 @@
 							},
 							router: JSON.parse(JSON.stringify(status)),
 							diagnostics: JSON.parse(JSON.stringify(status.diagnostics)),
+							config: JSON.parse(JSON.stringify(observatoryConfig)),
 							summary: {
 								rx_bps: rxSum,
 								tx_bps: txSum,
@@ -2293,7 +2319,7 @@
 								attr_clash_conns: nonMgmtConns.filter(function(c) { return c.attr_quality === 'clash_api'; }).length,
 								attr_conntrack_conns: nonMgmtConns.filter(function(c) { return !c.attr_quality || c.attr_quality === 'conntrack'; }).length,
 								attr_estimate_conns: nonMgmtConns.filter(function(c) { return c.attr_quality === 'estimate'; }).length,
-								clash_reachable: !!(clashStatus && clashStatus.reachable),
+								clash_reachable: !!(clashStatus && clashStatus.reachable && previewFlagEnabled(observatoryConfig.clash_monitor_enabled)),
 								total_rx_bytes: totalNonUnderlayRxBytes,
 								total_tx_bytes: totalNonUnderlayTxBytes,
 								tcp_count: nonMgmtConns.filter(function(c) { return c.proto === 'tcp'; }).length,
@@ -2385,21 +2411,36 @@
 							status.any_flow_offloading = false;
 							msgs.push('flow_offloading=0');
 						}
-						if (args.length >= 6 && args[5] != null && String(args[5]).trim() !== '') {
-							clashStatus.api_url = String(args[5]).trim();
-							msgs.push('clash_api_url=' + clashStatus.api_url);
+						if (args.length >= 6 && args[5] != null) {
+							var clashUrl = String(args[5]).trim();
+							observatoryConfig.clash_api_url = clashUrl;
+							clashStatus.api_url = clashUrl || 'http://127.0.0.1:9090';
+							msgs.push('clash_api_url=' + (clashUrl || 'auto'));
 						}
 						if (args.length >= 17 && args[16] === true) {
 							status.clash_secret_set = false;
+							observatoryConfig.clash_secret_set = false;
 							msgs.push('clash_secret=cleared');
 						} else if (args.length >= 7 && args[6] != null && String(args[6]).trim() !== '') {
 							status.clash_secret_set = true;
+							observatoryConfig.clash_secret_set = true;
 							msgs.push('clash_secret=updated');
+						}
+						if (args.length >= 8 && args[7] != null && String(args[7]).trim() !== '') {
+							observatoryConfig.qos_engine = String(args[7]);
+						}
+						if (args.length >= 18 && args[17] != null) {
+							var monitorEnabled = previewFlagEnabled(args[17]);
+							observatoryConfig.clash_monitor_enabled = monitorEnabled ? '1' : '0';
+							observatoryConfig.monitoring_enabled = monitorEnabled;
+							clashStatus.monitoring_enabled = monitorEnabled;
+							msgs.push('clash_monitor_enabled=' + (monitorEnabled ? '1' : '0'));
 						}
 						return Promise.resolve({
 							ok: true,
 							message: msgs.length ? msgs.join('; ') : 'Preview configuration updated',
-							status: JSON.parse(JSON.stringify(status))
+							status: JSON.parse(JSON.stringify(status)),
+							config: JSON.parse(JSON.stringify(observatoryConfig))
 						});
 					}
 					if (method === 'getDnsLogs') {
@@ -2911,12 +2952,18 @@
 						enabled: isEnabled,
 						running: isEnabled,
 						mode: globalCfg.mode || 'managed',
-						engine: globalCfg.engine || 'sing-box-extended',
-						engine_variant: 'sing-box-extended',
-						version: '1.12.0',
+						engine: {
+							found: true,
+							path: '/usr/bin/sing-box',
+							version: '1.14.3-extended-2.7.3-lite',
+							version_family: '1.12+',
+							engine_variant: globalCfg.engine === 'sing-box' ? 'sing-box' : 'sing-box-extended',
+							tags: ['with_quic', 'with_wireguard', 'with_utls', 'with_clash_api'],
+							features: { with_gvisor: false, with_utls: true, with_wireguard: true, xhttp: true, amnezia: true }
+						},
 						pid: isEnabled ? 14205 : 0,
 						low_ram_mode: globalCfg.low_ram_mode || 'auto',
-						is_low_ram: false,
+						low_ram_effective: false,
 						mem_total_kb: 524288,
 						gomemlimit: globalCfg.gomemlimit || '32MiB',
 						intercept_mode: globalCfg.intercept_mode || 'tun',
@@ -2924,8 +2971,8 @@
 						tproxy_port: parseInt(globalCfg.tproxy_port, 10) || 10805,
 						clash_api_listen: globalCfg.clash_api_listen || '127.0.0.1:9090',
 						dns_mode: globalCfg.dns_mode || 'fakeip',
-						nft_active: isEnabled && (globalCfg.mode === 'managed'),
-						last_good_available: true,
+						nft_table: isEnabled && (globalCfg.mode === 'managed'),
+						last_good: true,
 						conflicts: []
 					};
 				},

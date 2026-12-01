@@ -14,6 +14,24 @@ function toArray(val) {
 	return String(val).split(/[\n,;]+/).map(function(x) { return x.trim(); }).filter(Boolean);
 }
 
+function saveResponseError(res, fallback) {
+	if (!res || typeof res !== 'object' || Array.isArray(res))
+		return fallback || 'Пустой или некорректный ответ RPC';
+	if (res.ok !== true)
+		return String(res.error || res.message || fallback || 'RPC не подтвердил сохранение (ok != true)');
+	return '';
+}
+
+function refreshAfterSave(helpers) {
+	if (!helpers || typeof helpers.fetchTrubaConfig !== 'function')
+		return Promise.resolve();
+	try {
+		return Promise.resolve(helpers.fetchTrubaConfig(true));
+	} catch (err) {
+		return Promise.reject(err);
+	}
+}
+
 function obsTintPill(text, tone, title) {
 	var style = '';
 	if (tone === 'violet') style = 'background:var(--sm-violet-bg);color:var(--obs-magenta);';
@@ -122,6 +140,7 @@ function buildQuickPasteCard(ctx, helpers) {
 	});
 
 	function doParse(saveImmediately) {
+		if (state.trubaUriParsing || state.trubaUriSaving) return;
 		var raw = String(state.trubaUriRaw || '').trim();
 		if (!raw) {
 			ui.addNotification(null, E('p', 'Вставьте ссылку прокси или конфиг WireGuard/AmneziaWG'), 'warning');
@@ -158,7 +177,7 @@ function buildQuickPasteCard(ctx, helpers) {
 
 	function saveParsedNode(parsed) {
 		var p = parsed || state.trubaUriPreview;
-		if (!p || !p.ok) return;
+		if (!p || !p.ok || state.trubaUriSaving) return;
 		var ob = p.outbound || {};
 		var nodeName = String(state.trubaUriCustomName || p.name || ob.tag || 'Node').trim();
 		var payload = {
@@ -170,35 +189,41 @@ function buildQuickPasteCard(ctx, helpers) {
 			port: String(ob.server_port || ob.port || (ob.peers && ob.peers[0] && ob.peers[0].port) || ''),
 			detour: state.trubaUriDetour || ''
 		};
+		state.trubaUriSaving = true;
+		if (helpers && typeof helpers.renderSubTabPanel === 'function') helpers.renderSubTabPanel();
 		truba_api.saveOutbound(payload).then(function(res) {
-			if (res && res.ok === false) {
-				ui.addNotification(null, E('p', 'Ошибка сохранения узла: ' + (res.error || '')), 'danger');
-				return;
-			}
+			var saveErr = saveResponseError(res, 'RPC saveOutbound вернул пустой ответ');
+			if (saveErr) throw new Error(saveErr);
 			ui.addNotification(null, E('p', 'Узел «' + nodeName + '» (' + payload.type.toUpperCase() + ') добавлен'), 'info');
 			state.trubaUriRaw = '';
 			state.trubaUriCustomName = '';
 			state.trubaUriPreview = null;
-			if (helpers && typeof helpers.fetchTrubaConfig === 'function')
-				helpers.fetchTrubaConfig(true);
+			return refreshAfterSave(helpers).catch(function(err) {
+				ui.addNotification(null, E('p', 'Узел сохранён, но список не обновлён: ' + (err ? err.message : '')), 'warning');
+			});
 		}).catch(function(err) {
 			ui.addNotification(null, E('p', 'Ошибка сохранения узла: ' + (err ? err.message : '')), 'danger');
+		}).then(function() {
+			state.trubaUriSaving = false;
+			if (helpers && typeof helpers.renderSubTabPanel === 'function') helpers.renderSubTabPanel();
 		});
 	}
 
 	var parseBtn = E('button', {
 		'type': 'button',
 		'class': 'obs-btn ghost',
-		'disabled': state.trubaUriParsing ? 'disabled' : null,
+		'disabled': (state.trubaUriParsing || state.trubaUriSaving) ? 'disabled' : null,
 		'click': function() { doParse(false); }
 	}, state.trubaUriParsing ? [icons.svg('spinner', { class: 'obs-inline-icon obs-icon-spin' }), 'Разбор...'] : 'Проверить / Предпросмотр');
 
 	var addNowBtn = E('button', {
 		'type': 'button',
 		'class': 'obs-btn',
-		'disabled': state.trubaUriParsing ? 'disabled' : null,
+		'disabled': (state.trubaUriParsing || state.trubaUriSaving) ? 'disabled' : null,
 		'click': function() { doParse(true); }
-	}, [icons.svg('plus', { class: 'obs-inline-icon' }), 'Разобрать и добавить узел']);
+	}, state.trubaUriSaving
+		? [icons.svg('spinner', { class: 'obs-inline-icon obs-icon-spin' }), 'Сохранение...']
+		: [icons.svg('plus', { class: 'obs-inline-icon' }), 'Разобрать и добавить узел']);
 
 	var previewEl = null;
 	if (preview) {
@@ -228,8 +253,11 @@ function buildQuickPasteCard(ctx, helpers) {
 					E('button', {
 						'type': 'button',
 						'class': 'obs-btn',
+						'disabled': state.trubaUriSaving ? 'disabled' : null,
 						'click': function() { saveParsedNode(preview); }
-					}, [icons.svg('check', { class: 'obs-inline-icon' }), 'Сохранить в конфигурацию'])
+					}, state.trubaUriSaving
+						? [icons.svg('spinner', { class: 'obs-inline-icon obs-icon-spin' }), 'Сохранение...']
+						: [icons.svg('check', { class: 'obs-inline-icon' }), 'Сохранить в конфигурацию'])
 				]),
 				E('pre', {
 					'class': 'obs-mono',
@@ -326,10 +354,17 @@ function buildGroupCreatorEl(ctx, helpers, editGroup, onClose) {
 	}
 	renderMembers();
 
+	var savePending = false;
+	var cancelBtn = E('button', {
+		'type': 'button',
+		'class': 'obs-btn ghost',
+		'click': function() { if (!savePending && typeof onClose === 'function') onClose(); }
+	}, 'Отмена');
 	var saveBtn = E('button', {
 		'type': 'button',
 		'class': 'obs-btn',
 		'click': function() {
+			if (savePending) return;
 			var nm = String(draft.name || '').trim();
 			if (!nm) {
 				ui.addNotification(null, E('p', 'Укажите название группы'), 'warning');
@@ -340,7 +375,10 @@ function buildGroupCreatorEl(ctx, helpers, editGroup, onClose) {
 				ui.addNotification(null, E('p', 'Выберите хотя бы один узел или подписку для группы'), 'warning');
 				return;
 			}
+			savePending = true;
 			saveBtn.disabled = true;
+			cancelBtn.disabled = true;
+			saveBtn.replaceChildren.apply(saveBtn, [icons.svg('spinner', { class: 'obs-inline-icon obs-icon-spin' }), 'Сохранение...']);
 			truba_api.saveOutbound({
 				id: draft.id || undefined,
 				name: nm,
@@ -349,18 +387,21 @@ function buildGroupCreatorEl(ctx, helpers, editGroup, onClose) {
 				group_mode: draft.type,
 				members: draft.members.slice()
 			}).then(function(res) {
-				saveBtn.disabled = false;
-				if (res && res.ok === false) {
-					ui.addNotification(null, E('p', 'Ошибка сохранения группы: ' + (res.error || '')), 'danger');
-					return;
-				}
+				var saveErr = saveResponseError(res, 'RPC saveOutbound вернул пустой ответ');
+				if (saveErr) throw new Error(saveErr);
 				ui.addNotification(null, E('p', 'Группа «' + nm + '» сохранена'), 'info');
+				return refreshAfterSave(helpers).catch(function(err) {
+					ui.addNotification(null, E('p', 'Группа сохранена, но список не обновлён: ' + (err ? err.message : '')), 'warning');
+				});
+			}).then(function() {
 				if (typeof onClose === 'function') onClose();
-				if (helpers && typeof helpers.fetchTrubaConfig === 'function')
-					helpers.fetchTrubaConfig(true);
 			}).catch(function(err) {
+				ui.addNotification(null, E('p', 'Ошибка сохранения группы: ' + (err ? err.message : '')), 'danger');
+			}).then(function() {
+				savePending = false;
 				saveBtn.disabled = false;
-				ui.addNotification(null, E('p', 'Ошибка: ' + (err ? err.message : '')), 'danger');
+				cancelBtn.disabled = false;
+				saveBtn.replaceChildren.apply(saveBtn, [icons.svg('check', { class: 'obs-inline-icon' }), isNew ? 'Создать группу' : 'Сохранить группу']);
 			});
 		}
 	}, [icons.svg('check', { class: 'obs-inline-icon' }), isNew ? 'Создать группу' : 'Сохранить группу']);
@@ -387,7 +428,7 @@ function buildGroupCreatorEl(ctx, helpers, editGroup, onClose) {
 				membersHost
 			]),
 			E('div', { 'style': 'display:flex;justify-content:flex-end;gap:8px;' }, [
-				E('button', { 'type': 'button', 'class': 'obs-btn ghost', 'click': onClose }, 'Отмена'),
+				cancelBtn,
 				saveBtn
 			])
 		])
@@ -482,17 +523,34 @@ function buildSubscriptionEditorEl(ctx, helpers, editSub, onClose) {
 	});
 	enabledChk.addEventListener('change', function() { draft.enabled = !!enabledChk.checked; });
 
+	var savePending = false;
+	var cancelBtn = E('button', {
+		'type': 'button',
+		'class': 'obs-btn ghost',
+		'click': function() { if (!savePending && typeof onClose === 'function') onClose(); }
+	}, 'Отмена');
+
+	function setSavePending(pending) {
+		savePending = !!pending;
+		saveBtn.disabled = savePending;
+		cancelBtn.disabled = savePending;
+		saveBtn.replaceChildren.apply(saveBtn, savePending
+			? [icons.svg('spinner', { class: 'obs-inline-icon obs-icon-spin' }), 'Сохранение...']
+			: [icons.svg('check', { class: 'obs-inline-icon' }), isNew ? 'Добавить подписку' : 'Сохранить подписку']);
+	}
+
 	var saveBtn = E('button', {
 		'type': 'button',
 		'class': 'obs-btn',
 		'click': function() {
+			if (savePending) return;
 			var nm = String(draft.name || '').trim();
 			var u = String(draft.url || '').trim();
 			if (!nm || !u) {
 				ui.addNotification(null, E('p', 'Укажите название и URL подписки'), 'warning');
 				return;
 			}
-			saveBtn.disabled = true;
+			setSavePending(true);
 			truba_api.saveSubscription({
 				id: draft.id || undefined,
 				name: nm,
@@ -504,18 +562,18 @@ function buildSubscriptionEditorEl(ctx, helpers, editSub, onClose) {
 				filter_exclude: String(draft.filter_exclude || '').trim(),
 				detour: draft.detour || ''
 			}).then(function(res) {
-				saveBtn.disabled = false;
-				if (res && res.ok === false) {
-					ui.addNotification(null, E('p', 'Ошибка сохранения подписки: ' + (res.error || '')), 'danger');
-					return;
-				}
+				var saveErr = saveResponseError(res, 'RPC saveSubscription вернул пустой ответ');
+				if (saveErr) throw new Error(saveErr);
 				ui.addNotification(null, E('p', 'Подписка «' + nm + '» сохранена'), 'info');
+				return refreshAfterSave(helpers).catch(function(err) {
+					ui.addNotification(null, E('p', 'Подписка сохранена, но список не обновлён: ' + (err ? err.message : '')), 'warning');
+				});
+			}).then(function() {
 				if (typeof onClose === 'function') onClose();
-				if (helpers && typeof helpers.fetchTrubaConfig === 'function')
-					helpers.fetchTrubaConfig(true);
 			}).catch(function(err) {
-				saveBtn.disabled = false;
-				ui.addNotification(null, E('p', 'Ошибка: ' + (err ? err.message : '')), 'danger');
+				ui.addNotification(null, E('p', 'Ошибка сохранения подписки: ' + (err ? err.message : '')), 'danger');
+			}).then(function() {
+				setSavePending(false);
 			});
 		}
 	}, [icons.svg('check', { class: 'obs-inline-icon' }), isNew ? 'Добавить подписку' : 'Сохранить подписку']);
@@ -566,7 +624,7 @@ function buildSubscriptionEditorEl(ctx, helpers, editSub, onClose) {
 				])
 			]),
 			E('div', { 'style': 'display:flex;justify-content:flex-end;gap:8px;' }, [
-				E('button', { 'type': 'button', 'class': 'obs-btn ghost', 'click': onClose }, 'Отмена'),
+				cancelBtn,
 				saveBtn
 			])
 		])

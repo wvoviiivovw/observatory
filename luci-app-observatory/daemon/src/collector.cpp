@@ -83,6 +83,46 @@ bool parse_bool_token(std::string_view val, bool& out) noexcept {
     return false;
 }
 
+std::string build_disabled_proxy_json(std::string_view api_url, bool has_secret) {
+    JsonWriter w(2048);
+    w.begin_object();
+    w.key("status");
+    w.begin_object();
+    w.kv_bool("detected", false);
+    w.kv_null("pkg");
+    w.kv_null("engine");
+    if (api_url.empty()) w.kv_null("api_url");
+    else w.kv_string("api_url", api_url);
+    w.kv_null("ui_url");
+    w.kv_bool("reachable", false);
+    w.kv_null("auth_ok");
+    w.kv_null("error");
+    w.kv_null("version");
+    w.kv_null("mode");
+    w.kv_bool("has_secret", has_secret);
+    w.kv_bool("monitoring_enabled", false);
+    w.kv_bool("clash_monitor_enabled", false);
+    w.kv_string("status", "disabled");
+    w.end_object();
+    w.key("summary");
+    w.begin_object();
+    w.kv_uint("active_connections", 0);
+    w.kv_uint("total_dl_bytes", 0);
+    w.kv_uint("total_ul_bytes", 0);
+    w.kv_double("dl_bps", 0.0, 1);
+    w.kv_double("ul_bps", 0.0, 1);
+    w.kv_uint("memory_inuse", 0);
+    w.end_object();
+    w.key("groups"); w.begin_array(); w.end_array();
+    w.key("nodes_delay"); w.begin_object(); w.end_object();
+    w.key("connections"); w.begin_array(); w.end_array();
+    w.key("by_client"); w.begin_array(); w.end_array();
+    w.key("by_outbound"); w.begin_array(); w.end_array();
+    w.key("by_rule"); w.begin_array(); w.end_array();
+    w.end_object();
+    return w.take();
+}
+
 bool is_allowed_rpc_method(std::string_view m) {
     static const char* kAllowed[] = {
         "getStatus", "getFastStats", "getDnsLogs", "getSnapshot",
@@ -408,6 +448,7 @@ void CollectorEngine::load_uci_settings() {
     AlertConfig ac = alerts_.config();
     std::string clash_url;
     std::string clash_secret;
+    bool clash_monitor_enabled = true;
     size_t pos = 0;
     while (pos < cfg->size()) {
         size_t eol = cfg->find('\n', pos);
@@ -464,11 +505,13 @@ void CollectorEngine::load_uci_settings() {
             clash_url = std::string(val);
         } else if (key == "clash_secret") {
             clash_secret = std::string(val);
+        } else if (key == "clash_monitor_enabled") {
+            parse_bool_token(val, clash_monitor_enabled);
         }
     }
     alerts_.configure(ac);
-    ct_.configure_clash(clash_url, clash_secret);
-    proxy_api_.configure(clash_url, clash_secret);
+    ct_.configure_clash(clash_url, clash_secret, clash_monitor_enabled);
+    proxy_api_.configure(clash_url, clash_secret, clash_monitor_enabled);
 }
 
 void CollectorEngine::apply_set_config_json(std::string_view param_json) {
@@ -481,7 +524,16 @@ void CollectorEngine::apply_set_config_json(std::string_view param_json) {
     if (auto clr = json_extract_raw_field(param_json, "clear_clash_secret")) {
         parse_bool_token(*clr, clear_secret);
     }
-    if (cu || cs || clear_secret) {
+    bool monitoring_enabled = proxy_api_.monitoring_enabled();
+    bool monitoring_changed = false;
+    if (auto raw = json_extract_raw_field(param_json, "clash_monitor_enabled")) {
+        bool parsed = monitoring_enabled;
+        if (parse_bool_token(*raw, parsed)) {
+            monitoring_enabled = parsed;
+            monitoring_changed = true;
+        }
+    }
+    if (cu || cs || clear_secret || monitoring_changed) {
         std::string next_url = cu ? *cu : proxy_api_.configured_url();
         std::string next_sec = proxy_api_.configured_secret();
         if (clear_secret) {
@@ -489,8 +541,18 @@ void CollectorEngine::apply_set_config_json(std::string_view param_json) {
         } else if (cs && !cs->empty()) {
             next_sec = *cs;
         }
-        ct_.configure_clash(next_url, next_sec);
-        proxy_api_.configure(next_url, next_sec);
+        ct_.configure_clash(next_url, next_sec, monitoring_enabled);
+        proxy_api_.configure(next_url, next_sec, monitoring_enabled);
+        if (monitoring_changed) {
+            if (!monitoring_enabled) {
+                std::lock_guard<std::mutex> lk(state_mu_);
+                slow_proxy_json_ = build_disabled_proxy_json(next_url, !next_sec.empty());
+                latest_slow_json_ = build_slow_json_locked(alerts_.active_unacked_count());
+            }
+            trigger_proxy_live_refresh();
+            trigger_active_refresh();
+            trigger_slow_refresh();
+        }
     }
     if (auto hp = json_extract_string_field(param_json, "history_path")) {
         history_store_.set_path(map_history_bin_path(*hp));
@@ -1011,7 +1073,7 @@ void CollectorEngine::run_proxy_live_loop(std::stop_token st) {
         }
 
         auto need_stream = [this, &st]() -> bool {
-            if (st.stop_requested()) return false;
+            if (st.stop_requested() || !proxy_api_.monitoring_enabled()) return false;
             if ((server_.active_ws_channels() & WS_CH_PROXY) != 0) return true;
             int64_t now_s = now_steady_ms();
             int64_t last_http = last_proxy_live_http_ms_.load(std::memory_order_relaxed);
@@ -1027,7 +1089,7 @@ void CollectorEngine::run_proxy_live_loop(std::stop_token st) {
 
         bool ran_stream = false;
         bool stream_saw_sample = false;
-        if ((ws_proxy || http_proxy) && now_s >= traffic_retry_after_ms) {
+        if (proxy_api_.monitoring_enabled() && (ws_proxy || http_proxy) && now_s >= traffic_retry_after_ms) {
             ran_stream = true;
             auto stream_rc = proxy_api_.stream_traffic_live(
                 st,
@@ -1074,7 +1136,7 @@ void CollectorEngine::run_proxy_live_loop(std::stop_token st) {
         last_http = last_proxy_live_http_ms_.load(std::memory_order_relaxed);
         http_proxy = (last_http > 0) && ((now_s - last_http) <= 10000);
 
-        if ((ws_proxy || ws_connected) && !(ran_stream && stream_saw_sample)) {
+        if (proxy_api_.monitoring_enabled() && (ws_proxy || ws_connected) && !(ran_stream && stream_saw_sample)) {
             bool proxy_ok = false;
             std::string proxy_frame = proxy_api_.collect_live_json(&proxy_ok, false);
             if (proxy_ok) {
@@ -1167,7 +1229,7 @@ void CollectorEngine::run_slow_loop(std::stop_token st) {
             UbusCallResult proxy_r, limits_r, inc_r;
             bool called_proxy = false;
             if (pull_extras) {
-                if (!proxy_api_.has_endpoint()) {
+                if (proxy_api_.monitoring_enabled() && !proxy_api_.has_endpoint()) {
                     called_proxy = true;
                     proxy_r = ubus_.call_detailed("luci.observatory", "getProxyData", "{}", 3500);
                     if (st.stop_requested()) break;
@@ -1206,7 +1268,10 @@ void CollectorEngine::run_slow_loop(std::stop_token st) {
                     slow_ubus_snapshot_json_.assign(valid_json.data(), valid_json.size());
                 }
                 if (pull_extras) {
-                    if (called_proxy && is_valid_json_object_output(proxy_r, valid_json)) {
+                    if (!proxy_api_.monitoring_enabled()) {
+                        slow_proxy_json_ = build_disabled_proxy_json(
+                            proxy_api_.configured_url(), !proxy_api_.configured_secret().empty());
+                    } else if (called_proxy && is_valid_json_object_output(proxy_r, valid_json)) {
                         slow_proxy_json_.assign(valid_json.data(), valid_json.size());
                     }
                     if (is_valid_json_object_output(limits_r, valid_json)) {
@@ -1272,7 +1337,12 @@ std::string CollectorEngine::build_slow_json_locked(size_t unacked_alerts) const
     }
     w.end_object();
     w.kv_raw("ubus_snapshot", slow_ubus_snapshot_json_);
-    w.kv_raw("proxy", slow_proxy_json_);
+    if (proxy_api_.monitoring_enabled()) {
+        w.kv_raw("proxy", slow_proxy_json_);
+    } else {
+        w.kv_raw("proxy", build_disabled_proxy_json(
+            proxy_api_.configured_url(), !proxy_api_.configured_secret().empty()));
+    }
     w.kv_raw("limits", slow_limits_json_);
     w.kv_raw("incidents", slow_incidents_json_);
     w.end_object();
@@ -1818,6 +1888,11 @@ HttpResponse CollectorEngine::handle_luci_cached_json(const HttpRequest& req, co
     }
     mark_api_activity();
     std::lock_guard<std::mutex> lk(state_mu_);
+    if (which == "proxy" && !proxy_api_.monitoring_enabled()) {
+        return HttpResponse{200, "application/json; charset=utf-8",
+                            build_disabled_proxy_json(
+                                proxy_api_.configured_url(), !proxy_api_.configured_secret().empty()), {}};
+    }
     const std::string* src = nullptr;
     if (which == "proxy") src = &slow_proxy_json_;
     else if (which == "limits") src = &slow_limits_json_;
@@ -1950,6 +2025,17 @@ HttpResponse CollectorEngine::handle_rpc(const HttpRequest& req) {
         apply_set_config_json(param_json);
     } else if (*method == "clearHistory") {
         history_store_.clear();
+    }
+
+    if (*method == "getProxyData" && !proxy_api_.monitoring_enabled()) {
+        JsonWriter w;
+        w.begin_object();
+        w.kv_bool("ok", true);
+        w.kv_int("schema_version", 2);
+        w.kv_raw("result", build_disabled_proxy_json(
+            proxy_api_.configured_url(), !proxy_api_.configured_secret().empty()));
+        w.end_object();
+        return HttpResponse{200, "application/json; charset=utf-8", w.take(), {}};
     }
 
     const int rpc_timeout_ms = (*method == "installSystemPackages")

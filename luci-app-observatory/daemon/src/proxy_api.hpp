@@ -46,12 +46,14 @@ public:
 	ProxyApiClient() = default;
 
 	/// Override Clash API URL/host:port and secret. Empty url re-enables auto-discovery.
-	void configure(std::string url_or_hostport, std::string secret);
+	/// Monitoring is enabled by default for backwards compatibility; disabling preserves URL/secret.
+	void configure(std::string url_or_hostport, std::string secret, bool monitoring_enabled = true);
 
 	/// Provide a verified reachable Clash API URL hint discovered by ubus getProxyData.
 	void set_discovered_hint(std::string_view api_url);
 	uint64_t endpoint_epoch() const noexcept { return endpoint_epoch_.load(std::memory_order_acquire); }
 	bool has_endpoint() const;
+	bool monitoring_enabled() const;
 	std::string configured_url() const;
 	std::string configured_secret() const;
 
@@ -106,6 +108,7 @@ private:
 	mutable std::mutex mu_;
 	std::string cfg_url_;
 	std::string cfg_secret_;
+	bool cfg_monitoring_enabled_{true};
 	std::string hint_host_;
 	uint16_t hint_port_{0};
 	std::string disc_host_;

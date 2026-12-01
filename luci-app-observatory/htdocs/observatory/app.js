@@ -901,6 +901,17 @@
       </div>`;
   }
 
+  function isClashMonitoringEnabled() {
+    const cfg = STATE.slow?.ubus_snapshot?.config || {};
+    const px = STATE.slow?.proxy || {};
+    const values = [cfg.monitoring_enabled, cfg.clash_monitor_enabled, px.monitoring_enabled, px.status?.monitoring_enabled];
+    for (const value of values) {
+      if (value === undefined || value === null || value === '') continue;
+      return !(value === false || value === 0 || value === '0' || value === 'false' || value === 'off');
+    }
+    return true;
+  }
+
   function isTrubaProxyDetected() {
     const px = STATE.slow?.proxy || {};
     const usnap = STATE.slow?.ubus_snapshot || {};
@@ -916,27 +927,42 @@
   }
 
   function renderProxyTab(root) {
+    const existingForm = $('proxy-cfg-form');
+    if (STATE.fullRenderTab === 'proxy' && existingForm?.dataset.dirty === '1') return;
     const px = STATE.slow?.proxy || {};
+    const ps = px.status || {};
+    const cfg = STATE.slow?.ubus_snapshot?.config || {};
     const groups = Array.isArray(px.groups) ? px.groups : (Array.isArray(px.proxies) ? px.proxies : []);
-    const mode = px.mode || 'rule';
+    const mode = ps.mode || px.mode || 'rule';
+    const monitoring = isClashMonitoringEnabled();
+    const reachable = ps.reachable !== undefined ? ps.reachable === true : !!(px.reachable ?? px.available);
+    const authOk = ps.auth_ok !== undefined ? ps.auth_ok : px.auth_ok;
+    const apiUrl = ps.api_url || px.api_url || '';
     const hasTruba = isTrubaProxyDetected();
     const host = window.location.hostname || '192.168.1.1';
     const proto = window.location.protocol === 'https:' ? 'https:' : 'http:';
     const luciCfgUrl = `${proto}//${host}/cgi-bin/luci/admin/status/observatory`;
+    const statusText = !monitoring
+      ? 'Мониторинг Clash API отключён'
+      : (reachable && authOk !== false
+        ? `Clash API подключён: ${apiUrl || 'адрес обнаружен автоматически'}`
+        : (reachable
+          ? 'Clash API требует Secret'
+          : (hasTruba ? 'Телеметрия / Clash API недоступны — это не отказ Managed-ядра' : 'Clash API недоступен или не настроен')));
     STATE.fullRenderTab = 'proxy';
     root.innerHTML = `
       <div class="card">
         <div class="card-head">
           <div>
             <div class="card-title">Clash / Sing-box Прокси ${hasTruba ? '<span class="tag tag-purple">truba-proxy</span>' : ''}</div>
-            <div class="card-sub">${px.available ? `API: ${esc(px.api_url || 'подключён')}` : 'Clash API не активен или не настроен в Настройках'}</div>
+            <div class="card-sub"><span class="tag ${monitoring && reachable && authOk !== false ? 'tag-green' : (monitoring ? 'tag-amber' : '')}">${esc(statusText)}</span> <span class="tag">Mode: ${esc(String(mode).toUpperCase())}</span></div>
           </div>
           <div class="chip-row" style="align-items:center">
-            ${hasTruba ? `<a class="btn btn-sm" href="${esc(luciCfgUrl)}" title="Открыть полный конфигуратор секций, портов, подписок и Geo в LuCI Observatory">Конфигуратор truba-proxy в LuCI →</a>` : ''}
-            ${['rule', 'global', 'direct'].map((m) => `<button class="chip ${String(mode).toLowerCase() === m ? 'active' : ''}" data-proxy-mode="${m}">${m.toUpperCase()}</button>`).join('')}
+            ${hasTruba ? `<a class="btn btn-sm" href="${esc(luciCfgUrl)}" title="Полный конфигуратор Managed-ядра, DNS, секций, портов, подписок и Geo">Ядро, DNS и конфигуратор в LuCI →</a>` : ''}
+            ${['rule', 'global', 'direct'].map((m) => `<button class="chip ${String(mode).toLowerCase() === m ? 'active' : ''}" data-proxy-mode="${m}" ${monitoring ? '' : 'disabled'}>${m.toUpperCase()}</button>`).join('')}
           </div>
         </div>
-        ${groups.length ? groups.map((g) => `
+        ${!monitoring ? '<p class="muted">Мониторинг Clash API отключён. Live-данные и API-действия остановлены; Managed-ядро продолжает работать.</p>' : (groups.length ? groups.map((g) => `
           <div class="card" style="margin-top:10px">
             <div class="card-head">
               <div class="card-title">${esc(g.name)} <span class="tag">${esc(g.type || 'Selector')}</span></div>
@@ -948,7 +974,22 @@
                   ${esc(node)}
                 </button>`).join('')}
             </div>
-          </div>`).join('') : '<p class="muted">Группы прокси не найдены. Убедитесь, что Clash / Mihomo / Nikki запущен и external-controller доступен.</p>'}
+          </div>`).join('') : '<p class="muted">Группы прокси не найдены. Проверьте external-controller; при Managed-режиме это затрагивает телеметрию, а не обязательно само ядро.</p>')}
+      </div>
+      <div class="card">
+        <div class="card-head"><div>
+          <div class="card-title">Clash API и мониторинг</div>
+          <div class="card-sub">Настройки Observatory сохраняются отдельно от конфигурации truba-proxy</div>
+        </div></div>
+        <form id="proxy-cfg-form" class="form-stack">
+          <div class="form-grid">
+            <label class="field"><span>Clash API URL (пусто = автоопределение)</span><input id="proxy-clash-url" placeholder="http://127.0.0.1:9090" value="${esc(cfg.clash_api_url || '')}" /></label>
+            <label class="field"><span>Clash API Secret (пусто = без изменений)</span><input id="proxy-clash-sec" type="password" autocomplete="off" placeholder="${cfg.clash_secret_set ? 'Secret сохранён' : 'Оставьте пустым, если без изменений'}" /></label>
+          </div>
+          <label class="check-field"><input id="proxy-clash-monitor" type="checkbox" ${monitoring ? 'checked' : ''} /><span>Включить мониторинг Clash API (не управляет Managed-ядром или watchdog)</span></label>
+          <label class="check-field"><input id="proxy-clash-clear" type="checkbox" /><span>Явно очистить сохранённый Clash API Secret</span></label>
+          <div><button type="submit" class="btn btn-primary">Сохранить и применить</button></div>
+        </form>
       </div>`;
   }
 
@@ -1092,7 +1133,6 @@
 
   function renderSettingsTab(root) {
     const r = STATE.fast?.router || {};
-    const sum = STATE.conntrack?.summary || {};
     const existingForm = $('cfg-form');
     if (STATE.fullRenderTab === 'settings' && existingForm) {
       if (existingForm.dataset.dirty === '1' || existingForm.dataset.hydrated === '1') return;
@@ -1105,20 +1145,13 @@
             <div class="card-title">Настройки телеметрии и демона C++</div>
             <div class="card-sub">Сохраняются в /etc/config/observatory и применяются мгновенно</div>
           </div>
+          <button type="button" class="btn btn-sm" data-goto="proxy">Clash API и мониторинг в Proxy →</button>
         </div>
         <form id="cfg-form" class="form-stack">
           <div class="form-grid">
             <label class="field">
               <span>Интервал быстрого опроса (мс)</span>
               <input id="cfg-poll" type="number" min="250" max="10000" value="${Number(STATE.pollMs) || 1000}" />
-            </label>
-            <label class="field">
-              <span>Clash API URL (опционально)</span>
-              <input id="cfg-clash-url" placeholder="http://127.0.0.1:9090" value="${esc(sum.clash_api_host ? `http://${sum.clash_api_host}:${sum.clash_api_port}` : '')}" />
-            </label>
-            <label class="field">
-              <span>Clash API Secret</span>
-              <input id="cfg-clash-sec" type="password" placeholder="Оставьте пустым, если без изменений" />
             </label>
           </div>
           <label class="check-field"><input id="cfg-dns-log" type="checkbox" ${STATE.dns?.logging_enabled ? 'checked' : ''} /><span>Включить логирование DNS в dnsmasq (log-queries)</span></label>
@@ -1331,6 +1364,7 @@
 
       const pm = ev.target.closest('[data-proxy-mode]');
       if (pm) {
+        if (!isClashMonitoringEnabled()) { toast('Мониторинг Clash API отключён'); return; }
         try {
           await rpcCall('setProxyMode', { mode: pm.getAttribute('data-proxy-mode') });
           toast('Режим прокси обновлён');
@@ -1340,6 +1374,7 @@
 
       const pn = ev.target.closest('[data-proxy-node]');
       if (pn) {
+        if (!isClashMonitoringEnabled()) { toast('Мониторинг Clash API отключён'); return; }
         try {
           await rpcCall('selectProxyNode', {
             group: pn.getAttribute('data-proxy-group'),
@@ -1447,17 +1482,47 @@
             if (STATE.tab === 'limits') renderLimitsTab($('content'));
           }
         } catch (e) { toast(e.message, false); }
+      } else if (ev.target.id === 'proxy-cfg-form') {
+        const submitBtn = ev.target.querySelector('button[type="submit"]');
+        if (submitBtn) submitBtn.disabled = true;
+        try {
+          const payload = {
+            clash_api_url: $('proxy-clash-url').value.trim(),
+            clash_monitor_enabled: $('proxy-clash-monitor').checked
+          };
+          const sec = $('proxy-clash-sec').value.trim();
+          if (sec) payload.clash_secret = sec;
+          if ($('proxy-clash-clear').checked) payload.clear_clash_secret = true;
+          const res = await rpcCall('setConfig', payload);
+          if (!res || res.ok !== true) throw new Error(res?.message || res?.error || 'RPC не подтвердил сохранение (ok != true)');
+          const responseCfg = res.config || {};
+          const nextCfg = Object.assign({}, STATE.slow?.ubus_snapshot?.config || {}, responseCfg, {
+            clash_api_url: responseCfg.clash_api_url !== undefined ? responseCfg.clash_api_url : payload.clash_api_url,
+            clash_monitor_enabled: payload.clash_monitor_enabled,
+            monitoring_enabled: payload.clash_monitor_enabled
+          });
+          if (payload.clear_clash_secret) nextCfg.clash_secret_set = false;
+          else if (sec) nextCfg.clash_secret_set = true;
+          STATE.slow = Object.assign({}, STATE.slow || {});
+          STATE.slow.ubus_snapshot = Object.assign({}, STATE.slow.ubus_snapshot || {}, { config: nextCfg });
+          STATE.slow.proxy = Object.assign({}, STATE.slow.proxy || {}, {
+            monitoring_enabled: payload.clash_monitor_enabled,
+            status: Object.assign({}, STATE.slow.proxy?.status || {}, { monitoring_enabled: payload.clash_monitor_enabled })
+          });
+          ev.target.dataset.dirty = '';
+          STATE.fullRenderTab = '';
+          renderAll();
+          toast(res.message || 'Настройки Clash API применены');
+        } catch (e) { toast(e.message, false); }
+        finally { if (submitBtn) submitBtn.disabled = false; }
       } else if (ev.target.id === 'cfg-form') {
         try {
           const payload = {
             poll_ms: Number($('cfg-poll').value) || 1000,
             enable_dns_log: $('cfg-dns-log').checked,
             enable_acct: $('cfg-acct').checked,
-            disable_flow_offloading: $('cfg-no-offload').checked,
-            clash_api_url: $('cfg-clash-url').value.trim()
+            disable_flow_offloading: $('cfg-no-offload').checked
           };
-          const sec = $('cfg-clash-sec').value.trim();
-          if (sec) payload.clash_secret = sec;
           await rpcCall('setConfig', payload);
           ev.target.dataset.dirty = '';
           STATE.pollMs = payload.poll_ms;

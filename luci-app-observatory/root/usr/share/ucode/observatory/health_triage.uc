@@ -990,7 +990,7 @@ function record_state_incidents(uplink_health, cstatus, kernel_net) {
 	}
 	S.prev_incident_state.uplinks = cur_up;
 
-	let clash_ok = (cstatus && cstatus.detected) ? (cstatus.reachable ? true : false) : null;
+	let clash_ok = (cstatus && cstatus.monitoring_enabled !== false && cstatus.detected) ? (cstatus.reachable ? true : false) : null;
 	if (S.prev_incident_state.initialized && clash_ok != null && S.prev_incident_state.clash_ok != null && S.prev_incident_state.clash_ok != clash_ok) {
 		push_incident_event(now_s, 'state', clash_ok ? 'ok' : 'err', 'proxy', clash_ok ? 'Clash API восстановлен' : 'Clash API перестал отвечать');
 	}
@@ -1415,10 +1415,13 @@ function run_outage_triage(force) {
 	let tunnel_status = 'info';
 	let tunnel_summary = 'Туннель не настроен';
 	let clash_delay_ms = null;
-	if (cstatus.detected) {
+	if (cstatus.monitoring_enabled === false) {
+		tunnel_status = 'info';
+		tunnel_summary = 'Мониторинг Clash API отключён';
+	} else if (cstatus.detected) {
 		if (!cstatus.reachable) {
-			tunnel_status = 'err';
-			tunnel_summary = (cstatus.engine || 'Proxy') + ' API недоступен';
+			tunnel_status = 'warn';
+			tunnel_summary = (cstatus.engine || 'Proxy') + ': Clash API / телеметрия недоступны';
 		} else {
 			let p_resp = curl_clash_api(cstatus.api_url, (read_observatory_proxy_settings()).clash_secret || null, 'GET', '/proxies', null, 1.5);
 			let active_node = null;

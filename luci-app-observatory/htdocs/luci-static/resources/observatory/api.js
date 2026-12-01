@@ -21,7 +21,7 @@ var callSetConfig = rpc.declare({
 		'disable_flow_offloading', 'clash_api_url', 'clash_secret',
 		'qos_engine', 'alerts_enabled', 'alert_syslog', 'alert_webhook_url',
 		'alert_wan_down', 'alert_new_client', 'alert_doh_threshold',
-		'alert_rtt_ms', 'alert_ct_pct', 'clear_clash_secret'
+		'alert_rtt_ms', 'alert_ct_pct', 'clear_clash_secret', 'clash_monitor_enabled'
 	]
 });
 
@@ -1073,7 +1073,16 @@ function callGetProxyLogs(level, limit) {
 	});
 }
 
+var proxyMonitoringEnabled = true;
+
+function setProxyMonitoringEnabled(enabled) {
+	proxyMonitoringEnabled = !(enabled === false || enabled === 0 || enabled === '0' || enabled === 'false' || enabled === 'off');
+}
+
 function callGetProxyLive(includeRing) {
+	if (!proxyMonitoringEnabled) {
+		return Promise.resolve({ ok: false, status: 'disabled', monitoring_enabled: false, ring: [] });
+	}
 	var inc = !!includeRing;
 	var path = '/api/proxy/live' + (inc ? '?include_ring=1' : '');
 	var cq = inc ? 'include_ring=1' : '';
@@ -1142,7 +1151,7 @@ function callClearAlerts() {
 var SET_CONFIG_EXTRA_KEYS = [
 	'qos_engine', 'alerts_enabled', 'alert_syslog', 'alert_webhook_url',
 	'alert_wan_down', 'alert_new_client', 'alert_doh_threshold',
-	'alert_rtt_ms', 'alert_ct_pct', 'clear_clash_secret'
+	'alert_rtt_ms', 'alert_ct_pct', 'clear_clash_secret', 'clash_monitor_enabled'
 ];
 
 function setConfigAccelerated(enable_dns_log, enable_acct, poll_ms, history_path, disable_flow_offloading, clash_api_url, clash_secret, extraOpts) {
@@ -1177,7 +1186,8 @@ function setConfigAccelerated(enable_dns_log, enable_acct, poll_ms, history_path
 			disable_flow_offloading, clash_api_url, clash_secret,
 			ex.qos_engine, ex.alerts_enabled, ex.alert_syslog, ex.alert_webhook_url,
 			ex.alert_wan_down, ex.alert_new_client, ex.alert_doh_threshold,
-			ex.alert_rtt_ms, ex.alert_ct_pct, ex.clear_clash_secret
+			ex.alert_rtt_ms, ex.alert_ct_pct, ex.clear_clash_secret,
+			ex.clash_monitor_enabled
 		);
 	});
 }
@@ -1569,6 +1579,7 @@ return baseclass.extend({
 	callCloseProxyConns: callCloseProxyConns,
 	callGetProxyLogs: callGetProxyLogs,
 	callGetProxyLive: callGetProxyLive,
+	setProxyMonitoringEnabled: setProxyMonitoringEnabled,
 	callRunOutageTriage: callRunOutageTriage,
 	callGetIncidents: incidentsAccelerated,
 	callGetSystemPackages: callGetSystemPackages,

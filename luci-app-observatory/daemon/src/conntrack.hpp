@@ -97,6 +97,7 @@ struct ConntrackSummary {
     bool ctnetlink_active{false};
     uint64_t ctnetlink_events{0};
     bool ebpf_active{false};
+    bool clash_monitor_enabled{true};
     bool clash_connected{false};
     std::string clash_api_host;
     uint16_t clash_api_port{0};
@@ -157,7 +158,7 @@ public:
 
     ConntrackCollector();
 
-    void configure_clash(std::string url_or_hostport, std::string secret);
+    void configure_clash(std::string url_or_hostport, std::string secret, bool monitoring_enabled = true);
     void set_ctnetlink(CtNetlinkMonitor* mon);
     void set_ebpf_reader(EbpfReader* ebpf);
 
@@ -235,6 +236,7 @@ private:
     mutable std::mutex mu_;
     std::string cfg_clash_url_;
     std::string cfg_clash_secret_;
+    bool cfg_clash_monitor_enabled_{true};
     std::string clash_host_;
     uint16_t clash_port_{0};
     std::string clash_secret_;

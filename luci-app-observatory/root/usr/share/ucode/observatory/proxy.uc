@@ -155,6 +155,8 @@ function compute_clash_ui_url(api_url) {
 }
 
 function curl_clash_api(api_url, secret, method, path, body_json, timeout_s) {
+	if (!read_observatory_proxy_settings().monitoring_enabled)
+		return { ok: false, disabled: true, http_code: 0, data: null, raw: '', error: null };
 	let base = normalize_clash_url(api_url);
 	if (base == '' || match(base, /^https?:\/\/[^ \t\r\n]+$/) == null)
 		return { ok: false, http_code: 0, data: null, raw: '', error: 'Invalid Clash API URL' };
@@ -310,7 +312,24 @@ function curl_clash_api(api_url, secret, method, path, body_json, timeout_s) {
 
 function build_clash_status(pinfo) {
 	let p = pinfo || S.proxy_meta_cache.data;
+	let cfg = read_observatory_proxy_settings();
 	let api_url = S.clash_probe_status_cache.api_url || S.clash_working_url || ((p && p.clash_api_url) ? p.clash_api_url : null);
+	if (!cfg.monitoring_enabled) {
+		let manual_url = normalize_clash_url(cfg.clash_api_url);
+		api_url = (manual_url != '') ? manual_url : null;
+		return {
+			detected: (p && p.detected) ? true : false,
+			pkg: (p && p.package) ? p.package : null,
+			engine: (p && p.engine) ? p.engine : null,
+			api_url: api_url,
+			ui_url: compute_clash_ui_url(api_url),
+			reachable: false,
+			auth_ok: null,
+			error: null,
+			monitoring_enabled: false,
+			clash_monitor_enabled: '0'
+		};
+	}
 	let ui_url = S.clash_probe_status_cache.ui_url || compute_clash_ui_url(api_url);
 	return {
 		detected: ((p && p.detected) || S.clash_probe_status_cache.reachable) ? true : false,
@@ -320,7 +339,9 @@ function build_clash_status(pinfo) {
 		ui_url: ui_url,
 		reachable: S.clash_probe_status_cache.reachable ? true : false,
 		auth_ok: S.clash_probe_status_cache.auth_ok,
-		error: S.clash_probe_status_cache.error
+		error: S.clash_probe_status_cache.error,
+		monitoring_enabled: true,
+		clash_monitor_enabled: '1'
 	};
 }
 
@@ -955,7 +976,8 @@ function probe_clash_api(proxy_meta, arg2, arg3, arg4) {
 		force_probe = true;
 
 	let t_now = now_ms();
-	if (!force_probe && proxy_meta && S.clash_probe_result_cache.data != null && S.clash_probe_result_cache.ts_ms > 0 &&
+	let monitoring_cfg = read_observatory_proxy_settings();
+	if (monitoring_cfg.monitoring_enabled && !force_probe && proxy_meta && S.clash_probe_result_cache.data != null && S.clash_probe_result_cache.ts_ms > 0 &&
 		(t_now - S.clash_probe_result_cache.ts_ms) >= 0 && (t_now - S.clash_probe_result_cache.ts_ms) < 4000)
 		return S.clash_probe_result_cache.data;
 
@@ -980,6 +1002,26 @@ function probe_clash_api(proxy_meta, arg2, arg3, arg4) {
 		by_domain_node: {},
 		dest_ip_ports: {}
 	};
+
+	if (!monitoring_cfg.monitoring_enabled) {
+		empty.monitoring_enabled = false;
+		S.clash_working_url = null;
+		S.clash_probe_result_cache = { ts_ms: 0, data: null };
+		S.clash_backoff_until_ms = 0;
+		S.clash_prev_conns = {};
+		S.clash_prev_ts_ms = 0;
+		S.clash_prev_totals = null;
+		S.clash_last_full = null;
+		S.clash_probe_status_cache = {
+			ts: now_ts,
+			api_url: (proxy_meta && proxy_meta.manual_clash_url) ? proxy_meta.manual_clash_url : null,
+			ui_url: null,
+			reachable: false,
+			auth_ok: null,
+			error: null
+		};
+		return empty;
+	}
 
 	if (!proxy_meta)
 		return empty;
@@ -1510,6 +1552,8 @@ function get_proxy_socket_5tuples(pids, sockets) {
 }
 
 function get_active_clash_target(force_probe) {
+	if (!read_observatory_proxy_settings().monitoring_enabled)
+		return { ok: false, disabled: true, monitoring_enabled: false, error: null };
 	let listen_res = scan_listening_ports();
 	let pinfo = detect_proxy_meta_cached(null, listen_res);
 	if (force_probe || !S.clash_working_url) {
@@ -1563,7 +1607,9 @@ function build_proxy_data() {
 		error: S.clash_probe_status_cache.error,
 		version: S.clash_api_cache.version,
 		mode: null,
-		has_secret: has_secret
+		has_secret: has_secret,
+		monitoring_enabled: cinfo.monitoring_enabled !== false,
+		clash_monitor_enabled: (cinfo.monitoring_enabled !== false) ? '1' : '0'
 	};
 
 	let summary_obj = {
