@@ -163,6 +163,18 @@ function service_running(svc) {
 	return false;
 }
 
+function managed_pid() {
+	for (let i = 0; i < length(PID_PATHS); i++) {
+		let s = read_trimmed(PID_PATHS[i]);
+		if (s && match(s, /^[0-9]+$/)) {
+			let pid = int(s);
+			if (pid > 1 && fs.access('/proc/' + pid, 'r'))
+				return pid;
+		}
+	}
+	return 0;
+}
+
 function detect_external_singbox_running() {
 	let mpid = managed_pid();
 	let pids_raw = run_cmd('pidof sing-box sing-box-extended podkop-engine 2>/dev/null') || '';
@@ -213,18 +225,6 @@ function detect_conflicts() {
 		}
 	}
 	return list;
-}
-
-function managed_pid() {
-	for (let i = 0; i < length(PID_PATHS); i++) {
-		let s = read_trimmed(PID_PATHS[i]);
-		if (s && match(s, /^[0-9]+$/)) {
-			let pid = int(s);
-			if (pid > 1 && fs.access('/proc/' + pid, 'r'))
-				return pid;
-		}
-	}
-	return 0;
 }
 
 function nft_table_exists() {
