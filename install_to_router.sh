@@ -34,7 +34,7 @@ Modes:
 
 Install options:
   --arch <ARCH>         Target OpenWrt APK arch (e.g. aarch64_cortex-a53, x86_64).
-                        Default: auto-detected on the router via 'apk --print-arch'
+                        Default: auto-detected from /etc/openwrt_release & /etc/apk/arch
   --no-build            Use already built .apk packages in dist/packages/ without
                         running ./build_packages.sh
   --keep-config         Preserve existing /etc/config/observatory and /etc/config/truba_proxy
@@ -144,7 +144,7 @@ cleanup() {
 trap cleanup EXIT
 chmod 700 "${STAGE_DIR}"
 
-SSH_BASE=(ssh -o ControlMaster=auto -o "ControlPath=${SSH_CTL}" -o ControlPersist=120 "${SSH_EXTRA_OPTS[@]}")
+SSH_BASE=(ssh -o ControlMaster=auto -o "ControlPath=${SSH_CTL}" -o ControlPersist=600 "${SSH_EXTRA_OPTS[@]}")
 
 # Shared remote cleanup routine (runs both on --uninstall and before clean APK install)
 write_cleanup_snippet() {
@@ -409,34 +409,56 @@ fi
 # ==============================================================================
 # INSTALL MODE (mandatory APK installation + clean 0-config default)
 # ==============================================================================
+ROUTER_TARGET=""
 if [ -z "${ARCH}" ]; then
 	echo "==> Detecting target OpenWrt APK architecture on ${TARGET}..."
-	ARCH="$("${SSH_BASE[@]}" "${TARGET}" '
+	DETECT_OUT="$("${SSH_BASE[@]}" "${TARGET}" '
 		if ! command -v apk >/dev/null 2>&1; then
 			echo "__NO_APK__"
 			exit 0
 		fi
-		a="$(apk --print-arch 2>/dev/null | head -n 1 || true)"
-		if [ -z "$a" ] && [ -f /etc/openwrt_release ]; then
-			a="$(sed -n "s/^DISTRIB_ARCH=[\x27\"]\?\([^\"\x27]*\)[\x27\"]\?$/\1/p" /etc/openwrt_release | head -n 1)"
+		a=""
+		t=""
+		if [ -r /etc/openwrt_release ]; then
+			a="$( ( . /etc/openwrt_release 2>/dev/null && printf "%s" "$DISTRIB_ARCH" ) )"
+			t="$( ( . /etc/openwrt_release 2>/dev/null && printf "%s" "$DISTRIB_TARGET" ) )"
 		fi
-		printf "%s\n" "$a"
+		if [ -z "$a" ] && [ -r /etc/apk/arch ]; then
+			a="$(awk "NF {print \$1; exit}" /etc/apk/arch 2>/dev/null || true)"
+		fi
+		if [ -z "$a" ]; then
+			a="$(apk --print-arch 2>/dev/null | head -n 1 || true)"
+		fi
+		printf "%s|%s\n" "$a" "$t"
 	')"
-	ARCH="$(printf '%s' "${ARCH}" | tr -d '\r\n ')"
-	if [ "${ARCH}" = "__NO_APK__" ]; then
+	DETECT_OUT="$(printf '%s' "${DETECT_OUT}" | tr -d '\r\n ')"
+	if [ "${DETECT_OUT}" = "__NO_APK__" ]; then
 		echo "ERROR: 'apk' was not found on ${TARGET}. This installer requires OpenWrt 25.12+ with apk." >&2
 		exit 1
 	fi
+	IFS='|' read -r ARCH ROUTER_TARGET <<< "${DETECT_OUT}"
 	if [ -z "${ARCH}" ]; then
 		echo "ERROR: Could not detect OpenWrt APK architecture on ${TARGET}. Pass --arch <ARCH> explicitly." >&2
 		exit 1
 	fi
-	echo "    Detected router arch: ${ARCH}"
+	if [ -n "${ROUTER_TARGET}" ]; then
+		echo "    Detected router arch: ${ARCH} (target: ${ROUTER_TARGET})"
+	else
+		echo "    Detected router arch: ${ARCH}"
+	fi
 fi
 
 if [ "${NO_BUILD}" -ne 1 ]; then
+	BUILD_ARGS=(--arch "${ARCH}")
+	if ! "${SCRIPT_DIR}/build_packages.sh" --list | awk 'NR>2 {print $1}' | grep -qx "${ARCH}"; then
+		if [ -n "${ROUTER_TARGET}" ]; then
+			SDK_TARGET="${ROUTER_TARGET//\//-}"
+			echo "==> Arch '${ARCH}' is not in built-in table; using SDK target '${SDK_TARGET}' from DISTRIB_TARGET..."
+			BUILD_ARGS+=(--sdk "${ARCH}=${SDK_TARGET}")
+		fi
+	fi
 	echo "==> Building fresh .apk packages for ${ARCH} via ./build_packages.sh..."
-	"${SCRIPT_DIR}/build_packages.sh" --arch "${ARCH}"
+	"${SCRIPT_DIR}/build_packages.sh" "${BUILD_ARGS[@]}"
 fi
 
 find_latest_apk() {
