@@ -204,6 +204,12 @@ var callPreviewGeoTagRpc = rpc.declare({
 	params: ['path', 'kind', 'tag', 'limit']
 });
 
+var callPreviewRulesetRpc = rpc.declare({
+	object: 'luci.truba_proxy',
+	method: 'previewRuleset',
+	params: ['id', 'kind', 'limit', 'query']
+});
+
 var callUpdateGeoAssetRpc = rpc.declare({
 	object: 'luci.truba_proxy',
 	method: 'updateGeoAsset',
@@ -345,15 +351,17 @@ function previewGeoTag(path, kind, tag, limit) {
 	});
 }
 
-function uploadGeoFile(file, kind, storage) {
+function uploadGeoFile(file, kind, storage, customDir) {
 	if (!file)
 		return Promise.reject(new Error('Файл не выбран'));
 	var fileName = String(file.name || 'geosite.dat').replace(/[^a-zA-Z0-9._-]/g, '_');
 	var geoKind = String(kind || 'auto');
-	var geoStorage = String(storage || 'tmp');
+	var geoStorage = String(storage || 'flash');
 	var qs = 'name=' + encodeURIComponent(fileName) +
 		'&kind=' + encodeURIComponent(geoKind) +
 		'&storage=' + encodeURIComponent(geoStorage);
+	if (geoStorage === 'custom' && customDir)
+		qs += '&dir=' + encodeURIComponent(String(customDir));
 
 	var headers = {
 		'Accept': 'application/json',
@@ -521,6 +529,14 @@ return baseclass.extend({
 	getJobStatus: callGetJobStatusRpc,
 	previewGeoTag: function(path, kind, tag, limit) {
 		return previewGeoTag(path, kind, tag, Number(limit) || 200);
+	},
+	previewRuleset: function(id, kind, limit, query) {
+		return callPreviewRulesetRpc(
+			String(id || ''),
+			kind === 'custom' ? 'custom' : 'catalog',
+			Number(limit) || 300,
+			String(query || '')
+		);
 	},
 	updateGeoAsset: function(id, opts) {
 		var aid = id || '';

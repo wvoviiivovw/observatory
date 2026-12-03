@@ -13,6 +13,7 @@
 					"getRulesetCatalog",
 					"inspectGeoAsset",
 					"previewGeoTag",
+					"previewRuleset",
 					"exportOutbounds",
 					"testOutbound",
 					"testRoute",

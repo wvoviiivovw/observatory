@@ -1008,7 +1008,7 @@ function buildRoutesTable(ctx, helpers, cfg) {
 		'click': function() { openRouteModal(ctx, h, {}); }
 	}, [icons.svg('plus', { size: 14 }), 'Маршрутизация']);
 	var more = buildDropdown('⋮ ещё', [
-		{ label: 'Каталог готовых пресетов (42)', onClick: function() { proxy_geo_ui.openCatalogModal(ctx, h, {}); } },
+		{ label: 'Каталог готовых пресетов', onClick: function() { proxy_geo_ui.openCatalogModal(ctx, h, {}); } },
 		{ label: 'Применить маршруты', onClick: function() {
 			truba_api.applyConfig().then(function(res) {
 				if (!res || res.ok === false) throw new Error(errorText(res, 'Не удалось применить маршруты'));

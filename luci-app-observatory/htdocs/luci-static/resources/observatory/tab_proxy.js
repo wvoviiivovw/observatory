@@ -786,6 +786,10 @@ return baseclass.extend({
 				}
 				return csid.replace(/_/g, ' ');
 			}
+			if (raw.indexOf('gd_') === 0) {
+				var gdid = raw.slice(3).replace(/^(geosite|geoip)(_ru)?_/i, '');
+				return (gdid || raw.slice(3)).replace(/_/g, ' ');
+			}
 			var cleaned = raw.replace(/^(geoip|geosite|ext)[._:-]+/i, '');
 			return cleaned || raw;
 		}
@@ -804,20 +808,21 @@ return baseclass.extend({
 			return c.rule_payload ? (c.rule + '(' + c.rule_payload + ')') : String(c.rule);
 		}
 
-		function formatProxyRuleShort(ruleStr) {
+		function formatProxyRuleShort(ruleStr, includeTarget) {
 			var s = String(ruleStr || '').trim();
 			if (!s) return '';
+			var withTarget = includeTarget !== false;
 			if (s.toLowerCase() === 'final' || s.toLowerCase() === 'match')
 				return 'По умолчанию';
-			var rsMatch = s.match(/rule_set=\[([^\]]*)\]/i);
+			var rsMatch = s.match(/rule_set=\[([^\]]*)\]/i) || s.match(/rule_set=([^\s),=>]+)/i);
 			if (rsMatch) {
 				var items = rsMatch[1].trim().split(/[\s,]+/).filter(Boolean);
 				var routeMatch = s.match(/=>\s*route\(([^)]+)\)/i) || s.match(/=>\s*([^\s(]+(?:\([^)]*\))?)/i);
 				var targetRaw = routeMatch ? String(routeMatch[1] || '').trim() : '';
-				var targetHuman = targetRaw ? resolveProxyNodeMeta(targetRaw).shortName : '';
+				var targetHuman = (withTarget && targetRaw) ? resolveProxyNodeMeta(targetRaw).shortName : '';
 				var label = items.length === 1
 					? resolveRulesetLabel(items[0])
-					: (resolveRulesetLabel(items[0]) + ' +' + (items.length - 1));
+					: (items.length > 1 ? (resolveRulesetLabel(items[0]) + ' +' + (items.length - 1)) : 'rule_set');
 				return targetHuman ? (label + ' → ' + targetHuman) : label;
 			}
 			var parenRs = s.match(/^rule_set\(\[?([^\])]*)\]?\)$/i);
@@ -833,8 +838,13 @@ return baseclass.extend({
 				var rM = rhs.match(/^route\(([^)]+)\)$/i);
 				var tgtRaw = rM ? rM[1].trim() : rhs;
 				var tgtHuman = resolveProxyNodeMeta(tgtRaw).shortName;
-				lhs = lhs.replace(/^domain_suffix=/i, 'домен ').replace(/^domain=/i, 'домен ').replace(/^ip_cidr=/i, 'IP ');
-				return utils.middleTruncate(lhs, 24) + ' → ' + tgtHuman;
+				lhs = lhs
+					.replace(/^domain_suffix=/i, 'домен ')
+					.replace(/^domain=/i, 'домен ')
+					.replace(/^ip_cidr=/i, 'IP ')
+					.replace(/^port=/i, 'порт ')
+					.replace(/^\[([^\]]+)\]$/, '$1');
+				return withTarget ? (lhs + ' → ' + tgtHuman) : lhs;
 			}
 			return s;
 		}
@@ -890,9 +900,9 @@ return baseclass.extend({
 				if (ctx.state.proxyConnsPaused) {
 					renderProxyPauseBadgeEl(badge, true, hasQ, 'Пауза (ручная)' + (hasQ ? ' · есть обновления' : ''));
 				} else if (ctx.state.proxyHoverPaused || ctx.state.proxyScrollPaused) {
-					renderProxyPauseBadgeEl(badge, true, hasQ, 'Пауза (наведение/скролл)' + (hasQ ? ' · есть обновления' : ''));
+					renderProxyPauseBadgeEl(badge, true, hasQ, 'Пауза (наведение)' + (hasQ ? ' · есть обновления' : ''));
 				} else {
-					renderProxyPauseBadgeEl(badge, false, false, 'Live — автообновление активно (наведите или прокрутите таблицу для паузы)');
+					renderProxyPauseBadgeEl(badge, false, false, 'Live — автообновление активно (наведите на таблицу для паузы)');
 				}
 			}
 			if (btn) {
@@ -2232,7 +2242,7 @@ return baseclass.extend({
 					var dstSub = (c.dst_ip || '—') + (c.dst_port != null && c.dst_port !== '' ? (':' + c.dst_port) : '');
 					var netUpper = String(c.network || 'tcp').toUpperCase();
 					var ruleStr = formatProxyConnRule(c);
-					var ruleShort = formatProxyRuleShort(ruleStr);
+					var ruleShort = formatProxyRuleShort(ruleStr, false);
 					var chainRaw = (Array.isArray(c.chains) && c.chains.length) ? c.chains.join(' → ') : (c.final_node || c.outbound || '—');
 					var chainHuman = formatHumanChain(c.chains, c.final_node || c.outbound);
 					var finalTag = c.final_node || c.outbound || ((Array.isArray(c.chains) && c.chains.length) ? c.chains[0] : '');
@@ -2258,18 +2268,16 @@ return baseclass.extend({
 
 					var ruleBadge = ruleStr ? E('span', {
 						'class': 'xui-tag addr sm-clickable',
-						'style': 'max-width:100%;overflow:hidden;text-overflow:ellipsis;',
-						'title': ruleStr,
+						'title': ruleShort + (ruleShort !== ruleStr ? (' · ' + ruleStr) : ''),
 						'click': function(ev) {
 							if (ev && ev.stopPropagation) ev.stopPropagation();
 							ctx.state.proxyRuleFilter = (ctx.state.proxyRuleFilter === ruleStr) ? '' : ruleStr;
 							refreshProxyConnsOnly();
 						}
-					}, utils.middleTruncate(ruleShort, 28)) : null;
+					}, ruleShort) : null;
 
 					var nodeBadge = E('span', {
 						'class': 'xui-tag ' + (finalMeta.isDirect ? 'direct' : (finalMeta.isBlock ? 'block' : 'net')) + ' sm-clickable',
-						'style': 'max-width:100%;overflow:hidden;text-overflow:ellipsis;',
 						'title': chainHuman + (chainHuman !== chainRaw ? (' (' + chainRaw + ')') : ''),
 						'click': function(ev) {
 							if (ev && ev.stopPropagation) ev.stopPropagation();
@@ -2278,7 +2286,7 @@ return baseclass.extend({
 							refreshProxyConnsOnly();
 							updateProxyGroupsInPlace(ctx.contentEl, ctx.state.proxyData);
 						}
-					}, utils.middleTruncate(chainHuman, 24));
+					}, chainHuman);
 
 					rows.push(E('tr', {
 						'tabindex': connId ? '0' : null,
@@ -2450,13 +2458,13 @@ return baseclass.extend({
 			}, [
 				E('table', { 'class': 'xui-table' }, [
 					E('colgroup', {}, [
-						E('col', { 'style': 'width:15%;' }),
-						E('col', { 'style': 'width:26%;' }),
-						E('col', { 'style': 'width:15%;' }),
+						E('col', { 'style': 'width:14%;' }),
+						E('col', { 'style': 'width:25%;' }),
+						E('col', { 'style': 'width:18%;' }),
 						E('col', { 'style': 'width:15%;' }),
 						E('col', { 'style': 'width:10%;' }),
 						E('col', { 'style': 'width:9%;' }),
-						E('col', { 'style': 'width:6%;' }),
+						E('col', { 'style': 'width:5%;' }),
 						E('col', { 'style': 'width:4%;' })
 					]),
 					E('thead', {}, E('tr', {}, [
@@ -2473,22 +2481,7 @@ return baseclass.extend({
 				])
 			]);
 
-			wrap.addEventListener('scroll', function() {
-				ctx.state.proxyScrollTop = wrap.scrollTop;
-				var wasScrollPaused = ctx.state.proxyScrollPaused;
-				ctx.state.proxyScrollPaused = wrap.scrollTop > 0;
-				syncProxyPauseBadge();
-				if (wasScrollPaused && !ctx.state.proxyScrollPaused && !isProxyPaused() && ctx.state.proxyNeedsRefreshOnResume) {
-					ctx.state.proxyNeedsRefreshOnResume = false;
-					updateProxyInPlace(ctx.contentEl, ctx.state.proxyData);
-				}
-			});
-			if (ctx.state.proxyScrollTop > 0) {
-				setTimeout(function() {
-					if (wrap.isConnected) wrap.scrollTop = ctx.state.proxyScrollTop;
-				}, 0);
-			}
-
+			ctx.state.proxyScrollPaused = false;
 			return { wrap: wrap, shown: list.length, total: res.total, list: list };
 		}
 
@@ -2751,8 +2744,8 @@ return baseclass.extend({
 				ctx.state.proxyConnsPaused
 					? ('Пауза (ручная)' + (ctx.state.proxyNeedsRefreshOnResume ? ' · есть обновления' : ''))
 					: ((ctx.state.proxyHoverPaused || ctx.state.proxyScrollPaused)
-						? ('Пауза (наведение/скролл)' + (ctx.state.proxyNeedsRefreshOnResume ? ' · есть обновления' : ''))
-						: 'Live — автообновление активно (наведите или прокрутите таблицу для паузы)')
+						? ('Пауза (наведение)' + (ctx.state.proxyNeedsRefreshOnResume ? ' · есть обновления' : ''))
+						: 'Live — автообновление активно (наведите на таблицу для паузы)')
 			);
 
 			var pauseBtn = E('button', {

@@ -29,7 +29,10 @@ start_service() {
 
 	if [ "${TRUBA_APPLYING:-0}" != "1" ] && [ -x "$ORCH_UC" ]; then
 		if [ ! -f "$CONF_FILE" ] || [ ! -f "$NET_FILE" ] || [ ! -f "$NFT_FILE" ]; then
-			ucode "$ORCH_UC" compile >/dev/null 2>&1 || true
+			ucode "$ORCH_UC" compile --boot >/dev/null 2>&1 || true
+		else
+			# Ensure persistent .dat/.srs/subs are staged in RAM even on restart after partial /tmp cleanup.
+			ucode "$ORCH_UC" stage-assets >/dev/null 2>&1 || true
 		fi
 	fi
 

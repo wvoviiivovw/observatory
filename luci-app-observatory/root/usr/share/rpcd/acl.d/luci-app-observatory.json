@@ -30,12 +30,14 @@
 					"getRulesetCatalog",
 					"inspectGeoAsset",
 					"previewGeoTag",
+					"previewRuleset",
 					"exportOutbounds",
 					"testOutbound",
 					"testRoute",
 					"testDnsServers",
 					"exportBackup",
-					"getEngineInstallStatus"
+					"getEngineInstallStatus",
+					"getJobStatus"
 				],
 				"iwinfo": [
 					"devices",
@@ -107,7 +109,8 @@
 					"restoreNativeInternet",
 					"stopConflictingService",
 					"generateWarp",
-					"installEngine"
+					"installEngine",
+					"startJob"
 				]
 			}
 		}

@@ -2423,12 +2423,117 @@ bool has_prefix_allowlisted(std::string_view p) {
     static constexpr std::string_view kPrefixes[] = {
         "/tmp/truba_proxy/geo/",
         "/etc/truba_proxy/geo/",
+        "/etc/truba_proxy/lists/",
+        "/etc/truba_proxy/rulesets/",
         "/mnt/",
     };
     for (std::string_view pre : kPrefixes) {
         if (p.rfind(pre, 0) == 0 && p.size() > pre.size()) return true;
     }
     return false;
+}
+
+std::string parse_uci_truba_option(std::string_view key_name) {
+    std::string uci_text;
+    if (!read_file_to_string("/etc/config/truba_proxy", uci_text, 65536)) return {};
+    bool in_main = false;
+    size_t pos = 0;
+    while (pos < uci_text.size()) {
+        size_t nl = uci_text.find('\n', pos);
+        if (nl == std::string_view::npos) nl = uci_text.size();
+        std::string_view line = trim_sv(std::string_view(uci_text).substr(pos, nl - pos));
+        pos = (nl < uci_text.size()) ? (nl + 1) : nl;
+        if (line.empty() || line.front() == '#') continue;
+        auto next_tok = [](std::string_view& sv) -> std::string_view {
+            sv = trim_sv(sv);
+            if (sv.empty()) return {};
+            if (sv.front() == '\'' || sv.front() == '"') {
+                char q = sv.front();
+                size_t end = sv.find(q, 1);
+                if (end == std::string_view::npos) {
+                    std::string_view r = sv.substr(1);
+                    sv = {};
+                    return r;
+                }
+                std::string_view r = sv.substr(1, end - 1);
+                sv = sv.substr(end + 1);
+                return r;
+            }
+            size_t sp = 0;
+            while (sp < sv.size() && sv[sp] != ' ' && sv[sp] != '\t') ++sp;
+            std::string_view r = sv.substr(0, sp);
+            sv = sv.substr(sp);
+            return r;
+        };
+        std::string_view rest = line;
+        std::string_view kw = next_tok(rest);
+        if (kw == "config") {
+            std::string_view sec_type = next_tok(rest);
+            std::string_view sec_name = next_tok(rest);
+            in_main = (sec_type == "main" && (sec_name.empty() || sec_name == "settings"));
+        } else if (in_main && kw == "option") {
+            std::string_view k = next_tok(rest);
+            std::string_view v = next_tok(rest);
+            if (k == key_name) return std::string(v);
+        }
+    }
+    return {};
+}
+
+bool check_fs_free_space(const std::string& target_dir, uint64_t payload_bytes, uint64_t margin_bytes) {
+    struct statvfs stv{};
+    std::string probe = target_dir.empty() ? "/" : target_dir;
+    while (probe.size() > 1 && ::statvfs(probe.c_str(), &stv) != 0) {
+        size_t sl = probe.rfind('/');
+        if (sl == std::string::npos || sl == 0) {
+            probe = "/";
+            break;
+        }
+        probe.resize(sl);
+    }
+    if (::statvfs(probe.c_str(), &stv) != 0) return false;
+    const uint64_t avail_bytes = static_cast<uint64_t>(stv.f_bavail) * static_cast<uint64_t>(stv.f_frsize);
+    return avail_bytes >= payload_bytes + margin_bytes;
+}
+
+bool write_buffer_atomic(const std::string& dest_path, const std::string& body) {
+    const std::string tmp_path = dest_path + ".tmp";
+    FILE* f = std::fopen(tmp_path.c_str(), "wb");
+    if (!f) return false;
+    const bool written = body.empty() || (std::fwrite(body.data(), 1, body.size(), f) == body.size());
+    const bool closed = (std::fclose(f) == 0);
+    if (!written || !closed) {
+        ::unlink(tmp_path.c_str());
+        return false;
+    }
+    if (std::rename(tmp_path.c_str(), dest_path.c_str()) != 0) {
+        ::unlink(tmp_path.c_str());
+        return false;
+    }
+    return true;
+}
+
+std::string resolve_existing_geo_path(const std::string& resolved_path) {
+    struct stat st_req{};
+    const bool req_ok = (::stat(resolved_path.c_str(), &st_req) == 0 && st_req.st_size > 0);
+    size_t sl = resolved_path.rfind('/');
+    if (sl == std::string::npos || sl + 1 >= resolved_path.size()) return resolved_path;
+    const std::string fname = resolved_path.substr(sl + 1);
+    const std::string ram_cand = "/tmp/truba_proxy/geo/" + fname;
+    const std::string flash_cand = "/etc/truba_proxy/geo/" + fname;
+    if (req_ok) {
+        if (resolved_path != ram_cand) {
+            struct stat st_ram{};
+            if (::stat(ram_cand.c_str(), &st_ram) == 0 && st_ram.st_size == st_req.st_size && st_ram.st_mtime >= st_req.st_mtime) {
+                return ram_cand;
+            }
+        }
+        return resolved_path;
+    }
+    struct stat st_alt{};
+    if (resolved_path != ram_cand && ::stat(ram_cand.c_str(), &st_alt) == 0 && st_alt.st_size > 0) return ram_cand;
+    if (resolved_path != flash_cand && ::stat(flash_cand.c_str(), &st_alt) == 0 && st_alt.st_size > 0) return flash_cand;
+    return resolved_path;
 }
 
 bool is_allowlisted_geo_path(const std::string& path, std::string& resolved_out) {
@@ -2689,16 +2794,33 @@ HttpResponse CollectorEngine::handle_proxy_geo_upload(const HttpRequest& req) {
 
     std::string raw_storage = req.query_param("storage");
     if (raw_storage.empty()) {
-        storage = "tmp";
+        storage = "flash";
     } else if (!percent_decode_strict(raw_storage, storage)) {
         return HttpResponse{400, "application/json; charset=utf-8", R"({"ok":false,"error":"invalid_storage"})", {}};
     }
     storage = to_lower_ascii(storage);
-    std::string base_dir;
+    const std::string ram_dir = "/tmp/truba_proxy/geo";
+    std::string persist_dir;
     if (storage == "tmp") {
-        base_dir = "/tmp/truba_proxy/geo";
+        persist_dir.clear();
     } else if (storage == "flash") {
-        base_dir = "/etc/truba_proxy/geo";
+        persist_dir = "/etc/truba_proxy/geo";
+    } else if (storage == "custom") {
+        std::string custom_dir;
+        std::string raw_dir = req.query_param("dir");
+        if (!raw_dir.empty()) {
+            if (!percent_decode_strict(raw_dir, custom_dir)) {
+                return HttpResponse{400, "application/json; charset=utf-8", R"({"ok":false,"error":"invalid_custom_dir"})", {}};
+            }
+        } else {
+            custom_dir = parse_uci_truba_option("geo_custom_dir");
+        }
+        while (custom_dir.size() > 1 && custom_dir.back() == '/') custom_dir.pop_back();
+        if (custom_dir.empty() || custom_dir.find("..") != std::string::npos ||
+            !has_prefix_allowlisted(custom_dir + "/" + name)) {
+            return HttpResponse{400, "application/json; charset=utf-8", R"({"ok":false,"error":"invalid_custom_dir"})", {}};
+        }
+        persist_dir = std::move(custom_dir);
     } else {
         return HttpResponse{400, "application/json; charset=utf-8", R"({"ok":false,"error":"invalid_storage"})", {}};
     }
@@ -2710,51 +2832,76 @@ HttpResponse CollectorEngine::handle_proxy_geo_upload(const HttpRequest& req) {
         return HttpResponse{413, "application/json; charset=utf-8", R"({"ok":false,"error":"payload_too_large"})", {}};
     }
 
-    if (storage == "flash") {
-        struct statvfs stv{};
-        const char* check_path = base_dir.c_str();
-        if (::statvfs(check_path, &stv) != 0) {
-            check_path = "/etc";
-            if (::statvfs(check_path, &stv) != 0) {
-                return HttpResponse{500, "application/json; charset=utf-8", R"({"ok":false,"error":"statvfs_failed"})", {}};
-            }
+    if (ext_lower == ".srs") {
+        if (req.body.size() < 3 || req.body[0] != 'S' || req.body[1] != 'R' || req.body[2] != 'S') {
+            return HttpResponse{400, "application/json; charset=utf-8", R"({"ok":false,"error":"invalid_srs_file"})", {}};
         }
-        const uint64_t avail_bytes = static_cast<uint64_t>(stv.f_bavail) * static_cast<uint64_t>(stv.f_frsize);
-        const uint64_t needed_bytes = static_cast<uint64_t>(req.body.size()) + 4u * 1024u * 1024u;
-        if (avail_bytes < needed_bytes) {
+    }
+
+    if (!persist_dir.empty()) {
+        if (!check_fs_free_space(persist_dir, static_cast<uint64_t>(req.body.size()), 4u * 1024u * 1024u)) {
             return HttpResponse{507, "application/json; charset=utf-8",
                                 R"({"ok":false,"error":"insufficient_flash_space"})", {}};
         }
     }
 
-    if (!mkdir_p(base_dir)) {
+    if (!mkdir_p(ram_dir)) {
         return HttpResponse{500, "application/json; charset=utf-8", R"({"ok":false,"error":"mkdir_failed"})", {}};
     }
 
-    const std::string dest_path = base_dir + "/" + name;
-    const std::string tmp_path = dest_path + ".tmp";
-    FILE* f = std::fopen(tmp_path.c_str(), "wb");
-    if (!f) {
-        return HttpResponse{500, "application/json; charset=utf-8", R"({"ok":false,"error":"write_failed"})", {}};
+    // Write & validate in RAM tmpfs first so flash is never touched by corrupt uploads.
+    const std::string ram_path = ram_dir + "/" + name;
+    const std::string ram_tmp = ram_path + ".tmp";
+    {
+        FILE* f = std::fopen(ram_tmp.c_str(), "wb");
+        if (!f) {
+            return HttpResponse{500, "application/json; charset=utf-8", R"({"ok":false,"error":"write_failed"})", {}};
+        }
+        const bool written = std::fwrite(req.body.data(), 1, req.body.size(), f) == req.body.size();
+        const bool closed = (std::fclose(f) == 0);
+        if (!written || !closed) {
+            ::unlink(ram_tmp.c_str());
+            return HttpResponse{500, "application/json; charset=utf-8", R"({"ok":false,"error":"write_failed"})", {}};
+        }
     }
-    const bool written = std::fwrite(req.body.data(), 1, req.body.size(), f) == req.body.size();
-    const bool closed = (std::fclose(f) == 0);
-    if (!written || !closed) {
-        ::unlink(tmp_path.c_str());
-        return HttpResponse{500, "application/json; charset=utf-8", R"({"ok":false,"error":"write_failed"})", {}};
+
+    std::string inspect_json;
+    if (ext_lower == ".dat") {
+        inspect_json = proxy_geo::inspect_geo_file(ram_tmp, geo_kind);
+        if (inspect_json.find("\"ok\":true") == std::string::npos) {
+            ::unlink(ram_tmp.c_str());
+            return HttpResponse{400, "application/json; charset=utf-8", R"({"ok":false,"error":"invalid_geo_file"})", {}};
+        }
     }
-    if (std::rename(tmp_path.c_str(), dest_path.c_str()) != 0) {
-        ::unlink(tmp_path.c_str());
+
+    if (std::rename(ram_tmp.c_str(), ram_path.c_str()) != 0) {
+        ::unlink(ram_tmp.c_str());
         return HttpResponse{500, "application/json; charset=utf-8", R"({"ok":false,"error":"rename_failed"})", {}};
+    }
+
+    std::string final_path = ram_path;
+    bool persisted = false;
+    if (!persist_dir.empty() && persist_dir != ram_dir) {
+        if (!mkdir_p(persist_dir)) {
+            return HttpResponse{500, "application/json; charset=utf-8", R"({"ok":false,"error":"mkdir_failed"})", {}};
+        }
+        const std::string persist_path = persist_dir + "/" + name;
+        if (!write_buffer_atomic(persist_path, req.body)) {
+            return HttpResponse{500, "application/json; charset=utf-8", R"({"ok":false,"error":"persist_write_failed"})", {}};
+        }
+        final_path = persist_path;
+        persisted = true;
     }
 
     JsonWriter w(512);
     w.begin_object();
     w.kv_bool("ok", true);
-    w.kv_string("path", dest_path);
+    w.kv_string("path", final_path);
+    w.kv_string("ram_path", ram_path);
+    w.kv_bool("persisted", persisted);
+    w.kv_bool("ram_staged", true);
     w.kv_uint("size", req.body.size());
     if (ext_lower == ".dat") {
-        std::string inspect_json = proxy_geo::inspect_geo_file(dest_path, geo_kind);
         w.kv_raw("inspect", inspect_json);
     } else {
         w.kv_null("inspect");
@@ -2793,7 +2940,8 @@ HttpResponse CollectorEngine::handle_proxy_geo_inspect(const HttpRequest& req) {
         return HttpResponse{400, "application/json; charset=utf-8", R"({"ok":false,"error":"invalid_kind"})", {}};
     }
 
-    std::string res = proxy_geo::inspect_geo_file(resolved_path, geo_kind);
+    const std::string eff_path = resolve_existing_geo_path(resolved_path);
+    std::string res = proxy_geo::inspect_geo_file(eff_path, geo_kind);
     return HttpResponse{200, "application/json; charset=utf-8", std::move(res), {}};
 }
 
@@ -2849,7 +2997,8 @@ HttpResponse CollectorEngine::handle_proxy_geo_preview(const HttpRequest& req) {
                                                       : static_cast<std::size_t>(*lim);
     }
 
-    std::string res = proxy_geo::preview_geo_tag(resolved_path, geo_kind, tag, limit);
+    const std::string eff_path = resolve_existing_geo_path(resolved_path);
+    std::string res = proxy_geo::preview_geo_tag(eff_path, geo_kind, tag, limit);
     return HttpResponse{200, "application/json; charset=utf-8", std::move(res), {}};
 }
 

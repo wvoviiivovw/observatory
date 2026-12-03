@@ -2882,10 +2882,49 @@ void test_proxy_geo_http_and_watchdog() {
         assert(r_ok.find("200 OK") != std::string::npos);
         assert(r_ok.find("\"ok\":true") != std::string::npos);
         assert(r_ok.find("\"path\":\"" + expected_path + "\"") != std::string::npos);
+        assert(r_ok.find("\"ram_path\":\"" + expected_path + "\"") != std::string::npos);
+        assert(r_ok.find("\"ram_staged\":true") != std::string::npos);
         assert(r_ok.find("\"inspect\":{\"ok\":true,\"kind\":\"geosite\"") != std::string::npos);
         assert(r_ok.find("\"tag_count\":2") != std::string::npos);
         assert(r_ok.find("{\"tag\":\"youtube\",\"count\":2,\"attrs\":[]}") != std::string::npos);
         assert(::access((expected_path + ".tmp").c_str(), F_OK) != 0);
+
+        // 400 on corrupt .dat upload (must not leave .tmp or overwrite file)
+        const std::string bad_dat = "not-a-protobuf-geosite-payload";
+        const std::string bad_fname = "test_bad_" + std::to_string(::getpid()) + ".dat";
+        const std::string bad_path = "/tmp/truba_proxy/geo/" + bad_fname;
+        ::unlink(bad_path.c_str());
+        std::string r_bad_dat = http_exchange_close(port,
+            "POST /api/proxy/geo/upload?name=" + bad_fname + "&kind=geosite&storage=tmp HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\nX-Session-Id: " + write_sid + "\r\nContent-Length: " + std::to_string(bad_dat.size()) + "\r\nConnection: close\r\n\r\n" + bad_dat);
+        assert(r_bad_dat.find("400 Bad Request") != std::string::npos);
+        assert(r_bad_dat.find("invalid_geo_file") != std::string::npos);
+        assert(::access(bad_path.c_str(), F_OK) != 0);
+        assert(::access((bad_path + ".tmp").c_str(), F_OK) != 0);
+
+        // 400 on invalid .srs magic & 200 on valid .srs magic
+        const std::string srs_fname = "test_rs_" + std::to_string(::getpid()) + ".srs";
+        const std::string srs_path = "/tmp/truba_proxy/geo/" + srs_fname;
+        ::unlink(srs_path.c_str());
+        std::string r_bad_srs = http_exchange_close(port,
+            "POST /api/proxy/geo/upload?name=" + srs_fname + "&storage=tmp HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\nX-Session-Id: " + write_sid + "\r\nContent-Length: 4\r\nConnection: close\r\n\r\nNOPE");
+        assert(r_bad_srs.find("400 Bad Request") != std::string::npos);
+        assert(r_bad_srs.find("invalid_srs_file") != std::string::npos);
+        const std::string valid_srs("SRS\x01\x00\x00", 6);
+        std::string r_ok_srs = http_exchange_close(port,
+            "POST /api/proxy/geo/upload?name=" + srs_fname + "&storage=tmp HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\nX-Session-Id: " + write_sid + "\r\nContent-Length: " + std::to_string(valid_srs.size()) + "\r\nConnection: close\r\n\r\n" + valid_srs);
+        assert(r_ok_srs.find("200 OK") != std::string::npos);
+        assert(r_ok_srs.find("\"ram_staged\":true") != std::string::npos);
+        ::unlink(srs_path.c_str());
+
+        // 400 on custom storage outside allowlist
+        std::string r_bad_custom = http_exchange_close(port,
+            "POST /api/proxy/geo/upload?name=" + fname + "&storage=custom&dir=%2Froot%2Fevil HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\nX-Session-Id: " + write_sid + "\r\nContent-Length: " + std::to_string(site_dat.size()) + "\r\nConnection: close\r\n\r\n" + site_dat);
+        assert(r_bad_custom.find("400 Bad Request") != std::string::npos);
+        assert(r_bad_custom.find("invalid_custom_dir") != std::string::npos);
 
         // GET /api/proxy/geo/inspect: 401 unauth
         std::string i_unauth = http_exchange_close(port,

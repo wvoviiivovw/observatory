@@ -214,6 +214,23 @@ const methods = {
 		}
 	},
 
+	previewRuleset: {
+		args: { id: '', kind: '', limit: 300, query: '' },
+		call: function(req) {
+			let a = req.args || {};
+			let id = (type(a.id) == 'string') ? trim(a.id) : '';
+			let k = (a.kind == 'custom') ? 'custom' : 'catalog';
+			let lim = int(a.limit || 300);
+			if (lim < 1) lim = 1;
+			if (lim > 1000) lim = 1000;
+			let q = (type(a.query) == 'string') ? trim(a.query) : '';
+			if (length(q) > 128) q = substr(q, 0, 128);
+			if (id == '' || length(id) > 96 || !match(id, /^[A-Za-z0-9_.-]+$/))
+				return { ok: false, error: 'invalid_id' };
+			return run_cli('preview-ruleset ' + sh_quote(id) + ' ' + sh_quote(k) + ' ' + lim + ' ' + sh_quote(q));
+		}
+	},
+
 	exportOutbounds: {
 		call: function() {
 			return export_outbounds();

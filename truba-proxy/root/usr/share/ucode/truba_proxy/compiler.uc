@@ -1,9 +1,9 @@
 'use strict';
 
 import * as fs from 'fs';
-import { find_bin, run_cmd, run_cmd_status, sh_quote, read_trimmed, write_if_changed, is_valid_ip, is_valid_ipv4, is_valid_ipv6, is_valid_cidr, is_valid_mac, is_valid_ifname, normalize_ports_spec, normalize_domain_token, normalize_domains_list, expand_mirror_urls } from 'truba_proxy.common';
+import { find_bin, run_cmd, run_cmd_status, sh_quote, read_trimmed, write_if_changed, ensure_dir, stage_file_to_ram, persist_file_from_ram, is_valid_ip, is_valid_ipv4, is_valid_ipv6, is_valid_cidr, is_valid_mac, is_valid_ifname, normalize_ports_spec, normalize_domain_token, normalize_domains_list, expand_mirror_urls } from 'truba_proxy.common';
 import { parse_proxy_uri } from 'truba_proxy.uri_parser';
-import { as_list, merge_geo_assets, resolve_geo_dir } from 'truba_proxy.config';
+import { as_list, merge_geo_assets, resolve_geo_dir, resolve_persist_geo_dir, resolve_persist_rs_dir, resolve_persist_subs_dir, RAM_GEO_DIR, SUBS_DIR } from 'truba_proxy.config';
 
 // truba-proxy owns fwmark bits 0..7 ONLY (mask 0x000000ff) and routing tables 100..119.
 // 0x0fff0000 is owned by observatory_qos.uc and must never be touched here.
@@ -107,17 +107,6 @@ function ipv4_in_cidr(ip, cidr) {
 	return true;
 }
 
-function ensure_dir(path) {
-	let parts = split(path, '/');
-	let cur = '';
-	for (let i = 0; i < length(parts); i++) {
-		if (parts[i] == '')
-			continue;
-		cur += '/' + parts[i];
-		try { fs.mkdir(cur); } catch (e) {}
-	}
-}
-
 // ---------- environment collection ----------
 
 function collect_lan() {
@@ -207,9 +196,15 @@ function load_catalog() {
 
 function load_sub_nodes(cfg) {
 	let map = {};
+	let persist_subs = resolve_persist_subs_dir(cfg.global || {});
 	for (let i = 0; i < length(cfg.subscriptions); i++) {
 		let id = cfg.subscriptions[i].id;
-		let j = read_json_file(RUN_DIR + '/subs/' + id + '.nodes.json');
+		let ram_p = SUBS_DIR + '/' + id + '.nodes.json';
+		if (persist_subs && fs.access(persist_subs + '/' + id + '.nodes.json', 'r'))
+			stage_file_to_ram(persist_subs + '/' + id + '.nodes.json', ram_p, 4096);
+		let j = read_json_file(ram_p);
+		if (type(j) != 'array' && persist_subs)
+			j = read_json_file(persist_subs + '/' + id + '.nodes.json');
 		map[id] = (type(j) == 'array') ? j : [];
 	}
 	return map;
@@ -285,15 +280,107 @@ function parse_geo_token(tok, default_kind) {
 	return { file: file, kind: kind, tag: tag, rs_tag: base, raw: t };
 }
 
+function stage_persistent_assets(cfg) {
+	let g = (cfg && cfg.global) ? cfg.global : {};
+	let warnings = [];
+	let geo_staged = 0;
+	let rs_staged = 0;
+	let subs_staged = 0;
+	ensure_dir(RUN_DIR);
+	ensure_dir(RAM_GEO_DIR);
+	ensure_dir(RS_DIR);
+	ensure_dir(SUBS_DIR);
+
+	// 1. Stage configured & built-in Geo (.dat) assets from persistent storage into RAM
+	let merged = merge_geo_assets(g, (cfg && cfg.geo_assets) ? cfg.geo_assets : []);
+	let staged_geo_names = {};
+	for (let i = 0; i < length(merged); i++) {
+		let a = merged[i];
+		if (!a || !a.persist_path || a.persist_path == '' || !a.ram_path || a.persist_path == a.ram_path)
+			continue;
+		if (!fs.access(a.persist_path, 'r'))
+			continue;
+		let sr = stage_file_to_ram(a.persist_path, a.ram_path, 8192);
+		staged_geo_names[a.filename || ''] = true;
+		if (sr.staged)
+			geo_staged++;
+		else if (sr.warning)
+			push(warnings, 'geo ' + (a.filename || a.id) + ': ' + sr.warning);
+	}
+	let persist_geo = resolve_persist_geo_dir(g);
+	if (persist_geo && persist_geo != RAM_GEO_DIR && fs.access(persist_geo, 'r')) {
+		let entries = null;
+		try { entries = fs.lsdir(persist_geo); } catch (e) { entries = null; }
+		for (let i = 0; entries && i < length(entries); i++) {
+			let fn = entries[i];
+			if (staged_geo_names[fn] || !match(fn, /\.(dat|srs|lst|txt|json)$/i))
+				continue;
+			let sr = stage_file_to_ram(persist_geo + '/' + fn, RAM_GEO_DIR + '/' + fn, 8192);
+			if (sr.staged)
+				geo_staged++;
+		}
+	}
+
+	// 2. Stage persistent compiled/cached rule-sets (.srs / .list) into RAM
+	let persist_rs = resolve_persist_rs_dir(g);
+	if (persist_rs && persist_rs != RS_DIR && fs.access(persist_rs, 'r')) {
+		let entries = null;
+		try { entries = fs.lsdir(persist_rs); } catch (e) { entries = null; }
+		for (let i = 0; entries && i < length(entries); i++) {
+			let fn = entries[i];
+			if (!match(fn, /\.(srs|list|json)$/i))
+				continue;
+			let sr = stage_file_to_ram(persist_rs + '/' + fn, RS_DIR + '/' + fn, 4096);
+			if (sr.staged)
+				rs_staged++;
+			else if (sr.warning)
+				push(warnings, 'ruleset ' + fn + ': ' + sr.warning);
+		}
+	}
+
+	// 3. Stage persistent subscription caches into RAM
+	let persist_subs = resolve_persist_subs_dir(g);
+	if (persist_subs && persist_subs != SUBS_DIR && fs.access(persist_subs, 'r')) {
+		let entries = null;
+		try { entries = fs.lsdir(persist_subs); } catch (e) { entries = null; }
+		for (let i = 0; entries && i < length(entries); i++) {
+			let fn = entries[i];
+			if (!match(fn, /\.(nodes|meta)\.json$/))
+				continue;
+			let sr = stage_file_to_ram(persist_subs + '/' + fn, SUBS_DIR + '/' + fn, 2048);
+			if (sr.staged)
+				subs_staged++;
+		}
+	}
+
+	return { ok: true, geo_staged: geo_staged, rs_staged: rs_staged, subs_staged: subs_staged, warnings: warnings };
+}
+
 function resolve_geo_file_path(cfg, filename) {
-	let merged = merge_geo_assets(cfg.global || {}, cfg.geo_assets || []);
+	let g = (cfg && cfg.global) ? cfg.global : {};
+	let merged = merge_geo_assets(g, (cfg && cfg.geo_assets) ? cfg.geo_assets : []);
 	let lf = lc(filename || '');
 	for (let i = 0; i < length(merged); i++) {
 		let a = merged[i];
-		if (lc(a.filename || '') == lf || lc(a.name || '') == lf || lc(a.id || '') == lf)
-			return a.local_path;
+		if (lc(a.filename || '') == lf || lc(a.name || '') == lf || lc(a.id || '') == lf) {
+			if (a.persist_path && a.persist_path != '' && fs.access(a.persist_path, 'r')) {
+				let sr = stage_file_to_ram(a.persist_path, a.ram_path, 8192);
+				return sr.path;
+			}
+			if (a.ram_path && fs.access(a.ram_path, 'r'))
+				return a.ram_path;
+			return a.ram_path || a.local_path;
+		}
 	}
-	return resolve_geo_dir(cfg.global || {}) + '/' + filename;
+	let persist_geo = resolve_persist_geo_dir(g);
+	let ram_cand = RAM_GEO_DIR + '/' + filename;
+	if (persist_geo && fs.access(persist_geo + '/' + filename, 'r')) {
+		let sr = stage_file_to_ram(persist_geo + '/' + filename, ram_cand, 8192);
+		return sr.path;
+	}
+	if (fs.access(ram_cand, 'r'))
+		return ram_cand;
+	return resolve_geo_dir(g) + '/' + filename;
 }
 
 function default_rs(tag) {
@@ -436,9 +523,10 @@ function used_ruleset_tags(cfg, ctx) {
 }
 
 // Downloads / compiles every rule-set referenced by the config (or one specific custom_ruleset target_id). Never throws; always returns a usable map.
-function prepare_rulesets(cfg, ctx, force, target_id, on_progress) {
+function prepare_rulesets(cfg, ctx, force, target_id, on_progress, offline_boot) {
 	ensure_dir(RS_DIR);
-	let warnings = [];
+	let stage_res = stage_persistent_assets(cfg);
+	let warnings = stage_res.warnings || [];
 	let map = {};
 	let used = {};
 	if (target_id && target_id != '') {
@@ -459,10 +547,17 @@ function prepare_rulesets(cfg, ctx, force, target_id, on_progress) {
 	let customs = {};
 	for (let i = 0; i < length(cfg.custom_rulesets); i++)
 		customs[cfg.custom_rulesets[i].id] = cfg.custom_rulesets[i];
-	let assets = {};
-	for (let i = 0; i < length(cfg.geo_assets); i++)
-		assets[cfg.geo_assets[i].id] = cfg.geo_assets[i];
 	let g = cfg.global || {};
+	let persist_rs = resolve_persist_rs_dir(g);
+	let merged_assets = merge_geo_assets(g, cfg.geo_assets || []);
+	let assets = {};
+	for (let i = 0; i < length(merged_assets); i++)
+		assets[merged_assets[i].id] = merged_assets[i];
+	let persist_rs_file = function(ram_file, fn) {
+		if (!persist_rs || !ram_file || !fn)
+			return;
+		persist_file_from_ram(ram_file, persist_rs + '/' + fn, 4096);
+	};
 	for (let i = 0; i < total_tags; i++) {
 		let tag = tags[i];
 		let u = used[tag];
@@ -471,10 +566,11 @@ function prepare_rulesets(cfg, ctx, force, target_id, on_progress) {
 			on_progress('Подготовка списков (' + (i + 1) + '/' + total_tags + '): ' + lbl, i, total_tags);
 		}
 		let dest = RS_DIR + '/' + tag + '.srs';
-		let fresh = (file_age(dest) >= 0 && file_age(dest) < RS_CACHE_TTL && is_srs(dest));
+		let have_srs = (file_age(dest) >= 0 && is_srs(dest));
+		let fresh = (have_srs && file_age(dest) < RS_CACHE_TTL);
 		if (u.kind == 'catalog') {
 			let item = ctx.catalog[u.id];
-			if (fresh && !force) {
+			if (have_srs && !force && (fresh || offline_boot == true)) {
 				map[tag] = { path: dest, format: 'binary' };
 				continue;
 			}
@@ -488,6 +584,8 @@ function prepare_rulesets(cfg, ctx, force, target_id, on_progress) {
 					try { fs.unlink(tmp); } catch (e) {}
 				}
 			}
+			if (got)
+				persist_rs_file(dest, tag + '.srs');
 			if (got || (file_age(dest) >= 0 && is_srs(dest))) {
 				map[tag] = { path: dest, format: 'binary' };
 				if (!got)
@@ -502,6 +600,10 @@ function prepare_rulesets(cfg, ctx, force, target_id, on_progress) {
 			let geo_path = resolve_geo_file_path(cfg, u.file);
 			let src = RS_DIR + '/' + tag + '.json';
 			let done = false;
+			if (!force && offline_boot == true && have_srs) {
+				map[tag] = { path: dest, format: 'binary' };
+				continue;
+			}
 			if (geo_path && fs.access(geo_path, 'r')) {
 				let dat_age = file_age(geo_path);
 				let srs_age = file_age(dest);
@@ -514,10 +616,12 @@ function prepare_rulesets(cfg, ctx, force, target_id, on_progress) {
 					rc = run_cmd_status(sh_quote(OBSERVATORY_D) + ' --geo-kind ' + sh_quote(u.geo_kind || 'auto') + ' --geo-export ' + sh_quote(geo_path) + ' ' + sh_quote(u.geo_tag) + ' ' + sh_quote(src) + ' >/dev/null 2>&1');
 				}
 				if (rc == 0) {
-					if (compile_source_json(ctx, src, dest))
+					if (compile_source_json(ctx, src, dest)) {
+						persist_rs_file(dest, tag + '.srs');
 						map[tag] = { path: dest, format: 'binary' };
-					else
+					} else {
 						map[tag] = { path: src, format: 'source' };
+					}
 					done = true;
 				}
 			}
@@ -537,16 +641,27 @@ function prepare_rulesets(cfg, ctx, force, target_id, on_progress) {
 			continue;
 		}
 		if (cr.type == 'local_srs') {
-			if (cr.local_path && fs.access(cr.local_path, 'r'))
-				map[tag] = { path: cr.local_path, format: local_format(cr.local_path, cr.format) };
-			else {
+			let lpath = cr.local_path || '';
+			// Fallback to persistent dir if UCI pointed to /tmp/truba_proxy/geo/... and reboot wiped it
+			if (lpath != '' && !fs.access(lpath, 'r') && substr(lpath, 0, length(RAM_GEO_DIR) + 1) == (RAM_GEO_DIR + '/')) {
+				let pgeo = resolve_persist_geo_dir(g);
+				let alt = pgeo ? (pgeo + '/' + substr(lpath, length(RAM_GEO_DIR) + 1)) : '';
+				if (alt != '' && fs.access(alt, 'r'))
+					lpath = alt;
+			}
+			if (lpath != '' && fs.access(lpath, 'r')) {
+				let fmt = local_format(lpath, cr.format);
+				let ram_dest = RS_DIR + '/' + tag + (fmt == 'source' ? '.json' : '.srs');
+				let sr = stage_file_to_ram(lpath, ram_dest, 4096);
+				map[tag] = { path: sr.path, format: fmt };
+			} else {
 				push(warnings, 'custom rule-set ' + u.id + ': local file missing');
 				map[tag] = ensure_empty_ruleset(ctx, tag);
 			}
 		} else if (cr.type == 'remote_srs') {
 			let cr_ttl = (cr.update_interval_h && int(cr.update_interval_h) > 0) ? (int(cr.update_interval_h) * 3600) : RS_CACHE_TTL;
-			let cr_fresh = (file_age(dest) >= 0 && file_age(dest) < cr_ttl && is_srs(dest));
-			if (cr_fresh && !force) {
+			let cr_fresh = (have_srs && file_age(dest) < cr_ttl);
+			if (have_srs && !force && (cr_fresh || offline_boot == true)) {
 				map[tag] = { path: dest, format: 'binary' };
 				continue;
 			}
@@ -560,6 +675,8 @@ function prepare_rulesets(cfg, ctx, force, target_id, on_progress) {
 					try { fs.unlink(tmp); } catch (e) {}
 				}
 			}
+			if (ok)
+				persist_rs_file(dest, tag + '.srs');
 			if (ok || (file_age(dest) >= 0 && is_srs(dest)))
 				map[tag] = { path: dest, format: 'binary' };
 			else {
@@ -570,12 +687,19 @@ function prepare_rulesets(cfg, ctx, force, target_id, on_progress) {
 			let list_path = null;
 			let list_updated = false;
 			if (cr.type == 'local_list') {
-				list_path = cr.local_path;
+				list_path = cr.local_path || '';
+				if (list_path != '' && !fs.access(list_path, 'r') && substr(list_path, 0, length(RAM_GEO_DIR) + 1) == (RAM_GEO_DIR + '/')) {
+					let pgeo = resolve_persist_geo_dir(g);
+					let alt = pgeo ? (pgeo + '/' + substr(list_path, length(RAM_GEO_DIR) + 1)) : '';
+					if (alt != '' && fs.access(alt, 'r'))
+						list_path = alt;
+				}
 			} else {
 				let lp = RS_DIR + '/' + tag + '.list';
 				let cr_ttl = (cr.update_interval_h && int(cr.update_interval_h) > 0) ? (int(cr.update_interval_h) * 3600) : RS_CACHE_TTL;
-				let stale = !(file_age(lp) >= 0 && file_age(lp) < cr_ttl);
-				if (stale || force) {
+				let have_lp = (file_age(lp) >= 0);
+				let stale = !(have_lp && file_age(lp) < cr_ttl);
+				if ((stale && !(offline_boot == true && (have_lp || have_srs))) || force) {
 					let urls = expand_mirror_urls(cr.url, cr.mirror_url, g);
 					let dl_ok = false;
 					for (let k = 0; k < length(urls) && !dl_ok; k++) {
@@ -584,10 +708,16 @@ function prepare_rulesets(cfg, ctx, force, target_id, on_progress) {
 							try { dl_ok = (fs.rename(tmp, lp) == true); } catch (e) { dl_ok = false; }
 						}
 					}
-					if (dl_ok)
+					if (dl_ok) {
 						list_updated = true;
+						persist_rs_file(lp, tag + '.list');
+					}
 				}
 				list_path = lp;
+			}
+			if (!force && !list_updated && offline_boot == true && have_srs) {
+				map[tag] = { path: dest, format: 'binary' };
+				continue;
 			}
 			// Fast path: reuse compiled .srs when source list is unchanged and .srs is newer
 			if (!force && !list_updated && list_path && fs.access(list_path, 'r')) {
@@ -603,22 +733,42 @@ function prepare_rulesets(cfg, ctx, force, target_id, on_progress) {
 				try { text = fs.readfile(list_path); } catch (e) { text = null; }
 			}
 			if (text == null) {
-				push(warnings, 'custom rule-set ' + u.id + ': list unavailable');
-				map[tag] = ensure_empty_ruleset(ctx, tag);
+				if (have_srs) {
+					push(warnings, 'custom rule-set ' + u.id + ': list unavailable, using cached .srs');
+					map[tag] = { path: dest, format: 'binary' };
+				} else {
+					push(warnings, 'custom rule-set ' + u.id + ': list unavailable');
+					map[tag] = ensure_empty_ruleset(ctx, tag);
+				}
 			} else {
 				let src = RS_DIR + '/' + tag + '.json';
 				write_if_changed(src, sprintf('%J\n', list_to_ruleset(text)));
-				if (compile_source_json(ctx, src, dest))
+				if (compile_source_json(ctx, src, dest)) {
+					persist_rs_file(dest, tag + '.srs');
 					map[tag] = { path: dest, format: 'binary' };
-				else
+				} else {
 					map[tag] = { path: src, format: 'source' };
+				}
 			}
 		} else if (cr.type == 'geo_dat') {
 			let asset = assets[cr.geo_asset_ref];
-			let geo_path = asset ? (asset.local_path || (RUN_DIR + '/geo/' + asset.id + '.dat')) : null;
+			let geo_path = null;
+			if (asset) {
+				if (asset.persist_path && asset.persist_path != '' && fs.access(asset.persist_path, 'r')) {
+					geo_path = stage_file_to_ram(asset.persist_path, asset.ram_path, 8192).path;
+				} else if (asset.ram_path && fs.access(asset.ram_path, 'r')) {
+					geo_path = asset.ram_path;
+				} else {
+					geo_path = asset.local_path;
+				}
+			}
 			let tags_csv = join(',', as_list(cr.geo_tags));
 			let src = RS_DIR + '/' + tag + '.json';
 			let done = false;
+			if (!force && offline_boot == true && have_srs) {
+				map[tag] = { path: dest, format: 'binary' };
+				continue;
+			}
 			if (geo_path && fs.access(geo_path, 'r')) {
 				let dat_age = file_age(geo_path);
 				let srs_age = file_age(dest);
@@ -635,10 +785,12 @@ function prepare_rulesets(cfg, ctx, force, target_id, on_progress) {
 					rc = 1;
 				}
 				if (rc == 0) {
-					if (compile_source_json(ctx, src, dest))
+					if (compile_source_json(ctx, src, dest)) {
+						persist_rs_file(dest, tag + '.srs');
 						map[tag] = { path: dest, format: 'binary' };
-					else
+					} else {
 						map[tag] = { path: src, format: 'source' };
+					}
 					done = true;
 				}
 			}
@@ -1724,4 +1876,4 @@ function build(cfg, ctx) {
 	};
 }
 
-export { collect_lan, collect_neighbors, collect_resolv, load_catalog, load_sub_nodes, gather_ctx, list_to_ruleset, parse_geo_token, resolve_geo_file_path, prepare_rulesets, validate_detour_graph, build };
+export { collect_lan, collect_neighbors, collect_resolv, load_catalog, load_sub_nodes, gather_ctx, list_to_ruleset, parse_geo_token, stage_persistent_assets, resolve_geo_file_path, http_get, is_srs, prepare_rulesets, validate_detour_graph, build };

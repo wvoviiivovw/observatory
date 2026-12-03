@@ -2,12 +2,17 @@
 
 import * as fs from 'fs';
 import * as uci from 'uci';
-import { run_cmd, is_valid_ip, is_valid_ipv4, is_valid_ipv6, is_valid_cidr, is_valid_mac, is_valid_ifname, normalize_domains_list, normalize_ports_spec, now_ms } from 'truba_proxy.common';
+import { run_cmd, is_valid_ip, is_valid_ipv4, is_valid_ipv6, is_valid_cidr, is_valid_mac, is_valid_ifname, normalize_domains_list, normalize_ports_spec, now_ms, persist_file_from_ram } from 'truba_proxy.common';
 import { parse_proxy_uri } from 'truba_proxy.uri_parser';
 
 const PKG = 'truba_proxy';
 const MAIN_SECTION = 'settings';
 const SUBS_DIR = '/tmp/truba_proxy/subs';
+const RAM_GEO_DIR = '/tmp/truba_proxy/geo';
+const RAM_RS_DIR = '/tmp/truba_proxy/rulesets';
+const PERSIST_GEO_DIR = '/etc/truba_proxy/geo';
+const PERSIST_RS_DIR = '/etc/truba_proxy/rulesets';
+const PERSIST_SUBS_DIR = '/etc/truba_proxy/subs';
 const RESERVED_IDS = { settings: 1, direct: 1, block: 1 };
 const ID_PREFIX = {
 	subscription: 'sub_', outbound: 'node_', section: 'sec_', port_rule: 'pr_',
@@ -15,7 +20,7 @@ const ID_PREFIX = {
 };
 const ENTITY_TYPES = ['subscription', 'outbound', 'section', 'port_rule', 'client_policy', 'custom_ruleset', 'geo_asset'];
 const OUTBOUND_TYPES = ['vless', 'vmess', 'trojan', 'ss', 'hysteria2', 'tuic', 'wireguard', 'amneziawg', 'warp', 'socks', 'http', 'interface', 'selector', 'urltest', 'direct', 'block'];
-const GEO_PATH_PREFIXES = ['/tmp/truba_proxy/', '/etc/truba_proxy/geo/', '/mnt/'];
+const GEO_PATH_PREFIXES = ['/tmp/truba_proxy/', '/etc/truba_proxy/', '/mnt/'];
 // Built-in standard GeoIP/GeoSite databases (strictly excluding IR).
 const BUILTIN_GEOFILES = [
 	{
@@ -60,13 +65,36 @@ const BUILTIN_GEOFILES = [
 	}
 ];
 
-function resolve_geo_dir(g) {
-	let st = (g && g.geo_storage) ? g.geo_storage : 'tmp';
-	if (st == 'flash')
-		return '/etc/truba_proxy/geo';
+function resolve_persist_geo_dir(g) {
+	let st = (g && g.geo_storage && g.geo_storage != '') ? g.geo_storage : 'flash';
+	if (st == 'tmp')
+		return null;
 	if (st == 'custom' && g && g.geo_custom_dir && g.geo_custom_dir != '')
 		return replace(g.geo_custom_dir, /\/+$/, '');
-	return '/tmp/truba_proxy/geo';
+	return PERSIST_GEO_DIR;
+}
+
+function resolve_persist_rs_dir(g) {
+	let st = (g && g.geo_storage && g.geo_storage != '') ? g.geo_storage : 'flash';
+	if (st == 'tmp')
+		return null;
+	if (st == 'custom' && g && g.geo_custom_dir && g.geo_custom_dir != '')
+		return replace(g.geo_custom_dir, /\/+$/, '') + '/rulesets';
+	return PERSIST_RS_DIR;
+}
+
+function resolve_persist_subs_dir(g) {
+	let st = (g && g.geo_storage && g.geo_storage != '') ? g.geo_storage : 'flash';
+	if (st == 'tmp')
+		return null;
+	if (st == 'custom' && g && g.geo_custom_dir && g.geo_custom_dir != '')
+		return replace(g.geo_custom_dir, /\/+$/, '') + '/subs';
+	return PERSIST_SUBS_DIR;
+}
+
+function resolve_geo_dir(g) {
+	let pdir = resolve_persist_geo_dir(g);
+	return pdir || RAM_GEO_DIR;
 }
 
 // field spec: k = s|b|i|l, en = enum, re = regexp, max = max length, v = validator(value) -> error string or null
@@ -193,6 +221,7 @@ const SCHEMAS = {
 		dns_zone_forwards: F_list({ k: 's', v: v_plain_ws }),
 		exclude_ru_default: F_bool(),
 		geo_storage: F_enum(['tmp', 'flash', 'custom']),
+		geo_storage_v2: F_bool(),
 		geo_custom_dir: { k: 's', v: v_path },
 		geo_update_outbound: { k: 's', v: v_ref },
 		auto_update_enabled: F_bool(),
@@ -472,7 +501,8 @@ function get_raw_config() {
 }
 
 function merge_geo_assets(g, list) {
-	let geo_dir = resolve_geo_dir(g);
+	let persist_dir = resolve_persist_geo_dir(g);
+	let geo_dir = persist_dir || RAM_GEO_DIR;
 	let by_id = {};
 	let by_name = {};
 	for (let i = 0; i < length(list); i++) {
@@ -485,6 +515,13 @@ function merge_geo_assets(g, list) {
 	for (let i = 0; i < length(BUILTIN_GEOFILES); i++) {
 		let b = BUILTIN_GEOFILES[i];
 		let ov = by_id[b.id] || by_name[b.filename];
+		let ram_p = RAM_GEO_DIR + '/' + b.filename;
+		let ov_lp = (ov && ov.local_path && ov.local_path != '') ? ov.local_path : '';
+		let is_managed_lp = (ov_lp == '' ||
+			ov_lp == (RAM_GEO_DIR + '/' + b.filename) ||
+			ov_lp == (PERSIST_GEO_DIR + '/' + b.filename) ||
+			(persist_dir && ov_lp == (persist_dir + '/' + b.filename)));
+		let per_p = is_managed_lp ? (persist_dir ? (persist_dir + '/' + b.filename) : '') : ov_lp;
 		let item = {
 			id: ov ? ov.id : b.id,
 			name: (ov && ov.name) ? ov.name : b.name,
@@ -493,7 +530,9 @@ function merge_geo_assets(g, list) {
 			source_type: (ov && ov.source_type) ? ov.source_type : b.source_type,
 			url: (ov && ov.url) ? ov.url : b.url,
 			mirror_url: (ov && ov.mirror_url) ? ov.mirror_url : '',
-			local_path: (ov && ov.local_path && ov.local_path != '') ? ov.local_path : (geo_dir + '/' + b.filename),
+			local_path: (per_p != '') ? per_p : ram_p,
+			persist_path: per_p,
+			ram_path: ram_p,
 			update_interval_h: (ov && ov.update_interval_h) ? ov.update_interval_h : b.update_interval_h,
 			builtin: true
 		};
@@ -509,6 +548,10 @@ function merge_geo_assets(g, list) {
 		let lp = (a.local_path && a.local_path != '') ? a.local_path : (geo_dir + '/' + a.id + '.dat');
 		let slash = rindex(lp, '/');
 		let fn = slash >= 0 ? substr(lp, slash + 1) : (a.name || (a.id + '.dat'));
+		let ram_p = RAM_GEO_DIR + '/' + fn;
+		let per_p = (substr(lp, 0, length(RAM_GEO_DIR) + 1) == (RAM_GEO_DIR + '/'))
+			? (persist_dir ? (persist_dir + '/' + fn) : '')
+			: lp;
 		push(merged, {
 			id: a.id,
 			name: a.name || fn,
@@ -517,16 +560,33 @@ function merge_geo_assets(g, list) {
 			source_type: a.source_type || 'upload',
 			url: a.url || '',
 			mirror_url: a.mirror_url || '',
-			local_path: lp,
+			local_path: (per_p != '') ? per_p : ram_p,
+			persist_path: per_p,
+			ram_path: ram_p,
 			update_interval_h: a.update_interval_h || '168',
 			builtin: false
 		});
 	}
 	for (let i = 0; i < length(merged); i++) {
 		let asset = merged[i];
-		let st = null;
-		try { st = fs.stat(asset.local_path); } catch (e) { st = null; }
-		asset.present = st != null && st.size > 0;
+		let st_ram = null;
+		let st_per = null;
+		try {
+			let s = fs.stat(asset.ram_path);
+			if (s && s.size > 0) st_ram = s;
+		} catch (e) { st_ram = null; }
+		if (asset.persist_path && asset.persist_path != '' && asset.persist_path != asset.ram_path) {
+			try {
+				let s = fs.stat(asset.persist_path);
+				if (s && s.size > 0) st_per = s;
+			} catch (e) { st_per = null; }
+		}
+		asset.ram_staged = st_ram != null;
+		asset.persisted = st_per != null;
+		let st = st_ram || st_per;
+		if (st_ram && st_per && int(st_per.mtime || 0) > int(st_ram.mtime || 0))
+			st = st_per;
+		asset.present = st != null;
 		asset.size = st ? st.size : 0;
 		asset.mtime = st ? int(st.mtime || 0) : 0;
 	}
@@ -704,10 +764,14 @@ function get_full_config() {
 	r.ok = true;
 	r.isp_dns = detect_isp_dns_list();
 	r.system_interfaces = collect_system_interfaces(r.global);
+	let persist_subs_dir = resolve_persist_subs_dir(r.global);
+	let persist_rs_dir = resolve_persist_rs_dir(r.global);
 	for (let i = 0; i < length(r.subscriptions); i++) {
 		let sub_id = r.subscriptions[i].id;
 		let sub_name = r.subscriptions[i].name || sub_id;
 		let m = read_json_file(sub_meta_path(sub_id));
+		if (type(m) != 'object' && persist_subs_dir)
+			m = read_json_file(persist_subs_dir + '/' + sub_id + '.meta.json');
 		if (type(m) == 'object') {
 			r.subscriptions[i].last_updated = m.last_updated;
 			r.subscriptions[i].node_count = m.node_count;
@@ -716,6 +780,8 @@ function get_full_config() {
 			r.subscriptions[i].last_error = m.last_error;
 		}
 		let ns = read_json_file(sub_nodes_path(sub_id));
+		if (type(ns) != 'array' && persist_subs_dir)
+			ns = read_json_file(persist_subs_dir + '/' + sub_id + '.nodes.json');
 		if (type(ns) == 'array') {
 			let preview_nodes = [];
 			for (let k = 0; k < length(ns); k++) {
@@ -745,19 +811,27 @@ function get_full_config() {
 	r.geo_assets = merge_geo_assets(r.global, r.geo_assets);
 	for (let i = 0; i < length(r.custom_rulesets); i++) {
 		let cr = r.custom_rulesets[i];
-		let check_path = '';
-		if (cr.type == 'local_srs' || cr.type == 'local_list')
-			check_path = cr.local_path || '';
-		else if (cr.type == 'remote_list')
-			check_path = '/tmp/truba_proxy/rulesets/cs_' + cr.id + '.list';
-		else
-			check_path = '/tmp/truba_proxy/rulesets/cs_' + cr.id + '.srs';
-		let st = null;
-		if (check_path != '') {
-			try { st = fs.stat(check_path); } catch (e) { st = null; }
+		let checks = [];
+		if (cr.type == 'local_srs' || cr.type == 'local_list') {
+			if (cr.local_path) push(checks, cr.local_path);
+		} else if (cr.type == 'remote_list') {
+			push(checks, RAM_RS_DIR + '/cs_' + cr.id + '.list');
+			push(checks, RAM_RS_DIR + '/cs_' + cr.id + '.srs');
+			if (persist_rs_dir) {
+				push(checks, persist_rs_dir + '/cs_' + cr.id + '.list');
+				push(checks, persist_rs_dir + '/cs_' + cr.id + '.srs');
+			}
+		} else {
+			push(checks, RAM_RS_DIR + '/cs_' + cr.id + '.srs');
+			if (persist_rs_dir)
+				push(checks, persist_rs_dir + '/cs_' + cr.id + '.srs');
 		}
-		if (!st && cr.type == 'remote_list') {
-			try { st = fs.stat('/tmp/truba_proxy/rulesets/cs_' + cr.id + '.srs'); } catch (e) { st = null; }
+		let st = null;
+		for (let ci = 0; ci < length(checks) && !st; ci++) {
+			try {
+				let s = fs.stat(checks[ci]);
+				if (s && s.size > 0) st = s;
+			} catch (e) {}
 		}
 		cr.present = st != null && st.size > 0;
 		cr.size = st ? st.size : 0;
@@ -935,14 +1009,58 @@ function save_global(args) {
 		return { ok: false, error: 'invalid arguments' };
 	let c = uci.cursor();
 	let all = load_all(c);
+	let old_g = all[MAIN_SECTION] ? out_entity(all[MAIN_SECTION], 'main') : {};
+	let old_persist_geo = resolve_persist_geo_dir(old_g);
 	let p = prepare('main', args, true);
 	if (!p.ok)
 		return p;
 	if (p.values.direct_domains != null)
 		p.values.direct_domains = normalize_domains_list(p.values.direct_domains);
+	if (p.values.geo_storage != null)
+		p.values.geo_storage_v2 = '1';
 	if (!all[MAIN_SECTION])
 		c.set(PKG, MAIN_SECTION, 'main');
 	apply_values(c, MAIN_SECTION, p.values, SCHEMAS.main);
+	// Keep UCI geo_asset local_path entries aligned when geo_storage/geo_custom_dir changes.
+	let new_g = {
+		geo_storage: p.values.geo_storage != null ? p.values.geo_storage : old_g.geo_storage,
+		geo_custom_dir: p.values.geo_custom_dir != null ? p.values.geo_custom_dir : old_g.geo_custom_dir
+	};
+	let new_persist_geo = resolve_persist_geo_dir(new_g);
+	let new_geo_dir = new_persist_geo || RAM_GEO_DIR;
+	let storage_changed = (p.values.geo_storage != null || p.values.geo_custom_dir != null) && (old_persist_geo != new_persist_geo);
+	if (storage_changed) {
+		let sec_names = keys(all);
+		for (let i = 0; i < length(sec_names); i++) {
+			let sid = sec_names[i];
+			let sec = all[sid];
+			if (!sec || sec['.type'] != 'geo_asset')
+				continue;
+			let lp = sec.local_path || '';
+			if (lp == '')
+				continue;
+			let sl = rindex(lp, '/');
+			let fn = sl >= 0 ? substr(lp, sl + 1) : '';
+			if (fn == '')
+				continue;
+			let old_dir = sl > 0 ? substr(lp, 0, sl) : '';
+			if (old_dir == RAM_GEO_DIR || old_dir == PERSIST_GEO_DIR || (old_persist_geo && old_dir == old_persist_geo)) {
+				let target_lp = new_geo_dir + '/' + fn;
+				c.set(PKG, sid, 'local_path', target_lp);
+				if (new_persist_geo && lp != target_lp && fs.access(lp, 'r'))
+					persist_file_from_ram(lp, target_lp, 4096);
+			}
+		}
+		if (new_persist_geo) {
+			let ram_files = null;
+			try { ram_files = fs.lsdir(RAM_GEO_DIR); } catch (e) { ram_files = null; }
+			for (let i = 0; ram_files && i < length(ram_files); i++) {
+				let fn = ram_files[i];
+				if (match(fn, /\.(dat|srs|lst|txt|json)$/i))
+					persist_file_from_ram(RAM_GEO_DIR + '/' + fn, new_persist_geo + '/' + fn, 4096);
+			}
+		}
+	}
 	if (!commit(c))
 		return { ok: false, error: 'uci commit failed' };
 	return { ok: true };
@@ -959,10 +1077,16 @@ function save_subscription(args) {
 }
 
 function delete_subscription(id) {
+	let cfg_before = get_raw_config();
 	let r = delete_entity('subscription', id);
 	if (r.ok) {
 		try { fs.unlink(sub_meta_path(id)); } catch (e) {}
 		try { fs.unlink(sub_nodes_path(id)); } catch (e) {}
+		let pdir = resolve_persist_subs_dir(cfg_before.global || {});
+		if (pdir) {
+			try { fs.unlink(pdir + '/' + id + '.meta.json'); } catch (e) {}
+			try { fs.unlink(pdir + '/' + id + '.nodes.json'); } catch (e) {}
+		}
 	}
 	return r;
 }
@@ -1367,4 +1491,4 @@ function import_backup(payload) {
 	return { ok: true, imported: length(plan) };
 }
 
-export { as_list, split_free_list, MAIN_SECTION, SUBS_DIR, GEO_PATH_PREFIXES, BUILTIN_GEOFILES, resolve_geo_dir, merge_geo_assets, collect_system_interfaces, sub_meta_path, sub_nodes_path, get_raw_config, get_full_config, save_global, save_subscription, delete_subscription, save_outbound, delete_outbound, save_section, delete_section, reorder_sections, save_port_rule, delete_port_rule, save_client_policy, delete_client_policy, save_custom_ruleset, delete_custom_ruleset, save_geo_asset, delete_geo_asset, reset_default_geofiles, quick_add_domain, export_outbounds, import_outbounds, export_backup, import_backup };
+export { as_list, split_free_list, MAIN_SECTION, SUBS_DIR, RAM_GEO_DIR, RAM_RS_DIR, PERSIST_GEO_DIR, PERSIST_RS_DIR, PERSIST_SUBS_DIR, GEO_PATH_PREFIXES, BUILTIN_GEOFILES, resolve_geo_dir, resolve_persist_geo_dir, resolve_persist_rs_dir, resolve_persist_subs_dir, merge_geo_assets, collect_system_interfaces, sub_meta_path, sub_nodes_path, get_raw_config, get_full_config, save_global, save_subscription, delete_subscription, save_outbound, delete_outbound, save_section, delete_section, reorder_sections, save_port_rule, delete_port_rule, save_client_policy, delete_client_policy, save_custom_ruleset, delete_custom_ruleset, save_geo_asset, delete_geo_asset, reset_default_geofiles, quick_add_domain, export_outbounds, import_outbounds, export_backup, import_backup };

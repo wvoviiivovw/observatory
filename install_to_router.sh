@@ -669,6 +669,44 @@ fi
 
 if [ -x /etc/init.d/truba_proxy ]; then
 	/etc/init.d/truba_proxy enable </dev/null 2>/dev/null || true
+	if command -v uci >/dev/null 2>&1 && [ -f /etc/config/truba_proxy ]; then
+		TP_MIG="$(uci -q get truba_proxy.settings.geo_storage_v2 2>/dev/null || echo 0)"
+		if [ "$TP_MIG" != "1" ]; then
+			TP_STOR="$(uci -q get truba_proxy.settings.geo_storage 2>/dev/null || echo '')"
+			if [ -z "$TP_STOR" ] || [ "$TP_STOR" = "tmp" ]; then
+				uci set truba_proxy.settings.geo_storage='flash'
+				mkdir -p /etc/truba_proxy/geo /etc/truba_proxy/rulesets /etc/truba_proxy/subs 2>/dev/null || true
+				for f in /tmp/truba_proxy/geo/*.dat /tmp/truba_proxy/geo/*.srs /tmp/truba_proxy/geo/*.lst; do
+					[ -f "$f" ] || continue
+					bn="$(basename "$f")"
+					[ -f "/etc/truba_proxy/geo/$bn" ] && continue
+					sz_kb=$(( ($(wc -c < "$f" 2>/dev/null || echo 0) + 1023) / 1024 ))
+					avail_kb="$(df -k /etc/truba_proxy/geo 2>/dev/null | awk 'NR==2{print $4}')"
+					if [ -n "$avail_kb" ] && [ "$avail_kb" -ge $((sz_kb + 4096)) ] 2>/dev/null; then
+						cp -f "$f" "/etc/truba_proxy/geo/$bn.tmp" 2>/dev/null && mv -f "/etc/truba_proxy/geo/$bn.tmp" "/etc/truba_proxy/geo/$bn" 2>/dev/null || rm -f "/etc/truba_proxy/geo/$bn.tmp"
+					fi
+				done
+				for f in /tmp/truba_proxy/rulesets/*.srs /tmp/truba_proxy/rulesets/*.list; do
+					[ -f "$f" ] || continue
+					bn="$(basename "$f")"
+					[ -f "/etc/truba_proxy/rulesets/$bn" ] && continue
+					sz_kb=$(( ($(wc -c < "$f" 2>/dev/null || echo 0) + 1023) / 1024 ))
+					avail_kb="$(df -k /etc/truba_proxy/rulesets 2>/dev/null | awk 'NR==2{print $4}')"
+					if [ -n "$avail_kb" ] && [ "$avail_kb" -ge $((sz_kb + 4096)) ] 2>/dev/null; then
+						cp -f "$f" "/etc/truba_proxy/rulesets/$bn.tmp" 2>/dev/null && mv -f "/etc/truba_proxy/rulesets/$bn.tmp" "/etc/truba_proxy/rulesets/$bn" 2>/dev/null || rm -f "/etc/truba_proxy/rulesets/$bn.tmp"
+					fi
+				done
+				for f in /tmp/truba_proxy/subs/*.nodes.json /tmp/truba_proxy/subs/*.meta.json; do
+					[ -f "$f" ] || continue
+					bn="$(basename "$f")"
+					[ -f "/etc/truba_proxy/subs/$bn" ] && continue
+					cp -f "$f" "/etc/truba_proxy/subs/$bn.tmp" 2>/dev/null && mv -f "/etc/truba_proxy/subs/$bn.tmp" "/etc/truba_proxy/subs/$bn" 2>/dev/null || rm -f "/etc/truba_proxy/subs/$bn.tmp"
+				done
+			fi
+			uci set truba_proxy.settings.geo_storage_v2='1'
+			uci commit truba_proxy >/dev/null 2>&1 || true
+		fi
+	fi
 	TP_MODE="$(uci -q get truba_proxy.settings.mode 2>/dev/null || echo "managed")"
 	TP_EN="$(uci -q get truba_proxy.settings.enabled 2>/dev/null || echo "0")"
 	if [ "$TP_MODE" = "managed" ] && [ "$TP_EN" = "1" ] && [ -x /usr/libexec/truba_proxy.uc ]; then

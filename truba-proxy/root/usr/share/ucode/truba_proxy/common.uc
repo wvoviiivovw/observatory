@@ -307,6 +307,133 @@ function write_if_changed(path, new_str) {
 	return true;
 }
 
+function ensure_dir(path) {
+	if (type(path) != 'string' || path == '')
+		return;
+	let parts = split(path, '/');
+	let cur = '';
+	for (let i = 0; i < length(parts); i++) {
+		if (parts[i] == '')
+			continue;
+		cur += '/' + parts[i];
+		try { fs.mkdir(cur); } catch (e) {}
+	}
+}
+
+function free_kb_for_dir(dir) {
+	let probe = (type(dir) == 'string' && dir != '') ? dir : '/';
+	while (probe != '' && probe != '/' && !fs.access(probe, 'r')) {
+		let sl = rindex(probe, '/');
+		probe = sl > 0 ? substr(probe, 0, sl) : '/';
+	}
+	let out = run_cmd('df -k ' + sh_quote(probe) + ' 2>/dev/null') || '';
+	let lines = split(trim(out), '\n');
+	if (length(lines) < 2)
+		return -1;
+	let cols = split(trim(lines[length(lines) - 1]), /[ \t]+/);
+	if (length(cols) >= 4 && match(cols[3], /^[0-9]+$/))
+		return int(cols[3]);
+	return -1;
+}
+
+function is_file_up_to_date(src, dst) {
+	if (!src || !dst)
+		return false;
+	let st_s = null;
+	let st_d = null;
+	try { st_s = fs.stat(src); } catch (e) { st_s = null; }
+	try { st_d = fs.stat(dst); } catch (e) { st_d = null; }
+	if (!st_s || !st_d || !st_s.size || st_s.size <= 0)
+		return false;
+	return st_d.size == st_s.size && int(st_d.mtime || 0) >= int(st_s.mtime || 0);
+}
+
+function copy_file_stream_atomic(src, dst) {
+	if (!src || !dst || src == dst)
+		return false;
+	let sl = rindex(dst, '/');
+	if (sl > 0)
+		ensure_dir(substr(dst, 0, sl));
+	let tmp = dst + '.tmp';
+	let fin = null;
+	let fout = null;
+	try {
+		fin = fs.open(src, 'r');
+		if (!fin)
+			return false;
+		fout = fs.open(tmp, 'w');
+		if (!fout) {
+			fin.close();
+			return false;
+		}
+		while (true) {
+			let chunk = fin.read(65536);
+			if (chunk == null || length(chunk) == 0)
+				break;
+			let wr = fout.write(chunk);
+			if (wr == null || wr < length(chunk)) {
+				fin.close();
+				fout.close();
+				try { fs.unlink(tmp); } catch (e) {}
+				return false;
+			}
+		}
+		fin.close();
+		fout.close();
+		if (fs.rename(tmp, dst) == true)
+			return true;
+	} catch (e) {
+		try { if (fin) fin.close(); } catch (e2) {}
+		try { if (fout) fout.close(); } catch (e2) {}
+	}
+	try { fs.unlink(tmp); } catch (e) {}
+	return false;
+}
+
+function stage_file_to_ram(persist_path, ram_path, min_free_ram_kb) {
+	if (!persist_path || !ram_path || persist_path == ram_path)
+		return { ok: fs.access(ram_path || persist_path, 'r') == true, path: ram_path || persist_path, staged: false };
+	let st_p = null;
+	try { st_p = fs.stat(persist_path); } catch (e) { st_p = null; }
+	if (!st_p || !st_p.size || st_p.size <= 0)
+		return { ok: false, path: ram_path, staged: false, error: 'persist_missing' };
+	if (is_file_up_to_date(persist_path, ram_path))
+		return { ok: true, path: ram_path, staged: true, skipped: true };
+	let margin_kb = (min_free_ram_kb != null) ? int(min_free_ram_kb) : 8192;
+	let need_kb = int((st_p.size + 1023) / 1024) + margin_kb;
+	let sl = rindex(ram_path, '/');
+	let ram_dir = sl > 0 ? substr(ram_path, 0, sl) : '/tmp';
+	ensure_dir(ram_dir);
+	let free_kb = free_kb_for_dir(ram_dir);
+	if (free_kb >= 0 && free_kb < need_kb)
+		return { ok: true, path: persist_path, staged: false, fallback_persist: true, warning: 'insufficient_ram_space' };
+	if (copy_file_stream_atomic(persist_path, ram_path))
+		return { ok: true, path: ram_path, staged: true };
+	return { ok: true, path: persist_path, staged: false, fallback_persist: true, warning: 'ram_copy_failed' };
+}
+
+function persist_file_from_ram(ram_path, persist_path, min_free_flash_kb) {
+	if (!ram_path || !persist_path || ram_path == persist_path)
+		return { ok: false, skipped: true };
+	let st_r = null;
+	try { st_r = fs.stat(ram_path); } catch (e) { st_r = null; }
+	if (!st_r || !st_r.size || st_r.size <= 0)
+		return { ok: false, error: 'ram_missing' };
+	if (is_file_up_to_date(ram_path, persist_path))
+		return { ok: true, persisted: true, skipped: true };
+	let margin_kb = (min_free_flash_kb != null) ? int(min_free_flash_kb) : 4096;
+	let sl = rindex(persist_path, '/');
+	let pdir = sl > 0 ? substr(persist_path, 0, sl) : '/etc';
+	let free_kb = free_kb_for_dir(pdir);
+	let need_kb = int((st_r.size + 1023) / 1024) + margin_kb;
+	if (free_kb >= 0 && free_kb < need_kb)
+		return { ok: false, persisted: false, error: 'insufficient_flash_space', free_kb: free_kb, need_kb: need_kb };
+	ensure_dir(pdir);
+	if (copy_file_stream_atomic(ram_path, persist_path))
+		return { ok: true, persisted: true };
+	return { ok: false, persisted: false, error: 'persist_copy_failed' };
+}
+
 // ---------- low RAM ----------
 
 function read_memtotal_kb() {
@@ -473,4 +600,4 @@ function expand_mirror_urls(url, mirror_url, g) {
 	return out;
 }
 
-export { now_ms, find_bin, run_cmd, run_cmd_status, run_cmd_capture, sh_quote, read_trimmed, is_valid_ipv4, is_valid_ipv6, is_valid_ip, is_valid_cidr, is_valid_mac, is_valid_ifname, normalize_domain_token, normalize_domains_list, normalize_ports_spec, content_unchanged, write_if_changed, read_memtotal_kb, is_low_ram_effective, url_decode, url_decode_plus, base64_decode, expand_mirror_urls };
+export { now_ms, find_bin, run_cmd, run_cmd_status, run_cmd_capture, sh_quote, read_trimmed, is_valid_ipv4, is_valid_ipv6, is_valid_ip, is_valid_cidr, is_valid_mac, is_valid_ifname, normalize_domain_token, normalize_domains_list, normalize_ports_spec, content_unchanged, write_if_changed, ensure_dir, free_kb_for_dir, is_file_up_to_date, copy_file_stream_atomic, stage_file_to_ram, persist_file_from_ram, read_memtotal_kb, is_low_ram_effective, url_decode, url_decode_plus, base64_decode, expand_mirror_urls };

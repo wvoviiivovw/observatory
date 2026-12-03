@@ -794,7 +794,7 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 			local_dns: g.local_dns || 'udp://192.168.1.1',
 			bootstrap_dns: g.bootstrap_dns || '1.1.1.1',
 			exclude_ru_default: g.exclude_ru_default !== '0' ? '1' : '0',
-			geo_storage: g.geo_storage || 'tmp',
+			geo_storage: g.geo_storage || 'flash',
 			geo_custom_dir: g.geo_custom_dir || '',
 			auto_update_enabled: configFlagEnabled(g.auto_update_enabled) ? '1' : '0',
 			auto_update_geofiles: configFlagEnabled(g.auto_update_geofiles) ? '1' : '0',
@@ -1245,9 +1245,9 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 		'data-focus-key': 'proxy-geo-storage',
 		'class': 'xui-select obs-inp obs-set-select'
 	}, [
-		E('option', { 'value': 'tmp', 'selected': draft.geo_storage === 'tmp' ? 'selected' : null }, 'RAM tmpfs (/tmp/truba_proxy/geo — бережёт Flash)'),
-		E('option', { 'value': 'flash', 'selected': draft.geo_storage === 'flash' ? 'selected' : null }, 'Flash (/etc/truba_proxy/geo — персистентно)'),
-		E('option', { 'value': 'custom', 'selected': draft.geo_storage === 'custom' ? 'selected' : null }, 'Пользовательский каталог (custom)')
+		E('option', { 'value': 'flash', 'selected': draft.geo_storage === 'flash' ? 'selected' : null }, 'Flash → RAM (/etc/truba_proxy/geo → /tmp — персистентно, рекомендуется)'),
+		E('option', { 'value': 'custom', 'selected': draft.geo_storage === 'custom' ? 'selected' : null }, 'Пользовательский каталог → RAM (USB/SD → /tmp — персистентно)'),
+		E('option', { 'value': 'tmp', 'selected': draft.geo_storage === 'tmp' ? 'selected' : null }, 'Только RAM tmpfs (/tmp/truba_proxy/geo — очищается при перезагрузке)')
 	]);
 	geoStorageSel.addEventListener('change', function() {
 		draft.geo_storage = geoStorageSel.value;
@@ -1552,10 +1552,10 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 	container.appendChild(buildSettingsCollapse(ctx, 'intercept-dns', 'Перехват трафика', interceptDnsContent, true, null, ['intercept_mode', 'tun_iface', 'tun_stack', 'tproxy_port', 'ipv6_mode', 'block_quic_on_proxy']));
 
 	var geoSettings = E('div', { 'class': 'xui-form' }, utils.notNull([
-		makeSettingRow('Хранилище Geo-файлов и Rule-Sets (geo_storage)', 'Каталог для кэша .srs и .dat файлов; tmpfs бережёт ресурс NAND Flash.', geoStorageSel, 'geo_storage'),
-		draft.geo_storage === 'custom' ? makeSettingRow('Пользовательская директория Geo (geo_custom_dir)', 'Абсолютный путь в /tmp/truba_proxy/, /etc/truba_proxy/geo/ или /mnt/.', geoCustomDirIn, 'geo_custom_dir') : null
+		makeSettingRow('Хранилище Geo-файлов и Rule-Sets (geo_storage)', 'Постоянное хранилище .dat и .srs файлов. При запуске и перезагрузке роутера файлы автоматически загружаются в RAM (/tmp/truba_proxy) для быстрой работы.', geoStorageSel, 'geo_storage'),
+		draft.geo_storage === 'custom' ? makeSettingRow('Пользовательская директория Geo (geo_custom_dir)', 'Абсолютный путь в /etc/truba_proxy/, /mnt/ или /tmp/truba_proxy/.', geoCustomDirIn, 'geo_custom_dir') : null
 	]));
-	container.appendChild(buildSettingsCollapse(ctx, 'geo-storage', 'Хранилище Geo-файлов', geoSettings, true, draft.geo_storage || 'tmp', ['geo_storage', 'geo_custom_dir']));
+	container.appendChild(buildSettingsCollapse(ctx, 'geo-storage', 'Хранилище Geo-файлов', geoSettings, true, draft.geo_storage || 'flash', ['geo_storage', 'geo_custom_dir']));
 
 	var geoHelpers = Object.assign({}, h, {
 		settingsDraft: draft,
