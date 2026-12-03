@@ -5,8 +5,13 @@ import * as fs from 'fs';
 const B64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
 function now_ms() {
-	let t = time();
-	return int(t) * 1000;
+	let up = read_trimmed('/proc/uptime');
+	if (up) {
+		let m = match(up, /^([0-9]+)\.([0-9]+)/);
+		if (m)
+			return int(m[1]) * 1000 + int(substr(m[2] + '000', 0, 3));
+	}
+	return int(time()) * 1000;
 }
 
 function find_bin(candidates) {
@@ -24,6 +29,16 @@ function run_cmd(cmd) {
 	let out = p.read('all');
 	p.close();
 	return out;
+}
+
+// Runs cmd once and returns { rc, out } without spawning a second subprocess.
+function run_cmd_capture(cmd) {
+	let p = fs.popen(cmd, 'r');
+	if (!p)
+		return { rc: -1, out: '' };
+	let out = p.read('all');
+	let rc = p.close();
+	return { rc: (rc == null ? -1 : rc), out: (out == null ? '' : out) };
 }
 
 // Returns exit status (0 = success); -1 when it could not be spawned.
@@ -128,10 +143,78 @@ function is_valid_ifname(s) {
 function is_valid_domain(d) {
 	if (type(d) != 'string' || length(d) < 1 || length(d) > 253)
 		return false;
-	return match(d, /^[a-z0-9_*]([a-z0-9_.*-]*[a-z0-9_*])?$/) != null;
+	return match(d, /^\.?[a-z0-9_]([a-z0-9_.-]*[a-z0-9_])?$/) != null;
 }
 
-// Accepts array or comma/space/newline separated string; lowercases, dedups, drops invalid.
+function normalize_domain_token(raw_tok) {
+	if (type(raw_tok) != 'string')
+		return null;
+	let d = lc(trim(raw_tok));
+	if (d == '')
+		return null;
+	// Map Cyrillic .рф / рф to punycode xn--p1ai
+	d = replace(d, /рф$/g, 'xn--p1ai');
+	while (length(d) > 0 && substr(d, length(d) - 1) == '.')
+		d = substr(d, 0, length(d) - 1);
+	if (d == '')
+		return null;
+	if (substr(d, 0, 5) == 'full:') {
+		let fv = substr(d, 5);
+		while (length(fv) > 0 && substr(fv, 0, 1) == '.')
+			fv = substr(fv, 1);
+		if (fv == '' || length(fv) > 253 || !match(fv, /^[a-z0-9_]([a-z0-9_.-]*[a-z0-9_])?$/))
+			return null;
+		return 'full:' + fv;
+	}
+	if (substr(d, 0, 8) == 'keyword:') {
+		let kv = substr(d, 8);
+		if (kv == '' || length(kv) > 128 || !match(kv, /^[a-z0-9_.-]+$/))
+			return null;
+		return 'keyword:' + kv;
+	}
+	let force_zone = false;
+	if (substr(d, 0, 4) == 'tld:') {
+		d = substr(d, 4);
+		force_zone = true;
+	} else if (substr(d, 0, 5) == 'zone:') {
+		d = substr(d, 5);
+		force_zone = true;
+	} else if (substr(d, 0, 7) == 'domain:') {
+		d = substr(d, 7);
+	} else if (substr(d, 0, 7) == 'suffix:') {
+		d = substr(d, 7);
+	}
+	let had_leading_dot = false;
+	let had_wildcard = false;
+	if (substr(d, 0, 2) == '*.') {
+		d = substr(d, 2);
+		had_wildcard = true;
+	} else if (substr(d, 0, 2) == '+.') {
+		d = substr(d, 2);
+		had_wildcard = true;
+	} else if (substr(d, 0, 1) == '.') {
+		d = substr(d, 1);
+		had_leading_dot = true;
+	}
+	while (length(d) > 0 && substr(d, 0, 1) == '.')
+		d = substr(d, 1);
+	while (length(d) > 0 && substr(d, length(d) - 1) == '.')
+		d = substr(d, 0, length(d) - 1);
+	if (d == '' || length(d) > 253 || !match(d, /^[a-z0-9_]([a-z0-9_.-]*[a-z0-9_])?$/))
+		return null;
+	let has_dot = (index(d, '.') >= 0);
+	if (!has_dot) {
+		// Single-label TLD zone (e.g. ru, us, com, xn--p1ai) -> canonical ".ru" / ".us"
+		if (length(d) < 2 || match(d, /^[0-9]+$/))
+			return null;
+		return '.' + d;
+	}
+	if (force_zone || (had_leading_dot && !had_wildcard))
+		return '.' + d;
+	return d;
+}
+
+// Accepts array or comma/space/newline separated string; lowercases, normalizes TLD zones (.ru/.us/*.us/tld:ru/ru), dedups, drops invalid.
 function normalize_domains_list(raw) {
 	let items = [];
 	if (type(raw) == 'array')
@@ -141,12 +224,8 @@ function normalize_domains_list(raw) {
 	let seen = {};
 	let out = [];
 	for (let i = 0; i < length(items); i++) {
-		if (type(items[i]) != 'string')
-			continue;
-		let d = lc(trim(items[i]));
-		while (length(d) > 0 && substr(d, length(d) - 1) == '.')
-			d = substr(d, 0, length(d) - 1);
-		if (d == '' || !is_valid_domain(d) || seen[d])
+		let d = normalize_domain_token(items[i]);
+		if (!d || seen[d])
 			continue;
 		seen[d] = true;
 		push(out, d);
@@ -325,4 +404,73 @@ function base64_decode(s) {
 	return out;
 }
 
-export { now_ms, find_bin, run_cmd, run_cmd_status, sh_quote, read_trimmed, is_valid_ipv4, is_valid_ipv6, is_valid_ip, is_valid_cidr, is_valid_mac, is_valid_ifname, normalize_domains_list, normalize_ports_spec, content_unchanged, write_if_changed, read_memtotal_kb, is_low_ram_effective, url_decode, url_decode_plus, base64_decode };
+function to_jsdelivr_url(url) {
+	if (type(url) != 'string')
+		return null;
+	let m = match(url, /^https:\/\/raw\.githubusercontent\.com\/([^\/]+)\/([^\/]+)\/([^\/]+)\/(.+)$/);
+	if (m)
+		return 'https://cdn.jsdelivr.net/gh/' + m[1] + '/' + m[2] + '@' + m[3] + '/' + m[4];
+	m = match(url, /^https:\/\/github\.com\/([^\/]+)\/([^\/]+)\/raw\/([^\/]+)\/(.+)$/);
+	if (m)
+		return 'https://cdn.jsdelivr.net/gh/' + m[1] + '/' + m[2] + '@' + m[3] + '/' + m[4];
+	return null;
+}
+
+function is_github_url(url) {
+	if (type(url) != 'string')
+		return false;
+	return match(url, /^https:\/\/(github\.com|raw\.githubusercontent\.com|objects\.githubusercontent\.com)\//) != null;
+}
+
+function expand_mirror_urls(url, mirror_url, g) {
+	let out = [];
+	let seen = {};
+	let add = function(u) {
+		if (type(u) != 'string')
+			return;
+		let t = trim(u);
+		if (t == '' || seen[t])
+			return;
+		seen[t] = true;
+		push(out, t);
+	};
+	let mode = (g && g.github_mirror_mode) ? g.github_mirror_mode : 'auto';
+	let custom_pfx = (g && g.github_mirror_custom) ? trim(g.github_mirror_custom) : '';
+	if (custom_pfx != '' && substr(custom_pfx, length(custom_pfx) - 1) != '/')
+		custom_pfx += '/';
+	let gh = is_github_url(url);
+	let jsd = gh ? to_jsdelivr_url(url) : null;
+	let ghp1 = gh ? ('https://ghfast.top/' + url) : null;
+	let ghp2 = gh ? ('https://mirror.ghproxy.com/' + url) : null;
+	let cust = (gh && custom_pfx != '') ? (custom_pfx + url) : null;
+
+	if (mode == 'direct') {
+		add(url);
+		add(mirror_url);
+	} else if (mode == 'jsdelivr') {
+		add(jsd);
+		add(mirror_url);
+		add(url);
+		add(ghp1);
+	} else if (mode == 'ghproxy') {
+		add(ghp1);
+		add(ghp2);
+		add(mirror_url);
+		add(jsd);
+		add(url);
+	} else if (mode == 'custom') {
+		add(cust);
+		add(mirror_url);
+		add(url);
+		add(jsd);
+	} else {
+		add(url);
+		add(mirror_url);
+		add(jsd);
+		add(ghp1);
+		add(ghp2);
+	}
+	return out;
+}
+
+export { now_ms, find_bin, run_cmd, run_cmd_status, run_cmd_capture, sh_quote, read_trimmed, is_valid_ipv4, is_valid_ipv6, is_valid_ip, is_valid_cidr, is_valid_mac, is_valid_ifname, normalize_domain_token, normalize_domains_list, normalize_ports_spec, content_unchanged, write_if_changed, read_memtotal_kb, is_low_ram_effective, url_decode, url_decode_plus, base64_decode, expand_mirror_urls };

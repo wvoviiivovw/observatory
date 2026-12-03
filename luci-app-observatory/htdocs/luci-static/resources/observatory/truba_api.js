@@ -169,9 +169,10 @@ var callStopConflictingServiceRpc = rpc.declare({
 	params: ['service']
 });
 
-var callGenerateWarpRpc = rpc.declare({
+var callUpdateRulesetsRpc = rpc.declare({
 	object: 'luci.truba_proxy',
-	method: 'generateWarp'
+	method: 'updateRulesets',
+	params: ['id']
 });
 
 var callInstallEngineRpc = rpc.declare({
@@ -183,6 +184,80 @@ var callInstallEngineRpc = rpc.declare({
 var callGetEngineInstallStatusRpc = rpc.declare({
 	object: 'luci.truba_proxy',
 	method: 'getEngineInstallStatus'
+});
+
+var callStartJobRpc = rpc.declare({
+	object: 'luci.truba_proxy',
+	method: 'startJob',
+	params: ['op', 'params']
+});
+
+var callGetJobStatusRpc = rpc.declare({
+	object: 'luci.truba_proxy',
+	method: 'getJobStatus',
+	params: ['job_id']
+});
+
+var callPreviewGeoTagRpc = rpc.declare({
+	object: 'luci.truba_proxy',
+	method: 'previewGeoTag',
+	params: ['path', 'kind', 'tag', 'limit']
+});
+
+var callUpdateGeoAssetRpc = rpc.declare({
+	object: 'luci.truba_proxy',
+	method: 'updateGeoAsset',
+	params: ['id']
+});
+
+var callResetDefaultGeofilesRpc = rpc.declare({
+	object: 'luci.truba_proxy',
+	method: 'resetDefaultGeofiles'
+});
+
+var callReorderSectionsRpc = rpc.declare({
+	object: 'luci.truba_proxy',
+	method: 'reorderSections',
+	params: ['order']
+});
+
+var callTestOutboundRpc = rpc.declare({
+	object: 'luci.truba_proxy',
+	method: 'testOutbound',
+	params: ['id', 'mode']
+});
+
+var callTestRouteRpc = rpc.declare({
+	object: 'luci.truba_proxy',
+	method: 'testRoute',
+	params: ['target', 'port', 'network', 'source_ip', 'protocol']
+});
+
+var callExportOutboundsRpc = rpc.declare({
+	object: 'luci.truba_proxy',
+	method: 'exportOutbounds'
+});
+
+var callImportOutboundsRpc = rpc.declare({
+	object: 'luci.truba_proxy',
+	method: 'importOutbounds',
+	params: ['payload']
+});
+
+var callTestDnsServersRpc = rpc.declare({
+	object: 'luci.truba_proxy',
+	method: 'testDnsServers',
+	params: ['protocol', 'servers']
+});
+
+var callStopProxyRpc = rpc.declare({
+	object: 'luci.truba_proxy',
+	method: 'stopProxy'
+});
+
+var callGetSystemInterfacesRpc = rpc.declare({
+	object: 'luci.truba_proxy',
+	method: 'getSystemInterfaces'
 });
 
 var _detectCache = null;
@@ -242,6 +317,34 @@ function detectAvailable(force) {
 	return _detectPromise;
 }
 
+function previewGeoTag(path, kind, tag, limit) {
+	var previewPath = String(path || '');
+	var previewKind = String(kind || 'auto');
+	var previewTag = String(tag || '');
+	var previewLimit = limit || 200;
+	return callPreviewGeoTagRpc(previewPath, previewKind, previewTag, previewLimit).catch(function() {
+		var qs = 'path=' + encodeURIComponent(previewPath) +
+			'&kind=' + encodeURIComponent(previewKind) +
+			'&tag=' + encodeURIComponent(previewTag) +
+			'&limit=' + encodeURIComponent(previewLimit);
+		var headers = { 'Accept': 'application/json' };
+		var sid = getSessionId();
+		if (sid) headers['X-Session-Id'] = sid;
+		return fetch(getDaemonBaseUrl() + '/api/proxy/geo/preview?' + qs, {
+			method: 'GET',
+			mode: 'cors',
+			credentials: 'include',
+			headers: headers
+		}).then(function(resp) {
+			return resp.json().catch(function() { return null; }).then(function(data) {
+				if (!resp.ok || !data || data.ok === false)
+					throw new Error((data && data.error) || ('HTTP ' + resp.status));
+				return data;
+			});
+		});
+	});
+}
+
 function uploadGeoFile(file, kind, storage) {
 	if (!file)
 		return Promise.reject(new Error('Файл не выбран'));
@@ -289,6 +392,81 @@ function uploadGeoFile(file, kind, storage) {
 	});
 }
 
+function isMethodMissingErr(err) {
+	var msg = String((err && err.message) || err || '').toLowerCase();
+	return msg.indexOf('method not found') >= 0 || msg.indexOf('not found') >= 0 ||
+		msg.indexOf('-32601') >= 0 || msg.indexOf('invalid_job_op') >= 0 ||
+		msg.indexOf('access denied') >= 0;
+}
+
+function runAsyncJob(op, params, fallbackFn, opts) {
+	opts = opts || {};
+	var onProgress = typeof opts.onProgress === 'function' ? opts.onProgress : null;
+	var pollIntervalMs = Number(opts.pollIntervalMs) || 600;
+	var maxWaitMs = Number(opts.timeoutMs) || 300000;
+	var startedAt = Date.now();
+
+	return callStartJobRpc(String(op || ''), params || {}).then(function(startRes) {
+		if (!startRes || startRes.ok !== true || !startRes.job_id) {
+			var errMsg = (startRes && startRes.error) ? String(startRes.error) : 'startJob_failed';
+			if (typeof fallbackFn === 'function' && (errMsg === 'invalid_job_op' || errMsg === 'startJob_failed'))
+				return fallbackFn();
+			throw new Error(errMsg);
+		}
+		var jobId = String(startRes.job_id);
+		if (onProgress) {
+			try { onProgress(startRes); } catch (_) {}
+		}
+		var consecutiveErrors = 0;
+		var lastStep = String(startRes.step || '');
+
+		return new Promise(function(resolve, reject) {
+			function scheduleNext() {
+				setTimeout(pollOnce, pollIntervalMs);
+			}
+			function pollOnce() {
+				if ((Date.now() - startedAt) > maxWaitMs) {
+					reject(new Error('Превышено время ожидания задачи (' + Math.round(maxWaitMs / 1000) + ' с)'));
+					return;
+				}
+				callGetJobStatusRpc(jobId).then(function(st) {
+					consecutiveErrors = 0;
+					if (!st || typeof st !== 'object') {
+						scheduleNext();
+						return;
+					}
+					if (onProgress && st.step && String(st.step) !== lastStep) {
+						lastStep = String(st.step);
+						try { onProgress(st); } catch (_) {}
+					}
+					if (st.state === 'done') {
+						resolve(st.result !== undefined ? st.result : { ok: true });
+						return;
+					}
+					if (st.state === 'error' || st.ok === false) {
+						reject(new Error(st.error || st.step || 'Фоновая задача завершилась с ошибкой'));
+						return;
+					}
+					scheduleNext();
+				}).catch(function(err) {
+					consecutiveErrors++;
+					// Tolerate brief transient XHR/network blips during sing-box/nft/dnsmasq reload
+					if (consecutiveErrors <= 6) {
+						scheduleNext();
+						return;
+					}
+					reject(err || new Error('Ошибка опроса статуса задачи'));
+				});
+			}
+			scheduleNext();
+		});
+	}).catch(function(err) {
+		if (typeof fallbackFn === 'function' && isMethodMissingErr(err))
+			return fallbackFn();
+		throw err;
+	});
+}
+
 return baseclass.extend({
 	detectAvailable: detectAvailable,
 	isAvailableCached: function() { return _detectCache === true; },
@@ -303,7 +481,9 @@ return baseclass.extend({
 		});
 	},
 	getConfig: callGetConfigRpc,
-	previewConfig: callPreviewConfigRpc,
+	previewConfig: function(opts) {
+		return runAsyncJob('preview', {}, function() { return callPreviewConfigRpc(); }, opts);
+	},
 	parseUri: callParseUriRpc,
 	checkConflicts: callCheckConflictsRpc,
 	getRulesetCatalog: callGetRulesetCatalogRpc,
@@ -312,7 +492,10 @@ return baseclass.extend({
 	saveGlobal: callSaveGlobalRpc,
 	saveSubscription: callSaveSubscriptionRpc,
 	deleteSubscription: callDeleteSubscriptionRpc,
-	refreshSubscription: callRefreshSubscriptionRpc,
+	refreshSubscription: function(id, opts) {
+		var sid = id || '';
+		return runAsyncJob('update-subs', { id: sid }, function() { return callRefreshSubscriptionRpc(sid); }, opts);
+	},
 	saveOutbound: callSaveOutboundRpc,
 	deleteOutbound: callDeleteOutboundRpc,
 	saveSection: callSaveSectionRpc,
@@ -327,11 +510,52 @@ return baseclass.extend({
 	deleteGeoAsset: callDeleteGeoAssetRpc,
 	quickAddDomain: callQuickAddDomainRpc,
 	importBackup: callImportBackupRpc,
-	applyConfig: callApplyConfigRpc,
+	applyConfig: function(opts) {
+		return runAsyncJob('apply', {}, function() { return callApplyConfigRpc(); }, opts);
+	},
 	restoreNativeInternet: callRestoreNativeInternetRpc,
 	stopConflictingService: callStopConflictingServiceRpc,
-	generateWarp: callGenerateWarpRpc,
 	installEngine: callInstallEngineRpc,
 	getEngineInstallStatus: callGetEngineInstallStatusRpc,
+	startJob: callStartJobRpc,
+	getJobStatus: callGetJobStatusRpc,
+	previewGeoTag: function(path, kind, tag, limit) {
+		return previewGeoTag(path, kind, tag, Number(limit) || 200);
+	},
+	updateGeoAsset: function(id, opts) {
+		var aid = id || '';
+		return runAsyncJob('update-geo', { id: aid }, function() { return callUpdateGeoAssetRpc(aid); }, opts);
+	},
+	updateRulesets: function(id, opts) {
+		var rid = id || '';
+		return runAsyncJob('update-rulesets', { id: rid }, function() { return callUpdateRulesetsRpc(rid); }, opts);
+	},
+	resetDefaultGeofiles: callResetDefaultGeofilesRpc,
+	reorderSections: callReorderSectionsRpc,
+	testOutbound: function(id, mode) { return callTestOutboundRpc(id, mode || 'tcp'); },
+	testRoute: function(params) {
+		var p = params || {};
+		return callTestRouteRpc(
+			String(p.target || ''),
+			Number(p.port) || 443,
+			String(p.network || 'tcp'),
+			String(p.source_ip || ''),
+			String(p.protocol || '')
+		);
+	},
+	testDnsServers: function(protocol, servers, opts) {
+		var proto = String(protocol || 'doh');
+		var list = Array.isArray(servers) ? servers : [];
+		return runAsyncJob('test-dns', { protocol: proto, servers: list }, function() {
+			return callTestDnsServersRpc(proto, list);
+		}, opts);
+	},
+	stopProxy: callStopProxyRpc,
+	getSystemInterfaces: callGetSystemInterfacesRpc,
+	exportOutbounds: callExportOutboundsRpc,
+	importOutbounds: function(payload) {
+		var str = (typeof payload === 'string') ? payload : JSON.stringify(payload || {});
+		return callImportOutboundsRpc(str);
+	},
 	uploadGeoFile: uploadGeoFile
 });

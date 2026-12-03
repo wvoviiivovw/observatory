@@ -1,9 +1,9 @@
 'use strict';
 
 import * as fs from 'fs';
-import { find_bin, run_cmd, run_cmd_status, sh_quote, read_trimmed, write_if_changed, is_valid_ip, is_valid_ipv4, is_valid_ipv6, is_valid_cidr, is_valid_mac, normalize_ports_spec, normalize_domains_list } from 'truba_proxy.common';
+import { find_bin, run_cmd, run_cmd_status, sh_quote, read_trimmed, write_if_changed, is_valid_ip, is_valid_ipv4, is_valid_ipv6, is_valid_cidr, is_valid_mac, is_valid_ifname, normalize_ports_spec, normalize_domain_token, normalize_domains_list, expand_mirror_urls } from 'truba_proxy.common';
 import { parse_proxy_uri } from 'truba_proxy.uri_parser';
-import { as_list } from 'truba_proxy.config';
+import { as_list, merge_geo_assets, resolve_geo_dir } from 'truba_proxy.config';
 
 // truba-proxy owns fwmark bits 0..7 ONLY (mask 0x000000ff) and routing tables 100..119.
 // 0x0fff0000 is owned by observatory_qos.uc and must never be touched here.
@@ -233,6 +233,69 @@ function gather_ctx(cfg, engine, low_ram) {
 function rs_tag_catalog(id) { return 'rs_' + id; }
 function rs_tag_custom(id) { return 'cs_' + id; }
 
+function sanitize_tag_part(s) {
+	let out = replace(lc('' + (s || '')), /[^a-z0-9]+/g, '_');
+	out = replace(out, /^_+|_+$/g, '');
+	return out != '' ? out : 'x';
+}
+
+function djb2_hex(s) {
+	let h = 5381;
+	for (let i = 0; i < length(s); i++)
+		h = ((h * 33) ^ ord(s, i)) & 0x7fffffff;
+	return sprintf('%06x', h & 0xffffff);
+}
+
+function parse_geo_token(tok, default_kind) {
+	if (type(tok) != 'string')
+		return null;
+	let t = trim(tok);
+	let file = null;
+	let kind = default_kind || 'geosite';
+	let tag = null;
+	let m = match(t, /^ext:([A-Za-z0-9_.-]+\.dat):([A-Za-z0-9_@!.:-]+)$/);
+	if (m) {
+		file = m[1];
+		tag = m[2];
+		let lf = lc(file);
+		if (index(lf, 'geoip') >= 0)
+			kind = 'geoip';
+		else if (index(lf, 'geosite') >= 0)
+			kind = 'geosite';
+	} else {
+		m = match(t, /^geosite:([A-Za-z0-9_@!.:-]+)$/);
+		if (m) {
+			file = 'geosite.dat';
+			kind = 'geosite';
+			tag = m[1];
+		} else {
+			m = match(t, /^geoip:([A-Za-z0-9_@!.:-]+)$/);
+			if (m) {
+				file = 'geoip.dat';
+				kind = 'geoip';
+				tag = m[1];
+			}
+		}
+	}
+	if (!file || !tag)
+		return null;
+	let base = 'gd_' + sanitize_tag_part(replace(file, /\.dat$/i, '')) + '_' + sanitize_tag_part(tag);
+	if (length(base) > 40)
+		base = substr(base, 0, 33) + '_' + djb2_hex(file + ':' + tag);
+	return { file: file, kind: kind, tag: tag, rs_tag: base, raw: t };
+}
+
+function resolve_geo_file_path(cfg, filename) {
+	let merged = merge_geo_assets(cfg.global || {}, cfg.geo_assets || []);
+	let lf = lc(filename || '');
+	for (let i = 0; i < length(merged); i++) {
+		let a = merged[i];
+		if (lc(a.filename || '') == lf || lc(a.name || '') == lf || lc(a.id || '') == lf)
+			return a.local_path;
+	}
+	return resolve_geo_dir(cfg.global || {}) + '/' + filename;
+}
+
 function default_rs(tag) {
 	return { path: RS_DIR + '/' + tag + '.srs', format: 'binary' };
 }
@@ -256,9 +319,9 @@ function http_get(url, dest) {
 	let curl = find_bin(['/usr/bin/curl']);
 	let rc = -1;
 	if (curl)
-		rc = run_cmd_status(sh_quote(curl) + ' -fsSL --max-time 60 -A sing-box -o ' + sh_quote(tmp) + ' ' + sh_quote(url) + ' >/dev/null 2>&1');
+		rc = run_cmd_status(sh_quote(curl) + ' -fsSL --connect-timeout 6 --max-time 25 --speed-time 10 --speed-limit 512 -A sing-box -o ' + sh_quote(tmp) + ' ' + sh_quote(url) + ' >/dev/null 2>&1');
 	else
-		rc = run_cmd_status('uclient-fetch -q -T 60 -O ' + sh_quote(tmp) + ' ' + sh_quote(url) + ' >/dev/null 2>&1');
+		rc = run_cmd_status('uclient-fetch -q -T 20 -O ' + sh_quote(tmp) + ' ' + sh_quote(url) + ' >/dev/null 2>&1');
 	if (rc != 0) {
 		try { fs.unlink(tmp); } catch (e) {}
 		return false;
@@ -313,22 +376,25 @@ function list_to_ruleset(text) {
 		let h = index(l, ' #');
 		if (h > 0)
 			l = trim(substr(l, 0, h));
-		if (is_valid_cidr(l)) {
+		if (l == '')
+			continue;
+		let c0 = substr(l, 0, 1);
+		if (((c0 >= '0' && c0 <= '9') || index(l, ':') >= 0) && substr(l, 0, 5) != 'full:' &&
+			substr(l, 0, 7) != 'domain:' && substr(l, 0, 8) != 'keyword:' && substr(l, 0, 7) != 'regexp:' &&
+			substr(l, 0, 4) != 'tld:' && substr(l, 0, 5) != 'zone:' && is_valid_cidr(l)) {
 			push(cidr, l);
-		} else if (substr(l, 0, 5) == 'full:') {
-			push(dom, lc(substr(l, 5)));
-		} else if (substr(l, 0, 7) == 'domain:') {
-			push(suf, lc(substr(l, 7)));
-		} else if (substr(l, 0, 8) == 'keyword:') {
-			push(kw, lc(substr(l, 8)));
 		} else if (substr(l, 0, 7) == 'regexp:') {
 			push(rx, substr(l, 7));
-		} else if (substr(l, 0, 2) == '+.') {
-			push(suf, lc(substr(l, 2)));
-		} else if (substr(l, 0, 1) == '.') {
-			push(suf, lc(substr(l, 1)));
-		} else if (match(l, /^[A-Za-z0-9_*.-]+$/)) {
-			push(suf, lc(l));
+		} else {
+			let norm = normalize_domain_token(l);
+			if (!norm)
+				continue;
+			if (substr(norm, 0, 5) == 'full:')
+				push(dom, substr(norm, 5));
+			else if (substr(norm, 0, 8) == 'keyword:')
+				push(kw, substr(norm, 8));
+			else
+				push(suf, norm);
 		}
 	}
 	let r = {};
@@ -353,28 +419,57 @@ function used_ruleset_tags(cfg, ctx) {
 		}
 		for (let k = 0; k < length(s.custom_rulesets || []); k++)
 			tags[rs_tag_custom(s.custom_rulesets[k])] = { kind: 'custom', id: s.custom_rulesets[k] };
+		for (let k = 0; k < length(s.geo_domains || []); k++) {
+			let gt = parse_geo_token(s.geo_domains[k], 'geosite');
+			if (gt)
+				tags[gt.rs_tag] = { kind: 'geo_token', file: gt.file, geo_kind: gt.kind, geo_tag: gt.tag, raw: gt.raw };
+		}
+		for (let k = 0; k < length(s.geo_ips || []); k++) {
+			let gt = parse_geo_token(s.geo_ips[k], 'geoip');
+			if (gt)
+				tags[gt.rs_tag] = { kind: 'geo_token', file: gt.file, geo_kind: gt.kind, geo_tag: gt.tag, raw: gt.raw };
+		}
 	}
 	if (is_on(g.exclude_ru_default, true) && ctx.catalog.ru_direct)
 		tags[rs_tag_catalog('ru_direct')] = { kind: 'catalog', id: 'ru_direct' };
 	return tags;
 }
 
-// Downloads / compiles every rule-set referenced by the config. Never throws; always returns a usable map.
-function prepare_rulesets(cfg, ctx, force) {
+// Downloads / compiles every rule-set referenced by the config (or one specific custom_ruleset target_id). Never throws; always returns a usable map.
+function prepare_rulesets(cfg, ctx, force, target_id, on_progress) {
 	ensure_dir(RS_DIR);
 	let warnings = [];
 	let map = {};
-	let used = used_ruleset_tags(cfg, ctx);
+	let used = {};
+	if (target_id && target_id != '') {
+		used[rs_tag_custom(target_id)] = { kind: 'custom', id: target_id };
+	} else {
+		used = used_ruleset_tags(cfg, ctx);
+		// Also refresh all enabled custom rulesets on explicit update-rulesets (force == true)
+		if (force == true) {
+			for (let i = 0; i < length(cfg.custom_rulesets || []); i++) {
+				let cr0 = cfg.custom_rulesets[i];
+				if (cr0 && is_on(cr0.enabled, true))
+					used[rs_tag_custom(cr0.id)] = { kind: 'custom', id: cr0.id };
+			}
+		}
+	}
 	let tags = keys(used);
+	let total_tags = length(tags);
 	let customs = {};
 	for (let i = 0; i < length(cfg.custom_rulesets); i++)
 		customs[cfg.custom_rulesets[i].id] = cfg.custom_rulesets[i];
 	let assets = {};
 	for (let i = 0; i < length(cfg.geo_assets); i++)
 		assets[cfg.geo_assets[i].id] = cfg.geo_assets[i];
-	for (let i = 0; i < length(tags); i++) {
+	let g = cfg.global || {};
+	for (let i = 0; i < total_tags; i++) {
 		let tag = tags[i];
 		let u = used[tag];
+		if (type(on_progress) == 'function') {
+			let lbl = (u.kind == 'geo_token') ? (u.raw || tag) : (u.id || tag);
+			on_progress('Подготовка списков (' + (i + 1) + '/' + total_tags + '): ' + lbl, i, total_tags);
+		}
 		let dest = RS_DIR + '/' + tag + '.srs';
 		let fresh = (file_age(dest) >= 0 && file_age(dest) < RS_CACHE_TTL && is_srs(dest));
 		if (u.kind == 'catalog') {
@@ -383,11 +478,9 @@ function prepare_rulesets(cfg, ctx, force) {
 				map[tag] = { path: dest, format: 'binary' };
 				continue;
 			}
-			let urls = [item.url, item.mirror_url];
+			let urls = expand_mirror_urls(item.url, item.mirror_url, g);
 			let got = false;
 			for (let k = 0; k < length(urls) && !got; k++) {
-				if (!urls[k])
-					continue;
 				let tmp = http_get(urls[k], dest);
 				if (tmp && is_srs(tmp)) {
 					try { got = fs.rename(tmp, dest) == true; } catch (e) { got = false; }
@@ -405,6 +498,38 @@ function prepare_rulesets(cfg, ctx, force) {
 			}
 			continue;
 		}
+		if (u.kind == 'geo_token') {
+			let geo_path = resolve_geo_file_path(cfg, u.file);
+			let src = RS_DIR + '/' + tag + '.json';
+			let done = false;
+			if (geo_path && fs.access(geo_path, 'r')) {
+				let dat_age = file_age(geo_path);
+				let srs_age = file_age(dest);
+				if (!force && srs_age >= 0 && srs_age <= dat_age && is_srs(dest)) {
+					map[tag] = { path: dest, format: 'binary' };
+					continue;
+				}
+				let rc = -1;
+				if (fs.access(OBSERVATORY_D, 'x')) {
+					rc = run_cmd_status(sh_quote(OBSERVATORY_D) + ' --geo-kind ' + sh_quote(u.geo_kind || 'auto') + ' --geo-export ' + sh_quote(geo_path) + ' ' + sh_quote(u.geo_tag) + ' ' + sh_quote(src) + ' >/dev/null 2>&1');
+				}
+				if (rc == 0) {
+					if (compile_source_json(ctx, src, dest))
+						map[tag] = { path: dest, format: 'binary' };
+					else
+						map[tag] = { path: src, format: 'source' };
+					done = true;
+				}
+			}
+			if (!done) {
+				push(warnings, 'geo rule ' + (u.raw || tag) + ': file "' + u.file + '" missing or tag export failed, using ' + ((file_age(dest) >= 0 && is_srs(dest)) ? 'cached copy' : 'empty rule-set'));
+				if (file_age(dest) >= 0 && is_srs(dest))
+					map[tag] = { path: dest, format: 'binary' };
+				else
+					map[tag] = ensure_empty_ruleset(ctx, tag);
+			}
+			continue;
+		}
 		let cr = customs[u.id];
 		if (!cr || !is_on(cr.enabled, true)) {
 			push(warnings, 'custom rule-set ' + u.id + ' missing or disabled');
@@ -419,16 +544,21 @@ function prepare_rulesets(cfg, ctx, force) {
 				map[tag] = ensure_empty_ruleset(ctx, tag);
 			}
 		} else if (cr.type == 'remote_srs') {
-			if (fresh && !force) {
+			let cr_ttl = (cr.update_interval_h && int(cr.update_interval_h) > 0) ? (int(cr.update_interval_h) * 3600) : RS_CACHE_TTL;
+			let cr_fresh = (file_age(dest) >= 0 && file_age(dest) < cr_ttl && is_srs(dest));
+			if (cr_fresh && !force) {
 				map[tag] = { path: dest, format: 'binary' };
 				continue;
 			}
-			let tmp = cr.url ? http_get(cr.url, dest) : false;
+			let urls = expand_mirror_urls(cr.url, cr.mirror_url, g);
 			let ok = false;
-			if (tmp && is_srs(tmp)) {
-				try { ok = fs.rename(tmp, dest) == true; } catch (e) { ok = false; }
-			} else if (tmp) {
-				try { fs.unlink(tmp); } catch (e) {}
+			for (let k = 0; k < length(urls) && !ok; k++) {
+				let tmp = http_get(urls[k], dest);
+				if (tmp && is_srs(tmp)) {
+					try { ok = fs.rename(tmp, dest) == true; } catch (e) { ok = false; }
+				} else if (tmp) {
+					try { fs.unlink(tmp); } catch (e) {}
+				}
 			}
 			if (ok || (file_age(dest) >= 0 && is_srs(dest)))
 				map[tag] = { path: dest, format: 'binary' };
@@ -437,26 +567,47 @@ function prepare_rulesets(cfg, ctx, force) {
 				map[tag] = ensure_empty_ruleset(ctx, tag);
 			}
 		} else if (cr.type == 'remote_list' || cr.type == 'local_list') {
-			let text = null;
+			let list_path = null;
+			let list_updated = false;
 			if (cr.type == 'local_list') {
-				try { text = fs.readfile(cr.local_path); } catch (e) { text = null; }
+				list_path = cr.local_path;
 			} else {
 				let lp = RS_DIR + '/' + tag + '.list';
-				let stale = !(file_age(lp) >= 0 && file_age(lp) < RS_CACHE_TTL);
+				let cr_ttl = (cr.update_interval_h && int(cr.update_interval_h) > 0) ? (int(cr.update_interval_h) * 3600) : RS_CACHE_TTL;
+				let stale = !(file_age(lp) >= 0 && file_age(lp) < cr_ttl);
 				if (stale || force) {
-					let tmp = cr.url ? http_get(cr.url, lp) : false;
-					if (tmp) {
-						try { fs.rename(tmp, lp); } catch (e) {}
+					let urls = expand_mirror_urls(cr.url, cr.mirror_url, g);
+					let dl_ok = false;
+					for (let k = 0; k < length(urls) && !dl_ok; k++) {
+						let tmp = http_get(urls[k], lp);
+						if (tmp) {
+							try { dl_ok = (fs.rename(tmp, lp) == true); } catch (e) { dl_ok = false; }
+						}
 					}
+					if (dl_ok)
+						list_updated = true;
 				}
-				try { text = fs.readfile(lp); } catch (e) { text = null; }
+				list_path = lp;
+			}
+			// Fast path: reuse compiled .srs when source list is unchanged and .srs is newer
+			if (!force && !list_updated && list_path && fs.access(list_path, 'r')) {
+				let src_age = file_age(list_path);
+				let srs_age = file_age(dest);
+				if (src_age >= 0 && srs_age >= 0 && srs_age <= src_age && is_srs(dest)) {
+					map[tag] = { path: dest, format: 'binary' };
+					continue;
+				}
+			}
+			let text = null;
+			if (list_path) {
+				try { text = fs.readfile(list_path); } catch (e) { text = null; }
 			}
 			if (text == null) {
 				push(warnings, 'custom rule-set ' + u.id + ': list unavailable');
 				map[tag] = ensure_empty_ruleset(ctx, tag);
 			} else {
 				let src = RS_DIR + '/' + tag + '.json';
-				write_if_changed(src, to_json(list_to_ruleset(text)));
+				write_if_changed(src, sprintf('%J\n', list_to_ruleset(text)));
 				if (compile_source_json(ctx, src, dest))
 					map[tag] = { path: dest, format: 'binary' };
 				else
@@ -575,6 +726,16 @@ function build_outbounds(cfg, ctx, W, E) {
 		let ep = null;
 		if (o.type == 'direct') {
 			ob = { type: 'direct', tag: o.id };
+			if (o.bind_interface && is_valid_ifname(o.bind_interface))
+				ob.bind_interface = o.bind_interface;
+		} else if (o.type == 'interface') {
+			let dev = (o.bind_interface && o.bind_interface != '') ? o.bind_interface : (o.server || '');
+			if (!is_valid_ifname(dev)) {
+				push(W, 'outbound ' + o.id + ': invalid bind_interface "' + dev + '", skipped');
+				dropped[o.id] = true;
+				continue;
+			}
+			ob = { type: 'direct', tag: o.id, bind_interface: dev };
 		} else if (o.raw_uri) {
 			let r = parse_proxy_uri(o.raw_uri);
 			if (!r.ok) {
@@ -680,6 +841,7 @@ function build_outbounds(cfg, ctx, W, E) {
 			} else
 				push(res.outbounds, n);
 			push(members, ntag);
+			tags['subnode:' + s.id + ':' + k] = ntag;
 		}
 		if (!length(members)) {
 			push(W, 'subscription ' + s.id + ' has no nodes yet (run update-subs), group falls back to direct');
@@ -880,6 +1042,24 @@ function with_action(cond, act) {
 	return r;
 }
 
+function split_domain_matchers(list) {
+	let dom = [], suf = [], kw = [];
+	for (let i = 0; i < length(list); i++) {
+		let d = list[i];
+		if (substr(d, 0, 5) == 'full:')
+			push(dom, substr(d, 5));
+		else if (substr(d, 0, 8) == 'keyword:')
+			push(kw, substr(d, 8));
+		else
+			push(suf, d);
+	}
+	let cond = {};
+	if (length(dom)) cond.domain = uniq(dom);
+	if (length(suf)) cond.domain_suffix = uniq(suf);
+	if (length(kw)) cond.domain_keyword = uniq(kw);
+	return cond;
+}
+
 function build_route_rules(cfg, ctx, ob, W, E, rs_used) {
 	let g = cfg.global;
 	let rules = [];
@@ -898,6 +1078,25 @@ function build_route_rules(cfg, ctx, ob, W, E, rs_used) {
 			return reject_act;
 		if (ref == null || ref == '' || ref == 'direct')
 			return direct_act;
+		if (substr(ref, 0, 6) == 'iface:') {
+			let dev = substr(ref, 6);
+			if (!is_valid_ifname(dev)) {
+				push(W, ctxname + ': invalid interface reference "' + ref + '", using direct');
+				return direct_act;
+			}
+			if (!ob.tags[ref]) {
+				let itag = 'iface_' + sanitize_tag_part(dev);
+				let base_itag = itag;
+				let ic = 1;
+				while (ob.tags[itag] || itag == 'direct') {
+					ic++;
+					itag = base_itag + '_' + ic;
+				}
+				push(ob.outbounds, { type: 'direct', tag: itag, bind_interface: dev });
+				ob.tags[ref] = itag;
+			}
+			return { kind: 'route', tag: ob.tags[ref] };
+		}
 		if (ob.tags[ref])
 			return { kind: 'route', tag: ob.tags[ref] };
 		if (sec_by_id[ref]) {
@@ -986,7 +1185,9 @@ function build_route_rules(cfg, ctx, ob, W, E, rs_used) {
 	// direct domains requested through quickAddDomain
 	let dd = normalize_domains_list(as_list(g.direct_domains));
 	if (length(dd)) {
-		push(rules, with_action({ domain_suffix: dd }, direct_act));
+		let dd_m = split_domain_matchers(dd);
+		if (length(keys(dd_m)))
+			push(rules, with_action(dd_m, direct_act));
 		for (let i = 0; i < length(dd); i++)
 			push(dns_direct_domains, dd[i]);
 	}
@@ -995,14 +1196,31 @@ function build_route_rules(cfg, ctx, ob, W, E, rs_used) {
 	let block_quic = is_on(g.block_quic_on_proxy, false);
 	for (let i = 0; i < length(secs); i++) {
 		let s = secs[i];
-		let act = resolve_ref(s.outbound_ref, 'section ' + s.id);
+		let target_ref = (s.balancer_ref && s.balancer_ref != '') ? s.balancer_ref : s.outbound_ref;
+		let act = resolve_ref(target_ref, 'section ' + s.id);
 		let proxied = (act.kind == 'route' && act.tag != 'direct');
 		let ex_dom = normalize_domains_list(as_list(s.exclude_domains));
 		let ex_sub = as_list(s.exclude_subnets);
 		let ex_cl = expand_clients(s.exclude_clients, ctx, W);
 		let full_cl = expand_clients(s.full_route_clients, ctx, W);
+		let src_cl = expand_clients(s.source_ips, ctx, W);
+		let src_pf = port_fields(s.source_ports);
+		let protos = as_list(s.protocols);
+		let scope = {};
+		if (length(src_cl))
+			scope.source_ip_cidr = src_cl;
+		if (src_pf.port)
+			scope.source_port = src_pf.port;
+		if (src_pf.port_range)
+			scope.source_port_range = src_pf.port_range;
+		if (s.network == 'tcp' || s.network == 'udp')
+			scope.network = s.network;
+		if (length(protos))
+			scope.protocol = protos;
 		if (length(ex_dom)) {
-			push(rules, with_action({ domain_suffix: ex_dom }, direct_act));
+			let ex_m = split_domain_matchers(ex_dom);
+			if (length(keys(ex_m)))
+				push(rules, with_action(ex_m, direct_act));
 			for (let k = 0; k < length(ex_dom); k++)
 				push(dns_direct_domains, ex_dom[k]);
 		}
@@ -1036,13 +1254,38 @@ function build_route_rules(cfg, ctx, ob, W, E, rs_used) {
 			push(groups, { cond: { rule_set: [tag] }, act: act });
 			if (proxied)
 				push(sets_proxy, tag);
+			else if (act.kind == 'route')
+				push(dns_direct_sets, tag);
+		}
+		for (let k = 0; k < length(s.geo_domains || []); k++) {
+			let gt = parse_geo_token(s.geo_domains[k], 'geosite');
+			if (!gt)
+				continue;
+			rs_used[gt.rs_tag] = true;
+			push(groups, { cond: { rule_set: [gt.rs_tag] }, act: act });
+			if (proxied)
+				push(sets_proxy, gt.rs_tag);
+			else if (act.kind == 'route')
+				push(dns_direct_sets, gt.rs_tag);
+		}
+		for (let k = 0; k < length(s.geo_ips || []); k++) {
+			let gt = parse_geo_token(s.geo_ips[k], 'geoip');
+			if (!gt)
+				continue;
+			rs_used[gt.rs_tag] = true;
+			push(groups, { cond: { rule_set: [gt.rs_tag] }, act: act });
 		}
 		let dom = normalize_domains_list(as_list(s.domains));
 		if (length(dom)) {
-			push(groups, { cond: { domain_suffix: dom }, act: act });
+			let dom_m = split_domain_matchers(dom);
+			if (length(keys(dom_m)))
+				push(groups, { cond: dom_m, act: act });
 			if (proxied) {
 				for (let k = 0; k < length(dom); k++)
 					push(dns_proxy_domains, dom[k]);
+			} else if (act.kind == 'route') {
+				for (let k = 0; k < length(dom); k++)
+					push(dns_direct_domains, dom[k]);
 			}
 		}
 		let sub = as_list(s.subnets);
@@ -1068,13 +1311,20 @@ function build_route_rules(cfg, ctx, ob, W, E, rs_used) {
 			if (length(keep))
 				push(rules, with_action({ source_ip_cidr: keep }, act));
 		}
+		if (length(groups) == 0 && (length(keys(scope)) > 0 || s.network == 'tcp,udp')) {
+			let catch_cond = merge(scope, {});
+			if (s.network == 'tcp,udp' && !catch_cond.network)
+				catch_cond.network = ['tcp', 'udp'];
+			push(groups, { cond: catch_cond, act: act, scoped: true });
+		}
 		for (let k = 0; k < length(groups); k++) {
 			let gr = groups[k];
+			let cond = gr.scoped ? gr.cond : merge(scope, gr.cond);
 			if (length(ex_cl))
-				push(rules, with_action(merge(gr.cond, { source_ip_cidr: ex_cl }), direct_act));
+				push(rules, with_action(merge(cond, { source_ip_cidr: ex_cl }), direct_act));
 			if (block_quic && gr.act.kind == 'route' && gr.act.tag != 'direct')
-				push(rules, merge(merge(gr.cond, {}), { protocol: 'quic', action: 'reject' }));
-			push(rules, with_action(gr.cond, gr.act));
+				push(rules, merge(merge(cond, {}), { protocol: 'quic', action: 'reject' }));
+			push(rules, with_action(cond, gr.act));
 		}
 		for (let k = 0; k < length(sets_proxy); k++)
 			push(dns_proxy_sets, sets_proxy[k]);
@@ -1123,9 +1373,18 @@ function build_nft(cfg, ctx, mode, W) {
 	let g = cfg.global;
 	let port = int(g.tproxy_port || 10805);
 	let v6 = (g.ipv6_mode || 'prefer_v4') != 'disable';
+	let src_ifaces = as_list(g.source_ifaces);
+	let valid_src = [];
+	for (let i = 0; i < length(src_ifaces); i++) {
+		if (is_valid_ifname(src_ifaces[i]))
+			push(valid_src, src_ifaces[i]);
+	}
+	if (!length(valid_src))
+		valid_src = ctx.lan.ifnames;
+	valid_src = uniq(valid_src);
 	let ifs = [];
-	for (let i = 0; i < length(ctx.lan.ifnames); i++)
-		push(ifs, '"' + ctx.lan.ifnames[i] + '"');
+	for (let i = 0; i < length(valid_src); i++)
+		push(ifs, '"' + valid_src[i] + '"');
 	let ifset = '{ ' + join(', ', ifs) + ' }';
 	let mark = (mode == 'tproxy') ? TPROXY_MARK : TUN_MARK;
 	// kernel-level bypass: client_policy direct + port_rule(direct, bypass_kernel)
@@ -1193,6 +1452,40 @@ function build_nft(cfg, ctx, mode, W) {
 			}
 		}
 	}
+	// kernel-level bypass on direct sections with bypass_kernel=1 and ports
+	let bsecs = sort(filter(cfg.sections, function(sec) { return is_on(sec.enabled, true) && is_on(sec.bypass_kernel, false); }), by_priority);
+	for (let i = 0; i < length(bsecs); i++) {
+		let sec = bsecs[i];
+		let target_ref = (sec.balancer_ref && sec.balancer_ref != '') ? sec.balancer_ref : sec.outbound_ref;
+		if (target_ref != '' && target_ref != null && target_ref != 'direct')
+			continue;
+		let ports = nft_ports(sec.ports);
+		if (!length(ports))
+			continue;
+		let proto_val = (sec.network == 'tcp' || sec.network == 'udp') ? sec.network : ((sec.port_proto == 'tcp' || sec.port_proto == 'udp') ? sec.port_proto : '{ tcp, udp }');
+		let cl = split_family(expand_clients(sec.source_ips, ctx, W));
+		let dc = split_family(as_list(sec.subnets));
+		let base = 'meta l4proto ' + proto_val + ' th dport { ' + join(', ', ports) + ' }';
+		let any_filter = length(cl.v4) || length(cl.v6) || length(dc.v4) || length(dc.v6);
+		if (!any_filter) {
+			s += '\t\t' + base + ' return\n';
+		} else {
+			let fams = [{ f: 'ip', c: cl.v4, d: dc.v4 }, { f: 'ip6', c: cl.v6, d: dc.v6 }];
+			for (let k = 0; k < length(fams); k++) {
+				let fm = fams[k];
+				let want_c = length(as_list(sec.source_ips)) > 0;
+				let want_d = length(as_list(sec.subnets)) > 0;
+				if ((want_c && !length(fm.c)) || (want_d && !length(fm.d)))
+					continue;
+				let line = '\t\t';
+				if (length(fm.c))
+					line += fm.f + ' saddr { ' + join(', ', fm.c) + ' } ';
+				if (length(fm.d))
+					line += fm.f + ' daddr { ' + join(', ', fm.d) + ' } ';
+				s += line + base + ' return\n';
+			}
+		}
+	}
 	if (mode == 'tproxy') {
 		s += '\t\tmeta l4proto tcp socket transparent 1 meta mark set meta mark & ' + MARK_KEEP + ' | ' + sprintf('0x%08x', TPROXY_MARK) + ' accept\n';
 		s += '\t\tmeta nfproto ipv4 meta l4proto { tcp, udp } meta mark set meta mark & ' + MARK_KEEP + ' | ' + sprintf('0x%08x', TPROXY_MARK) + ' tproxy ip to :' + port + ' accept\n';
@@ -1230,7 +1523,7 @@ function build(cfg, ctx) {
 	let g = cfg.global || {};
 	let v12 = is_v12(ctx);
 	let low = ctx.low_ram;
-	let mode = g.intercept_mode || 'tun';
+	let mode = g.intercept_mode || 'tproxy';
 	if (low && mode != 'tproxy') {
 		mode = 'tproxy';
 		push(W, 'Low-RAM profile: forcing TPROXY interception (no TUN/gVisor)');
@@ -1251,14 +1544,70 @@ function build(cfg, ctx) {
 	// DNS
 	let ipv6 = g.ipv6_mode || 'prefer_v4';
 	let fakeip = (g.dns_mode || 'fakeip') == 'fakeip';
-	let proxy_detour = ob.first_proxy;
+	let dns_via_vpn = is_on(g.dns_via_vpn, false);
+	let proxy_detour = null;
+	if (dns_via_vpn) {
+		let dref = g.dns_via_vpn_outbound || '';
+		if (dref != '' && dref != 'direct' && dref != 'block') {
+			if (substr(dref, 0, 6) == 'iface:') {
+				let dev = substr(dref, 6);
+				if (is_valid_ifname(dev)) {
+					if (!ob.tags[dref]) {
+						let itag = 'iface_' + sanitize_tag_part(dev);
+						let base_itag = itag;
+						let ic = 1;
+						while (ob.tags[itag] || itag == 'direct') {
+							ic++;
+							itag = base_itag + '_' + ic;
+						}
+						push(ob.outbounds, { type: 'direct', tag: itag, bind_interface: dev });
+						ob.tags[dref] = itag;
+					}
+					proxy_detour = ob.tags[dref];
+				}
+			} else if (ob.tags[dref]) {
+				proxy_detour = ob.tags[dref];
+			} else {
+				push(W, 'dns_via_vpn_outbound "' + dref + '" not found/disabled, falling back to first proxy');
+			}
+		}
+		if (!proxy_detour)
+			proxy_detour = ob.first_proxy;
+	}
+	let bootstrap_list = as_list(g.dns_bootstrap_list);
+	let bootstrap_ip = (g.dns_bootstrap_mode == 'custom' && length(bootstrap_list) > 0)
+		? bootstrap_list[0]
+		: (g.bootstrap_dns || '1.1.1.1');
+	let upstream_list = as_list(g.dns_servers);
+	let primary_remote = length(upstream_list) > 0 ? upstream_list[0] : (g.remote_dns || 'https://cloudflare-dns.com/dns-query');
 	let servers = [];
-	push(servers, make_dns_server('dns_bootstrap', 'udp://' + (g.bootstrap_dns || '1.1.1.1'), null, null, v12));
+	push(servers, make_dns_server('dns_bootstrap', 'udp://' + bootstrap_ip, null, null, v12));
 	push(servers, make_dns_server('dns_local', effective_local_dns(g, ctx, W), null, 'dns_bootstrap', v12));
-	push(servers, make_dns_server('dns_remote', g.remote_dns || 'https://1.1.1.1/dns-query', proxy_detour, 'dns_bootstrap', v12));
-	let dns = { servers: servers, rules: [], final: 'dns_local', strategy: (ipv6 == 'disable') ? 'ipv4_only' : ((ipv6 == 'prefer_v4') ? 'prefer_ipv4' : 'prefer_ipv4') };
+	push(servers, make_dns_server('dns_remote', primary_remote, proxy_detour, 'dns_bootstrap', v12));
+	let ru_mode = g.dns_ru_mode || (is_on(g.exclude_ru_default, true) ? 'isp' : 'proxy');
+	if (ru_mode == 'yandex')
+		push(servers, make_dns_server('dns_yandex', 'udp://77.88.8.8', null, null, v12));
+
+	let zone_forwards = [];
+	let zf_raw = as_list(g.dns_zone_forwards);
+	let dns_conf_extra = '';
+	for (let i = 0; i < length(zf_raw); i++) {
+		let parts = split(trim(zf_raw[i]), /[ \t]+/);
+		if (length(parts) >= 2 && match(parts[0], /^[A-Za-z0-9._-]+$/) && is_valid_ip(parts[1])) {
+			let z_zone = lc(parts[0]);
+			let z_srv = parts[1];
+			let z_tag = 'dns_zone_' + i;
+			push(servers, make_dns_server(z_tag, dns_udp_url(z_srv), null, null, v12));
+			push(zone_forwards, { zone: z_zone, server_ip: z_srv, tag: z_tag });
+			dns_conf_extra += 'server=/' + z_zone + '/' + z_srv + '\n';
+		}
+	}
+
+	let dns = { servers: servers, rules: [], final: 'dns_remote', strategy: (ipv6 == 'disable') ? 'ipv4_only' : ((ipv6 == 'prefer_v4') ? 'prefer_ipv4' : 'prefer_ipv4') };
 	if (ipv6 == 'dual')
 		delete dns.strategy;
+	if (g.dns_ecs && is_valid_cidr(g.dns_ecs))
+		dns.client_subnet = g.dns_ecs;
 	let proxy_dns_server = 'dns_remote';
 	if (fakeip) {
 		let range = g.fakeip_range || '198.18.0.0/15';
@@ -1270,12 +1619,24 @@ function build(cfg, ctx) {
 		}
 		proxy_dns_server = 'dns_fakeip';
 	}
-	if (length(rr.dns_direct_domains))
-		push(dns.rules, { domain_suffix: rr.dns_direct_domains, server: 'dns_local' });
+	for (let i = 0; i < length(zone_forwards); i++)
+		push(dns.rules, { domain_suffix: [zone_forwards[i].zone], server: zone_forwards[i].tag });
+	if (ru_mode == 'yandex')
+		push(dns.rules, { domain_suffix: ['ru', 'su', 'xn--p1ai'], server: 'dns_yandex' });
+	else if (ru_mode == 'isp')
+		push(dns.rules, { domain_suffix: ['ru', 'su', 'xn--p1ai'], server: 'dns_local' });
+	if (length(rr.dns_direct_domains)) {
+		let ddm = split_domain_matchers(rr.dns_direct_domains);
+		if (length(keys(ddm)))
+			push(dns.rules, merge(ddm, { server: 'dns_local' }));
+	}
 	if (length(rr.dns_direct_sets))
 		push(dns.rules, { rule_set: rr.dns_direct_sets, server: 'dns_local' });
-	if (length(rr.dns_proxy_domains))
-		push(dns.rules, { domain_suffix: rr.dns_proxy_domains, server: proxy_dns_server });
+	if (length(rr.dns_proxy_domains)) {
+		let dpm = split_domain_matchers(rr.dns_proxy_domains);
+		if (length(keys(dpm)))
+			push(dns.rules, merge(dpm, { server: proxy_dns_server }));
+	}
 	if (length(rr.dns_proxy_sets))
 		push(dns.rules, { rule_set: rr.dns_proxy_sets, server: proxy_dns_server });
 	if (!length(dns.rules))
@@ -1322,6 +1683,8 @@ function build(cfg, ctx) {
 		route.rule_set = rs_defs;
 	if (v12)
 		route.default_domain_resolver = 'dns_bootstrap';
+	if (g.wan_iface && g.wan_iface != '' && g.wan_iface != 'auto' && is_valid_ifname(g.wan_iface))
+		route.default_interface = g.wan_iface;
 
 	let experimental = { clash_api: { external_controller: g.clash_api_listen || '127.0.0.1:9090', secret: g.clash_api_secret || '' } };
 	if (!low)
@@ -1340,8 +1703,11 @@ function build(cfg, ctx) {
 
 	let nft = build_nft(cfg, ctx, mode, W);
 
+	let dns_ttl = int(g.dns_ttl || 60);
 	let dns_conf = '# truba_proxy split-dns (generated, RAM only)\n' +
 		'no-resolv\n' +
+		dns_conf_extra +
+		(dns_ttl > 0 ? ('max-cache-ttl=' + dns_ttl + '\n') : '') +
 		'server=127.0.0.1#' + DNS_PORT + '\n';
 
 	return {
@@ -1352,10 +1718,10 @@ function build(cfg, ctx) {
 		config_json: to_json(conf),
 		nft: nft.text,
 		dns_conf: dns_conf,
-		net: { mode: mode, mark: nft.mark, table: nft.table, ipv6: nft.ipv6, tun_iface: g.tun_iface || 'singtun0', tproxy_port: int(g.tproxy_port || 10805), dns_hijack: is_on(g.dns_hijack, true), fakeip: fakeip },
+		net: { mode: mode, mark: nft.mark, table: nft.table, ipv6: nft.ipv6, tun_iface: g.tun_iface || 'singtun0', tproxy_port: int(g.tproxy_port || 10805), dns_hijack: is_on(g.dns_hijack, true), fakeip: fakeip, skip_dnsmasq: is_on(g.skip_dnsmasq, false) },
 		profile: { engine_variant: ctx.engine ? ctx.engine.engine_variant : null, version_family: ctx.engine ? ctx.engine.version_family : null, low_ram: low },
 		rulesets: rs_tags
 	};
 }
 
-export { collect_lan, collect_neighbors, collect_resolv, load_catalog, load_sub_nodes, gather_ctx, list_to_ruleset, prepare_rulesets, validate_detour_graph, build };
+export { collect_lan, collect_neighbors, collect_resolv, load_catalog, load_sub_nodes, gather_ctx, list_to_ruleset, parse_geo_token, resolve_geo_file_path, prepare_rulesets, validate_detour_graph, build };

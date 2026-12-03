@@ -1,0 +1,25 @@
+#!/bin/sh
+
+[ "$ACTION" = "ifup" ] || exit 0
+[ -x /usr/libexec/truba_proxy.uc ] || exit 0
+
+ENABLED="$(uci -q get truba_proxy.settings.enabled || echo 0)"
+MODE="$(uci -q get truba_proxy.settings.mode || echo managed)"
+RESTART_WAN="$(uci -q get truba_proxy.settings.restart_on_wan_up || echo 0)"
+
+[ "$MODE" = "managed" ] && [ "$ENABLED" = "1" ] && [ "$RESTART_WAN" = "1" ] || exit 0
+
+WAN_IFACE="$(uci -q get truba_proxy.settings.wan_iface || true)"
+MATCH=0
+if [ -n "$WAN_IFACE" ] && [ "$WAN_IFACE" != "auto" ]; then
+	[ "$DEVICE" = "$WAN_IFACE" ] || [ "$INTERFACE" = "$WAN_IFACE" ] && MATCH=1
+else
+	case "$INTERFACE" in
+		wan|wan6|wwan|modem*|lte*|ppp*) MATCH=1 ;;
+	esac
+fi
+
+[ "$MATCH" = "1" ] || exit 0
+
+logger -t truba_proxy "WAN interface up ($INTERFACE/$DEVICE): reloading truba_proxy"
+(/usr/libexec/truba_proxy.uc apply >/dev/null 2>&1 &)

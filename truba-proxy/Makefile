@@ -14,7 +14,7 @@ define Package/truba-proxy
   SUBMENU:=Routing and Redirection
   TITLE:=Router proxy orchestrator (sing-box TUN/TPROXY & routing manager)
   PKGARCH:=all
-  DEPENDS:=+ucode +ucode-mod-fs +ucode-mod-uci +rpcd-mod-ucode
+  DEPENDS:=+ucode +ucode-mod-fs +ucode-mod-uci +rpcd-mod-ucode +kmod-nft-tproxy +kmod-nft-socket
 endef
 
 define Package/truba-proxy/description
@@ -46,6 +46,9 @@ define Package/truba-proxy/install
 		$(1)/usr/share/ucode/truba_proxy/*.uc
 	if [ -f $(1)/etc/init.d/truba_proxy ]; then \
 		chmod 0755 $(1)/etc/init.d/truba_proxy; \
+	fi
+	if [ -f $(1)/etc/hotplug.d/iface/95-truba-proxy ]; then \
+		chmod 0755 $(1)/etc/hotplug.d/iface/95-truba-proxy; \
 	fi
 	if [ -f $(1)/usr/libexec/truba_proxy.uc ]; then \
 		chmod 0755 $(1)/usr/libexec/truba_proxy.uc; \

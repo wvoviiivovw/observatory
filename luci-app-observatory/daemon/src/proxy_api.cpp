@@ -1832,15 +1832,16 @@ std::string ProxyApiClient::get_proxy_data_json(bool* ok_out) {
 			if (const JsonVal* vv = vj.get("version")) version = vv->as_str();
 			const JsonVal* mv = vj.get("meta");
 			const bool is_meta = (mv && mv->as_bool(false));
-			if (is_meta) {
+			std::string vlc = to_lower_ascii(version);
+			if (vlc.find("sing-box") != std::string::npos) {
+				engine = "sing-box";
+			} else if (is_meta) {
 				engine = "mihomo";
-				if (!version.empty() && to_lower_ascii(version).find("mihomo") == std::string::npos) {
+				if (!version.empty() && vlc.find("mihomo") == std::string::npos) {
 					version = "Mihomo " + version;
 				}
 			} else if (!version.empty()) {
-				std::string vlc = to_lower_ascii(version);
-				if (vlc.find("sing-box") != std::string::npos) engine = "sing-box";
-				else engine = "clash";
+				engine = "clash";
 			}
 		}
 	}

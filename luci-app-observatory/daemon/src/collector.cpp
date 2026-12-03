@@ -631,6 +631,7 @@ void CollectorEngine::register_routes() {
         if (req.path == "/api/proxy/close") return handle_proxy_close(req);
         if (req.path == "/api/proxy/geo/upload") return handle_proxy_geo_upload(req);
         if (req.path == "/api/proxy/geo/inspect") return handle_proxy_geo_inspect(req);
+        if (req.path == "/api/proxy/geo/preview") return handle_proxy_geo_preview(req);
         return HttpResponse{404, "application/json; charset=utf-8", R"({"ok":false,"error":"not_found"})", {}};
     });
 
@@ -2091,6 +2092,28 @@ HttpResponse CollectorEngine::handle_rpc(const HttpRequest& req) {
     if (*method == "setConfig") {
         load_uci_settings();
         apply_set_config_json(param_json);
+        dns_.invalidate_config_cache();
+        auto dsnap = dns_.poll_and_snapshot();
+        JsonWriter dw;
+        DnsLogCollector::write_dns_json(dw, dsnap);
+        std::string fresh_dns = dw.take();
+        {
+            std::lock_guard<std::mutex> slk(state_mu_);
+            latest_dns_json_ = fresh_dns;
+            if (!dsnap.active_upstream.empty()) {
+                active_upstream_ = dsnap.active_upstream;
+            }
+        }
+        if ((server_.active_ws_channels() & WS_CH_DNS) != 0) {
+            std::string dns_frame;
+            dns_frame.reserve(fresh_dns.size() + 48);
+            dns_frame = R"({"type":"dns","schema_version":2,"data":)";
+            dns_frame += fresh_dns;
+            dns_frame += "}";
+            server_.broadcast_channel(WS_CH_DNS, dns_frame);
+        }
+    } else if (*method == "clearDnsCache") {
+        dns_.invalidate_config_cache();
     }
 
     if (is_mutating_rpc_method(*method)) {
@@ -2771,6 +2794,62 @@ HttpResponse CollectorEngine::handle_proxy_geo_inspect(const HttpRequest& req) {
     }
 
     std::string res = proxy_geo::inspect_geo_file(resolved_path, geo_kind);
+    return HttpResponse{200, "application/json; charset=utf-8", std::move(res), {}};
+}
+
+HttpResponse CollectorEngine::handle_proxy_geo_preview(const HttpRequest& req) {
+    if (!is_authorized(req, false)) {
+        return HttpResponse{401, "application/json; charset=utf-8", R"({"ok":false,"error":"unauthorized"})", {}};
+    }
+    if (req.method != "GET") {
+        return HttpResponse{405, "application/json; charset=utf-8", R"({"ok":false,"error":"method_not_allowed"})", {}};
+    }
+    mark_api_activity();
+
+    std::string path;
+    if (!percent_decode_strict(req.query_param("path"), path)) {
+        return HttpResponse{400, "application/json; charset=utf-8", R"({"ok":false,"error":"invalid_path"})", {}};
+    }
+    std::string resolved_path;
+    if (!is_allowlisted_geo_path(path, resolved_path)) {
+        return HttpResponse{400, "application/json; charset=utf-8", R"({"ok":false,"error":"invalid_path"})", {}};
+    }
+
+    std::string kind_s;
+    std::string raw_kind = req.query_param("kind");
+    if (raw_kind.empty()) {
+        kind_s = "auto";
+    } else if (!percent_decode_strict(raw_kind, kind_s)) {
+        return HttpResponse{400, "application/json; charset=utf-8", R"({"ok":false,"error":"invalid_kind"})", {}};
+    }
+    proxy_geo::GeoKind geo_kind = proxy_geo::GeoKind::Auto;
+    if (!proxy_geo::parse_geo_kind(kind_s, geo_kind)) {
+        return HttpResponse{400, "application/json; charset=utf-8", R"({"ok":false,"error":"invalid_kind"})", {}};
+    }
+
+    std::string tag;
+    if (!percent_decode_strict(req.query_param("tag"), tag) || tag.empty() || tag.size() > 128) {
+        return HttpResponse{400, "application/json; charset=utf-8", R"({"ok":false,"error":"invalid_tag"})", {}};
+    }
+    for (char c : tag) {
+        const unsigned char uc = static_cast<unsigned char>(c);
+        if (!(std::isalnum(uc) || c == '_' || c == '-' || c == '.' || c == '@' || c == '!' || c == ':')) {
+            return HttpResponse{400, "application/json; charset=utf-8", R"({"ok":false,"error":"invalid_tag"})", {}};
+        }
+    }
+
+    std::size_t limit = 200;
+    std::string raw_limit = req.query_param("limit");
+    if (!raw_limit.empty()) {
+        auto lim = parse_u64(raw_limit);
+        if (!lim || *lim < 1) {
+            return HttpResponse{400, "application/json; charset=utf-8", R"({"ok":false,"error":"invalid_limit"})", {}};
+        }
+        limit = *lim > proxy_geo::kMaxGeoPreviewLimit ? proxy_geo::kMaxGeoPreviewLimit
+                                                      : static_cast<std::size_t>(*lim);
+    }
+
+    std::string res = proxy_geo::preview_geo_tag(resolved_path, geo_kind, tag, limit);
     return HttpResponse{200, "application/json; charset=utf-8", std::move(res), {}};
 }
 

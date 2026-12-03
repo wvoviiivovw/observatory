@@ -51,6 +51,8 @@ void print_usage(const char* prog) {
                  "  --no-auth         Disable OpenWrt session auth check\n"
                  "  --geo-inspect <file.dat>                     Print tags of geoip/geosite .dat as JSON\n"
                  "  --geo-export <file.dat> <tags_csv> <out.json> Export tags as sing-box rule-set v3\n"
+                 "  --geo-preview <file.dat> <tag[@attr]> [limit] List items of one tag (limit 1..1000, default 200)\n"
+                 "  --geo-match <file.dat> <tags_csv> <target>    Test a domain/IP against tags\n"
                  "  --geo-kind auto|geosite|geoip                 Kind hint for --geo-* (default auto)\n"
                  "  --help            Show this help\n",
                  prog);
@@ -84,7 +86,10 @@ int main(int argc, char** argv) {
     }
     {
         std::string geo_inspect, geo_file, geo_tags, geo_out, geo_kind_s = "auto";
-        bool do_inspect = false, do_export = false;
+        std::string geo_target;
+        std::size_t geo_limit = 200;
+        bool do_inspect = false, do_export = false, do_preview = false, do_match = false;
+        bool bad_limit = false;
         for (int i = 1; i < argc; ++i) {
             std::string_view a(argv[i]);
             if (a == "--geo-inspect" && i + 1 < argc) {
@@ -95,15 +100,38 @@ int main(int argc, char** argv) {
                 geo_tags = argv[++i];
                 geo_out = argv[++i];
                 do_export = true;
+            } else if (a == "--geo-preview" && i + 2 < argc) {
+                geo_file = argv[++i];
+                geo_tags = argv[++i];
+                do_preview = true;
+                if (i + 1 < argc && argv[i + 1][0] != '-') {
+                    char* end = nullptr;
+                    const char* ls = argv[++i];
+                    errno = 0;
+                    const unsigned long long v = std::strtoull(ls, &end, 10);
+                    if (errno != 0 || !end || *end != '\0' || end == ls) bad_limit = true;
+                    else geo_limit = v > 1000ull ? 1000u : static_cast<std::size_t>(v);
+                }
+            } else if (a == "--geo-match" && i + 3 < argc) {
+                geo_file = argv[++i];
+                geo_tags = argv[++i];
+                geo_target = argv[++i];
+                do_match = true;
             } else if (a == "--geo-kind" && i + 1 < argc) {
                 geo_kind_s = argv[++i];
             }
         }
-        if (do_inspect || do_export) {
+        if (do_inspect || do_export || do_preview || do_match) {
             sm::proxy_geo::GeoKind gk = sm::proxy_geo::GeoKind::Auto;
             std::string res;
             if (!sm::proxy_geo::parse_geo_kind(geo_kind_s, gk)) {
                 res = "{\"ok\":false,\"error\":\"invalid --geo-kind\"}";
+            } else if (do_preview && bad_limit) {
+                res = "{\"ok\":false,\"error\":\"invalid limit\"}";
+            } else if (do_preview) {
+                res = sm::proxy_geo::preview_geo_tag(geo_file, gk, geo_tags, geo_limit);
+            } else if (do_match) {
+                res = sm::proxy_geo::match_geo_target(geo_file, gk, geo_tags, geo_target);
             } else if (do_inspect) {
                 res = sm::proxy_geo::inspect_geo_file(geo_inspect, gk);
             } else {

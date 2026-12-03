@@ -302,6 +302,36 @@ int run_cgi_bridge() {
 			q += "storage=" + gstor;
 		}
 		if (!q.empty()) path += "?" + q;
+	} else if (ep == "proxy_geo_inspect" || ep == "proxy_geo_preview") {
+		path = (ep == "proxy_geo_inspect") ? "/api/proxy/geo/inspect" : "/api/proxy/geo/preview";
+		// Forward only percent-encoded-safe values; the daemon re-validates
+		// (strict decode + geo path allowlist + realpath) exactly as for inspect.
+		auto is_safe_qv = [](std::string_view sv, size_t max_len) {
+			if (sv.empty() || sv.size() > max_len) return false;
+			for (unsigned char c : sv) {
+				if (!(std::isalnum(c) || c == '%' || c == '.' || c == '_' || c == '-' ||
+				      c == '/' || c == '@' || c == '!' || c == ':' || c == '~')) return false;
+			}
+			return true;
+		};
+		std::string q;
+		auto add = [&q](const char* k, const std::string& v) {
+			if (!q.empty()) q.push_back('&');
+			q += k;
+			q.push_back('=');
+			q += v;
+		};
+		std::string gpath = qs_param(qs, "path");
+		std::string gkind = qs_param(qs, "kind");
+		if (is_safe_qv(gpath, 1536)) add("path", gpath);
+		if (is_safe_qv(gkind, 16)) add("kind", gkind);
+		if (ep == "proxy_geo_preview") {
+			std::string gtag = qs_param(qs, "tag");
+			std::string glim = qs_param(qs, "limit");
+			if (is_safe_qv(gtag, 384)) add("tag", gtag);
+			if (auto lim = parse_u64(glim); lim && *lim >= 1 && *lim <= 1000) add("limit", std::to_string(*lim));
+		}
+		if (!q.empty()) path += "?" + q;
 	} else {
 		write_cgi_error(400, "invalid_endpoint");
 		return 0;

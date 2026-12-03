@@ -10,6 +10,7 @@
 #include <cstring>
 #include <map>
 #include <optional>
+#include <regex>
 #include <set>
 #include <span>
 #include <unordered_set>
@@ -109,16 +110,18 @@ struct Entry {
     size_t count = 0;
     std::vector<DomainRec> domains;   // only when wanted
     std::vector<std::string> cidrs;   // only when wanted
+    std::set<std::string> attr_set;   // unique lowercase attribute keys (geosite, when collected)
 };
 
 struct Want {
     const std::set<std::string>* tags = nullptr;  // lowercase; null = none retained
+    bool collect_attrs = false;                   // gather per-tag attribute names (cheap)
     bool keep(const std::string& tag) const { return tags && tags->count(lower(tag)); }
 };
 
 // ---- geosite ----------------------------------------------------------------
 
-void parse_attribute(Bytes b, DomainRec& d, int depth) {
+void parse_attribute(Bytes b, std::vector<std::string>& attrs, int depth) {
     if (depth > kMaxGeoDepth) throw ParseError{"nesting too deep"};
     Reader r(b);
     std::string key;
@@ -132,7 +135,7 @@ void parse_attribute(Bytes b, DomainRec& d, int depth) {
             r.skip(w);
         }
     }
-    d.attrs.push_back(lower(key));
+    if (!key.empty()) attrs.push_back(lower(key));
 }
 
 void parse_domain(Bytes b, DomainRec& d, bool keep, int depth) {
@@ -148,19 +151,19 @@ void parse_domain(Bytes b, DomainRec& d, bool keep, int depth) {
             d.type = static_cast<uint32_t>(t);
         } else if (f == 2) {
             expect_wire(w, 2, "Domain.value");
-            d.value = to_str(r.len_delimited());
+            Bytes vb = r.len_delimited();
+            if (keep) d.value = to_str(vb);
         } else if (f == 3) {
             expect_wire(w, 2, "Domain.attribute");
             Bytes ab = r.len_delimited();
-            if (keep) parse_attribute(ab, d, depth + 1);
-            else { DomainRec tmp; parse_attribute(ab, tmp, depth + 1); }
+            parse_attribute(ab, d.attrs, depth + 1);
         } else {
             r.skip(w);
         }
     }
 }
 
-void parse_geosite(Bytes b, Entry& e, bool keep, int depth) {
+void parse_geosite(Bytes b, Entry& e, bool keep, bool collect_attrs, int depth) {
     if (depth > kMaxGeoDepth) throw ParseError{"nesting too deep"};
     Reader r(b);
     while (!r.eof()) {
@@ -175,6 +178,8 @@ void parse_geosite(Bytes b, Entry& e, bool keep, int depth) {
             DomainRec d;
             parse_domain(db, d, keep, depth + 1);
             ++e.count;
+            if (collect_attrs)
+                for (const auto& a : d.attrs) e.attr_set.insert(a);
             if (keep) e.domains.push_back(std::move(d));
         } else {
             r.skip(w);
@@ -261,7 +266,7 @@ std::vector<Entry> parse_list(Bytes data, GeoKind kind, const Want& want) {
             // Retention decision needs the tag, which may come after domains;
             // pre-scan is avoided by retaining then discarding.
             const bool keep = want.tags != nullptr;
-            if (kind == GeoKind::GeoSite) parse_geosite(eb, e, keep, 1);
+            if (kind == GeoKind::GeoSite) parse_geosite(eb, e, keep, want.collect_attrs, 1);
             else parse_geoip(eb, e, keep, 1);
             if (keep && !want.keep(e.tag)) {
                 e.domains.clear();
@@ -283,7 +288,8 @@ std::string err_json(std::string_view msg) {
     return "{\"ok\":false,\"error\":" + json_escape_string(msg) + "}";
 }
 
-std::optional<std::string> read_file(std::string_view path, std::vector<uint8_t>& out) {
+std::optional<std::string> read_file(std::string_view path, std::vector<uint8_t>& out,
+                                     int64_t* mtime_out = nullptr) {
     const std::string p(path);
     struct stat st{};
     if (p.empty() || ::stat(p.c_str(), &st) != 0) return "cannot open file";
@@ -291,6 +297,7 @@ std::optional<std::string> read_file(std::string_view path, std::vector<uint8_t>
     if (st.st_size < 0 || static_cast<uint64_t>(st.st_size) > kMaxGeoFileBytes)
         return "file exceeds maximum size";
     if (st.st_size == 0) return "file is empty";
+    if (mtime_out) *mtime_out = static_cast<int64_t>(st.st_mtime);
     FILE* f = std::fopen(p.c_str(), "rb");
     if (!f) return "cannot open file";
     out.resize(static_cast<size_t>(st.st_size));
@@ -356,21 +363,32 @@ bool parse_geo_kind(std::string_view s, GeoKind& out) {
 std::string inspect_geo_file(std::string_view path, GeoKind kind) {
     try {
         std::vector<uint8_t> data;
-        if (auto e = read_file(path, data)) return err_json(*e);
+        int64_t mtime = 0;
+        if (auto e = read_file(path, data, &mtime)) return err_json(*e);
         std::vector<Entry> entries;
-        const GeoKind k = parse_auto(Bytes(data), kind, path, Want{}, entries);
+        Want want;
+        want.collect_attrs = true;
+        const GeoKind k = parse_auto(Bytes(data), kind, path, want, entries);
         std::stable_sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
             return lower(a.tag) < lower(b.tag);
         });
         std::string o = "{\"ok\":true,\"kind\":\"";
         o += kind_name(k);
         o += "\",\"file_size\":" + std::to_string(data.size());
+        o += ",\"mtime\":" + std::to_string(mtime);
         o += ",\"tag_count\":" + std::to_string(entries.size()) + ",\"tags\":[";
         bool first = true;
         for (const auto& e : entries) {
             if (!first) o += ',';
             first = false;
-            o += "{\"tag\":" + json_escape_string(e.tag) + ",\"count\":" + std::to_string(e.count) + "}";
+            o += "{\"tag\":" + json_escape_string(e.tag) + ",\"count\":" + std::to_string(e.count) + ",\"attrs\":[";
+            bool af = true;
+            for (const auto& a : e.attr_set) {  // std::set => sorted, unique
+                if (!af) o += ',';
+                af = false;
+                o += json_escape_string(a);
+            }
+            o += "]}";
         }
         o += "]}";
         return o;
@@ -527,6 +545,276 @@ std::string export_geo_to_singbox_json(std::string_view path, GeoKind kind,
         o += ",\"domain_regex\":" + std::to_string(regex.items.size());
         o += ",\"ip_cidr\":" + std::to_string(cidr.items.size()) + "}";
         o += ",\"out_path\":" + json_escape_string(outp) + "}";
+        return o;
+    } catch (const ParseError& e) {
+        return err_json(e.msg);
+    } catch (const std::exception& e) {
+        return err_json(e.what());
+    }
+}
+
+namespace {
+
+const char* domain_type_name(uint32_t t) {
+    switch (t) {
+        case 0: return "keyword";
+        case 1: return "regex";
+        case 2: return "domain";
+        default: return "full";
+    }
+}
+
+std::vector<std::string> sorted_unique(std::vector<std::string> v) {
+    std::sort(v.begin(), v.end());
+    v.erase(std::unique(v.begin(), v.end()), v.end());
+    return v;
+}
+
+bool has_attr(const DomainRec& d, const std::string& attr) {
+    return attr.empty() || std::find(d.attrs.begin(), d.attrs.end(), attr) != d.attrs.end();
+}
+
+// Loads the file and retains only entries whose (lowercase) tag is in `specs`.
+GeoKind load_wanted(std::string_view path, GeoKind kind, const std::vector<Spec>& specs,
+                    std::vector<Entry>& entries, std::string& err) {
+    std::vector<uint8_t> data;
+    if (auto e = read_file(path, data)) {
+        err = *e;
+        return GeoKind::Auto;
+    }
+    std::set<std::string> wanted;
+    for (const auto& s : specs) wanted.insert(s.tag);
+    Want want;
+    want.tags = &wanted;
+    return parse_auto(Bytes(data), kind, path, want, entries);
+}
+
+// Parses "addr/prefix" into network bytes. Returns family (AF_INET/AF_INET6) or 0.
+int parse_cidr_str(const std::string& c, uint8_t (&addr)[16], unsigned& prefix) {
+    const size_t sl = c.find('/');
+    const std::string ip = c.substr(0, sl);
+    int fam = ip.find(':') != std::string::npos ? AF_INET6 : AF_INET;
+    if (::inet_pton(fam, ip.c_str(), addr) != 1) return 0;
+    const unsigned maxp = fam == AF_INET ? 32u : 128u;
+    prefix = maxp;
+    if (sl != std::string::npos) {
+        const std::string ps = c.substr(sl + 1);
+        if (ps.empty() || ps.size() > 3) return 0;
+        unsigned v = 0;
+        for (char ch : ps) {
+            if (ch < '0' || ch > '9') return 0;
+            v = v * 10u + static_cast<unsigned>(ch - '0');
+        }
+        if (v > maxp) return 0;
+        prefix = v;
+    }
+    return fam;
+}
+
+bool prefix_equal(const uint8_t* a, const uint8_t* b, unsigned prefix) {
+    const unsigned full = prefix / 8u;
+    if (full && std::memcmp(a, b, full) != 0) return false;
+    const unsigned rem = prefix % 8u;
+    if (rem == 0) return true;
+    const uint8_t mask = static_cast<uint8_t>(0xffu << (8u - rem));
+    return (a[full] & mask) == (b[full] & mask);
+}
+
+// Parses an IP literal (optionally [bracketed]); IPv4-mapped IPv6 is folded to IPv4.
+int parse_target_ip(std::string_view raw, uint8_t (&addr)[16]) {
+    std::string t(raw);
+    while (!t.empty() && (t.front() == ' ' || t.front() == '\t')) t.erase(t.begin());
+    while (!t.empty() && (t.back() == ' ' || t.back() == '\t')) t.pop_back();
+    if (t.size() >= 2 && t.front() == '[' && t.back() == ']') t = t.substr(1, t.size() - 2);
+    if (t.empty() || t.size() > 64) return 0;
+    if (::inet_pton(AF_INET, t.c_str(), addr) == 1) return AF_INET;
+    if (::inet_pton(AF_INET6, t.c_str(), addr) == 1) {
+        static const uint8_t kMapped[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff};
+        if (std::memcmp(addr, kMapped, 12) == 0) {
+            std::memmove(addr, addr + 12, 4);
+            return AF_INET;
+        }
+        return AF_INET6;
+    }
+    return 0;
+}
+
+bool normalize_domain(std::string_view raw, std::string& out) {
+    out = lower(raw);
+    while (!out.empty() && (out.front() == ' ' || out.front() == '\t')) out.erase(out.begin());
+    while (!out.empty() && (out.back() == ' ' || out.back() == '\t' || out.back() == '.')) out.pop_back();
+    if (out.empty() || out.size() > 253) return false;
+    for (char c : out) {
+        const unsigned char uc = static_cast<unsigned char>(c);
+        if (uc <= 0x20 || uc == 0x7f || c == '/' || c == '\\' || c == '"') return false;
+    }
+    return true;
+}
+
+bool domain_matches(const DomainRec& d, const std::string& t) {
+    switch (d.type) {
+        case 0: {  // Plain: substring
+            const std::string v = lower(d.value);
+            return !v.empty() && t.find(v) != std::string::npos;
+        }
+        case 1: {  // Regex
+            if (d.value.empty() || d.value.size() > 4096) return false;
+            try {
+                const std::regex re(d.value, std::regex::ECMAScript);
+                return std::regex_search(t, re);
+            } catch (const std::exception&) {
+                return false;
+            }
+        }
+        case 2: {  // RootDomain: exact or dot-suffix
+            std::string v = lower(d.value);
+            while (!v.empty() && v.front() == '.') v.erase(v.begin());
+            if (v.empty()) return false;
+            if (t == v) return true;
+            return t.size() > v.size() && t.compare(t.size() - v.size(), v.size(), v) == 0 &&
+                   t[t.size() - v.size() - 1] == '.';
+        }
+        default:  // Full
+            return t == lower(d.value);
+    }
+}
+
+}  // namespace
+
+std::string preview_geo_tag(std::string_view path, GeoKind kind, std::string_view tag_spec,
+                            std::size_t limit) {
+    try {
+        if (tag_spec.find(',') != std::string_view::npos) return err_json("exactly one tag expected");
+        const std::vector<Spec> specs = split_specs(tag_spec);
+        if (specs.empty()) return err_json("no tag requested");
+        const Spec& spec = specs.front();
+        if (limit < 1) limit = 1;
+        if (limit > kMaxGeoPreviewLimit) limit = kMaxGeoPreviewLimit;
+
+        std::vector<Entry> entries;
+        std::string err;
+        const GeoKind k = load_wanted(path, kind, specs, entries, err);
+        if (!err.empty()) return err_json(err);
+        if (k == GeoKind::GeoIP && !spec.attr.empty())
+            return err_json("attributes are only supported for geosite");
+
+        bool found = false;
+        std::size_t total = 0;
+        std::string items;
+        for (const auto& e : entries) {
+            if (lower(e.tag) != spec.tag) continue;
+            found = true;
+            if (k == GeoKind::GeoIP) {
+                for (const auto& c : e.cidrs) {
+                    if (total < limit) {
+                        if (total) items += ',';
+                        items += "{\"type\":\"cidr\",\"value\":" + json_escape_string(c) + ",\"attrs\":[]}";
+                    }
+                    ++total;
+                }
+                continue;
+            }
+            for (const auto& d : e.domains) {
+                if (!has_attr(d, spec.attr)) continue;
+                if (total < limit) {
+                    if (total) items += ',';
+                    items += "{\"type\":\"";
+                    items += domain_type_name(d.type);
+                    items += "\",\"value\":" + json_escape_string(d.value);
+                    items += ",\"attrs\":" + str_array(sorted_unique(d.attrs)) + "}";
+                }
+                ++total;
+            }
+        }
+        if (!found) return err_json("tag not found");
+
+        std::string o = "{\"ok\":true,\"kind\":\"";
+        o += kind_name(k);
+        o += "\",\"tag\":" + json_escape_string(spec.raw);
+        o += ",\"total\":" + std::to_string(total);
+        o += ",\"truncated\":";
+        o += total > limit ? "true" : "false";
+        o += ",\"limit\":" + std::to_string(limit);
+        o += ",\"items\":[" + items + "]}";
+        return o;
+    } catch (const ParseError& e) {
+        return err_json(e.msg);
+    } catch (const std::exception& e) {
+        return err_json(e.what());
+    }
+}
+
+std::string match_geo_target(std::string_view path, GeoKind kind, std::string_view tags_csv,
+                             std::string_view target) {
+    try {
+        const std::vector<Spec> specs = split_specs(tags_csv);
+        if (specs.empty()) return err_json("no tags requested");
+        if (target.empty()) return err_json("empty target");
+
+        std::vector<Entry> entries;
+        std::string err;
+        const GeoKind k = load_wanted(path, kind, specs, entries, err);
+        if (!err.empty()) return err_json(err);
+
+        std::string norm;
+        uint8_t taddr[16] = {};
+        int tfam = 0;
+        if (k == GeoKind::GeoIP) {
+            tfam = parse_target_ip(target, taddr);
+            if (!tfam) return err_json("invalid ip address");
+        } else if (!normalize_domain(target, norm)) {
+            return err_json("invalid domain");
+        }
+
+        bool matched = false;
+        std::string matched_tag, matched_rule;
+        std::vector<std::string> missing;
+        for (const auto& s : specs) {
+            bool present = false;
+            for (const auto& e : entries) {
+                if (matched) break;
+                if (lower(e.tag) != s.tag) continue;
+                if (k == GeoKind::GeoIP) {
+                    if (!s.attr.empty()) continue;
+                    present = true;
+                    for (const auto& c : e.cidrs) {
+                        uint8_t caddr[16] = {};
+                        unsigned prefix = 0;
+                        const int cfam = parse_cidr_str(c, caddr, prefix);
+                        if (cfam != tfam) continue;
+                        if (prefix_equal(caddr, taddr, prefix)) {
+                            matched = true;
+                            matched_tag = s.raw;
+                            matched_rule = "cidr:" + c;
+                            break;
+                        }
+                    }
+                    continue;
+                }
+                for (const auto& d : e.domains) {
+                    if (!has_attr(d, s.attr)) continue;
+                    present = true;
+                    if (domain_matches(d, norm)) {
+                        matched = true;
+                        matched_tag = s.raw;
+                        matched_rule = std::string(domain_type_name(d.type)) + ":" + d.value;
+                        break;
+                    }
+                }
+                if (s.attr.empty()) present = true;
+            }
+            if (matched) break;
+            if (!present) missing.push_back(s.raw);
+        }
+
+        std::string o = "{\"ok\":true,\"kind\":\"";
+        o += kind_name(k);
+        o += "\",\"target\":" + json_escape_string(k == GeoKind::GeoIP ? std::string(target) : norm);
+        o += ",\"matched\":";
+        o += matched ? "true" : "false";
+        o += ",\"matched_tag\":" + json_escape_string(matched_tag);
+        o += ",\"matched_rule\":" + json_escape_string(matched_rule);
+        o += ",\"missing_tags\":" + str_array(missing) + "}";
         return o;
     } catch (const ParseError& e) {
         return err_json(e.msg);

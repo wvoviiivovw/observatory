@@ -1813,8 +1813,9 @@ function getWsChannelsForTab(tabId) {
 		}
 
 		function mergeProxyHistoryRing(ringArr) {
-			if (!Array.isArray(ringArr) || !ringArr.length) return;
+			if (!Array.isArray(ringArr) || !ringArr.length) return false;
 			var cur = Array.isArray(state.proxyHistory) ? state.proxyHistory : [];
+			var prevLastTs = cur.length ? (Number(cur[cur.length - 1].ts_ms) || 0) : 0;
 			var added = [];
 			for (var i = 0; i < ringArr.length; i++) {
 				var r = ringArr[i];
@@ -1830,18 +1831,21 @@ function getWsChannelsForTab(tabId) {
 					});
 				}
 			}
-			if (!added.length) return;
+			if (!added.length) return false;
 			var merged = added.concat(cur);
 			merged.sort(function(a, b) { return (a.ts_ms || 0) - (b.ts_ms || 0); });
-			if (merged.length > 60) merged = merged.slice(merged.length - 60);
+			// Keep at least winSlots + 1 (61) samples so smooth-scroll animation never bounces at the left edge
+			if (merged.length > 62) merged = merged.slice(merged.length - 62);
 			state.proxyHistory = merged;
+			var newLastTs = merged.length ? (Number(merged[merged.length - 1].ts_ms) || 0) : 0;
+			return newLastTs > prevLastTs;
 		}
 
 		function recordProxyHistorySample(dlBps, ulBps, activeConns, tsMs) {
 			var ts = Number(tsMs) || Date.now();
 			var arr = state.proxyHistory || (state.proxyHistory = []);
 			if (arr.length > 0 && Math.abs(ts - arr[arr.length - 1].ts_ms) < 200) {
-				return;
+				return false;
 			}
 			var nowMs = Date.now();
 			if (ctx.lastProxyLiveSampleMs > 0) {
@@ -1858,9 +1862,11 @@ function getWsChannelsForTab(tabId) {
 				ul_bps: Number(ulBps) || 0,
 				active_conns: Number(activeConns) || 0
 			});
-			if (arr.length > 60) {
-				arr.splice(0, arr.length - 60);
+			// Keep at least winSlots + 1 (61) samples so smooth-scroll animation never bounces at the left edge
+			if (arr.length > 62) {
+				arr.splice(0, arr.length - 62);
 			}
+			return true;
 		}
 
 		function handleProxyLivePayload(msg) {
@@ -1868,12 +1874,12 @@ function getWsChannelsForTab(tabId) {
 			if (state.paused) return;
 			var hadRing = Array.isArray(msg.ring) && msg.ring.length > 0;
 			if (hadRing) {
-				mergeProxyHistoryRing(msg.ring);
-				ctx.lastProxyLiveSampleMs = Date.now();
+				var ringAdvanced = mergeProxyHistoryRing(msg.ring);
+				if (ringAdvanced)
+					ctx.lastProxyLiveSampleMs = Date.now();
 			}
 			if (msg.dl_bps != null || msg.ul_bps != null || !hadRing) {
 				recordProxyHistorySample(msg.dl_bps, msg.ul_bps, msg.active_connections, msg.ts_ms);
-				ctx.lastProxyLiveSampleMs = Date.now();
 			}
 			if (state.proxyData && state.proxyData.summary && typeof state.proxyData.summary === 'object') {
 				var ps = state.proxyData.summary;
@@ -4007,7 +4013,7 @@ function onVisibilityChange() {
 			} else {
 				resetChartAnimClock(1);
 				if (state.activeTab === 'proxy' && !state.paused) {
-					ctx.lastProxyLiveSampleMs = Date.now();
+					ctx.lastProxyLiveSampleMs = Date.now() - Math.max(400, Number(ctx.proxyLivePeriodMs) || 1000);
 					startProxyLivePoller(false);
 				}
 				syncChartAnimLoop();

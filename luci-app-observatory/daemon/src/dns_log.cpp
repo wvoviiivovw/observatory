@@ -76,7 +76,14 @@ bool parse_hhmmss_prefix(std::string_view prefix, std::string& time_str_out,
     return false;
 }
 
-void scan_dnsmasq_conf_file(const std::string& path, bool& log_queries_on, std::string& log_facility_out) {
+void add_unique(std::vector<std::string>& vec, const std::string& v) {
+    if (std::find(vec.begin(), vec.end(), v) == vec.end()) {
+        vec.push_back(v);
+    }
+}
+
+void scan_dnsmasq_conf_file(const std::string& path, bool& log_queries_on, std::string& log_facility_out,
+                            std::vector<std::string>* conf_dirs_out = nullptr) {
     auto s = read_file_to_string(path, 131072);
     if (!s) return;
     size_t pos = 0;
@@ -86,34 +93,70 @@ void scan_dnsmasq_conf_file(const std::string& path, bool& log_queries_on, std::
         std::string_view line = trim_sv(std::string_view(*s).substr(pos, eol - pos));
         pos = eol + 1;
         if (line.empty() || line[0] == '#') continue;
-        if (line == "log-queries" || starts_with(line, "log-queries=")) {
+        if (line == "log-queries" || starts_with(line, "log-queries=") || starts_with(line, "log-queries ") ||
+            starts_with(line, "log-queries\t")) {
             log_queries_on = true;
         } else if (starts_with(line, "log-facility=")) {
             std::string_view fac = trim_sv(line.substr(13));
-            if (!fac.empty() && fac.front() == '/') {
+            size_t hash = fac.find('#');
+            if (hash != std::string_view::npos) fac = trim_sv(fac.substr(0, hash));
+            if (!fac.empty() && fac.front() == '/' && fac != "-") {
                 log_facility_out = std::string(fac);
             }
-        } else if (starts_with(line, "conf-dir=")) {
-            // Best effort handled by dir scan
+        } else if (conf_dirs_out && starts_with(line, "conf-dir=")) {
+            std::string_view dir = trim_sv(line.substr(9));
+            size_t comma = dir.find(',');
+            if (comma != std::string_view::npos) dir = trim_sv(dir.substr(0, comma));
+            size_t hash = dir.find('#');
+            if (hash != std::string_view::npos) dir = trim_sv(dir.substr(0, hash));
+            if (!dir.empty() && dir.front() == '/') {
+                add_unique(*conf_dirs_out, std::string(dir));
+            }
         }
     }
 }
 
-void add_unique(std::vector<std::string>& vec, const std::string& v) {
-    if (std::find(vec.begin(), vec.end(), v) == vec.end()) {
-        vec.push_back(v);
+std::string_view extract_uci_option_value(std::string_view line, std::string_view opt_name) {
+    size_t pos = line.find(opt_name);
+    if (pos == std::string_view::npos) return {};
+    // Require whitespace before option name (e.g. "option logqueries '1'")
+    if (pos > 0 && line[pos - 1] != ' ' && line[pos - 1] != '\t') return {};
+    size_t after = pos + opt_name.size();
+    if (after >= line.size() || (line[after] != ' ' && line[after] != '\t')) return {};
+    std::string_view rest = trim_sv(line.substr(after));
+    if (rest.empty()) return {};
+    if (rest.front() == '\'' || rest.front() == '"') {
+        char q = rest.front();
+        size_t end_q = rest.find(q, 1);
+        if (end_q != std::string_view::npos) {
+            return trim_sv(rest.substr(1, end_q - 1));
+        }
+        return {};
     }
+    size_t sp = rest.find_first_of(" \t#");
+    if (sp != std::string_view::npos) rest = rest.substr(0, sp);
+    return trim_sv(rest);
 }
 
 }  // namespace
 
 DnsLogCollector::DnsLogCollector() = default;
 
+void DnsLogCollector::invalidate_config_cache() {
+    std::lock_guard<std::mutex> lk(mu_);
+    last_config_check_ms_ = 0;
+    last_logread_ms_ = 0;
+    last_logread_line_.clear();
+}
+
 void DnsLogCollector::discover_log_config_locked() {
     bool lq = false;
     std::string fac;
+    std::vector<std::string> conf_dirs;
+    add_unique(conf_dirs, "/etc/dnsmasq.d");
+    add_unique(conf_dirs, "/tmp/dnsmasq.d");
 
-    // 1) /etc/config/dhcp quick scan
+    // 1) /etc/config/dhcp quick scan (supports 'val', "val", and unquoted val)
     if (auto dhcp = read_file_to_string("/etc/config/dhcp", 131072)) {
         size_t pos = 0;
         while (pos < dhcp->size()) {
@@ -122,41 +165,50 @@ void DnsLogCollector::discover_log_config_locked() {
             std::string_view line = trim_sv(std::string_view(*dhcp).substr(pos, eol - pos));
             pos = eol + 1;
             if (line.empty() || line[0] == '#') continue;
-            if (line.find("logqueries") != std::string_view::npos &&
-                (line.find("'1'") != std::string_view::npos || line.find("'extra'") != std::string_view::npos ||
-                 line.find(" 1") != std::string_view::npos)) {
-                lq = true;
-            } else if (line.find("logfacility") != std::string_view::npos) {
-                size_t q1 = line.find('\'');
-                size_t q2 = (q1 != std::string_view::npos) ? line.find('\'', q1 + 1) : std::string_view::npos;
-                if (q1 != std::string_view::npos && q2 != std::string_view::npos && q2 > q1 + 1) {
-                    std::string_view val = trim_sv(line.substr(q1 + 1, q2 - q1 - 1));
-                    if (!val.empty() && val.front() == '/') fac = std::string(val);
+            if (auto val = extract_uci_option_value(line, "logqueries"); !val.empty()) {
+                if (val == "1" || val == "extra" || val == "true") {
+                    lq = true;
+                }
+            } else if (auto fval = extract_uci_option_value(line, "logfacility"); !fval.empty()) {
+                if (fval.front() == '/' && fval != "-") {
+                    fac = std::string(fval);
                 }
             }
         }
     }
 
-    // 2) /var/etc/dnsmasq.conf*
+    // 2) /var/etc/dnsmasq.conf* (also discovers active conf-dir=/tmp/dnsmasq.<cfgid>.d)
     if (DIR* d = ::opendir("/var/etc")) {
         struct dirent* ent = nullptr;
         while ((ent = ::readdir(d)) != nullptr) {
             if (std::string_view(ent->d_name).rfind("dnsmasq.conf", 0) == 0) {
-                scan_dnsmasq_conf_file(std::string("/var/etc/") + ent->d_name, lq, fac);
+                scan_dnsmasq_conf_file(std::string("/var/etc/") + ent->d_name, lq, fac, &conf_dirs);
             }
         }
         ::closedir(d);
     }
 
-    // 3) /etc/dnsmasq.conf & /etc/dnsmasq.d/*.conf & /tmp/dnsmasq.d/*.conf
-    scan_dnsmasq_conf_file("/etc/dnsmasq.conf", lq, fac);
-    for (const char* dir_path : {"/etc/dnsmasq.d", "/tmp/dnsmasq.d"}) {
-        if (DIR* d = ::opendir(dir_path)) {
+    // 3) Discover any /tmp/dnsmasq*.d directories (OpenWrt 24.10/25.12 per-instance drop-in dirs)
+    if (DIR* td = ::opendir("/tmp")) {
+        struct dirent* ent = nullptr;
+        while ((ent = ::readdir(td)) != nullptr) {
+            std::string_view fn(ent->d_name);
+            if (starts_with(fn, "dnsmasq") && fn.size() > 2 && fn.substr(fn.size() - 2) == ".d") {
+                add_unique(conf_dirs, std::string("/tmp/") + ent->d_name);
+            }
+        }
+        ::closedir(td);
+    }
+
+    // 4) /etc/dnsmasq.conf & all discovered conf-dir directories (*.conf)
+    scan_dnsmasq_conf_file("/etc/dnsmasq.conf", lq, fac, &conf_dirs);
+    for (const auto& dir_path : conf_dirs) {
+        if (DIR* d = ::opendir(dir_path.c_str())) {
             struct dirent* ent = nullptr;
             while ((ent = ::readdir(d)) != nullptr) {
                 std::string_view fn(ent->d_name);
                 if (fn.size() > 5 && fn.substr(fn.size() - 5) == ".conf") {
-                    scan_dnsmasq_conf_file(std::string(dir_path) + "/" + ent->d_name, lq, fac);
+                    scan_dnsmasq_conf_file(dir_path + "/" + ent->d_name, lq, fac, nullptr);
                 }
             }
             ::closedir(d);
@@ -689,7 +741,7 @@ DnsSnapshot DnsLogCollector::poll_and_snapshot(size_t max_queries, size_t max_to
 
     DnsSnapshot snap;
     snap.ts_ms = wall_ms;
-    snap.logging_enabled = logging_enabled_ || !history_.empty();
+    snap.logging_enabled = logging_enabled_;
     snap.log_source = log_source_;
     {
         std::shared_lock<std::shared_mutex> ip_lk(ip_map_mu_);

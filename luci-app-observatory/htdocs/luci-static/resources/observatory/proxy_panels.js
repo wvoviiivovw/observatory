@@ -302,17 +302,21 @@ function drawProxyLiveChart(canvas, history, hoverIdx, animPhase) {
 	c2d.fillStyle = textColor;
 	c2d.fillText('↑ UL (TX)', ulX + 14, 8.5);
 
-	// X axis timestamps
+	// X axis timestamps (keyed to wall-clock seconds so labels glide smoothly with the curve)
 	c2d.fillStyle = textColor;
 	c2d.font = '10px ' + fontMono;
 	c2d.textBaseline = 'top';
 	var stepIdx = 10;
+	var lastDrawnSec = -1;
 	for (var k = 0; k < nPts; k++) {
-		if (k % stepIdx !== 0) continue;
+		var ptTs = Number(list[k].ts_ms) || 0;
+		var ptSec = ptTs > 0 ? Math.round(ptTs / 1000) : k;
+		if (ptSec % stepIdx !== 0 || ptSec === lastDrawnSec) continue;
 		var tx = xs[k];
 		if (tx < padL + 22 || tx > padL + plotW - 58) continue;
+		lastDrawnSec = ptSec;
 		c2d.textAlign = 'center';
-		c2d.fillText(utils.fmtTimeClock(list[k].ts_ms || Date.now()), tx, padT + plotH + 6);
+		c2d.fillText(utils.fmtTimeClock(ptTs || Date.now()), tx, padT + plotH + 6);
 	}
 	c2d.textAlign = 'right';
 	c2d.fillText(utils.fmtTimeClock(list[nPts - 1].ts_ms || Date.now()), padL + plotW, padT + plotH + 6);

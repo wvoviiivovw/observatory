@@ -933,6 +933,8 @@ function mapDaemonSnapshotToLuci(p, elapsedMs) {
 
 	// Overlay live C++ DNS log & 3-metric DNS RTT
 	if (dns || probe) {
+		if (dns && dns.logging_enabled !== undefined && base.router)
+			base.router.dns_log_enabled = !!dns.logging_enabled;
 		if (dns && Array.isArray(dns.queries)) base.dns_queries = mapDaemonDnsQueries(dns.queries, base.clients, base.router);
 		if (dns && Array.isArray(dns.top_domains)) base.top_domains = dns.top_domains;
 		base.dns_stats = normalizeDaemonDnsStats(dns, probe, base.dns_stats);
@@ -1221,14 +1223,13 @@ var SET_CONFIG_EXTRA_KEYS = [
 ];
 
 function setConfigAccelerated(enable_dns_log, enable_acct, poll_ms, history_path, disable_flow_offloading, clash_api_url, clash_secret, extraOpts) {
-	var params = {
-		enable_dns_log: enable_dns_log,
-		enable_acct: enable_acct,
-		poll_ms: poll_ms,
-		history_path: history_path,
-		disable_flow_offloading: disable_flow_offloading,
-		clash_api_url: clash_api_url
-	};
+	var params = {};
+	if (enable_dns_log !== undefined && enable_dns_log !== null) params.enable_dns_log = enable_dns_log;
+	if (enable_acct !== undefined && enable_acct !== null) params.enable_acct = enable_acct;
+	if (poll_ms !== undefined && poll_ms !== null) params.poll_ms = poll_ms;
+	if (history_path !== undefined && history_path !== null) params.history_path = history_path;
+	if (disable_flow_offloading !== undefined && disable_flow_offloading !== null) params.disable_flow_offloading = disable_flow_offloading;
+	if (clash_api_url !== undefined && clash_api_url !== null) params.clash_api_url = clash_api_url;
 	if (clash_secret !== undefined && clash_secret !== null) {
 		params.clash_secret = clash_secret;
 	}

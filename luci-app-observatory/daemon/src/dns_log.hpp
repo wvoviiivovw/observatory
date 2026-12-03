@@ -90,6 +90,9 @@ public:
     // Incremental update; safe to call every ~1s
     DnsSnapshot poll_and_snapshot(size_t max_queries = 150, size_t max_top_domains = 25);
 
+    // Force immediate re-discovery of dnsmasq log-queries/conf-dir config (e.g. after setConfig)
+    void invalidate_config_cache();
+
     // Thread-safe lookup for Conntrack domain enrichment
     std::optional<IpDnsRecord> lookup_ip_dns(std::string_view ip) const;
 

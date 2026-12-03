@@ -387,7 +387,11 @@ if [ "${PARALLEL}" -le 1 ]; then
 		IFS='|' read -r arch target tier desc <<< "${entry}"
 		image="openwrt/sdk:${target}-${TAG}"
 		build_luci=0
-		if ! has_existing_luci_pkg || { [ -d "${SCRIPT_DIR}/truba-proxy" ] && ! has_existing_truba_pkg; }; then
+		if [ "${idx}" -eq 0 ]; then
+			if [ "${SKIP_EXISTING}" -ne 1 ] || ! has_existing_luci_pkg || { [ -d "${SCRIPT_DIR}/truba-proxy" ] && ! has_existing_truba_pkg; }; then
+				build_luci=1
+			fi
+		elif ! has_existing_luci_pkg || { [ -d "${SCRIPT_DIR}/truba-proxy" ] && ! has_existing_truba_pkg; }; then
 			build_luci=1
 		fi
 		log_file="${OUT_DIR_ABS}/logs/${arch}.log"
@@ -457,8 +461,10 @@ else
 		IFS='|' read -r arch target tier desc <<< "${entry}"
 		image="openwrt/sdk:${target}-${TAG}"
 		build_luci=0
-		if [ "${idx}" -eq 0 ] && { ! has_existing_luci_pkg || { [ -d "${SCRIPT_DIR}/truba-proxy" ] && ! has_existing_truba_pkg; }; }; then
-			build_luci=1
+		if [ "${idx}" -eq 0 ]; then
+			if [ "${SKIP_EXISTING}" -ne 1 ] || ! has_existing_luci_pkg || { [ -d "${SCRIPT_DIR}/truba-proxy" ] && ! has_existing_truba_pkg; }; then
+				build_luci=1
+			fi
 		fi
 		log_file="${OUT_DIR_ABS}/logs/${arch}.log"
 		: > "${log_file}"

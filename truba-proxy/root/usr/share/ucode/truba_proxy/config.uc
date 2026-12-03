@@ -2,7 +2,7 @@
 
 import * as fs from 'fs';
 import * as uci from 'uci';
-import { is_valid_ip, is_valid_ipv4, is_valid_ipv6, is_valid_cidr, is_valid_mac, is_valid_ifname, normalize_domains_list, normalize_ports_spec, now_ms } from 'truba_proxy.common';
+import { run_cmd, is_valid_ip, is_valid_ipv4, is_valid_ipv6, is_valid_cidr, is_valid_mac, is_valid_ifname, normalize_domains_list, normalize_ports_spec, now_ms } from 'truba_proxy.common';
 import { parse_proxy_uri } from 'truba_proxy.uri_parser';
 
 const PKG = 'truba_proxy';
@@ -14,8 +14,60 @@ const ID_PREFIX = {
 	client_policy: 'cp_', custom_ruleset: 'cr_', geo_asset: 'geo_'
 };
 const ENTITY_TYPES = ['subscription', 'outbound', 'section', 'port_rule', 'client_policy', 'custom_ruleset', 'geo_asset'];
-const OUTBOUND_TYPES = ['vless', 'vmess', 'trojan', 'ss', 'hysteria2', 'tuic', 'wireguard', 'amneziawg', 'warp', 'socks', 'http', 'selector', 'urltest', 'direct', 'block'];
+const OUTBOUND_TYPES = ['vless', 'vmess', 'trojan', 'ss', 'hysteria2', 'tuic', 'wireguard', 'amneziawg', 'warp', 'socks', 'http', 'interface', 'selector', 'urltest', 'direct', 'block'];
 const GEO_PATH_PREFIXES = ['/tmp/truba_proxy/', '/etc/truba_proxy/geo/', '/mnt/'];
+// Built-in standard GeoIP/GeoSite databases (strictly excluding IR).
+const BUILTIN_GEOFILES = [
+	{
+		id: 'geosite_dat',
+		name: 'geosite.dat',
+		filename: 'geosite.dat',
+		kind: 'geosite',
+		source_type: 'url',
+		url: 'https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat',
+		update_interval_h: '168',
+		builtin: true
+	},
+	{
+		id: 'geoip_dat',
+		name: 'geoip.dat',
+		filename: 'geoip.dat',
+		kind: 'geoip',
+		source_type: 'url',
+		url: 'https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat',
+		update_interval_h: '168',
+		builtin: true
+	},
+	{
+		id: 'geosite_ru_dat',
+		name: 'geosite_RU.dat',
+		filename: 'geosite_RU.dat',
+		kind: 'geosite',
+		source_type: 'url',
+		url: 'https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/latest/download/geosite.dat',
+		update_interval_h: '168',
+		builtin: true
+	},
+	{
+		id: 'geoip_ru_dat',
+		name: 'geoip_RU.dat',
+		filename: 'geoip_RU.dat',
+		kind: 'geoip',
+		source_type: 'url',
+		url: 'https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/latest/download/geoip.dat',
+		update_interval_h: '168',
+		builtin: true
+	}
+];
+
+function resolve_geo_dir(g) {
+	let st = (g && g.geo_storage) ? g.geo_storage : 'tmp';
+	if (st == 'flash')
+		return '/etc/truba_proxy/geo';
+	if (st == 'custom' && g && g.geo_custom_dir && g.geo_custom_dir != '')
+		return replace(g.geo_custom_dir, /\/+$/, '');
+	return '/tmp/truba_proxy/geo';
+}
 
 // field spec: k = s|b|i|l, en = enum, re = regexp, max = max length, v = validator(value) -> error string or null
 function F_str(max, re) { return { k: 's', max: max, re: re }; }
@@ -25,9 +77,20 @@ function F_int(lo, hi) { return { k: 'i', lo: lo, hi: hi }; }
 function F_list(item) { return { k: 'l', item: item }; }
 
 function v_ref(x) {
-	if (x == '' || x == 'direct' || x == 'block' || match(x, /^[A-Za-z0-9_]{1,48}$/))
+	if (x == '' || x == 'direct' || x == 'block' ||
+		match(x, /^[A-Za-z0-9_]{1,48}$/) ||
+		match(x, /^subnode:[A-Za-z0-9_]{1,48}:[0-9]{1,4}$/) ||
+		(substr(x, 0, 6) == 'iface:' && is_valid_ifname(substr(x, 6))))
 		return null;
 	return 'invalid reference';
+}
+function v_member(x) {
+	if (x == 'direct' ||
+		match(x, /^[A-Za-z0-9_]{1,48}$/) ||
+		match(x, /^subnode:[A-Za-z0-9_]{1,48}:[0-9]{1,4}$/) ||
+		(substr(x, 0, 6) == 'iface:' && is_valid_ifname(substr(x, 6))))
+		return null;
+	return 'invalid member reference';
 }
 function v_id(x) {
 	return match(x, /^[A-Za-z0-9_]{1,48}$/) ? null : 'invalid id';
@@ -101,6 +164,10 @@ const SCHEMAS = {
 		tun_iface: { k: 's', v: function(x) { return is_valid_ifname(x) ? null : 'invalid interface'; } },
 		tun_stack: F_enum(['system', 'gvisor', 'mixed']),
 		tproxy_port: F_int(1, 65535),
+		source_ifaces: F_list({ k: 's', v: function(x) { return is_valid_ifname(x) ? null : 'invalid interface'; } }),
+		wan_iface: { k: 's', v: function(x) { return (x == '' || x == 'auto' || is_valid_ifname(x)) ? null : 'invalid interface'; } },
+		restart_on_wan_up: F_bool(),
+		skip_dnsmasq: F_bool(),
 		clash_api_listen: { k: 's', v: v_hostport },
 		clash_api_secret: { k: 's', max: 128, v: v_plain },
 		dns_mode: F_enum(['fakeip', 'realip']),
@@ -112,10 +179,29 @@ const SCHEMAS = {
 		remote_dns: { k: 's', v: v_dnsurl },
 		local_dns: { k: 's', v: v_dnsurl },
 		bootstrap_dns: { k: 's', v: function(x) { return is_valid_ip(x) ? null : 'invalid IP'; } },
+		dns_protocol: F_enum(['doh', 'dot', 'udp']),
+		dns_servers: F_list({ k: 's', v: v_dnsurl }),
+		dns_list_strategy: F_enum(['probe', 'fallback', 'parallel']),
+		dns_bootstrap_mode: F_enum(['auto', 'custom']),
+		dns_bootstrap_list: F_list({ k: 's', v: function(x) { return is_valid_ip(x) ? null : 'invalid IP'; } }),
+		dns_via_vpn: F_bool(),
+		dns_via_vpn_outbound: { k: 's', v: v_ref },
+		dns_ru_mode: F_enum(['proxy', 'yandex', 'isp']),
+		dns_ttl: F_int(0, 86400),
+		dns_ecs: { k: 's', v: v_cidr },
+		dns_ecs_auto: F_bool(),
+		dns_zone_forwards: F_list({ k: 's', v: v_plain_ws }),
 		exclude_ru_default: F_bool(),
 		geo_storage: F_enum(['tmp', 'flash', 'custom']),
 		geo_custom_dir: { k: 's', v: v_path },
+		geo_update_outbound: { k: 's', v: v_ref },
+		auto_update_enabled: F_bool(),
+		auto_update_geofiles: F_bool(),
+		auto_update_rulesets: F_bool(),
+		auto_update_subs: F_bool(),
 		auto_update_cron: { k: 's', v: v_cron },
+		github_mirror_mode: F_enum(['auto', 'direct', 'jsdelivr', 'ghproxy', 'custom']),
+		github_mirror_custom: { k: 's', max: 512, v: v_url },
 		watchdog_enabled: F_bool(),
 		log_level: F_enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'panic']),
 		direct_domains: F_list({ k: 's', v: null })
@@ -138,21 +224,30 @@ const SCHEMAS = {
 		raw_uri: { k: 's', max: 16384, v: null },
 		server: { k: 's', max: 253, v: v_plain },
 		port: F_int(1, 65535),
+		bind_interface: { k: 's', v: function(x) { return is_valid_ifname(x) ? null : 'invalid interface'; } },
 		detour: { k: 's', v: v_ref },
 		group_mode: F_enum(['urltest', 'selector']),
-		members: F_list({ k: 's', v: v_id })
+		members: F_list({ k: 's', v: v_member })
 	},
 	section: {
 		name: F_str(96, null),
 		enabled: F_bool(),
 		priority: F_int(0, 9999),
 		outbound_ref: { k: 's', v: v_ref },
+		balancer_ref: { k: 's', v: v_ref },
+		network: F_enum(['', 'any', 'tcp', 'udp', 'tcp,udp']),
+		protocols: F_list({ k: 's', v: function(x) { return match(x, /^[a-z0-9_-]{1,24}$/) ? null : 'invalid protocol'; } }),
+		source_ips: F_list({ k: 's', v: v_client }),
+		source_ports: F_list({ k: 's', v: null }),
 		rulesets: F_list({ k: 's', v: v_id }),
 		custom_rulesets: F_list({ k: 's', v: v_id }),
+		geo_domains: F_list({ k: 's', v: function(x) { return match(x, /^(geosite:|ext:[A-Za-z0-9_.-]+\.dat:)[A-Za-z0-9_@!.:-]+$/) ? null : 'invalid geo domain token'; } }),
+		geo_ips: F_list({ k: 's', v: function(x) { return match(x, /^(geoip:|ext:[A-Za-z0-9_.-]+\.dat:)[A-Za-z0-9_@!.:-]+$/) ? null : 'invalid geo ip token'; } }),
 		domains: F_list({ k: 's', v: null }),
 		subnets: F_list({ k: 's', v: v_cidr }),
 		ports: F_list({ k: 's', v: null }),
 		port_proto: F_enum(['tcp', 'udp', 'both']),
+		bypass_kernel: F_bool(),
 		exclude_domains: F_list({ k: 's', v: null }),
 		exclude_subnets: F_list({ k: 's', v: v_cidr }),
 		full_route_clients: F_list({ k: 's', v: v_client }),
@@ -184,6 +279,8 @@ const SCHEMAS = {
 		geo_asset_ref: { k: 's', v: v_ref },
 		geo_tags: F_list({ k: 's', v: function(x) { return match(x, /^[A-Za-z0-9_@!.:-]{1,96}$/) ? null : 'invalid tag'; } }),
 		url: { k: 's', max: 2048, v: v_url },
+		mirror_url: { k: 's', max: 2048, v: v_url },
+		update_interval_h: F_int(1, 8760),
 		local_path: { k: 's', v: v_path },
 		format: F_enum(['auto', 'binary', 'source'])
 	},
@@ -192,6 +289,7 @@ const SCHEMAS = {
 		kind: F_enum(['geosite', 'geoip']),
 		source_type: F_enum(['upload', 'url']),
 		url: { k: 's', max: 2048, v: v_url },
+		mirror_url: { k: 's', max: 2048, v: v_url },
 		local_path: { k: 's', v: v_path },
 		update_interval_h: F_int(1, 8760)
 	}
@@ -354,16 +452,262 @@ function get_raw_config() {
 		else if (t == 'geo_asset')
 			push(res.geo_assets, out_entity(sec, t));
 	}
+	res.sections = sort(res.sections, function(a, b) {
+		let pa = int(a.priority != null && a.priority != '' ? a.priority : 100);
+		let pb = int(b.priority != null && b.priority != '' ? b.priority : 100);
+		if (pa != pb)
+			return pa - pb;
+		return a.id < b.id ? -1 : (a.id > b.id ? 1 : 0);
+	});
+	res.port_rules = sort(res.port_rules, function(a, b) {
+		let pa = int(a.priority != null && a.priority != '' ? a.priority : 100);
+		let pb = int(b.priority != null && b.priority != '' ? b.priority : 100);
+		if (pa != pb)
+			return pa - pb;
+		return a.id < b.id ? -1 : (a.id > b.id ? 1 : 0);
+	});
 	if (res.global.local_dns == null)
 		res.global.local_dns = 'auto';
 	return res;
 }
 
+function merge_geo_assets(g, list) {
+	let geo_dir = resolve_geo_dir(g);
+	let by_id = {};
+	let by_name = {};
+	for (let i = 0; i < length(list); i++) {
+		by_id[list[i].id] = list[i];
+		if (list[i].name)
+			by_name[list[i].name] = list[i];
+	}
+	let merged = [];
+	let seen = {};
+	for (let i = 0; i < length(BUILTIN_GEOFILES); i++) {
+		let b = BUILTIN_GEOFILES[i];
+		let ov = by_id[b.id] || by_name[b.filename];
+		let item = {
+			id: ov ? ov.id : b.id,
+			name: (ov && ov.name) ? ov.name : b.name,
+			filename: b.filename,
+			kind: (ov && ov.kind) ? ov.kind : b.kind,
+			source_type: (ov && ov.source_type) ? ov.source_type : b.source_type,
+			url: (ov && ov.url) ? ov.url : b.url,
+			mirror_url: (ov && ov.mirror_url) ? ov.mirror_url : '',
+			local_path: (ov && ov.local_path && ov.local_path != '') ? ov.local_path : (geo_dir + '/' + b.filename),
+			update_interval_h: (ov && ov.update_interval_h) ? ov.update_interval_h : b.update_interval_h,
+			builtin: true
+		};
+		seen[item.id] = true;
+		if (ov)
+			seen[ov.id] = true;
+		push(merged, item);
+	}
+	for (let i = 0; i < length(list); i++) {
+		let a = list[i];
+		if (seen[a.id])
+			continue;
+		let lp = (a.local_path && a.local_path != '') ? a.local_path : (geo_dir + '/' + a.id + '.dat');
+		let slash = rindex(lp, '/');
+		let fn = slash >= 0 ? substr(lp, slash + 1) : (a.name || (a.id + '.dat'));
+		push(merged, {
+			id: a.id,
+			name: a.name || fn,
+			filename: fn,
+			kind: a.kind || 'geosite',
+			source_type: a.source_type || 'upload',
+			url: a.url || '',
+			mirror_url: a.mirror_url || '',
+			local_path: lp,
+			update_interval_h: a.update_interval_h || '168',
+			builtin: false
+		});
+	}
+	for (let i = 0; i < length(merged); i++) {
+		let asset = merged[i];
+		let st = null;
+		try { st = fs.stat(asset.local_path); } catch (e) { st = null; }
+		asset.present = st != null && st.size > 0;
+		asset.size = st ? st.size : 0;
+		asset.mtime = st ? int(st.mtime || 0) : 0;
+	}
+	return merged;
+}
+
+function detect_isp_dns_list() {
+	let out = [];
+	let s = null;
+	try { s = fs.readfile('/tmp/resolv.conf.auto'); } catch (e) { s = null; }
+	if (!s) {
+		try { s = fs.readfile('/etc/resolv.conf'); } catch (e) { s = null; }
+	}
+	let lines = split(s || '', '\n');
+	for (let i = 0; i < length(lines); i++) {
+		let m = match(trim(lines[i]), /^nameserver[ \t]+([0-9a-fA-F:.]+)/);
+		if (m && is_valid_ip(m[1]) && substr(m[1], 0, 4) != '127.' && m[1] != '::1')
+			push(out, m[1]);
+	}
+	return out;
+}
+
+function read_sysfs_trimmed(path) {
+	let s = null;
+	try { s = fs.readfile(path); } catch (e) { s = null; }
+	return s != null ? trim(s) : '';
+}
+
+function classify_interface(dev, net_name, proto, has_default_route) {
+	let lp = lc(proto || '');
+	let ln = lc(net_name || '');
+	let ld = lc(dev || '');
+	let uev = read_sysfs_trimmed('/sys/class/net/' + dev + '/uevent');
+	let luev = lc(uev);
+	let has_tun_flags = fs.access('/sys/class/net/' + dev + '/tun_flags', 'r') == true;
+
+	if (index(lp, 'amnezia') >= 0 || match(ld, /^awg[0-9a-z_-]*$/))
+		return { kind: 'vpn', type: 'AmneziaWG' };
+	if (index(lp, 'wireguard') >= 0 || index(luev, 'devtype=wireguard') >= 0 || match(ld, /^wg[0-9a-z_-]*$/))
+		return { kind: 'vpn', type: 'WireGuard' };
+	if (index(lp, 'openvpn') >= 0 || has_tun_flags || index(luev, 'devtype=tun') >= 0 || match(ld, /^(tun|tap|ovpn)[0-9a-z_-]*$/))
+		return { kind: 'vpn', type: 'OpenVPN' };
+	if (index(lp, 'pppoe') >= 0 || match(ld, /^ppp[0-9a-z_-]*$/))
+		return { kind: 'wan', type: 'PPPoE' };
+	if (substr(ln, 0, 3) == 'wan' || substr(ln, 0, 4) == 'wwan' || has_default_route || match(ld, /^(wwan|rmnet|usb|lte)[0-9a-z_-]*$/))
+		return { kind: 'wan', type: 'WAN' };
+	if (index(luev, 'devtype=bridge') >= 0 || substr(ld, 0, 3) == 'br-')
+		return { kind: 'lan', type: 'мост' };
+	if (index(luev, 'devtype=vlan') >= 0 || index(ld, '.') >= 0)
+		return { kind: 'lan', type: 'VLAN' };
+	if (substr(ln, 0, 3) == 'lan' || substr(ln, 0, 5) == 'guest' || substr(ln, 0, 3) == 'iot' || substr(ln, 0, 4) == 'home')
+		return { kind: 'lan', type: 'LAN' };
+	if (index(luev, 'devtype=wlan') >= 0 || match(ld, /^(wlan|phy|ap|ra)[0-9a-z_-]*$/))
+		return { kind: 'lan', type: 'Wi-Fi' };
+	return { kind: 'other', type: 'Ethernet' };
+}
+
+function collect_system_interfaces(g) {
+	let tun_skip = (g && g.tun_iface && g.tun_iface != '') ? g.tun_iface : 'singtun0';
+	let by_dev = {};
+	let dump_raw = run_cmd('ubus call network.interface dump 2>/dev/null');
+	let dump = null;
+	if (dump_raw) {
+		try { dump = json(trim(dump_raw)); } catch (e) { dump = null; }
+	}
+	let iflist = (type(dump) == 'object' && type(dump.interface) == 'array') ? dump.interface : [];
+	for (let i = 0; i < length(iflist); i++) {
+		let ifc = iflist[i];
+		if (type(ifc) != 'object')
+			continue;
+		let dev = ifc.l3_device || ifc.device || '';
+		let net_name = ifc.interface || '';
+		if (dev == '' || dev == 'lo' || dev == tun_skip || net_name == 'loopback')
+			continue;
+		let v4 = [];
+		let a4 = (type(ifc['ipv4-address']) == 'array') ? ifc['ipv4-address'] : [];
+		for (let k = 0; k < length(a4); k++) {
+			if (a4[k] && a4[k].address)
+				push(v4, a4[k].address + (a4[k].mask != null ? ('/' + a4[k].mask) : ''));
+		}
+		let has_def = false;
+		let rts = (type(ifc.route) == 'array') ? ifc.route : [];
+		for (let k = 0; k < length(rts); k++) {
+			if (rts[k] && (rts[k].target == '0.0.0.0' || rts[k].target == '::') && int(rts[k].mask || 0) == 0)
+				has_def = true;
+		}
+		let cls = classify_interface(dev, net_name, ifc.proto || '', has_def);
+		let prev = by_dev[dev];
+		if (prev) {
+			if (!prev.up && ifc.up == true)
+				prev.up = true;
+			for (let k = 0; k < length(v4); k++)
+				push(prev.ipv4, v4[k]);
+			if (prev.ip == '' && length(v4) > 0)
+				prev.ip = v4[0];
+			if (cls.kind == 'vpn' || (cls.kind == 'wan' && prev.kind == 'other')) {
+				prev.kind = cls.kind;
+				prev.type = cls.type;
+			}
+			continue;
+		}
+		by_dev[dev] = {
+			device: dev,
+			network: net_name,
+			proto: ifc.proto || '',
+			type: cls.type,
+			kind: cls.kind,
+			up: ifc.up == true,
+			ipv4: v4,
+			ip: length(v4) > 0 ? v4[0] : ''
+		};
+	}
+
+	let devs = null;
+	try { devs = fs.lsdir('/sys/class/net'); } catch (e) { devs = null; }
+	for (let i = 0; devs && i < length(devs); i++) {
+		let dev = devs[i];
+		if (!dev || dev == 'lo' || dev == tun_skip || by_dev[dev])
+			continue;
+		if (match(dev, /^(sit|ip6tnl|gre|gretap|erspan|ifb|teql|miireg|veth|docker)/))
+			continue;
+		let cls = classify_interface(dev, '', '', false);
+		// Skip physical slave ports already enslaved to a bridge (e.g. eth0 -> br-lan) unless VPN
+		if (cls.kind != 'vpn' && fs.access('/sys/class/net/' + dev + '/master', 'r'))
+			continue;
+		let flags_s = read_sysfs_trimmed('/sys/class/net/' + dev + '/flags');
+		let is_up = false;
+		if (flags_s != '') {
+			let fl = int(flags_s, 16);
+			is_up = (fl & 1) != 0;
+		}
+		let v4 = [];
+		if (cls.kind == 'vpn' || is_up) {
+			let aout = run_cmd('ip -4 -o addr show dev ' + dev + ' 2>/dev/null') || '';
+			let alines = split(aout, '\n');
+			for (let k = 0; k < length(alines); k++) {
+				let am = match(alines[k], /inet ([0-9.\/]+)/);
+				if (am)
+					push(v4, am[1]);
+			}
+		}
+		by_dev[dev] = {
+			device: dev,
+			network: '',
+			proto: lc(cls.type),
+			type: cls.type,
+			kind: cls.kind,
+			up: is_up,
+			ipv4: v4,
+			ip: length(v4) > 0 ? v4[0] : ''
+		};
+	}
+
+	let out = [];
+	let ks = keys(by_dev);
+	for (let i = 0; i < length(ks); i++)
+		push(out, by_dev[ks[i]]);
+	let order = { lan: 0, vpn: 1, wan: 2, other: 3 };
+	out = sort(out, function(a, b) {
+		let oa = (order[a.kind] != null) ? order[a.kind] : 9;
+		let ob = (order[b.kind] != null) ? order[b.kind] : 9;
+		if (oa != ob)
+			return oa - ob;
+		if (a.device == 'br-lan' && b.device != 'br-lan')
+			return -1;
+		if (b.device == 'br-lan' && a.device != 'br-lan')
+			return 1;
+		return a.device < b.device ? -1 : (a.device > b.device ? 1 : 0);
+	});
+	return out;
+}
+
 function get_full_config() {
 	let r = get_raw_config();
 	r.ok = true;
+	r.isp_dns = detect_isp_dns_list();
+	r.system_interfaces = collect_system_interfaces(r.global);
 	for (let i = 0; i < length(r.subscriptions); i++) {
-		let m = read_json_file(sub_meta_path(r.subscriptions[i].id));
+		let sub_id = r.subscriptions[i].id;
+		let sub_name = r.subscriptions[i].name || sub_id;
+		let m = read_json_file(sub_meta_path(sub_id));
 		if (type(m) == 'object') {
 			r.subscriptions[i].last_updated = m.last_updated;
 			r.subscriptions[i].node_count = m.node_count;
@@ -371,15 +715,53 @@ function get_full_config() {
 			r.subscriptions[i].detected_format = m.format;
 			r.subscriptions[i].last_error = m.last_error;
 		}
+		let ns = read_json_file(sub_nodes_path(sub_id));
+		if (type(ns) == 'array') {
+			let preview_nodes = [];
+			for (let k = 0; k < length(ns); k++) {
+				let n = ns[k];
+				if (type(n) != 'object')
+					continue;
+				let transport_type = (type(n.transport) == 'object' && n.transport.type) ? n.transport.type : '';
+				let tls_kind = '';
+				if (type(n.tls) == 'object' && n.tls.enabled)
+					tls_kind = (type(n.tls.reality) == 'object' && n.tls.reality.enabled) ? 'reality' : 'tls';
+				push(preview_nodes, {
+					ref: 'subnode:' + sub_id + ':' + k,
+					sub_id: sub_id,
+					sub_name: sub_name,
+					index: k,
+					tag: n.tag || '',
+					type: n.type || '',
+					server: n.server || '',
+					port: n.server_port || n.port || 0,
+					transport: transport_type,
+					security: tls_kind
+				});
+			}
+			r.subscriptions[i].nodes = preview_nodes;
+		}
 	}
-	for (let i = 0; i < length(r.geo_assets); i++) {
-		let asset = r.geo_assets[i];
-		let p = asset.local_path || ('/tmp/truba_proxy/geo/' + asset.id + '.dat');
-		asset.local_path = p;
+	r.geo_assets = merge_geo_assets(r.global, r.geo_assets);
+	for (let i = 0; i < length(r.custom_rulesets); i++) {
+		let cr = r.custom_rulesets[i];
+		let check_path = '';
+		if (cr.type == 'local_srs' || cr.type == 'local_list')
+			check_path = cr.local_path || '';
+		else if (cr.type == 'remote_list')
+			check_path = '/tmp/truba_proxy/rulesets/cs_' + cr.id + '.list';
+		else
+			check_path = '/tmp/truba_proxy/rulesets/cs_' + cr.id + '.srs';
 		let st = null;
-		try { st = fs.stat(p); } catch (e) { st = null; }
-		asset.present = st != null;
-		asset.size = st ? st.size : 0;
+		if (check_path != '') {
+			try { st = fs.stat(check_path); } catch (e) { st = null; }
+		}
+		if (!st && cr.type == 'remote_list') {
+			try { st = fs.stat('/tmp/truba_proxy/rulesets/cs_' + cr.id + '.srs'); } catch (e) { st = null; }
+		}
+		cr.present = st != null && st.size > 0;
+		cr.size = st ? st.size : 0;
+		cr.mtime = st ? int(st.mtime || 0) : 0;
 	}
 	return r;
 }
@@ -540,6 +922,11 @@ function canon_ports(list) {
 function ref_exists(all, ref) {
 	if (ref == null || ref == '' || ref == 'direct' || ref == 'block')
 		return true;
+	let sm = match(ref, /^subnode:([A-Za-z0-9_]{1,48}):([0-9]{1,4})$/);
+	if (sm)
+		return all[sm[1]] != null && all[sm[1]]['.type'] == 'subscription';
+	if (substr(ref, 0, 6) == 'iface:')
+		return is_valid_ifname(substr(ref, 6));
 	return all[ref] != null;
 }
 
@@ -582,6 +969,14 @@ function delete_subscription(id) {
 
 function save_outbound(args) {
 	return save_entity('outbound', args, function(v, all, id) {
+		if (v.type == 'interface') {
+			let dev = (v.bind_interface && v.bind_interface != '') ? v.bind_interface : (v.server || '');
+			if (dev == '' || !is_valid_ifname(dev))
+				return 'bind_interface: valid router interface name required';
+			v.bind_interface = dev;
+			if (!v.server || v.server == '')
+				v.server = dev;
+		}
 		if (v.raw_uri != null && v.raw_uri != '') {
 			let r = parse_proxy_uri(v.raw_uri);
 			if (!r.ok)
@@ -622,10 +1017,146 @@ function save_section(args) {
 				return e;
 			v.ports = canon_ports(v.ports);
 		}
+		if (v.source_ports != null) {
+			let e = check_ports_list(v.source_ports, 'source_ports');
+			if (e)
+				return e;
+			v.source_ports = canon_ports(v.source_ports);
+		}
 		if (v.outbound_ref != null && !ref_exists(all, v.outbound_ref))
 			return 'outbound_ref: unknown reference';
+		if (v.balancer_ref != null && !ref_exists(all, v.balancer_ref))
+			return 'balancer_ref: unknown reference';
 		return null;
 	});
+}
+
+function reorder_sections(order_arr) {
+	if (type(order_arr) != 'array' || length(order_arr) == 0)
+		return { ok: false, error: 'order must be a non-empty array' };
+	let c = uci.cursor();
+	let all = load_all(c);
+	let updated = 0;
+	for (let i = 0; i < length(order_arr); i++) {
+		let id = '' + order_arr[i];
+		if (v_id(id))
+			continue;
+		let cur = all[id];
+		if (!cur || cur['.type'] != 'section')
+			continue;
+		c.set(PKG, id, 'priority', '' + ((i + 1) * 10));
+		updated++;
+	}
+	if (!commit(c))
+		return { ok: false, error: 'uci commit failed' };
+	return { ok: true, updated: updated };
+}
+
+function reset_default_geofiles() {
+	let c = uci.cursor();
+	let all = load_all(c);
+	let g = all[MAIN_SECTION] ? out_entity(all[MAIN_SECTION], 'main') : {};
+	let geo_dir = resolve_geo_dir(g);
+	for (let i = 0; i < length(BUILTIN_GEOFILES); i++) {
+		let b = BUILTIN_GEOFILES[i];
+		c.set(PKG, b.id, 'geo_asset');
+		c.set(PKG, b.id, 'name', b.name);
+		c.set(PKG, b.id, 'kind', b.kind);
+		c.set(PKG, b.id, 'source_type', 'url');
+		c.set(PKG, b.id, 'url', b.url);
+		c.set(PKG, b.id, 'local_path', geo_dir + '/' + b.filename);
+		c.set(PKG, b.id, 'update_interval_h', b.update_interval_h);
+	}
+	if (!commit(c))
+		return { ok: false, error: 'uci commit failed' };
+	return { ok: true, count: length(BUILTIN_GEOFILES) };
+}
+
+function export_outbounds() {
+	let r = get_raw_config();
+	let uris = [];
+	for (let i = 0; i < length(r.outbounds); i++) {
+		let o = r.outbounds[i];
+		if (o.raw_uri && o.raw_uri != '')
+			push(uris, o.raw_uri);
+	}
+	return {
+		ok: true,
+		schema: 'truba_proxy_outbounds',
+		version: 1,
+		created: time(),
+		outbounds: r.outbounds,
+		uris: join('\n', uris)
+	};
+}
+
+function import_outbounds(payload) {
+	let items = [];
+	let errors = [];
+	let p = payload;
+	if (type(p) == 'string') {
+		let trimmed = trim(p);
+		if (trimmed == '')
+			return { ok: false, error: 'empty payload' };
+		if (substr(trimmed, 0, 1) == '{' || substr(trimmed, 0, 1) == '[') {
+			let j = null;
+			try { j = json(trimmed); } catch (e) { j = null; }
+			if (j != null)
+				p = j;
+		}
+	}
+	if (type(p) == 'object' && type(p.outbounds) == 'array') {
+		items = p.outbounds;
+	} else if (type(p) == 'array') {
+		items = p;
+	} else if (type(p) == 'string') {
+		let lines = split(replace(p, '\r', ''), '\n');
+		for (let i = 0; i < length(lines); i++) {
+			let line = trim(lines[i]);
+			if (line == '' || substr(line, 0, 1) == '#')
+				continue;
+			let pr = parse_proxy_uri(line);
+			if (!pr.ok) {
+				push(errors, 'line ' + (i + 1) + ': ' + (pr.error || 'parse_failed'));
+				continue;
+			}
+			let ob = pr.outbound || {};
+			push(items, {
+				name: pr.name || ob.tag || ('node_' + (i + 1)),
+				enabled: '1',
+				type: pr.type || ob.type || 'vless',
+				raw_uri: line,
+				server: ob.server || '',
+				port: ob.server_port || ''
+			});
+		}
+	} else {
+		return { ok: false, error: 'unsupported import payload' };
+	}
+	let imported = 0;
+	for (let i = 0; i < length(items); i++) {
+		let it = items[i];
+		if (type(it) != 'object')
+			continue;
+		let obj = {
+			name: it.name || it.tag || ('imported_' + (i + 1)),
+			enabled: it.enabled != null ? it.enabled : '1',
+			type: it.type || 'vless',
+			raw_uri: it.raw_uri || '',
+			server: it.server || '',
+			port: it.port != null && it.port != '' ? it.port : null,
+			bind_interface: it.bind_interface || '',
+			detour: it.detour || '',
+			group_mode: it.group_mode || null,
+			members: it.members || null
+		};
+		let sr = save_outbound(obj);
+		if (sr.ok)
+			imported++;
+		else
+			push(errors, (obj.name || ('#' + (i + 1))) + ': ' + (sr.error || 'save_failed'));
+	}
+	return { ok: imported > 0 || length(errors) == 0, imported: imported, errors: errors };
 }
 
 function delete_section(id) {
@@ -836,4 +1367,4 @@ function import_backup(payload) {
 	return { ok: true, imported: length(plan) };
 }
 
-export { as_list, split_free_list, MAIN_SECTION, SUBS_DIR, GEO_PATH_PREFIXES, sub_meta_path, sub_nodes_path, get_raw_config, get_full_config, save_global, save_subscription, delete_subscription, save_outbound, delete_outbound, save_section, delete_section, save_port_rule, delete_port_rule, save_client_policy, delete_client_policy, save_custom_ruleset, delete_custom_ruleset, save_geo_asset, delete_geo_asset, quick_add_domain, export_backup, import_backup };
+export { as_list, split_free_list, MAIN_SECTION, SUBS_DIR, GEO_PATH_PREFIXES, BUILTIN_GEOFILES, resolve_geo_dir, merge_geo_assets, collect_system_interfaces, sub_meta_path, sub_nodes_path, get_raw_config, get_full_config, save_global, save_subscription, delete_subscription, save_outbound, delete_outbound, save_section, delete_section, reorder_sections, save_port_rule, delete_port_rule, save_client_policy, delete_client_policy, save_custom_ruleset, delete_custom_ruleset, save_geo_asset, delete_geo_asset, reset_default_geofiles, quick_add_domain, export_outbounds, import_outbounds, export_backup, import_backup };

@@ -172,6 +172,7 @@ private:
     HttpResponse handle_proxy_close(const HttpRequest& req);
     HttpResponse handle_proxy_geo_upload(const HttpRequest& req);
     HttpResponse handle_proxy_geo_inspect(const HttpRequest& req);
+    HttpResponse handle_proxy_geo_preview(const HttpRequest& req);
 
     // Native DNS + ICMP helpers (for 3-metric DNS RTT separation)
     DnsProbeResult run_dns_and_icmp_probe(const std::string& active_upstream);

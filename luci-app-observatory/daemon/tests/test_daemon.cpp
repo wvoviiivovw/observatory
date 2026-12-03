@@ -2633,9 +2633,15 @@ void test_proxy_geo() {
     const std::string noname_p = write_tmp("blob.bin", site);
 
     std::string r = sm::proxy_geo::inspect_geo_file(site_p);
-    assert(r == "{\"ok\":true,\"kind\":\"geosite\",\"file_size\":" + std::to_string(site.size()) +
-                    ",\"tag_count\":3,\"tags\":[{\"tag\":\"Apple\",\"count\":1},{\"tag\":\"cn\",\"count\":1},"
-                    "{\"tag\":\"GOOGLE\",\"count\":5}]}");
+    {
+        struct stat st{};
+        assert(::stat(site_p.c_str(), &st) == 0);
+        assert(r == "{\"ok\":true,\"kind\":\"geosite\",\"file_size\":" + std::to_string(site.size()) +
+                        ",\"mtime\":" + std::to_string(static_cast<long long>(st.st_mtime)) +
+                        ",\"tag_count\":3,\"tags\":[{\"tag\":\"Apple\",\"count\":1,\"attrs\":[]},"
+                        "{\"tag\":\"cn\",\"count\":1,\"attrs\":[\"ads\",\"cn\"]},"
+                        "{\"tag\":\"GOOGLE\",\"count\":5,\"attrs\":[\"cn\"]}]}");
+    }
     assert(has(sm::proxy_geo::inspect_geo_file(noname_p), "\"kind\":\"geosite\""));
     assert(has(sm::proxy_geo::inspect_geo_file(site_p, GeoKind::GeoSite), "\"ok\":true"));
     assert(has(sm::proxy_geo::inspect_geo_file(site_p, GeoKind::GeoIP), "\"ok\":false"));
@@ -2651,7 +2657,8 @@ void test_proxy_geo() {
     r = sm::proxy_geo::inspect_geo_file(ip_p);
     assert(has(r, "\"kind\":\"geoip\"") && has(r, "\"tag_count\":2"));
     assert(r.find("\"CN\"") < r.find("\"private\""));
-    assert(has(r, "{\"tag\":\"CN\",\"count\":3}"));
+    assert(has(r, "{\"tag\":\"CN\",\"count\":3,\"attrs\":[]}"));
+    assert(has(r, "\"mtime\":"));
     assert(has(sm::proxy_geo::inspect_geo_file(ip_noname), "\"kind\":\"geoip\""));
 
     // export geosite
@@ -2712,6 +2719,102 @@ void test_proxy_geo() {
     assert(has(bad("geosite_empty.dat", "", GeoKind::Auto), "\"ok\":false"));
     assert(has(sm::proxy_geo::inspect_geo_file("/nonexistent/geosite.dat"), "\"ok\":false"));
     assert(has(sm::proxy_geo::export_geo_to_singbox_json("/nonexistent/geoip.dat", GeoKind::Auto, "cn", out), "\"ok\":false"));
+
+    // ---- preview_geo_tag -------------------------------------------------
+    r = sm::proxy_geo::preview_geo_tag(site_p, GeoKind::Auto, "google");
+    assert(r == "{\"ok\":true,\"kind\":\"geosite\",\"tag\":\"google\",\"total\":5,\"truncated\":false,\"limit\":200,"
+                "\"items\":[{\"type\":\"domain\",\"value\":\"google.com\",\"attrs\":[]},"
+                "{\"type\":\"full\",\"value\":\"www.google.cn\",\"attrs\":[\"cn\"]},"
+                "{\"type\":\"keyword\",\"value\":\"gstatic\",\"attrs\":[]},"
+                "{\"type\":\"regex\",\"value\":\"^g[0-9]\\\\.example$\",\"attrs\":[]},"
+                "{\"type\":\"domain\",\"value\":\"google.com\",\"attrs\":[]}]}");
+    r = sm::proxy_geo::preview_geo_tag(site_p, GeoKind::GeoSite, "GOOGLE", 2);
+    assert(has(r, "\"total\":5,\"truncated\":true,\"limit\":2"));
+    assert(has(r, "\"value\":\"www.google.cn\"") && !has(r, "gstatic"));
+    r = sm::proxy_geo::preview_geo_tag(site_p, GeoKind::GeoSite, "google@cn");
+    assert(r == "{\"ok\":true,\"kind\":\"geosite\",\"tag\":\"google@cn\",\"total\":1,\"truncated\":false,\"limit\":200,"
+                "\"items\":[{\"type\":\"full\",\"value\":\"www.google.cn\",\"attrs\":[\"cn\"]}]}");
+    r = sm::proxy_geo::preview_geo_tag(site_p, GeoKind::GeoSite, "cn@ads");
+    assert(has(r, "{\"type\":\"domain\",\"value\":\"baidu.com\",\"attrs\":[\"ads\",\"cn\"]}"));
+    r = sm::proxy_geo::preview_geo_tag(site_p, GeoKind::GeoSite, "apple@zzz");
+    assert(has(r, "\"ok\":true") && has(r, "\"total\":0,\"truncated\":false") && has(r, "\"items\":[]"));
+    assert(has(sm::proxy_geo::preview_geo_tag(site_p, GeoKind::GeoSite, "zzz"), "tag not found"));
+    assert(has(sm::proxy_geo::preview_geo_tag(site_p, GeoKind::GeoSite, ""), "\"ok\":false"));
+    assert(has(sm::proxy_geo::preview_geo_tag(site_p, GeoKind::GeoSite, "a,b"), "\"ok\":false"));
+    // limit clamping: 0 -> 1, huge -> 1000
+    assert(has(sm::proxy_geo::preview_geo_tag(site_p, GeoKind::GeoSite, "google", 0), "\"limit\":1,"));
+    assert(has(sm::proxy_geo::preview_geo_tag(site_p, GeoKind::GeoSite, "google", 999999), "\"limit\":1000,"));
+    r = sm::proxy_geo::preview_geo_tag(ip_p, GeoKind::Auto, "cn", 2);
+    assert(r == "{\"ok\":true,\"kind\":\"geoip\",\"tag\":\"cn\",\"total\":3,\"truncated\":true,\"limit\":2,"
+                "\"items\":[{\"type\":\"cidr\",\"value\":\"1.2.3.0/24\",\"attrs\":[]},"
+                "{\"type\":\"cidr\",\"value\":\"2001:db8::/32\",\"attrs\":[]}]}");
+    assert(has(sm::proxy_geo::preview_geo_tag(ip_p, GeoKind::GeoIP, "cn@x"), "only supported for geosite"));
+    assert(has(sm::proxy_geo::preview_geo_tag("/nonexistent/geoip.dat", GeoKind::Auto, "cn"), "\"ok\":false"));
+
+    // ---- match_geo_target: geosite ----------------------------------------
+    auto m = [&](const std::string& tags, const std::string& t) {
+        return sm::proxy_geo::match_geo_target(site_p, GeoKind::GeoSite, tags, t);
+    };
+    r = m("google", "google.com");
+    assert(r == "{\"ok\":true,\"kind\":\"geosite\",\"target\":\"google.com\",\"matched\":true,"
+                "\"matched_tag\":\"google\",\"matched_rule\":\"domain:google.com\",\"missing_tags\":[]}");
+    assert(has(m("google", "Mail.Google.COM."), "\"matched\":true") && has(m("google", "mail.google.com"), "domain:google.com"));
+    assert(has(m("google", "notgoogle.com"), "\"matched\":false"));        // suffix must align on a dot
+    assert(has(m("google", "www.google.cn"), "full:www.google.cn"));
+    assert(has(m("google", "a.www.google.cn"), "\"matched\":false"));      // full is exact only
+    assert(has(m("google", "cdn.gstatic.net"), "keyword:gstatic"));
+    assert(has(m("google", "g7.example"), "regex:^g[0-9]\\\\.example$"));
+    assert(has(m("google", "gx.example"), "\"matched\":false"));
+    assert(has(m("google@cn", "google.com"), "\"matched\":false"));        // attr filter excludes root rule
+    assert(has(m("google@cn", "www.google.cn"), "\"matched_tag\":\"google@cn\""));
+    assert(has(m("cn@ads", "img.baidu.com"), "\"matched\":true"));
+    r = m("nothere,apple@zzz,cn", "baidu.com");
+    assert(has(r, "\"matched_tag\":\"cn\"") && has(r, "\"missing_tags\":[\"nothere\",\"apple@zzz\"]"));
+    assert(has(m("google", "bad domain"), "invalid domain"));
+    assert(has(m("", "google.com"), "\"ok\":false"));
+    assert(has(m("google", ""), "\"ok\":false"));
+    {   // invalid regex must not throw
+        const Buf bad_re = list({geosite("x", {domain(1, "([a-z"), domain(3, "ok.example")})});
+        const std::string bp = write_tmp("geosite_re.dat", bad_re);
+        assert(has(sm::proxy_geo::match_geo_target(bp, GeoKind::GeoSite, "x", "abc.example"), "\"matched\":false"));
+        assert(has(sm::proxy_geo::match_geo_target(bp, GeoKind::GeoSite, "x", "ok.example"), "full:ok.example"));
+        ::unlink(bp.c_str());
+    }
+
+    // ---- match_geo_target: geoip ------------------------------------------
+    auto mi = [&](const std::string& tags, const std::string& t) {
+        return sm::proxy_geo::match_geo_target(ip_p, GeoKind::Auto, tags, t);
+    };
+    r = mi("cn", "1.2.3.77");
+    assert(r == "{\"ok\":true,\"kind\":\"geoip\",\"target\":\"1.2.3.77\",\"matched\":true,"
+                "\"matched_tag\":\"cn\",\"matched_rule\":\"cidr:1.2.3.0/24\",\"missing_tags\":[]}");
+    assert(has(mi("cn", "1.2.4.1"), "\"matched\":false"));
+    assert(has(mi("cn", "2001:db8:ffff::1"), "cidr:2001:db8::/32"));
+    assert(has(mi("cn", "[2001:db8::5]"), "\"matched\":true"));
+    assert(has(mi("cn", "2001:db9::1"), "\"matched\":false"));
+    assert(has(mi("cn", "::ffff:1.2.3.4"), "cidr:1.2.3.0/24"));              // v4-mapped folds to v4
+    assert(has(mi("CN,private", "10.20.30.40"), "\"matched_tag\":\"private\""));
+    assert(has(mi("private", "11.0.0.1"), "\"matched\":false"));
+    assert(has(mi("cn", "not-an-ip"), "invalid ip address"));
+    assert(has(mi("cn@x", "1.2.3.4"), "\"matched\":false"));
+    {   // /0 and odd prefix lengths
+        const Buf edge = list({geoip("all4", {cidr(std::string("\x00\x00\x00\x00", 4), 0)}),
+                               geoip("odd", {cidr(std::string("\xc0\xa8\x80\x00", 4), 17)})});
+        const std::string ep = write_tmp("geoip_edge.dat", edge);
+        assert(has(sm::proxy_geo::match_geo_target(ep, GeoKind::GeoIP, "all4", "8.8.8.8"), "\"matched\":true"));
+        assert(has(sm::proxy_geo::match_geo_target(ep, GeoKind::GeoIP, "all4", "::1"), "\"matched\":false"));
+        assert(has(sm::proxy_geo::match_geo_target(ep, GeoKind::GeoIP, "odd", "192.168.255.1"), "\"matched\":true"));
+        assert(has(sm::proxy_geo::match_geo_target(ep, GeoKind::GeoIP, "odd", "192.168.127.1"), "\"matched\":false"));
+        ::unlink(ep.c_str());
+    }
+    assert(has(sm::proxy_geo::match_geo_target("/nonexistent/geoip.dat", GeoKind::Auto, "cn", "1.1.1.1"), "\"ok\":false"));
+    // fuzz: preview/match on every prefix must not crash
+    for (size_t n = 1; n < site.size(); ++n) {
+        std::string p = write_tmp("geosite_fz2.dat", site.substr(0, n));
+        (void)sm::proxy_geo::preview_geo_tag(p, GeoKind::GeoSite, "google", 3);
+        (void)sm::proxy_geo::match_geo_target(p, GeoKind::GeoSite, "google,cn@ads", "g1.example");
+        ::unlink(p.c_str());
+    }
 
     for (const auto& p : {site_p, noname_p, ip_p, ip_noname, out}) ::unlink(p.c_str());
     std::printf("[PASS] test_proxy_geo\n");
@@ -2781,7 +2884,7 @@ void test_proxy_geo_http_and_watchdog() {
         assert(r_ok.find("\"path\":\"" + expected_path + "\"") != std::string::npos);
         assert(r_ok.find("\"inspect\":{\"ok\":true,\"kind\":\"geosite\"") != std::string::npos);
         assert(r_ok.find("\"tag_count\":2") != std::string::npos);
-        assert(r_ok.find("{\"tag\":\"youtube\",\"count\":2}") != std::string::npos);
+        assert(r_ok.find("{\"tag\":\"youtube\",\"count\":2,\"attrs\":[]}") != std::string::npos);
         assert(::access((expected_path + ".tmp").c_str(), F_OK) != 0);
 
         // GET /api/proxy/geo/inspect: 401 unauth
@@ -2797,7 +2900,44 @@ void test_proxy_geo_http_and_watchdog() {
         assert(i_ok.find("200 OK") != std::string::npos);
         assert(i_ok.find("\"ok\":true") != std::string::npos);
         assert(i_ok.find("\"tag_count\":2") != std::string::npos);
-        assert(i_ok.find("{\"tag\":\"discord\",\"count\":1}") != std::string::npos);
+        assert(i_ok.find("{\"tag\":\"discord\",\"count\":1,\"attrs\":[]}") != std::string::npos);
+
+        // GET /api/proxy/geo/preview: same auth + path rules as inspect
+        std::string p_unauth = http_exchange_close(port,
+            "GET /api/proxy/geo/preview?path=%2Ftmp%2Ftruba_proxy%2Fgeo%2F" + fname + "&kind=geosite&tag=youtube HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\nConnection: close\r\n\r\n");
+        assert(p_unauth.find("401 Unauthorized") != std::string::npos);
+        std::string p_ok = http_exchange_close(port,
+            "GET /api/proxy/geo/preview?path=%2Ftmp%2Ftruba_proxy%2Fgeo%2F" + fname + "&kind=geosite&tag=youtube&limit=1 HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\nX-Session-Id: " + ro_sid + "\r\nConnection: close\r\n\r\n");
+        assert(p_ok.find("200 OK") != std::string::npos);
+        assert(p_ok.find("\"ok\":true") != std::string::npos);
+        assert(p_ok.find("\"total\":2,\"truncated\":true,\"limit\":1") != std::string::npos);
+        assert(p_ok.find("{\"type\":\"domain\",\"value\":\"youtube.com\",\"attrs\":[]}") != std::string::npos);
+        std::string p_trav = http_exchange_close(port,
+            "GET /api/proxy/geo/preview?path=%2Ftmp%2Ftruba_proxy%2Fgeo%2F..%2F..%2Fetc%2Fpasswd&tag=x HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\nX-Session-Id: " + ro_sid + "\r\nConnection: close\r\n\r\n");
+        assert(p_trav.find("400 Bad Request") != std::string::npos);
+        std::string p_etc = http_exchange_close(port,
+            "GET /api/proxy/geo/preview?path=%2Fetc%2Fpasswd&tag=x HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\nX-Session-Id: " + ro_sid + "\r\nConnection: close\r\n\r\n");
+        assert(p_etc.find("400 Bad Request") != std::string::npos);
+        std::string p_badtag = http_exchange_close(port,
+            "GET /api/proxy/geo/preview?path=%2Ftmp%2Ftruba_proxy%2Fgeo%2F" + fname + "&tag=a%20b HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\nX-Session-Id: " + ro_sid + "\r\nConnection: close\r\n\r\n");
+        assert(p_badtag.find("400 Bad Request") != std::string::npos);
+        std::string p_notag = http_exchange_close(port,
+            "GET /api/proxy/geo/preview?path=%2Ftmp%2Ftruba_proxy%2Fgeo%2F" + fname + " HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\nX-Session-Id: " + ro_sid + "\r\nConnection: close\r\n\r\n");
+        assert(p_notag.find("400 Bad Request") != std::string::npos);
+        std::string p_badlim = http_exchange_close(port,
+            "GET /api/proxy/geo/preview?path=%2Ftmp%2Ftruba_proxy%2Fgeo%2F" + fname + "&tag=youtube&limit=0 HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\nX-Session-Id: " + ro_sid + "\r\nConnection: close\r\n\r\n");
+        assert(p_badlim.find("400 Bad Request") != std::string::npos);
+        std::string p_post = http_exchange_close(port,
+            "POST /api/proxy/geo/preview?path=%2Ftmp%2Ftruba_proxy%2Fgeo%2F" + fname + "&tag=youtube HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\nX-Session-Id: " + ro_sid + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        assert(p_post.find("405") != std::string::npos);
 
         // GET /api/proxy/geo/inspect: 400 on traversal or non-allowlisted path
         std::string i_trav = http_exchange_close(port,

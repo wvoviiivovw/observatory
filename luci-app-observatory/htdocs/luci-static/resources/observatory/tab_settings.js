@@ -881,18 +881,6 @@ return baseclass.extend({
 					])
 				]),
 				makeSettingRow(
-					'Clash API и мониторинг прокси',
-					'URL, Secret и отключение мониторинга находятся в Proxy → API, ядро и DNS.',
-					E('button', {
-						'type': 'button',
-						'class': 'obs-btn ghost',
-						'click': function() {
-							ctx.state.proxySubTab = 'core';
-							ctx.switchTab('proxy');
-						}
-					}, 'Открыть настройки Proxy')
-				),
-				makeSettingRow(
 					'Движок алертов в демоне',
 					'Автоматический мониторинг падений WAN/VPN, новых устройств, всплесков DoH и переполнения conntrack.',
 					alertsEnabledSw

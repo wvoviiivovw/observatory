@@ -5,6 +5,7 @@ import { run_cmd, sh_quote } from 'truba_proxy.common';
 import { parse_proxy_uri } from 'truba_proxy.uri_parser';
 import {
 	get_full_config,
+	collect_system_interfaces,
 	save_global,
 	save_subscription,
 	delete_subscription,
@@ -12,6 +13,7 @@ import {
 	delete_outbound,
 	save_section,
 	delete_section,
+	reorder_sections,
 	save_port_rule,
 	delete_port_rule,
 	save_client_policy,
@@ -20,14 +22,80 @@ import {
 	delete_custom_ruleset,
 	save_geo_asset,
 	delete_geo_asset,
+	reset_default_geofiles,
 	quick_add_domain,
+	export_outbounds,
+	import_outbounds,
 	export_backup,
 	import_backup
 } from 'truba_proxy.config';
 
 const CLI = '/usr/libexec/truba_proxy.uc';
 const CATALOG_PATH = '/usr/share/truba-proxy/rulesets_catalog.json';
+const JOBS_DIR = '/tmp/truba_proxy/jobs';
 const CONFLICT_ALLOWLIST = ['podkop', 'homeproxy', 'openclash', 'nikki', 'passwall', 'tachyon', 'sing-box'];
+const JOB_OP_ALLOWLIST = ['apply', 'test-dns', 'update-rulesets', 'update-geo', 'update-subs', 'preview'];
+let job_seq = 0;
+
+function is_allowed_job_op(op) {
+	if (type(op) != 'string')
+		return false;
+	for (let i = 0; i < length(JOB_OP_ALLOWLIST); i++) {
+		if (JOB_OP_ALLOWLIST[i] == op)
+			return true;
+	}
+	return false;
+}
+
+function is_valid_job_id(id) {
+	return type(id) == 'string' && match(id, /^[A-Za-z0-9_-]{4,64}$/) != null;
+}
+
+function read_job_json_direct(id) {
+	if (!is_valid_job_id(id))
+		return { ok: false, state: 'error', error: 'invalid_job_id' };
+	let p = JOBS_DIR + '/' + id + '.json';
+	let raw = null;
+	try { raw = fs.readfile(p); } catch (e) { raw = null; }
+	if (!raw)
+		return { ok: false, state: 'error', error: 'job_not_found', job_id: id };
+	let st = null;
+	try { st = json(raw); } catch (e) { st = null; }
+	if (type(st) != 'object')
+		return { ok: false, state: 'error', error: 'job_corrupt', job_id: id };
+	if (st.state == 'running') {
+		let pid = int(st.pid || 0);
+		let age = time() - int(st.updated_at || st.started_at || 0);
+		if ((pid > 0 && !fs.access('/proc/' + pid, 'r')) || (pid == 0 && age > 20)) {
+			st.state = 'error';
+			st.ok = false;
+			st.error = st.error || 'job_worker_exited';
+			st.step = 'Фоновая задача завершилась неожиданно';
+			st.updated_at = time();
+			try { fs.writefile(p + '.tmp', sprintf('%J\n', st)); fs.rename(p + '.tmp', p); } catch (e) {}
+		}
+	}
+	return st;
+}
+
+function find_running_job_for_op(op) {
+	let list = null;
+	try { list = fs.lsdir(JOBS_DIR); } catch (e) { list = null; }
+	if (!list) return null;
+	let pfx = replace(op, /[^A-Za-z0-9_]/g, '_') + '_';
+	for (let i = 0; i < length(list); i++) {
+		let fn = list[i];
+		if (substr(fn, 0, length(pfx)) != pfx || length(fn) < 6 || substr(fn, length(fn) - 5) != '.json')
+			continue;
+		if (length(fn) > 10 && substr(fn, length(fn) - 10) == '.args.json')
+			continue;
+		let jid = substr(fn, 0, length(fn) - 5);
+		let st = read_job_json_direct(jid);
+		if (type(st) == 'object' && st.state == 'running')
+			return st;
+	}
+	return null;
+}
 
 function run_cli(args_str) {
 	let out = run_cmd(CLI + ' ' + args_str + ' 2>/dev/null');
@@ -66,6 +134,13 @@ const methods = {
 	getConfig: {
 		call: function() {
 			return get_full_config();
+		}
+	},
+
+	getSystemInterfaces: {
+		call: function() {
+			let list = collect_system_interfaces();
+			return { ok: true, interfaces: list, system_interfaces: list };
 		}
 	},
 
@@ -118,6 +193,79 @@ const methods = {
 			if (p == '' || length(p) > 256)
 				return { ok: false, error: 'invalid_path' };
 			return run_cli('inspect-geo ' + sh_quote(p) + ' ' + sh_quote(k));
+		}
+	},
+
+	previewGeoTag: {
+		args: { path: '', kind: '', tag: '', limit: 200 },
+		call: function(req) {
+			let a = req.args || {};
+			let p = (type(a.path) == 'string') ? trim(a.path) : '';
+			let k = (a.kind == 'geosite' || a.kind == 'geoip') ? a.kind : 'auto';
+			let t = (type(a.tag) == 'string') ? trim(a.tag) : '';
+			let lim = int(a.limit || 200);
+			if (lim < 1) lim = 1;
+			if (lim > 1000) lim = 1000;
+			if (p == '' || length(p) > 256)
+				return { ok: false, error: 'invalid_path' };
+			if (t == '' || length(t) > 128)
+				return { ok: false, error: 'invalid_tag' };
+			return run_cli('preview-geo ' + sh_quote(p) + ' ' + sh_quote(k) + ' ' + sh_quote(t) + ' ' + lim);
+		}
+	},
+
+	exportOutbounds: {
+		call: function() {
+			return export_outbounds();
+		}
+	},
+
+	testOutbound: {
+		args: { id: '', mode: '' },
+		call: function(req) {
+			let a = req.args || {};
+			let id = (type(a.id) == 'string') ? trim(a.id) : '';
+			let mode = (a.mode == 'http' || a.mode == 'real') ? a.mode : 'tcp';
+			if (id == '' || length(id) > 96)
+				return { ok: false, error: 'invalid_id' };
+			return run_cli('test-outbound ' + sh_quote(id) + ' ' + sh_quote(mode));
+		}
+	},
+
+	testRoute: {
+		args: { target: '', port: 443, network: '', source_ip: '', protocol: '' },
+		call: function(req) {
+			let a = req.args || {};
+			let target = (type(a.target) == 'string') ? trim(a.target) : '';
+			let port = int(a.port || 443);
+			if (port < 1 || port > 65535) port = 443;
+			let net = (a.network == 'udp') ? 'udp' : 'tcp';
+			let src = (type(a.source_ip) == 'string') ? trim(a.source_ip) : '';
+			let proto = (type(a.protocol) == 'string') ? trim(a.protocol) : '';
+			if (target == '' || length(target) > 253)
+				return { ok: false, error: 'invalid_target' };
+			return run_cli('test-route ' + sh_quote(target) + ' ' + port + ' ' + sh_quote(net) + ' ' + sh_quote(src) + ' ' + sh_quote(proto));
+		}
+	},
+
+	testDnsServers: {
+		args: { protocol: '', servers: [] },
+		call: function(req) {
+			let a = req.args || {};
+			let proto = (a.protocol == 'dot' || a.protocol == 'udp') ? a.protocol : 'doh';
+			let list = (type(a.servers) == 'array') ? a.servers : [];
+			if (length(list) == 0 || length(list) > 32)
+				return { ok: false, error: 'invalid_servers' };
+			let parts = [sh_quote(proto)];
+			for (let i = 0; i < length(list); i++) {
+				let s = (type(list[i]) == 'string') ? trim(list[i]) : '';
+				if (s == '' || length(s) > 256)
+					continue;
+				push(parts, sh_quote(s));
+			}
+			if (length(parts) < 2)
+				return { ok: false, error: 'invalid_servers' };
+			return run_cli('test-dns ' + join(' ', parts));
 		}
 	},
 
@@ -198,6 +346,14 @@ const methods = {
 		}
 	},
 
+	reorderSections: {
+		args: { order: [] },
+		call: function(req) {
+			let a = req.args || {};
+			return reorder_sections(a.order);
+		}
+	},
+
 	savePortRule: {
 		args: { rule: {} },
 		call: function(req) {
@@ -246,15 +402,26 @@ const methods = {
 		}
 	},
 
+	updateRulesets: {
+		args: { id: '' },
+		call: function(req) {
+			let a = req.args || {};
+			let id = (type(a.id) == 'string') ? trim(a.id) : '';
+			if (id != '') {
+				if (!is_safe_id(id))
+					return { ok: false, error: 'invalid_id' };
+				return run_cli('update-rulesets ' + sh_quote(id));
+			}
+			return run_cli('update-rulesets');
+		}
+	},
+
 	saveGeoAsset: {
 		args: { asset: {} },
 		call: function(req) {
 			let a = req.args || {};
 			let obj = type(a.asset) == 'object' ? a.asset : a;
-			let r = save_geo_asset(obj);
-			if (r.ok && obj.source_type == 'url' && obj.url && is_safe_id(r.id))
-				r.download = run_cli('update-geo ' + sh_quote(r.id));
-			return r;
+			return save_geo_asset(obj);
 		}
 	},
 
@@ -263,6 +430,34 @@ const methods = {
 		call: function(req) {
 			let a = req.args || {};
 			return delete_geo_asset(a.id);
+		}
+	},
+
+	updateGeoAsset: {
+		args: { id: '' },
+		call: function(req) {
+			let a = req.args || {};
+			let id = (type(a.id) == 'string') ? trim(a.id) : '';
+			if (id != '') {
+				if (length(id) > 96 || !match(id, /^[A-Za-z0-9_.-]+$/))
+					return { ok: false, error: 'invalid_id' };
+				return run_cli('update-geo ' + sh_quote(id));
+			}
+			return run_cli('update-geo');
+		}
+	},
+
+	resetDefaultGeofiles: {
+		call: function() {
+			return reset_default_geofiles();
+		}
+	},
+
+	importOutbounds: {
+		args: { payload: '' },
+		call: function(req) {
+			let a = req.args || {};
+			return import_outbounds(a.payload);
 		}
 	},
 
@@ -294,6 +489,12 @@ const methods = {
 		}
 	},
 
+	stopProxy: {
+		call: function() {
+			return run_cli('stop-proxy');
+		}
+	},
+
 	stopConflictingService: {
 		args: { service: '' },
 		call: function(req) {
@@ -312,6 +513,84 @@ const methods = {
 	generateWarp: {
 		call: function() {
 			return run_cli('gen-warp');
+		}
+	},
+
+	getJobStatus: {
+		args: { job_id: '' },
+		call: function(req) {
+			let a = req.args || {};
+			return read_job_json_direct(trim('' + (a.job_id || '')));
+		}
+	},
+
+	startJob: {
+		args: { op: '', params: {} },
+		call: function(req) {
+			let a = req.args || {};
+			let op = trim('' + (a.op || ''));
+			if (!is_allowed_job_op(op))
+				return { ok: false, error: 'invalid_job_op' };
+			let params = (type(a.params) == 'object') ? a.params : {};
+			if (op == 'test-dns') {
+				let proto = (params.protocol == 'dot' || params.protocol == 'udp') ? params.protocol : 'doh';
+				let list = (type(params.servers) == 'array') ? params.servers : [];
+				let clean = [];
+				for (let i = 0; i < length(list) && length(clean) < 32; i++) {
+					let s = (type(list[i]) == 'string') ? trim(list[i]) : '';
+					if (s != '' && length(s) <= 256)
+						push(clean, s);
+				}
+				if (length(clean) == 0)
+					return { ok: false, error: 'invalid_servers' };
+				params = { protocol: proto, servers: clean };
+			} else if (op == 'update-rulesets' || op == 'update-subs') {
+				let id = (type(params.id) == 'string') ? trim(params.id) : '';
+				if (id != '' && !is_safe_id(id))
+					return { ok: false, error: 'invalid_id' };
+				params = { id: id };
+			} else if (op == 'update-geo') {
+				let id = (type(params.id) == 'string') ? trim(params.id) : '';
+				if (id != '' && (length(id) > 96 || !match(id, /^[A-Za-z0-9_.-]+$/)))
+					return { ok: false, error: 'invalid_id' };
+				params = { id: id };
+			} else {
+				params = {};
+			}
+			// Deduplicate concurrent apply jobs so double-clicks attach cleanly
+			if (op == 'apply') {
+				let cur = find_running_job_for_op('apply');
+				if (cur && cur.job_id)
+					return { ok: true, job_id: cur.job_id, op: 'apply', state: 'running', already_running: true, step: cur.step || '', progress: cur.progress || 0 };
+			}
+			try { fs.mkdir('/tmp/truba_proxy'); } catch (e) {}
+			try { fs.mkdir(JOBS_DIR); } catch (e) {}
+			job_seq++;
+			let job_id = replace(op, /[^A-Za-z0-9_]/g, '_') + '_' + time() + '_' + job_seq;
+			let st_path = JOBS_DIR + '/' + job_id + '.json';
+			let args_path = JOBS_DIR + '/' + job_id + '.args.json';
+			let init_step = (op == 'apply') ? 'Запуск сборки и применения...'
+				: (op == 'test-dns') ? 'Запуск параллельной проверки DNS...'
+				: (op == 'update-geo') ? 'Запуск обновления Geo-баз...'
+				: (op == 'update-rulesets') ? 'Запуск обновления списков правил...'
+				: (op == 'update-subs') ? 'Запуск обновления подписок...'
+				: 'Запуск сборки предпросмотра...';
+			try { fs.writefile(args_path, sprintf('%J\n', params)); } catch (e) {}
+			try {
+				fs.writefile(st_path, sprintf('%J\n', {
+					ok: true,
+					job_id: job_id,
+					op: op,
+					state: 'running',
+					pid: 0,
+					step: init_step,
+					progress: 0,
+					started_at: time(),
+					updated_at: time()
+				}));
+			} catch (e) {}
+			system(['sh', '-c', CLI + ' run-job ' + sh_quote(job_id) + ' ' + sh_quote(op) + ' ' + sh_quote(args_path) + ' >/dev/null 2>&1 &']);
+			return { ok: true, job_id: job_id, op: op, state: 'running', step: init_step, progress: 0 };
 		}
 	},
 

@@ -1343,13 +1343,17 @@ return baseclass.extend({
 				'type': 'button',
 				'class': 'obs-btn',
 				'click': function() {
-					var isAcct = !!(r && (r.acct_enabled != null ? r.acct_enabled : (r.nf_conntrack_acct !== 0)));
-					api.callSetConfig(true, isAcct, ctx.state.pollMs).then(function(res) {
+					enableBtn.disabled = true;
+					api.callSetConfig(true, null, null).then(function(res) {
+						enableBtn.disabled = false;
 						if (ctx.state.snapshot && res && res.status)
 							ctx.state.snapshot.router = res.status;
 						ui.addNotification(null, E('p', (res && res.message) || 'DNS-логирование включено'), 'info');
 						ctx.renderTab();
 						ctx.pollOnce();
+					}).catch(function(err) {
+						enableBtn.disabled = false;
+						ui.addNotification(null, E('p', 'Ошибка включения DNS Log: ' + (err && err.message ? err.message : err)), 'danger');
 					});
 				}
 			}, 'Включить DNS Log');
@@ -1905,14 +1909,16 @@ return baseclass.extend({
 				'click': function() {
 					var curR = (ctx.state.snapshot && ctx.state.snapshot.router) || r || {};
 					var nextLog = !curR.dns_log_enabled;
-					var isAcct = !!(curR.acct_enabled != null ? curR.acct_enabled : (curR.nf_conntrack_acct !== 0));
-					api.callSetConfig(nextLog, isAcct, ctx.state.pollMs).then(function(res) {
+					dnsLogToggleBtn.disabled = true;
+					api.callSetConfig(nextLog, null, null).then(function(res) {
+						dnsLogToggleBtn.disabled = false;
 						if (ctx.state.snapshot && res && res.status)
 							ctx.state.snapshot.router = res.status;
 						ui.addNotification(null, E('p', (res && res.message) || (nextLog ? 'DNS-логирование включено' : 'DNS-логирование выключено')), 'info');
 						ctx.renderTab();
 						ctx.pollOnce();
 					}).catch(function(err) {
+						dnsLogToggleBtn.disabled = false;
 						ui.addNotification(null, E('p', 'Ошибка: ' + (err && err.message ? err.message : err)), 'danger');
 					});
 				}

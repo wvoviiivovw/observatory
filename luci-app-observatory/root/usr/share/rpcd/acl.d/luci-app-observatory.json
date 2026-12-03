@@ -23,12 +23,19 @@
 				"luci.truba_proxy": [
 					"getStatus",
 					"getConfig",
+					"getSystemInterfaces",
 					"previewConfig",
 					"parseUri",
 					"checkConflicts",
 					"getRulesetCatalog",
 					"inspectGeoAsset",
-					"exportBackup"
+					"previewGeoTag",
+					"exportOutbounds",
+					"testOutbound",
+					"testRoute",
+					"testDnsServers",
+					"exportBackup",
+					"getEngineInstallStatus"
 				],
 				"iwinfo": [
 					"devices",
@@ -78,22 +85,29 @@
 					"refreshSubscription",
 					"saveOutbound",
 					"deleteOutbound",
+					"importOutbounds",
 					"saveSection",
 					"deleteSection",
+					"reorderSections",
 					"savePortRule",
 					"deletePortRule",
 					"saveClientPolicy",
 					"deleteClientPolicy",
 					"saveCustomRuleset",
 					"deleteCustomRuleset",
+					"updateRulesets",
 					"saveGeoAsset",
 					"deleteGeoAsset",
+					"updateGeoAsset",
+					"resetDefaultGeofiles",
 					"quickAddDomain",
 					"importBackup",
 					"applyConfig",
+					"stopProxy",
 					"restoreNativeInternet",
 					"stopConflictingService",
-					"generateWarp"
+					"generateWarp",
+					"installEngine"
 				]
 			}
 		}

@@ -682,15 +682,36 @@ const methods = {
 			}
 			if (exists(args, 'enable_dns_log') && type(args.enable_dns_log) == 'bool') {
 				let prev_dns_enabled = is_dns_logging_enabled();
-				if (args.enable_dns_log != prev_dns_enabled) {
-					let dirs = get_active_dnsmasq_conf_dirs(true);
-					let dhcp_cur = uci.cursor();
-					let secs = [];
-					dhcp_cur.foreach('dhcp', 'dnsmasq', function(s) {
-						if (s['.name']) push(secs, s['.name']);
-					});
+				let dirs = get_active_dnsmasq_conf_dirs(true);
+				let dhcp_cur = uci.cursor();
+				let secs = [];
+				let uci_missing_logq = false;
+				let uci_has_logq = false;
+				dhcp_cur.foreach('dhcp', 'dnsmasq', function(s) {
+					if (s['.name']) {
+						push(secs, s['.name']);
+						let lq = s.logqueries;
+						if (lq == '1' || lq == 1 || lq == true || lq == 'extra')
+							uci_has_logq = true;
+						else
+							uci_missing_logq = true;
+					}
+				});
+				let dropin_missing = false;
+				let dropin_present = fs.access(DNSMASQ_CONF_PATH, 'r');
+				for (let i = 0; i < length(dirs); i++) {
+					let fp = dirs[i] + '/observatory_dns.conf';
+					if (fs.access(fp, 'r'))
+						dropin_present = true;
+					else
+						dropin_missing = true;
+				}
+				let explicit_dns_only = !(exists(args, 'enable_acct') && type(args.enable_acct) == 'bool') &&
+					!(exists(args, 'poll_ms') && args.poll_ms != null);
 
-					if (args.enable_dns_log) {
+				if (args.enable_dns_log) {
+					let need_apply = (!prev_dns_enabled) || dropin_missing || uci_missing_logq || explicit_dns_only;
+					if (need_apply) {
 						for (let i = 0; i < length(dirs); i++) {
 							let d = dirs[i];
 							let st = fs.stat(d);
@@ -704,8 +725,15 @@ const methods = {
 							dhcp_cur.commit('dhcp');
 						if (length(S.dns_history) == 0)
 							S.last_dns_watermark = '';
+						S.cached_dns_log_ts = 0;
+						system(['/etc/init.d/dnsmasq', 'restart']);
 						push(msgs, 'dnsmasq log-queries=extra enabled');
 					} else {
+						push(msgs, 'dnsmasq log-queries=extra already active');
+					}
+				} else {
+					let need_disable = prev_dns_enabled || dropin_present || uci_has_logq || explicit_dns_only;
+					if (need_disable) {
 						if (fs.access(DNSMASQ_CONF_PATH, 'r'))
 							fs.unlink(DNSMASQ_CONF_PATH);
 						for (let i = 0; i < length(dirs); i++) {
@@ -717,10 +745,10 @@ const methods = {
 							dhcp_cur.delete('dhcp', secs[i], 'logqueries');
 						if (length(secs) > 0)
 							dhcp_cur.commit('dhcp');
+						S.cached_dns_log_ts = 0;
+						system(['/etc/init.d/dnsmasq', 'restart']);
 						push(msgs, 'dnsmasq log-queries=extra disabled');
 					}
-					S.cached_dns_log_ts = 0;
-					system(['/etc/init.d/dnsmasq', 'restart']);
 				}
 			}
 			if (exists(args, 'poll_ms') && args.poll_ms != null) {
