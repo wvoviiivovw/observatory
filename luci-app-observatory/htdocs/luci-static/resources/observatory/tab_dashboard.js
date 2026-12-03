@@ -250,28 +250,28 @@ return baseclass.extend({
 			if (seriesMode === 'rx' || meta.isSingle) {
 				return [
 					E('span', { 'style': 'color:' + meta.col1 + ';font-weight:600;' }, meta.lbl1 + ' ' + statVal(s1, 'cur')),
-					E('span', { 'style': 'margin-left:8px;font-size:10.5px;color:var(--obs-text3);' },
+					E('span', { 'style': 'margin-left:8px;font-size:var(--obs-text-2xs);color:var(--obs-text3);' },
 						'Пик: ' + statVal(s1, 'peak') + ' · Avg: ' + statVal(s1, 'avg') + ' · P95: ' + statVal(s1, 'p95'))
 				];
 			}
 			if (seriesMode === 'tx') {
 				return [
 					E('span', { 'style': 'color:' + meta.col2 + ';font-weight:600;' }, meta.lbl2 + ' ' + statVal(s2, 'cur')),
-					E('span', { 'style': 'margin-left:8px;font-size:10.5px;color:var(--obs-text3);' },
+					E('span', { 'style': 'margin-left:8px;font-size:var(--obs-text-2xs);color:var(--obs-text3);' },
 						'Пик: ' + statVal(s2, 'peak') + ' · Avg: ' + statVal(s2, 'avg') + ' · P95: ' + statVal(s2, 'p95'))
 				];
 			}
 			if (seriesMode === 'total') {
 				return [
 					E('span', { 'style': 'color:' + meta.colSum + ';font-weight:600;' }, meta.lblSum + ' ' + statVal(sSum, 'cur')),
-					E('span', { 'style': 'margin-left:8px;font-size:10.5px;color:var(--obs-text3);' },
+					E('span', { 'style': 'margin-left:8px;font-size:var(--obs-text-2xs);color:var(--obs-text3);' },
 						'Пик: ' + statVal(sSum, 'peak') + ' · Avg: ' + statVal(sSum, 'avg') + ' · P95: ' + statVal(sSum, 'p95'))
 				];
 			}
 			return [
 				E('span', { 'style': 'color:' + meta.col1 + ';font-weight:600;' }, meta.lbl1 + ' ' + statVal(s1, 'cur')),
 				E('span', { 'style': 'color:' + meta.col2 + ';font-weight:600;margin-left:8px;' }, meta.lbl2 + ' ' + statVal(s2, 'cur')),
-				E('span', { 'style': 'margin-left:8px;font-size:10.5px;color:var(--obs-text3);' },
+				E('span', { 'style': 'margin-left:8px;font-size:var(--obs-text-2xs);color:var(--obs-text3);' },
 					'Пик: ' + statVal(s1, 'peak') + '/' + statVal(s2, 'peak') +
 					' · Avg: ' + statVal(s1, 'avg') + '/' + statVal(s2, 'avg') +
 					' · P95: ' + statVal(s1, 'p95') + '/' + statVal(s2, 'p95'))
@@ -304,7 +304,7 @@ return baseclass.extend({
 				items.push(makeLegendItem(meta.col1 || pal.rx, meta.lbl1));
 				items.push(makeLegendItem(meta.col2 || pal.tx, meta.lbl2));
 			}
-			items.push(E('span', { 'class': 'sm-chart-legend-item obs-mono', 'style': 'margin-left:auto;font-size:10.5px;color:var(--obs-text3);' },
+			items.push(E('span', { 'class': 'sm-chart-legend-item obs-mono', 'style': 'margin-left:auto;font-size:var(--obs-text-2xs);color:var(--obs-text3);' },
 				'Окно: ' + cfg.historyLen + ' отсч. · 1с'));
 			return items;
 		}
@@ -403,7 +403,7 @@ return baseclass.extend({
 			var sel = E('select', {
 				'id': 'sm-chart-sel-' + cfg.id,
 				'class': 'obs-inp',
-				'style': 'max-width:210px;min-width:120px;padding:3px 8px;font-size:11.5px;',
+				'style': 'max-width:210px;min-width:120px;padding:3px 8px;font-size:var(--obs-text-xs);',
 				'data-ifaces': ifaceKey,
 				'change': function(ev) {
 					cfg.iface = ev.target.value;
@@ -424,7 +424,7 @@ return baseclass.extend({
 			function makeMiniSelect(items, val, onChg, id) {
 				var attrs = {
 					'class': 'obs-inp',
-					'style': 'padding:3px 7px;font-size:11px;',
+					'style': 'padding:3px 7px;font-size:var(--obs-text-xs);',
 					'change': function() {
 						onChg(s.value);
 						syncChartCfgControls();
@@ -903,7 +903,7 @@ return baseclass.extend({
 			var sel = cfgControls.sel;
 			var sysLbl = cfgControls.sysLbl;
 
-			var liveEl = E('span', { 'id': 'sm-chart-live-' + cfg.id, 'class': 'obs-mono', 'style': 'font-size:11.5px;' },
+			var liveEl = E('span', { 'id': 'sm-chart-live-' + cfg.id, 'class': 'obs-mono', 'style': 'font-size:var(--obs-text-xs);' },
 				formatChartLiveStats(ctx.getChartPointsForCfg(cfg), cfg));
 
 			var cfgBtn = E('button', {
@@ -1421,7 +1421,7 @@ return baseclass.extend({
 				return E('div', { 'class': 'obs-panel' }, [
 					E('div', { 'class': 'obs-panel-body', 'style': 'text-align:center;padding:28px 16px;' }, [
 						E('div', { 'class': 'obs-label', 'style': 'margin-bottom:6px;color:var(--obs-cyan);' }, 'Получение данных с маршрутизатора...'),
-						E('div', { 'style': 'font-size:12px;color:var(--obs-text3);' }, 'Ожидание первого снимка телеметрии (интерфейсы, клиенты, потоки).')
+						E('div', { 'style': 'font-size:var(--obs-text-sm);color:var(--obs-text3);' }, 'Ожидание первого снимка телеметрии (интерфейсы, клиенты, потоки).')
 					])
 				]);
 			}
@@ -1700,7 +1700,7 @@ return baseclass.extend({
 					E('button', {
 						'type': 'button',
 						'class': 'obs-chip',
-						'style': 'padding:2px 8px;font-size:10px;',
+						'style': 'padding:2px 8px;font-size:var(--obs-text-2xs);',
 						'click': function(ev) {
 							ev.stopPropagation();
 							ctx.state.ifaceVisibleCols = utils.defaultIfaceVisibleCols();
@@ -1713,7 +1713,7 @@ return baseclass.extend({
 				var visMap = ctx.state.ifaceVisibleCols || utils.defaultIfaceVisibleCols();
 				utils.IFACE_COLS.forEach(function(col) {
 					var isChecked = col.locked || !!visMap[col.id];
-					var stateLbl = E('span', { 'style': 'font-size:10px;opacity:0.75;flex:none;' }, col.locked ? 'фикс.' : (isChecked ? 'Вкл' : 'Выкл'));
+					var stateLbl = E('span', { 'style': 'font-size:var(--obs-text-2xs);opacity:0.75;flex:none;' }, col.locked ? 'фикс.' : (isChecked ? 'Вкл' : 'Выкл'));
 					var swBtn = E('button', {
 						'type': 'button',
 						'class': 'obs-set-switch sm-col-pop-item' + (col.locked ? ' locked' : ''),
@@ -1868,7 +1868,7 @@ return baseclass.extend({
 					E('select', {
 							'id': 'sm-dash-poll-sel',
 							'class': 'obs-inp',
-							'style': 'padding:3px 8px;font-size:11.5px;min-width:92px;',
+							'style': 'padding:3px 8px;font-size:var(--obs-text-xs);min-width:92px;',
 							'title': 'Интервал обновления графиков и телеметрии',
 							'change': function(ev) {
 								applyPollIntervalMs(Number(ev.target.value) || 2000, true);

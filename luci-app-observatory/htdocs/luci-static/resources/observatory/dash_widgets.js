@@ -705,15 +705,15 @@ return baseclass.extend({
 								}, function() {
 									if (typeof onSelectIface === 'function') onSelectIface(i.name);
 								}), i.name),
-								i.logical ? E('span', { 'style': 'font-size:11px;color:var(--obs-text3);white-space:nowrap;' }, '(' + i.logical + ')') : null,
-								r.wifiSuffix ? E('span', { 'class': 'obs-mono', 'style': 'font-size:10.5px;color:var(--obs-text3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%;', 'title': r.wifiSuffix }, r.wifiSuffix) : null,
+								i.logical ? E('span', { 'style': 'font-size:var(--obs-text-xs);color:var(--obs-text3);white-space:nowrap;' }, '(' + i.logical + ')') : null,
+								r.wifiSuffix ? E('span', { 'class': 'obs-mono', 'style': 'font-size:var(--obs-text-2xs);color:var(--obs-text3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%;', 'title': r.wifiSuffix }, r.wifiSuffix) : null,
 								r.kindBadge,
 								r.spText ? pillEl('dim', r.spText + (i.duplex === 'half' ? ' HD' : '')) : null
 							])),
 							E('button', {
 								'type': 'button',
 								'class': 'obs-chip',
-								'style': 'padding:2px 8px;font-size:10px;flex-shrink:0;white-space:nowrap;',
+								'style': 'padding:2px 8px;font-size:var(--obs-text-2xs);flex-shrink:0;white-space:nowrap;',
 								'title': 'Добавить отдельный график для ' + i.name,
 								'click': function(ev) {
 									ev.stopPropagation();
@@ -729,7 +729,7 @@ return baseclass.extend({
 					refs.cells.stateBadge = stBadge;
 					return E('td', { 'data-label': colLbl, 'style': 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' }, utils.notNull([
 						stBadge,
-						i.master ? E('span', { 'class': 'obs-mono', 'style': 'font-size:10.5px;margin-left:5px;color:var(--obs-text3);' }, '→ ' + i.master) : null
+						i.master ? E('span', { 'class': 'obs-mono', 'style': 'font-size:var(--obs-text-2xs);margin-left:5px;color:var(--obs-text3);' }, '→ ' + i.master) : null
 					]));
 				}
 				if (colId === 'ip') {
@@ -993,7 +993,7 @@ return baseclass.extend({
 		function buildDashboardUplinkHealthBody(snap) {
 			var list = (snap && Array.isArray(snap.uplink_health)) ? snap.uplink_health : [];
 			if (!list.length) {
-				return [E('div', { 'class': 'obs-panel-body', 'style': 'color:var(--obs-text3);font-size:12px;text-align:center;' },
+				return [E('div', { 'class': 'obs-panel-body', 'style': 'color:var(--obs-text3);font-size:var(--obs-text-sm);text-align:center;' },
 					'Нет данных о здоровье WAN / VPN аплинков')];
 			}
 			return [E('div', { 'class': 'obs-zones', 'style': 'padding:12px 14px;margin-bottom:0;' }, list.map(function(u) {
@@ -1019,13 +1019,13 @@ return baseclass.extend({
 							])),
 							E('span', { 'class': 'obs-pill ' + srvBadgeCls }, srvStatusLbl)
 						]),
-						E('div', { 'class': 'obs-mono', 'style': 'font-size:11.5px;display:flex;flex-wrap:wrap;gap:8px;color:var(--obs-text2);' }, utils.notNull([
+						E('div', { 'class': 'obs-mono', 'style': 'font-size:var(--obs-text-xs);display:flex;flex-wrap:wrap;gap:8px;color:var(--obs-text2);' }, utils.notNull([
 							u.listen_port ? E('span', {}, 'Listen :' + u.listen_port) : null,
 							E('span', {}, 'Пиры: ' + (u.active_peers || 0) + '/' + (u.peer_count || 0)),
 							E('span', {}, 'Handshake: ' + utils.fmtHandshakeAge(u.latest_handshake_sec))
 						])),
 						((u.transfer_rx || 0) > 0 || (u.transfer_tx || 0) > 0)
-							? E('div', { 'class': 'obs-mono', 'style': 'font-size:10.5px;color:var(--obs-text3);' },
+							? E('div', { 'class': 'obs-mono', 'style': 'font-size:var(--obs-text-2xs);color:var(--obs-text3);' },
 								'↓' + utils.fmtBytes(u.transfer_rx || 0) + ' ↑' + utils.fmtBytes(u.transfer_tx || 0))
 							: null
 					]));
@@ -1056,23 +1056,23 @@ return baseclass.extend({
 						])),
 						E('span', { 'class': 'obs-pill ' + stPillCls, 'title': gwArpTitle || meta.statusLabel }, meta.statusLabel)
 					]),
-					E('div', { 'class': 'obs-mono', 'style': 'font-size:11.5px;display:flex;flex-wrap:wrap;gap:8px;color:var(--obs-text2);' }, utils.notNull([
+					E('div', { 'class': 'obs-mono', 'style': 'font-size:var(--obs-text-xs);display:flex;flex-wrap:wrap;gap:8px;color:var(--obs-text2);' }, utils.notNull([
 						E('span', {}, rttText),
 						lossEl,
-						u.gw_neigh_state ? E('span', { 'style': 'font-size:10.5px;color:var(--obs-text3);', 'title': gwArpTitle }, 'GW ARP: ' + u.gw_neigh_state) : null,
-						u.target_ip ? E('span', { 'style': 'font-size:10.5px;color:var(--obs-text3);' }, '→ ' + u.target_ip) : null
+						u.gw_neigh_state ? E('span', { 'style': 'font-size:var(--obs-text-2xs);color:var(--obs-text3);', 'title': gwArpTitle }, 'GW ARP: ' + u.gw_neigh_state) : null,
+						u.target_ip ? E('span', { 'style': 'font-size:var(--obs-text-2xs);color:var(--obs-text3);' }, '→ ' + u.target_ip) : null
 					])),
-					(!isIcmpFiltered && u.sli_samples != null && u.sli_samples > 1) ? E('div', { 'class': 'obs-mono', 'style': 'font-size:10.5px;display:flex;flex-wrap:wrap;gap:8px;color:var(--obs-text3);' }, utils.notNull([
+					(!isIcmpFiltered && u.sli_samples != null && u.sli_samples > 1) ? E('div', { 'class': 'obs-mono', 'style': 'font-size:var(--obs-text-2xs);display:flex;flex-wrap:wrap;gap:8px;color:var(--obs-text3);' }, utils.notNull([
 						E('span', { 'style': (u.sli_loss_pct > 0) ? 'color:var(--obs-amber);font-weight:700;' : '' }, 'SLI(' + u.sli_samples + '): Loss ' + (u.sli_loss_pct != null ? (u.sli_loss_pct + '%') : '—')),
 						u.sli_p95_ms != null ? E('span', {}, 'p95 ' + u.sli_p95_ms + 'ms') : null,
 						u.sli_jitter_ms != null ? E('span', { 'style': (u.sli_jitter_ms > 20) ? 'color:var(--obs-amber);font-weight:700;' : '' }, 'Jitter ' + u.sli_jitter_ms + 'ms') : null
 					])) : null,
-					meta.isVpn ? E('div', { 'class': 'obs-mono', 'style': 'font-size:11px;display:flex;flex-wrap:wrap;gap:8px;color:var(--obs-text3);' }, [
+					meta.isVpn ? E('div', { 'class': 'obs-mono', 'style': 'font-size:var(--obs-text-xs);display:flex;flex-wrap:wrap;gap:8px;color:var(--obs-text3);' }, [
 						E('span', {}, 'Пиры: ' + (u.active_peers || 0) + '/' + (u.peer_count || 0)),
 						E('span', {}, 'Handshake: ' + utils.fmtHandshakeAge(u.latest_handshake_sec))
 					]) : null,
 					(u.endpoint || (meta.isVpn && ((u.transfer_rx || 0) > 0 || (u.transfer_tx || 0) > 0)))
-						? E('div', { 'class': 'obs-mono', 'style': 'font-size:10.5px;color:var(--obs-text3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', 'title': u.endpoint || '' },
+						? E('div', { 'class': 'obs-mono', 'style': 'font-size:var(--obs-text-2xs);color:var(--obs-text3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', 'title': u.endpoint || '' },
 							(u.endpoint ? ('EP: ' + u.endpoint) : '') +
 							((u.transfer_rx || u.transfer_tx) ? ((u.endpoint ? ' · ' : '') + '↓' + utils.fmtBytes(u.transfer_rx || 0) + ' ↑' + utils.fmtBytes(u.transfer_tx || 0)) : ''))
 						: null
@@ -1157,7 +1157,7 @@ return baseclass.extend({
 		function buildKernelNetStrip(snap) {
 			var kn = (snap && snap.kernel_net) ? snap.kernel_net : null;
 			if (!kn) {
-				return E('div', { 'class': 'obs-mono', 'style': 'font-size:11px;color:var(--obs-text3);' }, 'Счётчики TCP-стека (/proc/net/snmp) ожидают первый сэмпл...');
+				return E('div', { 'class': 'obs-mono', 'style': 'font-size:var(--obs-text-xs);color:var(--obs-text3);' }, 'Счётчики TCP-стека (/proc/net/snmp) ожидают первый сэмпл...');
 			}
 			var rPct = Number(kn.retrans_pct || 0);
 			var ctPct = Number(kn.conntrack_pct || 0);
@@ -1207,7 +1207,7 @@ return baseclass.extend({
 				return els;
 			}
 			if (!td || !td.verdict) {
-				els.push(E('div', { 'class': 'obs-panel-body', 'style': 'color:var(--obs-text3);font-size:12px;' },
+				els.push(E('div', { 'class': 'obs-panel-body', 'style': 'color:var(--obs-text3);font-size:var(--obs-text-sm);' },
 					'Нажмите «Проверить L1 → L7» для быстрой локализации причины пропажи или деградации интернета.'));
 				return els;
 			}
@@ -1218,7 +1218,7 @@ return baseclass.extend({
 				E('span', { 'class': 'sev' }, vSev === 'crit' ? 'FAIL' : (vSev === 'warn' ? 'WARN' : 'OK')),
 				E('div', { 'style': 'flex:1;min-width:0;' }, utils.notNull([
 					E('div', { 'style': 'font-weight:600;color:var(--obs-text);' }, v.title || 'Результат проверки'),
-					v.detail ? E('div', { 'style': 'font-size:11.5px;color:var(--obs-text2);margin-top:2px;' }, v.detail) : null
+					v.detail ? E('div', { 'style': 'font-size:var(--obs-text-xs);color:var(--obs-text2);margin-top:2px;' }, v.detail) : null
 				]))
 			]));
 
@@ -1228,10 +1228,10 @@ return baseclass.extend({
 					var sCls = (st.status === 'ok') ? 'ok' : ((st.status === 'err') ? 'crit' : ((st.status === 'warn') ? 'warn' : 'dim'));
 					return E('div', { 'class': 'obs-zone', 'style': 'padding:8px 10px;background:var(--obs-bg2);' }, [
 						E('div', { 'style': 'display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px;' }, [
-							E('span', { 'style': 'font-weight:600;font-size:11.5px;color:var(--obs-text);' }, st.title || st.id),
+							E('span', { 'style': 'font-weight:600;font-size:var(--obs-text-xs);color:var(--obs-text);' }, st.title || st.id),
 							E('span', { 'class': 'obs-pill ' + sCls }, String(st.status || 'info').toUpperCase())
 						]),
-						E('div', { 'class': 'obs-mono', 'style': 'font-size:10.5px;color:var(--obs-text3);word-break:break-word;' }, st.summary || '—')
+						E('div', { 'class': 'obs-mono', 'style': 'font-size:var(--obs-text-2xs);color:var(--obs-text3);word-break:break-word;' }, st.summary || '—')
 					]);
 				})));
 			}
@@ -1244,7 +1244,7 @@ return baseclass.extend({
 					hopContent.push('Hop ' + hop.ttl + ': ' + (hop.ip || '*') + (hop.rtt_ms != null ? (' (' + hop.rtt_ms + 'ms)') : ''));
 					if (hop.reached) hopContent.push(' ', icons.svg('check', { class: 'obs-inline-icon' }));
 				});
-				els.push(E('div', { 'class': 'obs-mono', 'style': 'padding:0 14px 12px;font-size:11px;color:var(--obs-text3);' }, hopContent));
+				els.push(E('div', { 'class': 'obs-mono', 'style': 'padding:0 14px 12px;font-size:var(--obs-text-xs);color:var(--obs-text3);' }, hopContent));
 			}
 
 			return els;
@@ -1337,7 +1337,7 @@ return baseclass.extend({
 			var deduped = dedupeIncidents(combined).slice(0, 30);
 
 			if (!deduped.length) {
-				els.push(E('div', { 'class': 'obs-panel-body', 'style': 'color:var(--obs-text3);font-size:12px;text-align:center;' },
+				els.push(E('div', { 'class': 'obs-panel-body', 'style': 'color:var(--obs-text3);font-size:var(--obs-text-sm);text-align:center;' },
 					ctx.state.incidentsLoading
 						? 'Получение сетевых инцидентов и системного журнала...'
 						: (ctx.state.incidentsOnlyErr ? 'Ошибок и предупреждений по выбранному фильтру не найдено.' : 'Сетевых инцидентов и ошибок в журнале не зафиксировано.')));
@@ -1356,7 +1356,7 @@ return baseclass.extend({
 					E('span', { 'style': 'flex:1;min-width:0;word-break:break-word;' }, ev.message || ''),
 					entry.count > 1 ? E('span', {
 						'class': 'obs-pill dim',
-						'style': 'margin-left:auto;flex:none;font-size:10px;padding:1px 6px;',
+						'style': 'margin-left:auto;flex:none;font-size:var(--obs-text-2xs);padding:1px 6px;',
 						'title': 'Повторяющихся событий: ' + entry.count
 					}, '×' + entry.count) : null
 				]));
@@ -1464,7 +1464,7 @@ return baseclass.extend({
 			}).slice(0, 40);
 
 			if (!filtered.length) {
-				return [E('div', { 'style': 'padding:18px 14px;color:var(--obs-text3);font-size:12px;text-align:center;' },
+				return [E('div', { 'style': 'padding:18px 14px;color:var(--obs-text3);font-size:var(--obs-text-sm);text-align:center;' },
 					onlyImportant ? 'Важных алертов сейчас нет' : 'Событий и алертов пока нет')];
 			}
 
@@ -1472,7 +1472,7 @@ return baseclass.extend({
 				var ackBtn = (it.isDaemon && !it.acked && it.id != null) ? E('button', {
 					'type': 'button',
 					'class': 'obs-chip',
-					'style': 'margin-left:auto;padding:2px 8px;font-size:10px;flex:none;',
+					'style': 'margin-left:auto;padding:2px 8px;font-size:var(--obs-text-2xs);flex:none;',
 					'title': 'Подтвердить (Acknowledge) алерт',
 					'click': function(ev) {
 						ev.stopPropagation();
@@ -1482,7 +1482,7 @@ return baseclass.extend({
 
 				var countPill = (!it.isDaemon && it.count > 1) ? E('span', {
 					'class': 'obs-pill dim',
-					'style': 'margin-left:auto;flex:none;font-size:10px;padding:1px 6px;',
+					'style': 'margin-left:auto;flex:none;font-size:var(--obs-text-2xs);padding:1px 6px;',
 					'title': 'Повторяющихся событий: ' + it.count
 				}, '×' + it.count) : null;
 
@@ -1544,7 +1544,7 @@ return baseclass.extend({
 				return ((b.rx_bytes || 0) - (a.rx_bytes || 0)) || ((b.rx_bps || 0) - (a.rx_bps || 0));
 			});
 			if (!filtered.length) {
-				return [E('div', { 'class': 'obs-panel-body', 'style': 'color:var(--obs-text3);font-size:12px;text-align:center;' },
+				return [E('div', { 'class': 'obs-panel-body', 'style': 'color:var(--obs-text3);font-size:var(--obs-text-sm);text-align:center;' },
 					(sourceList && sourceList.length) ? 'Нет клиентов, соответствующих активному фильтру' : 'Пока не обнаружено активных клиентов')];
 			}
 
@@ -1602,11 +1602,11 @@ return baseclass.extend({
 				var displayName = c.hostname || c.name || c.ip || '—';
 
 				var rxSpeedEl = (c.rx_bps > 0)
-					? E('div', { 'style': 'font-size:10px;color:var(--obs-cyan);white-space:nowrap;line-height:1.25;' }, '↓ ' + utils.fmtBitsSpeed(c.rx_bps))
-					: E('div', { 'style': 'font-size:10px;color:var(--obs-text3);opacity:0.65;white-space:nowrap;line-height:1.25;' }, '—');
+					? E('div', { 'style': 'font-size:var(--obs-text-2xs);color:var(--obs-cyan);white-space:nowrap;line-height:1.25;' }, '↓ ' + utils.fmtBitsSpeed(c.rx_bps))
+					: E('div', { 'style': 'font-size:var(--obs-text-2xs);color:var(--obs-text3);opacity:0.65;white-space:nowrap;line-height:1.25;' }, '—');
 				var txSpeedEl = (c.tx_bps > 0)
-					? E('div', { 'style': 'font-size:10px;color:var(--obs-mint);white-space:nowrap;line-height:1.25;' }, '↑ ' + utils.fmtBitsSpeed(c.tx_bps))
-					: E('div', { 'style': 'font-size:10px;color:var(--obs-text3);opacity:0.65;white-space:nowrap;line-height:1.25;' }, '—');
+					? E('div', { 'style': 'font-size:var(--obs-text-2xs);color:var(--obs-mint);white-space:nowrap;line-height:1.25;' }, '↑ ' + utils.fmtBitsSpeed(c.tx_bps))
+					: E('div', { 'style': 'font-size:var(--obs-text-2xs);color:var(--obs-text3);opacity:0.65;white-space:nowrap;line-height:1.25;' }, '—');
 
 				return E('tr', buttonA11yAttrs({
 					'class': 'obs-talker-row',
@@ -1659,7 +1659,7 @@ return baseclass.extend({
 			]);
 
 			var footer = filtered.length > 7 ? E('div', { 'style': 'display:flex;justify-content:space-between;align-items:center;padding:8px 12px;border-top:1px solid var(--obs-line);' }, [
-				E('span', { 'class': 'obs-mono', 'style': 'font-size:11px;color:var(--obs-text3);' }, 'Показано ' + topClients.length + ' из ' + filtered.length),
+				E('span', { 'class': 'obs-mono', 'style': 'font-size:var(--obs-text-xs);color:var(--obs-text3);' }, 'Показано ' + topClients.length + ' из ' + filtered.length),
 				E('button', {
 					'type': 'button',
 					'class': 'obs-chip',
@@ -1745,7 +1745,7 @@ return baseclass.extend({
 				return (rankFn(b) - rankFn(a)) || (b.count - a.count);
 			}).slice(0, 7);
 			if (!topSvcs.length) {
-				return [E('div', { 'style': 'color:var(--obs-text3);font-size:12px;text-align:center;padding:8px 0;' },
+				return [E('div', { 'style': 'color:var(--obs-text3);font-size:var(--obs-text-sm);text-align:center;padding:8px 0;' },
 					hasFilter ? 'Нет потоков, соответствующих активному фильтру' : 'Активных сетевых потоков сейчас не обнаружено')];
 			}
 			var palette = [
@@ -1779,7 +1779,7 @@ return baseclass.extend({
 		function buildHistoryPanelBody(onRetryHistory) {
 			var retryFn = onRetryHistory || h.fetchHistory;
 			if (!ctx.state.historyData && ctx.state.historyLoading) {
-				return [E('div', { 'class': 'obs-panel-body', 'style': 'color:var(--obs-text3);font-size:12px;' },
+				return [E('div', { 'class': 'obs-panel-body', 'style': 'color:var(--obs-text3);font-size:var(--obs-text-sm);' },
 					'Чтение агрегированных интервалов с маршрутизатора...')];
 			}
 			if (ctx.state.historyError && !ctx.state.historyData) {
@@ -1875,7 +1875,7 @@ return baseclass.extend({
 
 			function buildTopList(items, kind) {
 				if (!items.length) {
-					return [E('div', { 'style': 'color:var(--obs-text3);font-size:11.5px;padding:6px 0;' }, 'Нет данных за период')];
+					return [E('div', { 'style': 'color:var(--obs-text3);font-size:var(--obs-text-xs);padding:6px 0;' }, 'Нет данных за период')];
 				}
 				var maxVal = 1;
 				items.forEach(function(it) {
@@ -2088,12 +2088,12 @@ return baseclass.extend({
 							renderTripletRow('Отрисовка графиков', chartDraw, 25)
 						])
 					]),
-					stageEntries.length ? E('div', { 'class': 'obs-mono', 'style': 'margin-top:8px;font-size:10.5px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;color:var(--obs-text3);' }, [
+					stageEntries.length ? E('div', { 'class': 'obs-mono', 'style': 'margin-top:8px;font-size:var(--obs-text-2xs);display:flex;flex-wrap:wrap;gap:6px;align-items:center;color:var(--obs-text3);' }, [
 						E('span', { 'style': 'font-weight:600;color:var(--obs-text2);' }, 'Этапы последнего getSnapshot:')
 					].concat(stageEntries.map(function(st) {
 						return pillEl(st.ms >= 150 ? 'warn' : 'dim', st.name + ': ' + fmtPerfMs(st.ms));
 					}))) : null,
-					E('div', { 'style': 'margin-top:6px;font-size:11px;color:var(--obs-text3);' }, dominantNote)
+					E('div', { 'style': 'margin-top:6px;font-size:var(--obs-text-xs);color:var(--obs-text3);' }, dominantNote)
 				]))
 			]);
 		}

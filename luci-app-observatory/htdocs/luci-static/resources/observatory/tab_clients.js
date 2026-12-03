@@ -309,14 +309,14 @@ function createClientsTab(ctx) {
 			if (c.doh_suspect) {
 				hostBadges.push(E('span', {
 					'class': 'obs-pill warn',
-					'style': 'margin-left:6px;font-size:9px;padding:1px 6px;',
+					'style': 'margin-left:6px;font-size:var(--obs-text-2xs);padding:1px 6px;',
 					'title': 'Обнаружены DoH/DoT или несопоставленные внешние потоки'
 				}, 'DoH'));
 			}
 			if (c.subnet_anomaly) {
 				hostBadges.push(E('span', {
 					'class': 'obs-pill warn',
-					'style': 'margin-left:6px;font-size:9px;padding:1px 6px;',
+					'style': 'margin-left:6px;font-size:var(--obs-text-2xs);padding:1px 6px;',
 					'title': c.anomaly_reason || 'IP вне ожидаемой подсети'
 				}, [icons.svg('alert', { class: 'obs-inline-icon' }), 'IP']));
 			}

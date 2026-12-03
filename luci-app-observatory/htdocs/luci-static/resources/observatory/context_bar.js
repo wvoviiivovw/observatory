@@ -274,7 +274,7 @@ return baseclass.extend({
 					wrap.appendChild(E('button', {
 						'type': 'button',
 						'class': 'obs-btn danger',
-						'style': 'padding:4px 10px;font-size:10.5px;',
+						'style': 'padding:4px 10px;font-size:var(--obs-text-2xs);',
 						'click': function(ev) {
 							if (ev && ev.stopPropagation) ev.stopPropagation();
 							clearPendingConfirm(key);
@@ -285,7 +285,7 @@ return baseclass.extend({
 					wrap.appendChild(E('button', {
 						'type': 'button',
 						'class': 'obs-btn ghost',
-						'style': 'padding:4px 10px;font-size:10.5px;',
+						'style': 'padding:4px 10px;font-size:var(--obs-text-2xs);',
 						'click': function(ev) {
 							if (ev && ev.stopPropagation) ev.stopPropagation();
 							clearPendingConfirm(key);
@@ -297,7 +297,7 @@ return baseclass.extend({
 					wrap.appendChild(E('button', {
 						'type': 'button',
 						'class': o.btnClass || o.cls || 'obs-btn danger',
-						'style': 'padding:4px 10px;font-size:10.5px;',
+						'style': 'padding:4px 10px;font-size:var(--obs-text-2xs);',
 						'title': o.title || '',
 						'click': function(ev) {
 							if (ev && ev.stopPropagation) ev.stopPropagation();

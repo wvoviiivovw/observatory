@@ -189,8 +189,8 @@ function buildInspectorContent() {
 			: null;
 		els.push(E('div', { 'class': 'sm-insp-head' }, [
 			E('div', {}, [
-				E('div', { 'style': 'font-weight:700;font-size:13px;' }, node.label || node.id),
-				E('div', { 'class': 'sm-mono', 'style': 'font-size:11px;color:var(--sm-text-secondary);' }, node.sub || node.kind)
+				E('div', { 'style': 'font-weight:700;font-size:var(--obs-text-md);' }, node.label || node.id),
+				E('div', { 'class': 'sm-mono', 'style': 'font-size:var(--obs-text-xs);color:var(--sm-text-secondary);' }, node.sub || node.kind)
 			]),
 			E('div', { 'style': 'display:flex;gap:4px;align-items:center;flex-wrap:wrap;' }, utils.notNull([wgHdrBadge, dohHdrBadge, stBadge]))
 		]));
@@ -211,7 +211,7 @@ function buildInspectorContent() {
 			var selfEntries = Object.keys(meta.selfIps).map(function(ip) {
 				return { ip: ip, bps: meta.selfIps[ip] };
 			}).sort(function(a, b) { return b.bps - a.bps; });
-			els.push(E('div', { 'style': 'margin-top:6px;font-weight:600;font-size:11.5px;' }, 'Исходные IP маршрутизатора (' + selfEntries.length + ')'));
+			els.push(E('div', { 'style': 'margin-top:6px;font-weight:600;font-size:var(--obs-text-xs);' }, 'Исходные IP маршрутизатора (' + selfEntries.length + ')'));
 			selfEntries.slice(0, 8).forEach(function(se) {
 				els.push(kv(se.ip, utils.fmtBitsSpeed(se.bps)));
 			});
@@ -365,7 +365,7 @@ function buildInspectorContent() {
 					}
 				}, 'Свернуть (24)') : null
 			])));
-			els.push(E('div', { 'style': 'margin-top:6px;font-weight:600;font-size:11.5px;' }, 'Скрытые клиенты (топ):'));
+			els.push(E('div', { 'style': 'margin-top:6px;font-weight:600;font-size:var(--obs-text-xs);' }, 'Скрытые клиенты (топ):'));
 			meta.hiddenClients.slice(0, 8).forEach(function(hc) {
 				els.push(E('div', { 'class': 'sm-insp-kv' }, [
 					E('span', { 'class': 'sm-clickable sm-mono', 'click': function() { ctx.state.filterClientIp = hc.ip; ctx.updateContextBar(); ctx.switchTab('connections'); } }, hc.hostname || hc.ip),
@@ -378,7 +378,7 @@ function buildInspectorContent() {
 			els.push(kv('Элементов в группе', meta.hiddenCount || meta.items.length));
 			if (meta.connsCount != null) els.push(kv('Активных потоков', meta.connsCount));
 			els.push(kv('Суммарный объём', '↓ ' + utils.fmtBytes(meta.rx_bytes || 0) + ' · ↑ ' + utils.fmtBytes(meta.tx_bytes || 0)));
-			els.push(E('div', { 'style': 'margin-top:6px;font-weight:600;font-size:11.5px;' }, 'В составе группы (топ):'));
+			els.push(E('div', { 'style': 'margin-top:6px;font-weight:600;font-size:var(--obs-text-xs);' }, 'В составе группы (топ):'));
 			meta.items.slice(0, 8).forEach(function(it) {
 				var lbl = it.label || it.ip || it.key || '—';
 				els.push(E('div', { 'class': 'sm-insp-kv' }, [
@@ -437,7 +437,7 @@ function buildInspectorContent() {
 
 				var polSelEl = E('select', {
 					'class': 'obs-inp',
-					'style': 'font-size:11px;padding:2px 6px;max-width:175px;'
+					'style': 'font-size:var(--obs-text-xs);padding:2px 6px;max-width:175px;'
 				}, polOpts);
 				polSelEl.addEventListener('change', function() {
 					var v = polSelEl.value || 'default';
@@ -532,11 +532,11 @@ function buildInspectorContent() {
 			var clShares = utils.computeUplinkShares(c.uplink_stats);
 			if (clShares.length) {
 				var devCols = { 'eth1': pal.total, 'awg0': pal.violet, 'warp': pal.rx, 'wg1': pal.cached };
-				els.push(E('div', { 'style': 'margin-top:8px;font-weight:600;font-size:11.5px;' }, 'Распределение по аплинкам'));
+				els.push(E('div', { 'style': 'margin-top:8px;font-weight:600;font-size:var(--obs-text-xs);' }, 'Распределение по аплинкам'));
 				clShares.forEach(function(sh) {
 					var bc = devCols[sh.dev] || pal.nodata;
 					els.push(E('div', { 'style': 'margin-top:4px;' }, [
-						E('div', { 'style': 'display:flex;justify-content:space-between;font-size:11px;', 'class': 'sm-mono' }, [
+						E('div', { 'style': 'display:flex;justify-content:space-between;font-size:var(--obs-text-xs);', 'class': 'sm-mono' }, [
 							E('span', { 'style': 'font-weight:600;' }, sh.dev + ' (' + sh.share + '%)'),
 							E('span', { 'style': 'color:var(--sm-text-secondary);' }, utils.fmtBitsSpeed(sh.bps) + ' · ' + utils.fmtBytes(sh.bytes) + (sh.conns ? (' · ' + sh.conns + ' соед.') : ''))
 						]),
@@ -585,7 +585,7 @@ function buildInspectorContent() {
 			}
 			if (topo.proxy && topo.proxy.detected) {
 				var tp = topo.proxy;
-				els.push(E('div', { 'class': 'sm-text-violet', 'style': 'margin-top:6px;font-weight:600;font-size:11.5px;' }, 'Прокси / Туннелирующий движок'));
+				els.push(E('div', { 'class': 'sm-text-violet', 'style': 'margin-top:6px;font-weight:600;font-size:var(--obs-text-xs);' }, 'Прокси / Туннелирующий движок'));
 				els.push(kv('Прокси', (tp.name || 'Proxy') + (tp.clash_api_reachable === false ? ' · API недоступен' : (tp.clash_api_reachable ? ' · API OK' : ''))));
 				if (tp.clash_api_url) els.push(kv('Clash API URL', tp.clash_api_url));
 				if (tp.active_connections != null) els.push(kv('Clash соед.', tp.active_connections));
@@ -640,7 +640,7 @@ function buildInspectorContent() {
 			return true;
 		}).slice(0, 6);
 
-		els.push(E('div', { 'style': 'margin-top:10px;font-weight:600;font-size:11.5px;' }, 'Активные потоки узла (' + relConns.length + ')'));
+		els.push(E('div', { 'style': 'margin-top:10px;font-weight:600;font-size:var(--obs-text-xs);' }, 'Активные потоки узла (' + relConns.length + ')'));
 		if (relConns.length) {
 			relConns.forEach(function(f) {
 				var pChain = f.proxy_chain || f.clash_chain || '';
@@ -668,13 +668,13 @@ function buildInspectorContent() {
 						E('span', { 'class': 'sm-mono', 'style': 'font-weight:600;overflow:hidden;text-overflow:ellipsis;max-width:168px;', 'title': f.domain || ipInfo.displayIp || '—' }, utils.middleTruncate(f.domain || ipInfo.displayIp || '—', 26)),
 						E('span', { 'class': 'sm-mono sm-text-rx' }, utils.fmtBitsSpeed((f.rx_bps || 0) + (f.tx_bps || 0)))
 					]),
-					E('div', { 'class': 'sm-mono', 'style': 'font-size:10.5px;color:var(--sm-text-secondary);' },
+					E('div', { 'class': 'sm-mono', 'style': 'font-size:var(--obs-text-2xs);color:var(--sm-text-secondary);' },
 						(f.client_name || f.client_ip || '—') + ' → ' + (f.egress_dev || (pChain ? ('proxy:' + pChain) : '—')) + ' · ' + (f.service || f.proto || '') + proxyInfo + fakeInfo + ulInfo),
 					flowBadges.length ? E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:4px;margin-top:2px;' }, flowBadges) : null
 				].filter(Boolean)));
 			});
 		} else {
-			els.push(E('div', { 'style': 'font-size:11px;color:var(--sm-text-secondary);padding:4px 0;' }, 'Нет активных потоков'));
+			els.push(E('div', { 'style': 'font-size:var(--obs-text-xs);color:var(--sm-text-secondary);padding:4px 0;' }, 'Нет активных потоков'));
 		}
 
 		// Quick contextual action buttons

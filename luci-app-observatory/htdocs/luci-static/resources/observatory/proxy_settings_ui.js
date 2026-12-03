@@ -153,7 +153,7 @@ var DNS_PRESETS = {
 function buildDnsInputWithPreset(draft, key, input) {
 	var presets = DNS_PRESETS[key] || [];
 	var select = E('select', {
-		'class': 'obs-inp obs-set-select',
+		'class': 'xui-select obs-inp obs-set-select',
 		'aria-label': 'Готовый пресет для ' + key,
 		'title': 'Выбор пресета меняет только существующее поле ' + key + '; для ручного значения используется Custom'
 	}, [E('option', { 'value': '' }, 'Custom / вручную')].concat(presets.map(function(p) {
@@ -174,11 +174,12 @@ function buildDnsInputWithPreset(draft, key, input) {
 function applyThemeToBackdrop(backdrop) {
 	if (!backdrop || typeof document === 'undefined') return;
 	var src = document.querySelector('.sm-wrap') || document.documentElement;
+	var rootEl = document.documentElement;
 	if (!src || typeof src.getAttribute !== 'function') return;
-	var theme = src.getAttribute('data-sm-theme') || (document.documentElement && document.documentElement.getAttribute('data-sm-theme'));
-	var mode = src.getAttribute('data-sm-mode') || (document.documentElement && document.documentElement.getAttribute('data-sm-mode'));
-	if (theme) backdrop.setAttribute('data-sm-theme', theme);
-	if (mode) backdrop.setAttribute('data-sm-mode', mode);
+	['data-sm-theme', 'data-sm-mode', 'data-sm-density', 'data-sm-font', 'data-sm-font-size'].forEach(function(attr) {
+		var val = src.getAttribute(attr) || (rootEl && rootEl.getAttribute(attr));
+		if (val) backdrop.setAttribute(attr, val);
+	});
 }
 
 function asStringArray(val, fallback) {
@@ -359,7 +360,7 @@ function buildProxyDevicesPanel(ctx, helpers) {
 		'id': 'sm-truba-devices-search',
 		'data-focus-key': 'truba-devices-search',
 		'type': 'search',
-		'class': 'xui-input obs-inp',
+		'class': 'xui-inp obs-inp',
 		'style': 'width:250px;max-width:100%;',
 		'placeholder': 'Поиск по имени, IP, MAC...',
 		'value': state.trubaDevicesSearch || ''
@@ -426,7 +427,7 @@ function buildProxyDevicesPanel(ctx, helpers) {
 	// Manual IP / MAC / CIDR policy creator
 	var manTargetIn = E('input', {
 		'type': 'text',
-		'class': 'xui-input obs-inp obs-mono',
+		'class': 'xui-inp obs-inp obs-mono',
 		'style': 'flex:1 1 220px;min-width:180px;',
 		'placeholder': 'IP, MAC или CIDR (напр. 192.168.1.50, 192.168.10.0/24)',
 		'value': state.trubaManPolTarget || ''
@@ -435,7 +436,7 @@ function buildProxyDevicesPanel(ctx, helpers) {
 
 	var manCommentIn = E('input', {
 		'type': 'text',
-		'class': 'xui-input obs-inp',
+		'class': 'xui-inp obs-inp',
 		'style': 'flex:1 1 160px;min-width:140px;',
 		'placeholder': 'Комментарий (напр. Apple TV)',
 		'value': state.trubaManPolComment || ''
@@ -571,7 +572,7 @@ function buildSetupWizardEl(ctx, helpers) {
 
 	var uriIn = E('input', {
 		'type': 'text',
-		'class': 'obs-inp obs-mono',
+		'class': 'xui-inp obs-inp obs-mono',
 		'placeholder': 'Шаг 1: Вставьте ссылку vless://, hysteria2://, trojan://, ss:// или URL подписки https://...',
 		'value': state.trubaWizInput || ''
 	});
@@ -966,7 +967,7 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 		onChange: function(next) { draft.enabled = next ? '1' : '0'; syncDirtyUi(); }
 	});
 
-	var interceptSel = E('select', { 'class': 'obs-inp obs-set-select' }, [
+	var interceptSel = E('select', { 'class': 'xui-select obs-inp obs-set-select' }, [
 		E('option', { 'value': 'tproxy', 'selected': draft.intercept_mode === 'tproxy' ? 'selected' : null }, 'TPROXY (nftables fwmark 0x1/0xff — минимум ОЗУ)'),
 		E('option', { 'value': 'tun', 'selected': draft.intercept_mode === 'tun' ? 'selected' : null }, 'TUN (виртуальный интерфейс — TCP/UDP)')
 	]);
@@ -974,13 +975,13 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 
 	var tunIfaceIn = E('input', {
 		'type': 'text',
-		'class': 'obs-inp obs-mono',
+		'class': 'xui-inp obs-inp obs-mono',
 		'placeholder': 'singtun0',
 		'value': draft.tun_iface
 	});
 	tunIfaceIn.addEventListener('input', function() { draft.tun_iface = tunIfaceIn.value; syncDirtyUi(); });
 
-	var tunStackSel = E('select', { 'class': 'obs-inp obs-set-select' }, [
+	var tunStackSel = E('select', { 'class': 'xui-select obs-inp obs-set-select' }, [
 		E('option', { 'value': 'mixed', 'selected': draft.tun_stack === 'mixed' ? 'selected' : null }, 'mixed (system TCP + gVisor UDP)'),
 		E('option', { 'value': 'system', 'selected': draft.tun_stack === 'system' ? 'selected' : null }, 'system (ядро Linux — меньше RAM)'),
 		E('option', { 'value': 'gvisor', 'selected': draft.tun_stack === 'gvisor' ? 'selected' : null }, 'gvisor (userspace стек)')
@@ -991,7 +992,7 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 		'type': 'number',
 		'id': 'sm-proxy-tproxy-port',
 		'data-focus-key': 'proxy-tproxy-port',
-		'class': 'obs-inp obs-px-input obs-px-mono',
+		'class': 'xui-inp obs-inp obs-mono',
 		'min': '1',
 		'max': '65535',
 		'aria-describedby': 'sm-proxy-tproxy-port-error',
@@ -1018,7 +1019,7 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 	var engineSel = E('select', {
 		'id': 'sm-proxy-engine',
 		'data-focus-key': 'proxy-engine',
-		'class': 'obs-inp obs-px-select obs-set-select'
+		'class': 'xui-select obs-inp obs-set-select'
 	}, [
 		E('option', { 'value': 'auto', 'selected': draft.engine === 'auto' ? 'selected' : null }, 'Автовыбор (sing-box-extended / podkop → sing-box)'),
 		E('option', { 'value': 'sing-box-extended', 'selected': draft.engine === 'sing-box-extended' ? 'selected' : null }, engineOptionLabel('sing-box-extended', 'sing-box-extended (XHTTP, REALITY, AmneziaWG)')),
@@ -1178,7 +1179,7 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 	});
 	renderEngineStatus();
 
-	var lowRamSel = E('select', { 'class': 'obs-inp obs-set-select' }, [
+	var lowRamSel = E('select', { 'class': 'xui-select obs-inp obs-set-select' }, [
 		E('option', { 'value': 'auto', 'selected': draft.low_ram_mode === 'auto' ? 'selected' : null }, 'Авто (включается при ОЗУ ≤ 128 МБ)'),
 		E('option', { 'value': '1', 'selected': draft.low_ram_mode === '1' ? 'selected' : null }, 'Принудительно Вкл (TPROXY + GOGC=20)'),
 		E('option', { 'value': '0', 'selected': draft.low_ram_mode === '0' ? 'selected' : null }, 'Выкл (полный профиль)')
@@ -1187,7 +1188,7 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 
 	var gomemIn = E('input', {
 		'type': 'text',
-		'class': 'obs-inp obs-mono',
+		'class': 'xui-inp obs-inp obs-mono',
 		'placeholder': '32MiB',
 		'value': draft.gomemlimit
 	});
@@ -1197,7 +1198,7 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 		'type': 'text',
 		'id': 'sm-proxy-clash-api-listen',
 		'data-focus-key': 'proxy-clash-api-listen',
-		'class': 'obs-inp obs-px-input obs-px-mono',
+		'class': 'xui-inp obs-inp obs-mono',
 		'placeholder': '127.0.0.1:9090',
 		'aria-describedby': 'sm-proxy-clash-listen-warning sm-proxy-clash-listen-error',
 		'value': draft.clash_api_listen
@@ -1218,7 +1219,7 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 
 	var clashSecretIn = E('input', {
 		'type': 'password',
-		'class': 'obs-inp obs-mono',
+		'class': 'xui-inp obs-inp obs-mono',
 		'placeholder': 'Пусто = без пароля',
 		'autocomplete': 'off',
 		'value': draft.clash_api_secret
@@ -1242,7 +1243,7 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 	var geoStorageSel = E('select', {
 		'id': 'sm-proxy-geo-storage',
 		'data-focus-key': 'proxy-geo-storage',
-		'class': 'obs-inp obs-px-select obs-set-select'
+		'class': 'xui-select obs-inp obs-set-select'
 	}, [
 		E('option', { 'value': 'tmp', 'selected': draft.geo_storage === 'tmp' ? 'selected' : null }, 'RAM tmpfs (/tmp/truba_proxy/geo — бережёт Flash)'),
 		E('option', { 'value': 'flash', 'selected': draft.geo_storage === 'flash' ? 'selected' : null }, 'Flash (/etc/truba_proxy/geo — персистентно)'),
@@ -1256,13 +1257,13 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 
 	var geoCustomDirIn = E('input', {
 		'type': 'text',
-		'class': 'obs-inp obs-mono',
+		'class': 'xui-inp obs-inp obs-mono',
 		'placeholder': '/mnt/usb/truba_geo',
 		'value': draft.geo_custom_dir
 	});
 	geoCustomDirIn.addEventListener('input', function() { draft.geo_custom_dir = geoCustomDirIn.value; syncDirtyUi(); });
 
-	var logLevelSel = E('select', { 'class': 'obs-inp obs-set-select' }, [
+	var logLevelSel = E('select', { 'class': 'xui-select obs-inp obs-set-select' }, [
 		{ v: 'trace', lbl: 'trace (макс. детализация)' },
 		{ v: 'debug', lbl: 'debug' },
 		{ v: 'info', lbl: 'info' },
@@ -1414,7 +1415,7 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 
 	var manualSourceIn = E('input', {
 		'type': 'text',
-		'class': 'xui-input obs-inp obs-mono',
+		'class': 'xui-inp obs-inp obs-mono',
 		'placeholder': 'Интерфейс вручную (br-guest, wg1)'
 	});
 	function addManualSourceIface() {

@@ -85,11 +85,12 @@ function formRow(label, control, hint) {
 function applyThemeToBackdrop(backdrop) {
 	if (!backdrop || typeof document === 'undefined') return;
 	var src = document.querySelector('.sm-wrap') || document.documentElement;
+	var rootEl = document.documentElement;
 	if (!src || typeof src.getAttribute !== 'function') return;
-	var theme = src.getAttribute('data-sm-theme') || (document.documentElement && document.documentElement.getAttribute('data-sm-theme'));
-	var mode = src.getAttribute('data-sm-mode') || (document.documentElement && document.documentElement.getAttribute('data-sm-mode'));
-	if (theme) backdrop.setAttribute('data-sm-theme', theme);
-	if (mode) backdrop.setAttribute('data-sm-mode', mode);
+	['data-sm-theme', 'data-sm-mode', 'data-sm-density', 'data-sm-font', 'data-sm-font-size'].forEach(function(attr) {
+		var val = src.getAttribute(attr) || (rootEl && rootEl.getAttribute(attr));
+		if (val) backdrop.setAttribute(attr, val);
+	});
 }
 
 function openModal(opts) {
@@ -1284,7 +1285,7 @@ function buildOutboundRow(ctx, helpers, ob, index) {
 		'click': function() { runOutboundTest(ctx, helpers, ob, false); }
 	}, icons.svg(testing ? 'spinner' : 'zap', { size: 14, class: testing ? 'obs-icon-spin' : '' }));
 	return E('tr', { 'class': enabled || builtin ? '' : 'obs-rule-off' }, [
-		E('td', {}, E('div', { 'class': 'xui-node-actions' }, [E('span', { 'class': 'sm-text-muted obs-mono' }, String(index))].concat(actions))),
+		E('td', { 'class': 'xui-col-tight' }, E('div', { 'class': 'xui-node-actions xui-cell-inline' }, [E('span', { 'class': 'xui-route-idx obs-mono' }, String(index))].concat(actions))),
 		E('td', {}, [E('strong', { 'class': 'xui-node-name', 'title': id }, name), E('div', { 'class': 'xui-node-meta' }, tags)]),
 		E('td', {}, E('span', { 'class': 'xui-tag addr', 'title': outboundAddress(ob) }, outboundAddress(ob))),
 		E('td', { 'class': 'obs-mono' }, exitIp ? (showExit ? exitIp : '•••.•••.•••.•••') : '—'),
@@ -1294,7 +1295,7 @@ function buildOutboundRow(ctx, helpers, ob, index) {
 			E('span', { 'class': 'down' }, '↓ ' + utils.fmtBytes(traffic.down))
 		]) : E('span', { 'class': 'sm-text-muted' }, '—')),
 		E('td', {}, delayEl),
-		E('td', {}, testBtn)
+		E('td', { 'class': 'xui-col-tight' }, testBtn)
 	]);
 }
 
@@ -1360,7 +1361,7 @@ function buildSubscriptionNodesCard(ctx, helpers, subNodes) {
 			'click': function() { runOutboundTest(ctx, helpers, target, false); }
 		}, icons.svg(testing ? 'spinner' : 'zap', { size: 14, class: testing ? 'obs-icon-spin' : '' }));
 		return E('tr', {}, [
-			E('td', { 'class': 'obs-mono sm-text-muted' }, String(idx + 1)),
+			E('td', { 'class': 'xui-col-tight obs-mono sm-text-muted' }, String(idx + 1)),
 			E('td', {}, [
 				E('strong', { 'class': 'xui-node-name', 'title': ref }, tagLabel),
 				E('div', { 'class': 'xui-node-meta' }, tags)
@@ -1371,7 +1372,7 @@ function buildSubscriptionNodesCard(ctx, helpers, subNodes) {
 				E('span', { 'class': 'down' }, '↓ ' + utils.fmtBytes(traffic.down))
 			]) : E('span', { 'class': 'sm-text-muted' }, '—')),
 			E('td', {}, renderDelayEl(testing, delay)),
-			E('td', {}, testBtn)
+			E('td', { 'class': 'xui-col-tight' }, testBtn)
 		]);
 	});
 
@@ -1387,12 +1388,12 @@ function buildSubscriptionNodesCard(ctx, helpers, subNodes) {
 		]),
 		E('div', { 'class': 'xui-table-wrap' }, E('table', { 'class': 'xui-table' }, [
 			E('thead', {}, E('tr', {}, [
-				E('th', {}, '#'),
+				E('th', { 'class': 'xui-col-tight' }, '#'),
 				E('th', {}, 'Тег'),
 				E('th', {}, 'Адрес'),
 				E('th', {}, 'Трафик'),
 				E('th', {}, 'Задержка'),
-				E('th', {}, 'Проверить')
+				E('th', { 'class': 'xui-col-tight' }, 'Проверить')
 			])),
 			E('tbody', {}, rows)
 		]))
@@ -1547,9 +1548,9 @@ function buildProxyNodesPanel(ctx, helpers) {
 	var rows = outbounds.map(function(ob, index) { return buildOutboundRow(ctx, h, ob, index + 1); });
 	container.appendChild(E('div', { 'class': 'xui-table-wrap' }, E('table', { 'class': 'xui-table' }, [
 		E('thead', {}, E('tr', {}, [
-			E('th', {}, '#'), E('th', {}, 'Тег'), E('th', {}, 'Адрес'),
-			E('th', {}, E('div', { 'class': 'xui-node-actions' }, ['Выход', eyeBtn])),
-			E('th', {}, 'Страна'), E('th', {}, 'Трафик'), E('th', {}, 'Задержка'), E('th', {}, 'Проверить')
+			E('th', { 'class': 'xui-col-tight' }, '#'), E('th', {}, 'Тег'), E('th', {}, 'Адрес'),
+			E('th', {}, E('div', { 'class': 'xui-node-actions xui-cell-inline' }, ['Выход', eyeBtn])),
+			E('th', {}, 'Страна'), E('th', {}, 'Трафик'), E('th', {}, 'Задержка'), E('th', { 'class': 'xui-col-tight' }, 'Проверить')
 		])),
 		E('tbody', {}, rows)
 	])));

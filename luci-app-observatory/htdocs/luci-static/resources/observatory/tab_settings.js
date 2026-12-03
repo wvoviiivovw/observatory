@@ -18,7 +18,7 @@ return baseclass.extend({
 					E('span', { 'class': 'sev' }, sevTag),
 					E('div', { 'style': 'flex:1;min-width:0;display:flex;flex-direction:column;gap:4px;' }, utils.notNull([
 						title ? E('div', { 'style': 'font-weight:600;color:var(--obs-text);' }, title) : null,
-						body ? E('div', { 'style': 'font-size:12px;color:var(--obs-text2);' }, body) : null,
+						body ? E('div', { 'style': 'font-size:var(--obs-text-sm);color:var(--obs-text2);' }, body) : null,
 						(actions && actions.length) ? E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:6px;margin-top:4px;' }, actions) : null
 					]))
 				])
@@ -121,7 +121,7 @@ return baseclass.extend({
 			var cs = info.clash_status || snapDiag.clash_status || (ctx.state.proxyData && ctx.state.proxyData.status) || null;
 			if (!cs || (!cs.detected && !cs.reachable && !cs.api_url)) {
 				return E('div', { 'class': 'obs-set-clash-bar' }, [
-					E('strong', { 'style': 'font-size:12px;color:var(--obs-text);' }, 'Clash / Mihomo API:'),
+					E('strong', { 'style': 'font-size:var(--obs-text-sm);color:var(--obs-text);' }, 'Clash / Mihomo API:'),
 					E('span', { 'class': 'obs-pill dim' }, 'Не обнаружен на маршрутизаторе')
 				]);
 			}
@@ -136,7 +136,7 @@ return baseclass.extend({
 			var engineLbl = [cs.engine, cs.pkg].filter(Boolean).join(' / ') || 'Clash';
 			var uiUrl = (cs.reachable || cs.api_url) ? utils.resolveZashboardUrl(cs) : '';
 			return E('div', { 'class': 'obs-set-clash-bar' }, utils.notNull([
-				E('strong', { 'style': 'font-size:12px;color:var(--obs-text);' }, 'Clash / Mihomo API:'),
+				E('strong', { 'style': 'font-size:var(--obs-text-sm);color:var(--obs-text);' }, 'Clash / Mihomo API:'),
 				E('span', { 'class': 'obs-pill violet' }, engineLbl),
 				stBadge,
 				cs.api_url ? E('span', { 'class': 'obs-pill info' }, cs.api_url) : null,
@@ -154,7 +154,7 @@ return baseclass.extend({
 						ctx.switchTab('proxy');
 					}
 				}, 'Вкладка Proxy') : null,
-				cs.error ? E('span', { 'class': 'obs-mono', 'style': 'font-size:11px;color:var(--obs-text3);' }, String(cs.error)) : null
+				cs.error ? E('span', { 'class': 'obs-mono', 'style': 'font-size:var(--obs-text-xs);color:var(--obs-text3);' }, String(cs.error)) : null
 			]));
 		}
 
@@ -164,8 +164,9 @@ return baseclass.extend({
 				var curTheme = styles.normalizeThemeId ? styles.normalizeThemeId(ctx.state.uiTheme) : (ctx.state.uiTheme || 'calm-slate');
 				var btns = themeListEl.querySelectorAll('[data-theme-id]');
 				for (var ti = 0; ti < btns.length; ti++) {
-					var tid = btns[ti].getAttribute('data-theme-id');
-					btns[ti].setAttribute('aria-pressed', tid === curTheme ? 'true' : 'false');
+					var isAct = btns[ti].getAttribute('data-theme-id') === curTheme;
+					btns[ti].setAttribute('aria-pressed', isAct ? 'true' : 'false');
+					if (btns[ti].classList) btns[ti].classList.toggle('is-active', isAct);
 				}
 			}
 			var densityListEl = document.getElementById('sm-set-density-seg');
@@ -177,11 +178,30 @@ return baseclass.extend({
 					dBtns[di].setAttribute('aria-pressed', did === curDensity ? 'true' : 'false');
 				}
 			}
+			var fontListEl = document.getElementById('sm-set-font-seg');
+			if (fontListEl) {
+				var curFont = styles.normalizeFontId ? styles.normalizeFontId(ctx.state.uiFont) : (ctx.state.uiFont || 'inter');
+				var fBtns = fontListEl.querySelectorAll('[data-font-id]');
+				for (var fi = 0; fi < fBtns.length; fi++) {
+					var fid = fBtns[fi].getAttribute('data-font-id');
+					fBtns[fi].setAttribute('aria-pressed', fid === curFont ? 'true' : 'false');
+				}
+			}
+			var fontSizeListEl = document.getElementById('sm-set-fontsize-seg');
+			if (fontSizeListEl) {
+				var curSize = styles.normalizeFontSizeId ? styles.normalizeFontSizeId(ctx.state.uiFontSize) : (ctx.state.uiFontSize || 'md');
+				var sBtns = fontSizeListEl.querySelectorAll('[data-fontsize-id]');
+				for (var si = 0; si < sBtns.length; si++) {
+					var sid = sBtns[si].getAttribute('data-fontsize-id');
+					sBtns[si].setAttribute('aria-pressed', sid === curSize ? 'true' : 'false');
+				}
+			}
 			setSwitchState(document.getElementById('sm-set-fullscreen'), ctx.state.obsFullscreen !== false, 'Включён', 'Выключен');
 			setSwitchState(document.getElementById('sm-set-smooth'), !!ctx.state.chartSmoothAnim, 'Вкл (60 FPS)', 'Выкл');
 			setSwitchState(document.getElementById('sm-set-anim'), ctx.state.obsAnim !== false, 'Включены', 'Отключены');
 			setSwitchState(document.getElementById('sm-set-ticker'), ctx.state.showTicker !== false, 'Показана', 'Скрыта');
 			setSwitchState(document.getElementById('sm-set-alerts'), ctx.state.showAlerts !== false, 'Показаны', 'Скрыты');
+			setSwitchState(document.getElementById('sm-set-notify-auto'), ctx.state.notifyAutoDismiss !== false, 'Вкл', 'Выкл');
 			setSwitchState(document.getElementById('sm-set-live'), !ctx.state.paused, 'Активны', 'На паузе');
 
 			var pollSel = document.getElementById('sm-set-poll');
@@ -437,11 +457,6 @@ return baseclass.extend({
 			// ==================== Section 1: Оформление и интерфейс ====================
 			var curThemeId = styles.normalizeThemeId ? styles.normalizeThemeId(ctx.state.uiTheme) : (ctx.state.uiTheme || 'calm-slate');
 			var allThemes = (styles.THEMES || []).slice();
-			allThemes.sort(function(a, b) {
-				if (a && a.id === 'calm-slate') return -1;
-				if (b && b.id === 'calm-slate') return 1;
-				return 0;
-			});
 			var themeGridEl = null;
 
 			function makeThemeCard(th) {
@@ -449,48 +464,47 @@ return baseclass.extend({
 				var isLight = th.mode === 'light';
 				var swatches = (th.swatches || []).slice(0, 4);
 				var swEls = swatches.map(function(col) {
-					return E('i', {
-						'style': 'display:inline-block;width:9px;height:9px;border-radius:50%;background:' + col + ';border:1px solid var(--obs-line2);flex:none;'
-					});
+					return E('i', { 'style': 'background:' + col + ';' });
 				});
 				var label = th.shortName || th.name || th.id;
+				var modeLbl = isLight ? 'Светлая' : 'Тёмная';
 				var fullTitle = (th.name || label) + (th.desc ? (' — ' + th.desc) : '');
 				return E('button', {
 					'type': 'button',
-					'class': 'obs-set-theme-card obs-theme-card',
-					'style': 'padding:7px 9px;gap:5px;border-radius:8px;min-height:0;',
+					'class': 'obs-theme-card' + (isAct ? ' is-active' : ''),
 					'data-theme': th.id,
 					'data-theme-id': th.id,
 					'title': fullTitle,
-					'aria-label': label + (isLight ? ' (светлая)' : ' (тёмная)'),
+					'aria-label': label + ' (' + modeLbl.toLowerCase() + ')',
 					'aria-pressed': isAct ? 'true' : 'false',
 					'click': function() {
 						var applied = ctx.setUiTheme ? ctx.setUiTheme(th.id) : styles.applyTheme(th.id, ctx.root);
 						if (themeGridEl) {
-							var btns = themeGridEl.querySelectorAll('[data-theme-id]');
+							var btns = themeListElButtons(themeGridEl);
 							for (var i = 0; i < btns.length; i++) {
-								btns[i].setAttribute('aria-pressed', btns[i].getAttribute('data-theme-id') === applied ? 'true' : 'false');
+								var activeNow = btns[i].getAttribute('data-theme-id') === applied;
+								btns[i].setAttribute('aria-pressed', activeNow ? 'true' : 'false');
+								if (btns[i].classList) btns[i].classList.toggle('is-active', activeNow);
 							}
 						}
 					}
 				}, [
-					E('div', { 'style': 'display:flex;align-items:center;justify-content:space-between;gap:6px;width:100%;' }, [
-						E('span', { 'class': 'obs-theme-swatches', 'style': 'display:inline-flex;align-items:center;gap:3px;', 'aria-hidden': 'true' }, swEls),
-						E('span', {
-							'class': 'obs-theme-mode',
-							'style': 'font-size:10px;line-height:1;color:var(--obs-text3);opacity:0.85;flex:none;',
-							'aria-hidden': 'true'
-						}, isLight ? '☀' : '☾')
+					E('span', { 'class': 'obs-theme-card-bar', 'aria-hidden': 'true' }, swEls),
+					E('span', { 'class': 'obs-theme-card-head' }, [
+						E('span', { 'class': 'obs-theme-card-name' }, label),
+						E('span', { 'class': 'obs-theme-card-mode' }, modeLbl),
+						E('span', { 'class': 'obs-theme-card-check', 'aria-hidden': 'true' }, icons.svg('check', { size: 14 }))
 					]),
-					E('span', {
-						'class': 'obs-theme-name',
-						'style': 'display:block;font-size:11.5px;font-weight:600;color:var(--obs-text);line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;width:100%;'
-					}, label)
+					th.desc ? E('span', { 'class': 'obs-theme-card-desc' }, th.desc) : null
 				]);
 			}
 
+			function themeListElButtons(container) {
+				return container && container.querySelectorAll ? container.querySelectorAll('[data-theme-id]') : [];
+			}
+
 			themeGridEl = E('div', {
-				'class': 'obs-theme-grid obs-theme-grid-compact',
+				'class': 'obs-theme-grid',
 				'id': 'theme-list'
 			}, allThemes.map(makeThemeCard));
 
@@ -562,6 +576,21 @@ return baseclass.extend({
 				}
 			});
 
+			var notifyAutoSw = makeSwitchBtn({
+				id: 'sm-set-notify-auto',
+				checked: ctx.state.notifyAutoDismiss !== false,
+				onLabel: 'Вкл',
+				offLabel: 'Выкл',
+				onChange: function(next) {
+					if (ctx.setNotifyAutoDismiss) ctx.setNotifyAutoDismiss(next);
+					else {
+						ctx.state.notifyAutoDismiss = next;
+						if (styles.setNotifyAutoDismiss) styles.setNotifyAutoDismiss(next);
+					}
+					syncBrowserPrefControls();
+				}
+			});
+
 			var sankeyScaleSel = E('select', {
 				'id': 'sm-set-sankey',
 				'class': 'obs-inp obs-set-select',
@@ -604,20 +633,88 @@ return baseclass.extend({
 				}, d.name || d.id);
 			}));
 
+			var curFontId = styles.normalizeFontId ? styles.normalizeFontId(ctx.state.uiFont) : (ctx.state.uiFont || 'inter');
+			var fontList = (styles.FONTS && styles.FONTS.length)
+				? styles.FONTS
+				: [
+					{ id: 'inter', name: 'Inter (стандарт)' },
+					{ id: 'system', name: 'Системный (OS)' },
+					{ id: 'mono', name: 'JetBrains Mono' }
+				];
+			var fontSegEl = E('div', { 'id': 'sm-set-font-seg', 'class': 'obs-density-seg', 'role': 'group', 'aria-label': 'Шрифт интерфейса' }, fontList.map(function(f) {
+				return E('button', {
+					'type': 'button',
+					'class': 'obs-chip',
+					'data-font-id': f.id,
+					'aria-pressed': f.id === curFontId ? 'true' : 'false',
+					'title': f.desc || '',
+					'click': function() {
+						if (ctx.setUiFont) ctx.setUiFont(f.id);
+						else {
+							ctx.state.uiFont = f.id;
+							if (styles.applyFont) styles.applyFont(f.id, ctx.root);
+						}
+						syncBrowserPrefControls();
+					}
+				}, f.name || f.id);
+			}));
+
+			var curFontSizeId = styles.normalizeFontSizeId ? styles.normalizeFontSizeId(ctx.state.uiFontSize) : (ctx.state.uiFontSize || 'md');
+			var fontSizeList = (styles.FONT_SIZES && styles.FONT_SIZES.length)
+				? styles.FONT_SIZES
+				: [
+					{ id: 'sm', name: 'Мелкий', pct: '90%' },
+					{ id: 'md', name: 'Обычный', pct: '100%' },
+					{ id: 'lg', name: 'Крупный', pct: '112%' },
+					{ id: 'xl', name: 'Максимум', pct: '124%' }
+				];
+			var fontSizeSegEl = E('div', { 'id': 'sm-set-fontsize-seg', 'class': 'obs-density-seg', 'role': 'group', 'aria-label': 'Размер шрифта' }, fontSizeList.map(function(s) {
+				return E('button', {
+					'type': 'button',
+					'class': 'obs-chip',
+					'data-fontsize-id': s.id,
+					'aria-pressed': s.id === curFontSizeId ? 'true' : 'false',
+					'title': s.desc || '',
+					'click': function() {
+						if (ctx.setUiFontSize) ctx.setUiFontSize(s.id);
+						else {
+							ctx.state.uiFontSize = s.id;
+							if (styles.applyFontSize) styles.applyFontSize(s.id, ctx.root);
+						}
+						syncBrowserPrefControls();
+					}
+				}, s.name + (s.pct ? (' · ' + s.pct) : ''));
+			}));
+
 			var secUi = E('section', { 'class': 'obs-panel obs-set-section', 'data-set-cat': 'ui', 'id': 'obs-set-sec-ui' }, [
 				E('div', { 'class': 'obs-panel-head' }, [
 					E('span', { 'class': 'obs-label' }, 'Оформление и интерфейс')
 				]),
 				makeSettingRow(
 					'Тема оформления',
-					null,
+					'Четыре сдержанные универсальные темы (2 тёмные и 2 светлые) с синхронизацией в Lite UI.',
 					themeGridEl,
 					{ stacked: true }
 				),
 				makeSettingRow(
 					'Плотность интерфейса',
-					'Уменьшает отступы карточек, высоту шапки, таблиц и графиков — больше информации помещается на одном экране.',
+					'Регулирует отступы карточек, высоту шапки, кнопок, инпутов и таблиц во всех вкладках, включая Proxy.',
 					densitySegEl
+				),
+				makeSettingRow(
+					'Шрифт интерфейса',
+					'Выбор гарнитуры для основного текста интерфейса (технические поля, IP и порты остаются в моноширинном начертании).',
+					fontSegEl
+				),
+				makeSettingRow(
+					'Размер шрифта',
+					'Масштабирует размер текста по всему интерфейсу независимо от плотности.',
+					fontSizeSegEl
+				),
+				makeSettingRow(
+					'Автоскрытие уведомлений',
+					'Автоматически скрывает всплывающие уведомления OpenWrt / LuCI через 4.5–8.5 с (пауза при наведении).',
+					notifyAutoSw
 				),
 				makeSettingRow(
 					'Полноэкранный режим в LuCI',
@@ -719,8 +816,9 @@ return baseclass.extend({
 						'sm_dash_charts_v1', 'sm_dash_cols_v1', 'sm_dash_tall_v1', 'sm_topo_tall_v1',
 						'sm_iface_cols_v1', 'sm_iface_sort_v1', 'sm_dash_smooth_v1',
 						'sm_dash_svc_mode_v1', 'sm_dns_summary_v1', 'sm_sankey_scale_v1', 'sm_limit_unit_v1',
-						'sm_poll_ms_v1', 'sm_theme_v1', 'sm_ui_density_v1', 'obs_fullscreen_v1', 'obs_anim_v1',
-						'sm_show_ticker_v1', 'sm_show_alerts_v1'
+						'sm_poll_ms_v1', 'sm_theme_v1', 'sm_ui_theme_v1', 'sm_ui_density_v1', 'sm_ui_font_v1', 'sm_ui_font_size_v1',
+						'obs_fullscreen_v1', 'obs_anim_v1',
+						'sm_show_ticker_v1', 'sm_show_alerts_v1', 'sm_notify_auto_v1'
 					].forEach(function(k) {
 						try { if (window.localStorage) window.localStorage.removeItem(k); } catch (e) {}
 					});
@@ -729,6 +827,12 @@ return baseclass.extend({
 					else styles.applyTheme(defaultTheme, ctx.root);
 					if (ctx.setUiDensity) ctx.setUiDensity('normal');
 					else if (styles.applyDensity) styles.applyDensity('normal', ctx.root);
+					if (ctx.setUiFont) ctx.setUiFont('inter');
+					else if (styles.applyFont) styles.applyFont('inter', ctx.root);
+					if (ctx.setUiFontSize) ctx.setUiFontSize('md');
+					else if (styles.applyFontSize) styles.applyFontSize('md', ctx.root);
+					if (ctx.setNotifyAutoDismiss) ctx.setNotifyAutoDismiss(true);
+					else if (styles.setNotifyAutoDismiss) styles.setNotifyAutoDismiss(true);
 					if (ctx.setObsFullscreen) ctx.setObsFullscreen(true);
 					if (ctx.setObsAnim) ctx.setObsAnim(true);
 					if (ctx.setShowTicker) ctx.setShowTicker(true);
@@ -1028,16 +1132,16 @@ return baseclass.extend({
 						var list = grouped[gKey];
 						if (!list || !list.length) return;
 						rows.push(E('tr', { 'style': 'background:var(--obs-bg2);' }, [
-							E('td', { 'colspan': '4', 'style': 'font-family:var(--obs-sans);font-weight:700;font-size:11.5px;padding:7px 12px;color:var(--obs-text);' }, PKG_GROUP_LABELS[gKey] || gKey)
+							E('td', { 'colspan': '4', 'style': 'font-family:var(--obs-sans);font-weight:700;font-size:var(--obs-text-xs);padding:7px 12px;color:var(--obs-text);' }, PKG_GROUP_LABELS[gKey] || gKey)
 						]));
 						list.forEach(function(comp) {
 							var ok = !!comp.runtime_ok;
 							var statusBadge = E('span', { 'class': 'obs-pill ' + (ok ? 'ok' : 'warn') }, ok ? 'Установлен' : 'Не установлен');
-							var detailEl = comp.runtime_detail ? E('div', { 'class': 'obs-mono', 'style': 'font-size:10.5px;margin-top:3px;color:var(--obs-text3);' }, String(comp.runtime_detail)) : null;
+							var detailEl = comp.runtime_detail ? E('div', { 'class': 'obs-mono', 'style': 'font-size:var(--obs-text-2xs);margin-top:3px;color:var(--obs-text3);' }, String(comp.runtime_detail)) : null;
 
 							var actionEl;
 							if (ok) {
-								actionEl = E('span', { 'style': 'font-family:var(--obs-sans);font-size:11.5px;color:var(--obs-text3);' }, 'Готово');
+								actionEl = E('span', { 'style': 'font-family:var(--obs-sans);font-size:var(--obs-text-xs);color:var(--obs-text3);' }, 'Готово');
 							} else if (comp.one_click_safe && pkgMgr !== 'none') {
 								actionEl = E('button', {
 									'type': 'button',
@@ -1048,23 +1152,23 @@ return baseclass.extend({
 							} else if (!comp.one_click_safe) {
 								var cmd = comp.manual_cmd || (pkgMgr === 'apk' ? comp.manual_cmd_apk : comp.manual_cmd_opkg) || '';
 								actionEl = cmd ? E('div', { 'style': 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;' }, [
-									E('code', { 'class': 'obs-mono', 'style': 'font-size:10.5px;padding:2px 6px;border-radius:4px;background:var(--obs-bg2);border:1px solid var(--obs-line);' }, cmd),
+									E('code', { 'class': 'obs-mono', 'style': 'font-size:var(--obs-text-2xs);padding:2px 6px;border-radius:4px;background:var(--obs-bg2);border:1px solid var(--obs-line);' }, cmd),
 									E('button', {
 										'type': 'button',
 										'class': 'obs-chip',
 										'click': function() { copyCmdToClipboard(cmd); }
 									}, 'Копировать')
-								]) : E('span', { 'style': 'font-family:var(--obs-sans);font-size:11px;color:var(--obs-text3);' }, 'Ручная установка');
+								]) : E('span', { 'style': 'font-family:var(--obs-sans);font-size:var(--obs-text-xs);color:var(--obs-text3);' }, 'Ручная установка');
 							} else {
-								actionEl = E('span', { 'style': 'font-family:var(--obs-sans);font-size:11px;color:var(--obs-text3);' }, 'Нет apk/opkg');
+								actionEl = E('span', { 'style': 'font-family:var(--obs-sans);font-size:var(--obs-text-xs);color:var(--obs-text3);' }, 'Нет apk/opkg');
 							}
 
 							rows.push(E('tr', {}, [
 								E('td', { 'class': 'h', 'style': 'vertical-align:top;' }, [
-									E('div', { 'style': 'font-family:var(--obs-sans);font-weight:600;font-size:12px;' }, comp.title || comp.label || comp.pkg),
-									E('div', { 'class': 'obs-mono', 'style': 'font-size:10.5px;color:var(--obs-text3);font-weight:400;' }, comp.pkg || '')
+									E('div', { 'style': 'font-family:var(--obs-sans);font-weight:600;font-size:var(--obs-text-sm);' }, comp.title || comp.label || comp.pkg),
+									E('div', { 'class': 'obs-mono', 'style': 'font-size:var(--obs-text-2xs);color:var(--obs-text3);font-weight:400;' }, comp.pkg || '')
 								]),
-								E('td', { 'style': 'font-family:var(--obs-sans);vertical-align:top;font-size:12px;white-space:normal;' }, comp.desc || ''),
+								E('td', { 'style': 'font-family:var(--obs-sans);vertical-align:top;font-size:var(--obs-text-sm);white-space:normal;' }, comp.desc || ''),
 								E('td', { 'style': 'vertical-align:top;' }, utils.notNull([statusBadge, detailEl])),
 								E('td', { 'style': 'vertical-align:top;' }, actionEl)
 							]));
@@ -1087,7 +1191,7 @@ return baseclass.extend({
 				if (ctx.state.sysPackagesLog) {
 					bodyChildren.push(E('div', { 'style': 'padding:10px 14px 12px;border-top:1px solid var(--obs-line);' }, [
 						E('div', { 'style': 'display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;' }, [
-							E('strong', { 'style': 'font-size:12px;' }, 'Журнал установки пакетов'),
+							E('strong', { 'style': 'font-size:var(--obs-text-sm);' }, 'Журнал установки пакетов'),
 							E('button', {
 								'type': 'button',
 								'class': 'obs-chip',
@@ -1099,7 +1203,7 @@ return baseclass.extend({
 						]),
 						E('pre', {
 							'class': 'obs-mono',
-							'style': 'margin:0;padding:8px 10px;border-radius:6px;background:var(--obs-bg0);border:1px solid var(--obs-line);font-size:11px;line-height:1.4;max-height:220px;overflow:auto;white-space:pre-wrap;word-break:break-word;'
+							'style': 'margin:0;padding:8px 10px;border-radius:6px;background:var(--obs-bg0);border:1px solid var(--obs-line);font-size:var(--obs-text-xs);line-height:1.4;max-height:220px;overflow:auto;white-space:pre-wrap;word-break:break-word;'
 						}, String(ctx.state.sysPackagesLog))
 					]));
 				}

@@ -30,6 +30,11 @@
       "id": "filter",
       "title": "Фильтрация и торренты",
       "desc": "Блокировка рекламы и прямой пропуск торрент-трафика"
+    },
+    {
+      "id": "tachyon",
+      "title": "Tachyon (Dushnilin)",
+      "desc": "Списки сервисов, доменов и подсетей из репозитория Dushnilin/tachyon-lists"
     }
   ],
   "items": [
@@ -150,7 +155,9 @@
       "desc": "Текстовые каналы, голосовые серверы и медиапотоки Discord",
       "format": "binary",
       "default_action": "route",
-      "suggested_ports": ["50000-50100"],
+      "suggested_ports": [
+        "50000-50100"
+      ],
       "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-discord.srs",
       "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-discord.srs"
     },
@@ -453,6 +460,1562 @@
       "default_action": "direct",
       "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-category-bittorrent.srs",
       "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-category-bittorrent.srs"
+    },
+    {
+      "id": "tachyon_russia_inside",
+      "category": "tachyon",
+      "title": "Tachyon: Россия (внутри) — сводный набор регионально ограниченных в РФ ресурсов",
+      "desc": "[Маршрут: В Прокси / VPN или Desync] Главный сводный список селективной маршрутизации внутри России: объединяет региональные базы доменов, списки Re:filter, Antifilter и популярные зарубежные сервисы, ограничившие доступ для российских IP.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/russia_inside.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/russia_inside.srs"
+    },
+    {
+      "id": "tachyon_geoblock",
+      "category": "tachyon",
+      "title": "Tachyon: Геоблок — зарубежные сервисы, закрывшие доступ с российских IP",
+      "desc": "[Маршрут: Только в Прокси / VPN — геоблок по IP] Единая база из 150+ иностранных платформ, SaaS, банков и облаков, возвращающих ошибку 403 / Unavailable in your region из РФ: PayPal, Wise, Revolut, Notion, Canva, Trello, Jira, Atlassian, Zoom, Intel, Dell, Broadcom, VMware, Coursera, Udemy, JetBrains, GitLab, Adobe, Autodesk, Grammarly, Medium, Docker, DigiCert и др.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/geoblock.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/geoblock.srs"
+    },
+    {
+      "id": "tachyon_block",
+      "category": "tachyon",
+      "title": "Tachyon: Базовый региональный список (block) — домены с прямыми сетевыми ограничениями",
+      "desc": "[Маршрут: В Прокси / VPN или Desync] Сайты и внешние веб-ресурсы из базовой региональной выгрузки, недоступные при прямом подключении через локальных провайдеров.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/block.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/block.srs"
+    },
+    {
+      "id": "tachyon_ru_blocked",
+      "category": "tachyon",
+      "title": "Tachyon: Региональный список RU (очищенный) — актуальные домены с ограниченным доступом",
+      "desc": "[Маршрут: В Прокси / VPN или Desync] Очищенный и дедуплицированный список реально действующих доменов с региональными ограничениями в РФ (без неактивных и устаревших записей).",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/ru_blocked.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/ru_blocked.srs"
+    },
+    {
+      "id": "tachyon_ru_blocked_all",
+      "category": "tachyon",
+      "title": "Tachyon: Региональный список RU (полный) — все домены, поддомены и зеркала",
+      "desc": "[Маршрут: В Прокси / VPN или Desync] Полная нефильтрованная выгрузка всех доменов, поддоменов и зеркал из региональных списков маршрутизации РФ.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/ru_blocked_all.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/ru_blocked_all.srs"
+    },
+    {
+      "id": "tachyon_antifilter",
+      "category": "tachyon",
+      "title": "Tachyon: Antifilter Community — сводный список маршрутизации сообщества",
+      "desc": "[Маршрут: В Прокси / VPN или Desync] Курируемый сообществом Antifilter.download список доменов и подсетей зарубежных сервисов для селективной маршрутизации.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/antifilter.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/antifilter.srs"
+    },
+    {
+      "id": "tachyon_refilter",
+      "category": "tachyon",
+      "title": "Tachyon: Re:filter — выверенный список региональных маршрутов и геоблока без лишних доменов",
+      "desc": "[Маршрут: В Прокси / VPN] Тщательно модерируемый проект Re:filter: включает проверенные домены зарубежных ресурсов и сервисов с геоблоком без избыточных правил.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/refilter.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/refilter.srs"
+    },
+    {
+      "id": "tachyon_russia_outside",
+      "category": "tachyon",
+      "title": "Tachyon: Россия (снаружи) — сервисы РФ для доступа из-за рубежа",
+      "desc": "[Маршрут: В Прокси с IP РФ (из-за рубежа) или Direct (в РФ)] Российские банки, Госуслуги, маркетплейсы (Ozon, Wildberries), онлайн-кинотеатры (Кинопоиск, Иви, Wink, Okko) и госсайты, не открывающиеся с зарубежных IP-адресов.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/russia_outside.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/russia_outside.srs"
+    },
+    {
+      "id": "tachyon_ukraine_inside",
+      "category": "tachyon",
+      "title": "Tachyon: Украина (внутри) — российские сервисы, соцсети, банки и ресурсы с региональными ограничениями",
+      "desc": "[Маршрут: В Прокси / VPN] Российские сайты, экосистемы (Яндекс, VK, Одноклассники, Mail.ru, Дзен, Кинопоиск, Rutube), банки (Сбер, Т-Банк, ВТБ, Альфа), маркетплейсы (Ozon, Wildberries, Авито), Госуслуги, СМИ и CDN с региональными ограничениями маршрутизации.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/ukraine_inside.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/ukraine_inside.srs"
+    },
+    {
+      "id": "tachyon_belarus_inside",
+      "category": "tachyon",
+      "title": "Tachyon: Беларусь (внутри) — региональный набор сайтов, медиа и зарубежных платформ",
+      "desc": "[Маршрут: В Прокси / VPN или Desync] Сводный список интернет-ресурсов, новостных порталов и зарубежных платформ с региональными ограничениями доступа в РБ (включая закрытые по геоблоку LinkedIn, ChatGPT, Claude, Airbnb, Upwork, Coursera).",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/belarus_inside.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/belarus_inside.srs"
+    },
+    {
+      "id": "tachyon_ru_whitelist",
+      "category": "tachyon",
+      "title": "Tachyon: Белый список РФ (Direct) — Госуслуги, банки, маркетплейсы, капчи и госсайты",
+      "desc": "[Маршрут: Напрямую (Direct)] Критически важные российские сервисы, которые нельзя пускать через VPN: Госуслуги, ФНС (nalog.ru), Честный ЗНАК, Мос.ру, Сбербанк, Т-Банк, Альфа-Банк, ВТБ, Ozon, Wildberries, Авито, Яндекс, VK, РЖД, корневые сертификаты и проверочные домены.",
+      "format": "binary",
+      "default_action": "direct",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/ru_whitelist.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/ru_whitelist.srs"
+    },
+    {
+      "id": "tachyon_ru_domains",
+      "category": "tachyon",
+      "title": "Tachyon: Рунет и СНГ (Direct) — доменные зоны .ru, .рф, .su, .by, .kz и компании РФ",
+      "desc": "[Маршрут: Напрямую (Direct)] Все национальные доменные зоны России и СНГ (.ru, .рф, .su, .рус, .москва, .дети, .татар, .by, .бел, .kz, .қаз), а также международные домены российских компаний (Яндекс, VK, Mail.ru, Kaspersky, 1С, 2ГИС, Rutube).",
+      "format": "binary",
+      "default_action": "direct",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/ru_domains.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/ru_domains.srs"
+    },
+    {
+      "id": "tachyon_ru_only_inside",
+      "category": "tachyon",
+      "title": "Tachyon: Только из РФ (Direct) — госпорталы, банки и сервисы, ограничивающие VPN IP",
+      "desc": "[Маршрут: Строго Напрямую (Direct)] Российские государственные порталы, банки, суды, ЕМИАС, региональные сервисы ЖКХ и операторы связи, которые жёстко ограничивают вход с любых зарубежных и серверных IP-адресов.",
+      "format": "binary",
+      "default_action": "direct",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/ru_only_inside.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/ru_only_inside.srs"
+    },
+    {
+      "id": "tachyon_push",
+      "category": "tachyon",
+      "title": "Tachyon: Push-уведомления (Direct) — Apple APNs, Google FCM, Huawei, Xiaomi, Samsung",
+      "desc": "[Маршрут: Напрямую (Direct)] Серверы доставки мобильных и системных push-уведомлений: Apple APNs (push.apple.com), Google FCM (mtalk.google.com, fcm.googleapis.com), Huawei Push, Xiaomi MiPush, Samsung Push и Windows WNS.",
+      "format": "binary",
+      "default_action": "direct",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/push.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/push.srs"
+    },
+    {
+      "id": "tachyon_steam_cdn",
+      "category": "tachyon",
+      "title": "Tachyon: Steam CDN и загрузка игр (Direct) — скачивание игр и патчей напрямую мимо VPN",
+      "desc": "[Маршрут: Напрямую (Direct) — ставить выше правила Steam] Контент-серверы скачивания игр и обновлений Steam (steamcontent.com, steampipe.akamaized.net, dl.steam.ksyna.com, steamserver.net) и других игровых лаунчеров. Поставьте этот список в Direct выше основного списка Steam (Proxy): магазин, смена региона, инвентарь и торговая площадка будут работать через VPN, а 100-гигабайтные игры будут качаться напрямую на полной скорости вашего провайдера.",
+      "format": "binary",
+      "default_action": "direct",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/steam_cdn.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/steam_cdn.srs"
+    },
+    {
+      "id": "tachyon_consoles_cdn",
+      "category": "tachyon",
+      "title": "Tachyon: CDN загрузок приставок (Direct) — скачивание игр и прошивок Xbox, PSN, Nintendo, Quest и SteamOS напрямую",
+      "desc": "[Маршрут: Напрямую (Direct) — ставить выше правил приставок] Выделенные серверы загрузки дистрибутивов игр, патчей и прошивок для консолей: Xbox (assets1/2.xboxlive.com, xvcf1/2.xboxlive.com, dl.delivery.mp.microsoft.com), PlayStation (dl.playstation.net, update.playstation.net, gs2.ww.prod.dl.playstation.net), Nintendo (ctest.cdn.nintendo.net, d4c.nintendo.net), Meta Quest (oculuscdn.com) и Steam Deck (steamos.cloud). Магазин и учётная запись остаются через прокси, а загрузки объёмных игр идут напрямую на скорости провайдера.",
+      "format": "binary",
+      "default_action": "direct",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/consoles_cdn.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/consoles_cdn.srs"
+    },
+    {
+      "id": "tachyon_captive_ntp_stun",
+      "category": "tachyon",
+      "title": "Tachyon: Captive Portal, NTP и STUN (Direct) — проверка интернета, точное время и NAT-проброс",
+      "desc": "[Маршрут: Напрямую (Direct)] Системные домены проверки наличия интернета на iOS, Android, Windows и macOS (captive.apple.com, connectivitycheck.gstatic.com, msftconnecttest.com), серверы синхронизации точного времени NTP (pool.ntp.org, time.cloudflare.com — критично для запуска VLESS/Reality и WireGuard на роутерах без RTC) и публичные STUN-серверы.",
+      "format": "binary",
+      "default_action": "direct",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/captive_ntp_stun.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/captive_ntp_stun.srs"
+    },
+    {
+      "id": "tachyon_ai_all",
+      "category": "tachyon",
+      "title": "Tachyon: Нейросети и ИИ (все) — OpenAI, Claude, Gemini, Grok, OpenRouter, OpenCode, Cursor, Perplexity, DeepSeek, Qwen, Kimi",
+      "desc": "[Маршрут: Только в Прокси / VPN — геоблок по IP] Единый полный список всех зарубежных ИИ-сервисов и инструментов разработки: OpenAI (ChatGPT, Sora), Anthropic (Claude, Claude Code), Google (Gemini, AI Studio, NotebookLM, Antigravity), xAI (Grok), OpenRouter, OpenCode, Cursor, Windsurf, Codeium, Perplexity, GitHub/MS Copilot, JetBrains AI, DeepSeek, Qwen, Kimi, Midjourney, Civitai, ElevenLabs, Suno, Udio, Runway, Kling, Hugging Face, Poe, Groq и Mistral.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/ai_all.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/ai_all.srs"
+    },
+    {
+      "id": "tachyon_openai",
+      "category": "tachyon",
+      "title": "Tachyon: OpenAI — ChatGPT, Sora, GPT API, o1/o3 и CDN-ресурсы",
+      "desc": "[Маршрут: Только в Прокси / VPN — геоблок по IP] Все домены и поддомены OpenAI: chatgpt.com, chat.openai.com, sora.com, platform.openai.com, api.openai.com, oaistatic.com, oaiusercontent.com и шлюзы авторизации.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/openai.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/openai.srs"
+    },
+    {
+      "id": "tachyon_anthropic",
+      "category": "tachyon",
+      "title": "Tachyon: Anthropic — Claude AI, Claude Code, Console и API",
+      "desc": "[Маршрут: Только в Прокси / VPN — геоблок по IP] Домены нейросети Claude и инструментов разработки Anthropic: claude.ai, claude.com, anthropic.com, console.anthropic.com, api.anthropic.com, claudeusercontent.com, claudemcpclient.com и CDN.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/anthropic.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/anthropic.srs"
+    },
+    {
+      "id": "tachyon_google_ai",
+      "category": "tachyon",
+      "title": "Tachyon: Google AI — Gemini, AI Studio, NotebookLM, Antigravity, Jules, DeepMind и Vertex AI",
+      "desc": "[Маршрут: Только в Прокси / VPN — геоблок по IP] Все домены ИИ-экосистемы Google: gemini.google.com, aistudio.google.com, notebooklm.google.com, antigravity.google, jules.google, stitch.withgoogle.com, labs.google, deepmind.google и generativelanguage.googleapis.com.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/google_ai.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/google_ai.srs"
+    },
+    {
+      "id": "tachyon_xai",
+      "category": "tachyon",
+      "title": "Tachyon: xAI — нейросеть Grok (grok.com, x.ai и API)",
+      "desc": "[Маршрут: Только в Прокси / VPN — геоблок по IP] Домены искусственного интеллекта xAI Илона Маска: grok.com, x.ai, console.x.ai, api.x.ai, grokusercontent.com и медиа-CDN Grok.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/xai.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/xai.srs"
+    },
+    {
+      "id": "tachyon_openrouter",
+      "category": "tachyon",
+      "title": "Tachyon: OpenRouter, Poe, Groq и Mistral — единые LLM API-шлюзы и быстрый облачный инференс",
+      "desc": "[Маршрут: Только в Прокси / VPN — геоблок по IP] Агрегаторы нейросетей и провайдеры облачного инференса: OpenRouter (openrouter.ai), Poe (poe.com), Groq (groq.com), Mistral AI (mistral.ai), Together AI, Fireworks AI, DeepInfra, Cerebras, Replicate, Fal.ai, Chutes, Cohere и LMSYS Arena.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/openrouter.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/openrouter.srs"
+    },
+    {
+      "id": "tachyon_cursor",
+      "category": "tachyon",
+      "title": "Tachyon: Cursor, OpenCode, Windsurf и AI-кодинг — ИИ-редакторы, терминальные агенты и генераторы",
+      "desc": "[Маршрут: Только в Прокси / VPN — геоблок по IP] Инструменты ИИ-разработки и кодинг-агенты: Cursor (cursor.com, cursorapi.com), OpenCode (opencode.ai, models.dev), Windsurf / Codeium (windsurf.com, codeium.com), JetBrains AI (grazie.ai, jetbrains.ai), Trae, Cline, Roo Code, Kilo Code, Aider, Lovable, Bolt.new, v0.dev, Devin, Replit, CodeRabbit и Context7.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/cursor.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/cursor.srs"
+    },
+    {
+      "id": "tachyon_perplexity",
+      "category": "tachyon",
+      "title": "Tachyon: Perplexity AI — поисковая нейросеть, Deep Research, You.com и Genspark",
+      "desc": "[Маршрут: Только в Прокси / VPN — геоблок по IP] Поисковые и исследовательские ИИ-системы: Perplexity (perplexity.ai, pplx.ai), You.com, Genspark, Consensus, Elicit и Scite.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/perplexity.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/perplexity.srs"
+    },
+    {
+      "id": "tachyon_copilot",
+      "category": "tachyon",
+      "title": "Tachyon: Microsoft & GitHub Copilot — GitHub Copilot, Copilot Chat, Workspace и Designer",
+      "desc": "[Маршрут: Только в Прокси / VPN — геоблок по IP] Все домены автодополнения кода GitHub Copilot (githubcopilot.com, copilot-proxy.githubusercontent.com) и ассистента Microsoft Copilot в Windows, Edge и Office 365 (copilot.microsoft.com, sydney.bing.com).",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/copilot.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/copilot.srs"
+    },
+    {
+      "id": "tachyon_deepseek",
+      "category": "tachyon",
+      "title": "Tachyon: DeepSeek и Manus — нейросети DeepSeek-R1/V3 и Manus",
+      "desc": "[Маршрут: В Прокси / VPN] Домены DeepSeek (deepseek.com, chat.deepseek.com, api.deepseek.com), Manus (manus.im) и Dify.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/deepseek.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/deepseek.srs"
+    },
+    {
+      "id": "tachyon_qwen",
+      "category": "tachyon",
+      "title": "Tachyon: Qwen (Alibaba Cloud) — нейросеть Qwen Chat, Qwen API и ModelScope",
+      "desc": "[Маршрут: В Прокси / VPN или Direct] Домены экосистемы ИИ Alibaba Cloud: qwen.ai, chat.qwen.ai, qwenlm.ai, tongyi.com, dashscope.aliyuncs.com и modelscope.cn.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/qwen.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/qwen.srs"
+    },
+    {
+      "id": "tachyon_kimi",
+      "category": "tachyon",
+      "title": "Tachyon: Kimi (Moonshot AI) — нейросеть Kimi Chat и Moonshot API",
+      "desc": "[Маршрут: В Прокси / VPN или Direct] Домены ИИ-ассистента Kimi и платформы Moonshot AI: kimi.com, kimi.ai, kimi.moonshot.cn и moonshot.cn.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/kimi.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/kimi.srs"
+    },
+    {
+      "id": "tachyon_midjourney",
+      "category": "tachyon",
+      "title": "Tachyon: Midjourney, Flux и Civitai — генерация изображений, LoRA-модели, Leonardo, Krea и 3D",
+      "desc": "[Маршрут: Только в Прокси / VPN — геоблок по IP] Платформы генерации графики, дизайна и 3D: Midjourney (midjourney.com), Civitai (civitai.com), Black Forest Labs / Flux (bfl.ai), Leonardo.ai, Ideogram, Krea, Recraft, Magnific, Stability AI, ComfyUI Registry, OpenArt, Tripo3D и Meshy.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/midjourney.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/midjourney.srs"
+    },
+    {
+      "id": "tachyon_elevenlabs",
+      "category": "tachyon",
+      "title": "Tachyon: ElevenLabs, Suno, Udio и Runway — синтез речи, генерация музыки и ИИ-видео",
+      "desc": "[Маршрут: Только в Прокси / VPN — геоблок по IP] Сервисы генерации звука, клонирования голоса, музыки и видео: ElevenLabs (elevenlabs.io), Suno (suno.com), Udio (udio.com), Runway (runwayml.com), Kling AI (klingai.com), Luma Dream Machine, Pika, Hailuo Video, HeyGen, Synthesia, Vidu и PixVerse.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/elevenlabs.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/elevenlabs.srs"
+    },
+    {
+      "id": "tachyon_huggingface",
+      "category": "tachyon",
+      "title": "Tachyon: Hugging Face, Ollama и Character.AI — открытые LLM-модели, локальный запуск и ролевые чаты",
+      "desc": "[Маршрут: В Прокси / VPN] Репозитории моделей и датасетов Hugging Face (huggingface.co, hf.co), каталоги локальных LLM (ollama.com, lmstudio.ai, openwebui.com), а также платформы ролевых ИИ-персонажей (Character.AI, JanitorAI, Chub, NovelAI) и ML-инфраструктура (Weights & Biases, Kaggle, LangChain).",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/huggingface.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/huggingface.srs"
+    },
+    {
+      "id": "tachyon_ai_video",
+      "category": "tachyon",
+      "title": "Tachyon: Генерация ИИ-видео и аватаров — Kling AI, Hailuo (MiniMax), Luma, Pika, HeyGen и Vidu",
+      "desc": "[Маршрут: Только в Прокси / VPN — геоблок по IP] Ведущие нейросети генерации видео, анимации, говорящих аватаров и VFX: Kling AI (klingai.com), Hailuo AI / MiniMax (hailuoai.video), Luma Dream Machine (lumalabs.ai), Pika Art (pika.art), HeyGen (heygen.com), Synthesia, Vidu, PixVerse, Higgsfield AI, Hedra, Topaz Labs и Magnific AI.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/ai_video.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/ai_video.srs"
+    },
+    {
+      "id": "tachyon_ai_cloud_gpu",
+      "category": "tachyon",
+      "title": "Tachyon: Облачные GPU и ИИ-инференс — RunPod, Vast.ai, Replicate, Fal.ai, Together AI и Modal",
+      "desc": "[Маршрут: В Прокси / VPN] Платформы почасовой аренды GPU (A100/H100/RTX 4090) под Stable Diffusion / Flux / LLM и бессерверного API-инференса: RunPod (runpod.io), Vast.ai (vast.ai), Replicate (replicate.com), Fal.ai (fal.ai, fal.run), Together AI, Fireworks AI, Modal, Lambda Labs, Baseten, DeepInfra и Chutes AI.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/ai_cloud_gpu.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/ai_cloud_gpu.srs"
+    },
+    {
+      "id": "tachyon_youtube",
+      "category": "tachyon",
+      "title": "Tachyon: YouTube — видеосервис, YouTube Music, Studio и кэш-серверы (googlevideo / ytimg)",
+      "desc": "[Маршрут: В Desync / Zapret или Прокси / VPN] Полный набор доменов YouTube: youtube.com, youtu.be, googlevideo.com (видеопотоки GGC), ytimg.com (превью), ggpht.com (аватарки каналов), youtubei.googleapis.com и YouTube Music.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/youtube.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/youtube.srs"
+    },
+    {
+      "id": "tachyon_twitch",
+      "category": "tachyon",
+      "title": "Tachyon: Twitch — стриминговая платформа, видеопотоки (ttvnw.net) и чат",
+      "desc": "[Маршрут: В Прокси / VPN или Desync] Все домены платформы Twitch (twitch.tv, ttvnw.net, jtvnw.net, live-video.net). Для снятия лимита 720p и отключения рекламы без проксирования самого видеопотока используйте список «Twitch (без рекламы и 1080p+)».",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/twitch.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/twitch.srs"
+    },
+    {
+      "id": "tachyon_twitch_ads",
+      "category": "tachyon",
+      "title": "Tachyon: Twitch (без рекламы и 1080p+) — серверы манифестов качества видео и рекламы",
+      "desc": "[Маршрут: Только в Прокси / VPN] Узкий список серверов выбора качества потока и рекламных вставок Twitch (usher.ttvnw.net, gql.twitch.tv, edge.ads.twitch.tv). Направьте его в Прокси (оставив остальной Twitch напрямую): видеопоток пойдёт напрямую без нагрузки на VPN, но пропадёт реклама и вернётся качество 1080p60 / 1440p.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/twitch_ads.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/twitch_ads.srs"
+    },
+    {
+      "id": "tachyon_kick",
+      "category": "tachyon",
+      "title": "Tachyon: Kick — стриминговая платформа, видеопотоки и чат",
+      "desc": "[Маршрут: В Прокси / VPN или Direct] Домены стриминговой платформы Kick (kick.com, files.kick.com и CDN видеотрансляций).",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/kick.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/kick.srs"
+    },
+    {
+      "id": "tachyon_spotify",
+      "category": "tachyon",
+      "title": "Tachyon: Spotify — музыкальный стриминг, аудио-CDN и клиентские API",
+      "desc": "[Маршрут: Только в Прокси / VPN — геоблок по IP] Все домены Spotify: spotify.com, scdn.co, spotifycdn.com, audio-ak-spotify-com.akamaized.net, psavn.com и серверы авторизации приложений.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/spotify.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/spotify.srs"
+    },
+    {
+      "id": "tachyon_netflix",
+      "category": "tachyon",
+      "title": "Tachyon: Netflix — онлайн-кинотеатр, видеопотоки (nflxvideo.net) и статика",
+      "desc": "[Маршрут: Только в Прокси / VPN — геоблок по IP] Домены видеосервиса Netflix: netflix.com, nflxvideo.net, nflximg.net, nflxso.net, nflxext.com и проверка скорости fast.com.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/netflix.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/netflix.srs"
+    },
+    {
+      "id": "tachyon_tiktok",
+      "category": "tachyon",
+      "title": "Tachyon: TikTok — приложение, веб-версия и медиа-CDN ByteDance",
+      "desc": "[Маршрут: Только в Прокси / VPN — региональный блок РФ] Домены TikTok и ByteDance (tiktok.com, tiktokv.com, tiktokcdn.com, byteoversea.com, musical.ly) для просмотра новых видео и стримов без региональных ограничений в РФ.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/tiktok.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/tiktok.srs"
+    },
+    {
+      "id": "tachyon_hdrezka",
+      "category": "tachyon",
+      "title": "Tachyon: HDRezka — онлайн-кинотеатр, видео-балансеры (Voidboost) и актуальные зеркала",
+      "desc": "[Маршрут: В Прокси / VPN или Desync] Домены, зеркала и CDN видеопотоков онлайн-кинотеатра HDRezka (rezka.ag, hdrezka.ag, voidboost.cc, stream.voidboost.cc и связанные балансеры).",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/hdrezka.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/hdrezka.srs"
+    },
+    {
+      "id": "tachyon_anime",
+      "category": "tachyon",
+      "title": "Tachyon: Аниме — Shikimori, AnimeGO, Jut.su, Kodik, Anilibria, Crunchyroll",
+      "desc": "[Маршрут: В Прокси / VPN или Desync] Популярные аниме-порталы, базы данных и видеоплееры: Shikimori, AnimeGO, Jut.su, YummyAnime, Anilibria, Kodik, Sibnet, Crunchyroll и MyAnimeList.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/anime.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/anime.srs"
+    },
+    {
+      "id": "tachyon_pinterest",
+      "category": "tachyon",
+      "title": "Tachyon: Pinterest — фотохостинг, пины и серверы изображений (pinimg.com)",
+      "desc": "[Маршрут: В Прокси / VPN или Desync] Домены визуальной соцсети Pinterest: pinterest.com, pin.it и CDN картинок i.pinimg.com / s.pinimg.com (обеспечивает стабильную загрузку медиаконтента).",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/pinterest.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/pinterest.srs"
+    },
+    {
+      "id": "tachyon_soundcloud_music",
+      "category": "tachyon",
+      "title": "Tachyon: SoundCloud, Deezer, Tidal и Genius — музыкальные стриминги, тексты песен и Hi-Fi аудио",
+      "desc": "[Маршрут: В Прокси / VPN] Музыкальные сервисы и энциклопедии с региональными ограничениями или геоблоком: SoundCloud (soundcloud.com, sndcdn.com), Deezer (deezer.com, dzcdn.net), Tidal (tidal.com), Qobuz, Bandcamp, Genius (genius.com), Last.fm, Mixcloud, TuneIn и Discogs.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/soundcloud_music.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/soundcloud_music.srs"
+    },
+    {
+      "id": "tachyon_rutracker_lampa",
+      "category": "tachyon",
+      "title": "Tachyon: RuTracker, Lampa, KinoPub и Flibusta — трекеры, онлайн-кинотеатры для ТВ и библиотеки",
+      "desc": "[Маршрут: В Прокси / VPN или Desync] Народный набор для дома и Android TV: зеркала RuTracker, Rutor, NNM-Club, Kinozal, LostFilm, KinoPub, балансеры и плагины Lampa (Filmix, Cub, BWA, Zetflix), а также книжные и научные библиотеки (Flibusta, Coollib, Z-Library, Anna's Archive, LibGen, Sci-Hub).",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/rutracker_lampa.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/rutracker_lampa.srs"
+    },
+    {
+      "id": "tachyon_patreon_creators",
+      "category": "tachyon",
+      "title": "Tachyon: Patreon, Medium, Substack, DeviantArt и Pixiv — платформы авторов, блогов и иллюстраторов",
+      "desc": "[Маршрут: В Прокси / VPN] Платформы поддержки авторов, блогов и цифрового арта с региональными ограничениями или геоблоком: Patreon (patreon.com), Medium (medium.com), Substack, DeviantArt, ArtStation, Pixiv (pixiv.net, pximg.net), Gumroad, Ko-fi, AO3, Ficbook, Goodreads и Letterboxd.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/patreon_creators.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/patreon_creators.srs"
+    },
+    {
+      "id": "tachyon_youtube_images",
+      "category": "tachyon",
+      "title": "Tachyon: YouTube (только превью, аватарки и интерфейс — без видеопотока googlevideo)",
+      "desc": "[Маршрут: В Прокси / VPN — при раздельной маршрутизации видеопотока] Серверы обложек роликов (i.ytimg.com, i9.ytimg.com), аватарок каналов (yt3.ggpht.com, yt4.ggpht.com) и веб-интерфейса YouTube без тяжёлых видеосерверов googlevideo.com. Позволяет направить загрузку статики и миниатюр через отдельный прокси-туннель.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/youtube_images.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/youtube_images.srs"
+    },
+    {
+      "id": "tachyon_tmdb_metadata",
+      "category": "tachyon",
+      "title": "Tachyon: Постеры и базы фильмов для Lampa, Plex, Kodi и Jellyfin — TMDB, TheTVDB, IMDb и Last.fm",
+      "desc": "[Маршрут: В Прокси / VPN или Desync] Базы метаданных, обложек, актёров и описаний фильмов и музыки: The Movie Database (themoviedb.org, image.tmdb.org, api.themoviedb.org — для загрузки постеров в Lampa, Plex, Kodi, Jellyfin и Infuse), TheTVDB, IMDb, Trakt.tv, Fanart.tv, OpenSubtitles, Last.fm, MusicBrainz и Discogs.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/tmdb_metadata.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/tmdb_metadata.srs"
+    },
+    {
+      "id": "tachyon_streaming_west",
+      "category": "tachyon",
+      "title": "Tachyon: Зарубежные онлайн-кинотеатры — Disney+, Max (HBO), Amazon Prime Video, Hulu, Paramount+ и Plex",
+      "desc": "[Маршрут: Только в Прокси / VPN — геоблок по IP] Западные стриминговые сервисы и медиасерверы: Disney+ (disneyplus.com, bamgrid.com), Max / HBO (max.com, hbomax.com), Amazon Prime Video (primevideo.com, aiv-cdn.net), Hulu, Paramount+, Peacock, MUBI и облако домашнего медиасервера Plex (plex.tv, plex.direct).",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/streaming_west.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/streaming_west.srs"
+    },
+    {
+      "id": "tachyon_books_archives",
+      "category": "tachyon",
+      "title": "Tachyon: Архивы интернета и научные библиотеки — Wayback Machine, Sci-Hub, LibGen, Anna's Archive и Z-Library",
+      "desc": "[Маршрут: В Прокси / VPN или Desync] Архив интернета (archive.org / Wayback Machine), архивы веб-страниц (archive.is, archive.ph, ghostarchive.org), крупнейшие библиотеки книг и научных статей: Anna's Archive, Z-Library (z-lib.gs, singlelogin.re), Library Genesis (libgen.is), Sci-Hub, Project Gutenberg, ResearchGate, Academia.edu и AO3 (archiveofourown.org).",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/books_archives.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/books_archives.srs"
+    },
+    {
+      "id": "tachyon_podcasts_radio",
+      "category": "tachyon",
+      "title": "Tachyon: Подкасты, онлайн-радио и аудиокниги — хостинги Apple/Spotify подкастов, TuneIn, DI.FM и Audible",
+      "desc": "[Маршрут: В Прокси / VPN] Зарубежные CDN-хостинги подкастов (megaphone.fm, art19.com, simplecast.com, acast.com, omny.fm, buzzsprout.com, libsyn.com, podbean.com — используются для загрузки выпусков в приложении «Подкасты» на iPhone), плееры Pocket Casts и Overcast, аудиокниги Audible, Storytel, Bookmate и интернет-радио TuneIn Radio, DI.FM и Radio Garden.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/podcasts_radio.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/podcasts_radio.srs"
+    },
+    {
+      "id": "tachyon_discord",
+      "category": "tachyon",
+      "title": "Tachyon: Discord — мессенджер, чаты, CDN вложений и голосовые шлюзы",
+      "desc": "[Маршрут: В Прокси / VPN или Desync] Все домены и подсети Discord: discord.com, discord.gg, discordapp.com, discordapp.net, discord.media и голосовые серверы.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/discord.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/discord.srs",
+      "suggested_ports": [
+        "50000-50100"
+      ]
+    },
+    {
+      "id": "tachyon_telegram",
+      "category": "tachyon",
+      "title": "Tachyon: Telegram — мессенджер, веб-клиенты, Telegraph и все датацентры (DC1–DC5)",
+      "desc": "[Маршрут: В Прокси / VPN] Домены (telegram.org, t.me, web.telegram.org, telegra.ph, telesco.pe) и официальные IPv4/IPv6-подсети всех датацентров Telegram для работы звонков, кружочков и быстрой загрузки медиа.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/telegram.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/telegram.srs"
+    },
+    {
+      "id": "tachyon_meta",
+      "category": "tachyon",
+      "title": "Tachyon: Meta — Instagram, Facebook, Threads, Messenger и медиа-серверы (fbcdn)",
+      "desc": "[Маршрут: В Прокси / VPN] Все домены и IP-подсети компании Meta: instagram.com, cdninstagram.com, facebook.com, fbcdn.net, threads.net и messenger.com (без WhatsApp).",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/meta.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/meta.srs"
+    },
+    {
+      "id": "tachyon_twitter",
+      "category": "tachyon",
+      "title": "Tachyon: X (Twitter) — соцсеть, короткие ссылки t.co и медиа-CDN (twimg.com)",
+      "desc": "[Маршрут: В Прокси / VPN или Desync] Домены и IP-подсети соцсети X / Twitter: x.com, twitter.com, t.co, twimg.com, abs.twimg.com, pbs.twimg.com и video.twimg.com.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/twitter.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/twitter.srs"
+    },
+    {
+      "id": "tachyon_whatsapp",
+      "category": "tachyon",
+      "title": "Tachyon: WhatsApp — мессенджер, аудио/видеозвонки, веб-клиент и медиа-серверы (отдельно от Meta)",
+      "desc": "[Маршрут: В Прокси / VPN или Direct] Все домены WhatsApp (whatsapp.com, whatsapp.net, wa.me) отдельно от Instagram и Facebook: позволяет точечно маршрутизировать звонки и сообщения WhatsApp без проксирования тяжёлого видео-трафика Instagram.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/whatsapp.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/whatsapp.srs"
+    },
+    {
+      "id": "tachyon_messengers",
+      "category": "tachyon",
+      "title": "Tachyon: Signal, Viber, TeamSpeak и Matrix — мессенджеры и голосовые чаты",
+      "desc": "[Маршрут: В Прокси / VPN] Альтернативные мессенджеры и голосовые серверы для командной связи: Signal (signal.org, whispersystems.org), Viber (viber.com), TeamSpeak 3/5 (teamspeak.com, myteamspeak.com), Guilded, Element / Matrix, Threema, Session, SimpleX и Wire.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/messengers.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/messengers.srs"
+    },
+    {
+      "id": "tachyon_reddit",
+      "category": "tachyon",
+      "title": "Tachyon: Reddit — форум, приложение, видеоплеер (v.redd.it) и изображения (i.redd.it)",
+      "desc": "[Маршрут: В Прокси / VPN или Desync] Все домены и медиа-CDN платформы Reddit: reddit.com, redd.it, v.redd.it, i.redd.it, redditmedia.com и redditstatic.com (устраняет зависание видео и картинок).",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/reddit.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/reddit.srs"
+    },
+    {
+      "id": "tachyon_zoom_teams",
+      "category": "tachyon",
+      "title": "Tachyon: Zoom, Google Meet, MS Teams, Webex и Slack — рабочие видеоконференции и корпоративные чаты",
+      "desc": "[Маршрут: Напрямую (Direct) для минимальной задержки или в Прокси при корпоративном геоблоке] Платформы удалённой работы и видеозвонков: Zoom (zoom.us), Google Meet (meet.google.com + STUN/TURN подсети), Microsoft Teams, Cisco Webex, Slack (slack.com), Loom, Gather, Whereby и Jitsi.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/zoom_teams.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/zoom_teams.srs"
+    },
+    {
+      "id": "tachyon_linkedin",
+      "category": "tachyon",
+      "title": "Tachyon: LinkedIn, Glassdoor и Indeed — деловая соцсеть и международный поиск работы в IT",
+      "desc": "[Маршрут: В Прокси / VPN] Профессиональная соцсеть LinkedIn (linkedin.com, licdn.com, lnkd.in, slideshare.net), а также международные карьерные порталы Glassdoor, Indeed, Wellfound (AngelList) и Levels.fyi.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/linkedin.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/linkedin.srs"
+    },
+    {
+      "id": "tachyon_discord_voice",
+      "category": "tachyon",
+      "title": "Tachyon: Discord Voice — только голосовые серверы и звонки WebRTC / UDP (отдельно от чата)",
+      "desc": "[Маршрут: В низкопинговый игровой Прокси / VPN с поддержкой UDP или Desync] Узкий список голосовых и видео-шлюзов Discord (*.discord.media и UDP-подсети голосовых серверов Discord). Позволяет направить голосовые каналы и стриминг экрана через самый быстрый узел с минимальным пингом отдельно от основного чата и картинок Discord.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/discord_voice.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/discord_voice.srs",
+      "suggested_ports": [
+        "50000-50100"
+      ]
+    },
+    {
+      "id": "tachyon_games_all",
+      "category": "tachyon",
+      "title": "Tachyon: Игры и игровые платформы (все) — Steam, Epic, Ubisoft, War Thunder, Battle.net, EA, Riot, Xbox, PSN",
+      "desc": "[Маршрут: В Прокси / VPN или Direct] Единый сводный список всех популярных игровых лаунчеров, магазинов, античитов (BattlEye, EasyAntiCheat) и серверов: Steam, Epic Games, Ubisoft Connect, War Thunder / Gaijin, Battle.net / Blizzard, EA App / Origin, Riot Games, Xbox Live, PlayStation Network, Nintendo, GOG, Wargaming, HoYoverse, Minecraft, Rockstar, Roblox, Supercell, Escape from Tarkov, FACEIT и PUBG.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/games_all.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/games_all.srs"
+    },
+    {
+      "id": "tachyon_steam",
+      "category": "tachyon",
+      "title": "Tachyon: Steam — магазин, сообщество, инвентарь, чат и CDN загрузок Valve",
+      "desc": "[Маршрут: Напрямую (Direct) или в Прокси для смены региона магазина] Все домены экосистемы Valve и Steam: store.steampowered.com, steamcommunity.com, steamstatic.com, steamusercontent.com, steamcontent.com и steamserver.net.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/steam.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/steam.srs"
+    },
+    {
+      "id": "tachyon_epicgames",
+      "category": "tachyon",
+      "title": "Tachyon: Epic Games — EGS, Fortnite, Unreal Engine, Rocket League и EasyAntiCheat",
+      "desc": "[Маршрут: В Прокси / VPN (для раздач/покупок) или Direct] Домены Epic Games Store, Fortnite, Rocket League, Fall Guys, движка Unreal Engine, Fab/Quixel и античита EasyAntiCheat (epicgames.com, unrealengine.com, fortnite.com, easy.ac).",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/epicgames.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/epicgames.srs"
+    },
+    {
+      "id": "tachyon_ubisoft",
+      "category": "tachyon",
+      "title": "Tachyon: Ubisoft Connect (Uplay) — Rainbow Six Siege, Assassin's Creed, Far Cry, The Division и For Honor",
+      "desc": "[Маршрут: В Прокси / VPN] Домены лаунчера Ubisoft Connect (Uplay), серверов авторизации, облачных сохранений, CDN обновлений и античитов (ubisoft.com, ubi.com, ubisoftconnect.com, uplay.com, rainbowsix.com, ubistatic-a.akamaihd.net, battleye.com).",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/ubisoft.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/ubisoft.srs"
+    },
+    {
+      "id": "tachyon_warthunder",
+      "category": "tachyon",
+      "title": "Tachyon: War Thunder и Gaijin — War Thunder, Enlisted, Crossout, CRSED, Star Conflict и Gaijin.Net",
+      "desc": "[Маршрут: В Прокси / VPN или Direct] Домены игр и лаунчера Gaijin Entertainment: War Thunder (warthunder.com, wtmobile.com), Enlisted (enlisted.net), Crossout (crossout.net), CRSED, Star Conflict, Modern Warships, магазин Gaijin.Net и мастер-серверы обновлений.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/warthunder.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/warthunder.srs"
+    },
+    {
+      "id": "tachyon_blizzard",
+      "category": "tachyon",
+      "title": "Tachyon: Battle.net (Activision Blizzard) — World of Warcraft, Overwatch 2, Diablo IV, Call of Duty и Hearthstone",
+      "desc": "[Маршрут: В Прокси / VPN] Домены лаунчера Battle.net, магазина и серверов Activision Blizzard: battle.net, blizzard.com, activision.com, callofduty.com, worldofwarcraft.com, playoverwatch.com, diablo4.com, playhearthstone.com и CDN загрузок.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/blizzard.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/blizzard.srs"
+    },
+    {
+      "id": "tachyon_callofduty",
+      "category": "tachyon",
+      "title": "Tachyon: Call of Duty и Demonware — Warzone, Black Ops 6, Modern Warfare II/III, CoD HQ и микропатчи",
+      "desc": "[Маршрут: В Прокси / VPN (устраняет ошибки HUENEME-NEGEV / TRAVIS-RILEA и вечный цикл «Обновление завершено. Требуется перезапуск»)] Полный список доменов и 805 IP-подсетей матчей Call of Duty для Steam, Battle.net, Xbox Game Pass и PlayStation: шлюзы матчмейкинга и лобби Demonware (demonware.net + AS60229), CDN микропатчей и шейдеров Beenox (d2cyf1jgpkmugk.cloudfront.net, fastdl/content.callofduty.com, cod-live-updates.activision.com, blzstatic.com) и игровые серверы Warzone.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/callofduty.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/callofduty.srs"
+    },
+    {
+      "id": "tachyon_riot",
+      "category": "tachyon",
+      "title": "Tachyon: Riot Games — Valorant, League of Legends, TFT, Riot Client и Vanguard",
+      "desc": "[Маршрут: В Прокси / VPN или Direct] Сервисы авторизации, обновлений и матчей Riot Games: riotgames.com, leagueoflegends.com, playvalorant.com, pvp.net и riotcdn.net.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/riot.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/riot.srs"
+    },
+    {
+      "id": "tachyon_origin",
+      "category": "tachyon",
+      "title": "Tachyon: EA / Origin — EA App, Apex Legends, Battlefield, EA Sports FC и The Sims",
+      "desc": "[Маршрут: В Прокси / VPN] Домены Electronic Arts: ea.com, origin.com, tnt-ea.com, apexlegends.com и серверы авторизации, античита и загрузки игр EA App.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/origin.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/origin.srs"
+    },
+    {
+      "id": "tachyon_consoles_all",
+      "category": "tachyon",
+      "title": "Tachyon: Игровые приставки (все) — Xbox, PlayStation, Nintendo Switch / Switch 2 и VR-гарнитуры",
+      "desc": "[Маршрут: В Прокси / VPN] Единый сводный список доменов всех основных игровых консолей и VR-шлемов без ПК-лаунчеров: Xbox Live и Game Pass (включая вход Microsoft), PlayStation Network (PSN / Sony Account / Remote Play), Nintendo Switch и Switch 2 (eShop, Switch Online, NPLN) и VR-экосистемы (Meta Quest, Pico VR, HTC Vive, Pimax).",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/consoles_all.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/consoles_all.srs"
+    },
+    {
+      "id": "tachyon_xbox",
+      "category": "tachyon",
+      "title": "Tachyon: Xbox Live и Game Pass — консоли Xbox, PC Game Pass, Cloud Gaming, вход Microsoft и Bethesda",
+      "desc": "[Маршрут: В Прокси / VPN] Экосистема Xbox и игровых студий Microsoft / Bethesda: xbox.com, xboxlive.com, xboxlive.net, gamepass.com, xboxservices.com, xboxcloudgaming.com, домены входа Microsoft для консоли (login.live.com, account.live.com, account.microsoft.com, login.microsoftonline.com, msauth.net), Forza, Halo, Sea of Thieves, Flight Simulator и Bethesda.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/xbox.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/xbox.srs"
+    },
+    {
+      "id": "tachyon_playstation",
+      "category": "tachyon",
+      "title": "Tachyon: PlayStation Network (PSN) — PS5/PS4/PS Portal, Store, аккаунты Sony и подсети AS33353",
+      "desc": "[Маршрут: В Прокси / VPN] Сетевые сервисы и подсети Sony Interactive Entertainment (AS33353): playstation.com, playstation.net, playstationnetwork.com, sonyentertainmentnetwork.com, авторизация ca.account.sony.com / my.account.sony.com, Remote Play и Cloud Streaming (gaikai.com, playstation-cloud.com), CDN dl.playstation.net и студии PSN.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/playstation.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/playstation.srs"
+    },
+    {
+      "id": "tachyon_nintendo",
+      "category": "tachyon",
+      "title": "Tachyon: Nintendo Switch / Switch 2 — Nintendo eShop, Switch Online, NPLN и аккаунты Nintendo",
+      "desc": "[Маршрут: В Прокси / VPN] Все домены консолей Nintendo Switch, Switch 2, Wii U и 3DS: магазин eShop, подписка Nintendo Switch Online, серверы мультиплеера NPLN/NEX (nintendo.net, nintendowifi.net, nintendonetwork.net), аккаунты accounts.nintendo.com и серии Pokémon, Zelda, Mario, Splatoon, Metroid, Xenoblade.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/nintendo.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/nintendo.srs"
+    },
+    {
+      "id": "tachyon_handheld_consoles",
+      "category": "tachyon",
+      "title": "Tachyon: Портативные приставки и эмуляторы — Steam Deck, ROG Ally, Legion Go, RetroArch и EmuDeck",
+      "desc": "[Маршрут: В Прокси / VPN] Портативные консоли и эмуляция: образы и репозитории Steam Deck / SteamOS (steamos.cloud, flathub.org, decky.xyz, protondb.com), ASUS ROG Ally, Lenovo Legion Go, Ayaneo, GPD, Anbernic, Retroid, AYN, ОС Bazzite / Batocera / ROCKNIX / muOS / OnionOS и эмуляторы (RetroArch, EmuDeck, RPCS3, Ryujinx, Dolphin, PCSX2, Cemu, PPSSPP, RetroAchievements).",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/handheld_consoles.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/handheld_consoles.srs"
+    },
+    {
+      "id": "tachyon_console_homebrew",
+      "category": "tachyon",
+      "title": "Tachyon: Ретро-сети и Homebrew приставок — Pretendo, Wiimmfi, Insignia, Switch CFW, PS HEN и HShop",
+      "desc": "[Маршрут: В Прокси / VPN] Альтернативные онлайн-серверы и сообщества энтузиастов для классических и модифицированных приставок: Pretendo Network (Wii U / 3DS), Wiimmfi и RiiConnect24 (Wii / DS), Insignia (Xbox Live), PSone / PSRewired, руководства hacks.guide, Switch/WiiU/3DS homebrew (switchbrew.org, hshop.erista.me, tinfoil.io, fortheusers.org) и PlayStation HEN/патчи (ps3xploit.me, nopaystation.com, orbispatches.com).",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/console_homebrew.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/console_homebrew.srs"
+    },
+    {
+      "id": "tachyon_gog",
+      "category": "tachyon",
+      "title": "Tachyon: GOG и CD Projekt RED — лаунчер GOG Galaxy, Cyberpunk 2077, Ведьмак 3 и Gwent",
+      "desc": "[Маршрут: В Прокси / VPN] Домены магазина без DRM GOG.com, клиента GOG Galaxy и студий CD Projekt RED (gog.com, gogalaxy.com, gog-statics.com, cdprojektred.com, cyberpunk.net, thewitcher.com).",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/gog.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/gog.srs"
+    },
+    {
+      "id": "tachyon_wargaming",
+      "category": "tachyon",
+      "title": "Tachyon: Wargaming — World of Tanks (EU/Global), World of Warships, WoT Blitz и WGC",
+      "desc": "[Маршрут: В Прокси / VPN] Европейские и глобальные серверы Wargaming.net, лаунчер Wargaming Game Center, World of Tanks, World of Warships и WoT Blitz (wargaming.net, worldoftanks.eu, worldofwarships.eu, wotblitz.com, wgcdn.co).",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/wargaming.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/wargaming.srs"
+    },
+    {
+      "id": "tachyon_hoyoverse",
+      "category": "tachyon",
+      "title": "Tachyon: HoYoverse и Kuro Games — Genshin Impact, Honkai: Star Rail, Zenless Zone Zero, Wuthering Waves",
+      "desc": "[Маршрут: В Прокси / VPN или Direct] Домены лаунчера HoYoPlay, HoYoLAB и популярных гача-игр: Genshin Impact, Honkai: Star Rail, Zenless Zone Zero, Honkai Impact 3rd, Wuthering Waves (Kuro Games), Arknights, Azur Lane и NIKKE.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/hoyoverse.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/hoyoverse.srs"
+    },
+    {
+      "id": "tachyon_minecraft",
+      "category": "tachyon",
+      "title": "Tachyon: Minecraft и моддинг — Mojang, CurseForge, Modrinth, NexusMods, PrismLauncher, Fabric и Forge",
+      "desc": "[Маршрут: В Прокси / VPN] Официальные серверы авторизации и скинов Minecraft / Mojang (minecraft.net, mojang.com, minecraftservices.com), а также главные платформы модов, плагинов и кастомных лаунчеров: CurseForge (forgecdn.net), Modrinth, NexusMods, PrismLauncher, Lunar/Badlion, Fabric, Forge, NeoForge и PaperMC.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/minecraft.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/minecraft.srs"
+    },
+    {
+      "id": "tachyon_rockstar",
+      "category": "tachyon",
+      "title": "Tachyon: Rockstar Games и 2K (Take-Two) — GTA V / Online, Red Dead Redemption 2, Social Club, FiveM и 2K",
+      "desc": "[Маршрут: В Прокси / VPN] Домены Rockstar Games Launcher, Social Club, GTA Online, Red Dead Online, серверов ролевых проектов FiveM / RedM (cfx.re), а также 2K Games (Civilization, NBA 2K, Borderlands, Mafia).",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/rockstar.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/rockstar.srs"
+    },
+    {
+      "id": "tachyon_pubg",
+      "category": "tachyon",
+      "title": "Tachyon: PUBG, THE FINALS, DayZ, VRChat, PoE, Warframe и античиты (BattlEye / EasyAntiCheat)",
+      "desc": "[Маршрут: В Прокси / VPN] Популярные сетевые игры и античит-системы: PUBG / Krafton, THE FINALS и ARC Raiders (Embark), DayZ и Arma (Bohemia), VRChat, Dead by Daylight, Path of Exile, Warframe, Guild Wars 2, Albion Online, Rust, Squad, Warner Bros. Games (Mortal Kombat), osu! и античиты BattlEye / EasyAntiCheat.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/pubg.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/pubg.srs"
+    },
+    {
+      "id": "tachyon_roblox",
+      "category": "tachyon",
+      "title": "Tachyon: Roblox — игровая платформа, лаунчер, Roblox Studio и игровые серверы",
+      "desc": "[Маршрут: В Прокси / VPN или Desync] Все домены и игровые IP-подсети Roblox: roblox.com, rbxcdn.com, rbx.com, robloxlabs.com и голосовой чат.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/roblox.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/roblox.srs"
+    },
+    {
+      "id": "tachyon_supercell",
+      "category": "tachyon",
+      "title": "Tachyon: Supercell — Brawl Stars, Clash Royale, Clash of Clans, Squad Busters",
+      "desc": "[Маршрут: Только в Прокси / VPN — геоблок по IP] Игровые серверы, домены авторизации Supercell ID и CDN обновлений для всех мобильных игр Supercell (ограничивают вход с российских и белорусских IP).",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/supercell.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/supercell.srs"
+    },
+    {
+      "id": "tachyon_escapefromtarkov",
+      "category": "tachyon",
+      "title": "Tachyon: Escape from Tarkov — лаунчер, сайт, API профилей и серверы Battlestate Games",
+      "desc": "[Маршрут: В Прокси / VPN или Direct] Домены игры Escape from Tarkov и EFT: Arena (escapefromtarkov.com, tarkov.com, battlestategames.com и CDN обновлений).",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/escapefromtarkov.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/escapefromtarkov.srs"
+    },
+    {
+      "id": "tachyon_faceit",
+      "category": "tachyon",
+      "title": "Tachyon: FACEIT — киберспортивная платформа CS2, античит и матчмейкинг",
+      "desc": "[Маршрут: В Прокси / VPN или Desync] Домены платформы FACEIT (faceit.com, faceit-cdn.net) для открытия лобби, статистики и работы клиента без бесконечной загрузки.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/faceit.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/faceit.srs"
+    },
+    {
+      "id": "tachyon_game_backends",
+      "category": "tachyon",
+      "title": "Tachyon: Сетевые движки игр и голосовой чат — Photon Engine, Vivox Voice, Azure PlayFab и EOS",
+      "desc": "[Маршрут: В Прокси / VPN (с UDP) или Desync] Сетевая инфраструктура сотен мультиплеерных игр и внутриигрового голосового чата: войс-движок Vivox (vivox.com, unity3d.com — чинит голосовой чат в Valorant, PUBG, LoL, Fortnite, Overwatch 2, Rainbow Six), облако кооп-игр Photon Engine (photonengine.com, exitgames.com — чинит Phasmophobia, R.E.P.O., Content Warning, Lethal Company, VRChat, Among Us), Azure PlayFab (playfabapi.com — Helldivers 2, Sea of Thieves, Minecraft) и Epic Online Services (epicgames.dev).",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/game_backends.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/game_backends.srs"
+    },
+    {
+      "id": "tachyon_cs2_dota2",
+      "category": "tachyon",
+      "title": "Tachyon: Valve Matchmaking — CS2, Dota 2, Deadlock и Team Fortress 2 (серверы матчей и SDR)",
+      "desc": "[Маршрут: В игровой Прокси с минимальным пингом или Direct] Только соревновательные серверы матчей Valve, релеи Steam Datagram Relay (steamdatagram.com, valve.net и подсети AS32590 Valve Corporation) и игровой координатор (CS2, Dota 2, Deadlock, TF2) — без тяжёлого магазина и скачивания игр Steam.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/cs2_dota2.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/cs2_dota2.srs"
+    },
+    {
+      "id": "tachyon_survival_coop",
+      "category": "tachyon",
+      "title": "Tachyon: Dead by Daylight, Rust, Hunt: Showdown, Helldivers 2, Palworld и кооп-выживачи",
+      "desc": "[Маршрут: В Прокси / VPN или Desync] Серверы входа, инвентаря и матчмейкинга популярных мультиплеерных экшенов и кооп-игр, размещённых на инфраструктуре Amazon AWS / GameLift и Hetzner: Dead by Daylight (bhvrdbd.com), Rust (facepunch.com, playrust.com), Hunt: Showdown 1896 (huntshowdown.com, crytek.com), Helldivers 2, Palworld, ARK, Valheim, Satisfactory, Deep Rock Galactic, Dune: Awakening и Sea of Thieves.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/survival_coop.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/survival_coop.srs"
+    },
+    {
+      "id": "tachyon_mmorpg",
+      "category": "tachyon",
+      "title": "Tachyon: MMORPG — Path of Exile 1 & 2, Guild Wars 2, Final Fantasy XIV, ESO, Albion Online и Black Desert",
+      "desc": "[Маршрут: В Прокси / VPN] Серверы авторизации, патчеры и торговые площадки ведущих MMORPG: Path of Exile 1 и PoE 2 (pathofexile.com, poecdn.com, grindinggear.com), Guild Wars 2 (guildwars2.com, arena.net, ncsoft.com), Final Fantasy XIV (finalfantasyxiv.com, sqex.com), The Elder Scrolls Online (elderscrollsonline.com), Albion Online (albiononline.com), Black Desert, EVE Online, Star Citizen, Lost Ark и RuneScape.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/mmorpg.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/mmorpg.srs"
+    },
+    {
+      "id": "tachyon_netease_tencent_games",
+      "category": "tachyon",
+      "title": "Tachyon: Marvel Rivals, Delta Force, Once Human, Arena Breakout и Naraka (NetEase и Level Infinite)",
+      "desc": "[Маршрут: В Прокси / VPN] Игровые бэкенды, лаунчеры, античиты и CDN-серверы глобальных хитов от NetEase Games и Tencent Level Infinite: Marvel Rivals (marvelrivals.com), Delta Force (playdeltaforce.com), Once Human (oncehuman.game), Arena Breakout: Infinite, Naraka: Bladepoint, FragPunk, PUBG Mobile, NIKKE и Strinova (netease.com, easebar.com, loadingbay.com, intlgame.com, proximabeta.com).",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/netease_tencent_games.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/netease_tencent_games.srs"
+    },
+    {
+      "id": "tachyon_japanese_publishers",
+      "category": "tachyon",
+      "title": "Tachyon: Capcom, Bandai Namco, FromSoftware, SEGA, Square Enix и Konami — Elden Ring, Monster Hunter, RE",
+      "desc": "[Маршрут: В Прокси / VPN] Онлайн-сервисы и серверы коопа/матчмейкинга японских игровых издателей: FromSoftware и Bandai Namco (Elden Ring, Elden Ring Nightreign, Dark Souls, Armored Core VI — fromsoftware-game.jp, bandainamcoent.com), Capcom (Monster Hunter Wilds / World, Resident Evil, Capcom ID — capcom.com), SEGA и Atlus (Sonic, Like a Dragon, Persona — sega.com), Square Enix и Konami (eFootball, Yu-Gi-Oh!, Metal Gear).",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/japanese_publishers.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/japanese_publishers.srs"
+    },
+    {
+      "id": "tachyon_fighting_racing",
+      "category": "tachyon",
+      "title": "Tachyon: Файтинги и симрейсинг — Mortal Kombat 1 (WB Games), Tekken 8, Street Fighter 6, iRacing и Assetto Corsa",
+      "desc": "[Маршрут: Только в Прокси / VPN — WB Games ограничивает РФ по IP] Серверы онлайна и профилей файтингов и гоночных симуляторов: Mortal Kombat 1 / 11 и игры Warner Bros. Games (wbgames.com, wbplay.com, agoragames.com — закрыты для российских IP), Tekken 8, Street Fighter 6 (buckler.capcom.com), Guilty Gear Strive, а также симрейсинг iRacing (iracing.com), Assetto Corsa / LFM (lowfuelmotorsport.com), Le Mans Ultimate, RaceRoom, Fanatec, Moza Racing и Simagic.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/fighting_racing.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/fighting_racing.srs"
+    },
+    {
+      "id": "tachyon_strategy_sim",
+      "category": "tachyon",
+      "title": "Tachyon: Стратегии и авиасимуляторы — Paradox (HOI4, Stellaris, Cities: Skylines), Civilization и MS Flight Simulator",
+      "desc": "[Маршрут: В Прокси / VPN] Лаунчеры, моды и мультиплеер глобальных стратегий и симуляторов: Paradox Interactive (Hearts of Iron IV, Stellaris, Europa Universalis IV, Crusader Kings III, Cities: Skylines — paradoxinteractive.com, paradoxplaza.com), Sid Meier's Civilization (2K), Age of Empires, Total War, Euro Truck Simulator 2 (TruckersMP), а также серверы фотограмметрии, погоды и навигации Microsoft Flight Simulator 2020/2024, X-Plane, Navigraph и VATSIM.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/strategy_sim.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/strategy_sim.srs"
+    },
+    {
+      "id": "tachyon_meta_quest",
+      "category": "tachyon",
+      "title": "Tachyon: VR-гарнитуры — Meta Quest, Pico VR, HTC Vive, Pimax и Virtual Desktop",
+      "desc": "[Маршрут: В Прокси / VPN — требуется для активации и магазина VR] Домены VR-шлемов и сопутствующего ПО: Meta Quest 2 / 3 / 3S / Pro (oculus.com, oculuscdn.com, meta.com), Pico VR (picoxr.com, pico-interactive.com), HTC Vive и Viveport (vive.com, viveport.com), Pimax, DPVR, Varjo, SideQuest, Bigscreen, Virtual Desktop, ALVR и трекеры SlimeVR.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/meta_quest.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/meta_quest.srs"
+    },
+    {
+      "id": "tachyon_chess_boardgames",
+      "category": "tachyon",
+      "title": "Tachyon: Шахматы, настолки и викторины — Chess.com, Lichess, GeoGuessr, D&D Beyond, Roll20 и BoardGameArena",
+      "desc": "[Маршрут: В Прокси / VPN или Desync] Крупнейший шахматный портал Chess.com (chess.com, chesscomfiles.com), Lichess (lichess.org), географическая игра GeoGuessr (geoguessr.com), виртуальные столы для настольных и ролевых игр D&D Beyond (dndbeyond.com, wizards.com), Roll20 (roll20.net), Foundry VTT, BoardGameArena и Tabletopia.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/chess_boardgames.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/chess_boardgames.srs"
+    },
+    {
+      "id": "tachyon_gaming_mods_stats",
+      "category": "tachyon",
+      "title": "Tachyon: Менеджеры модов, оверлеи и стат-трекеры — Thunderstore, Overwolf, WeMod, Tracker.gg, OP.GG и HLTV",
+      "desc": "[Маршрут: В Прокси / VPN] Платформы моддинга, игровых оверлеев, трейнеров и киберспортивной статистики за CDN Cloudflare и с региональными ограничениями: Thunderstore Mod Manager / r2modman (thunderstore.io, gcdn.thunderstore.io), Overwolf (overwolf.com), WeMod, ModDB, GameBanana, SteamDB, Tracker.gg, OP.GG, U.GG, Mobalytics, Dotabuff, OpenDota, Stratz, Leetify, Maxroll, Wowhead, Poe.ninja и HLTV.org.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/gaming_mods_stats.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/gaming_mods_stats.srs"
+    },
+    {
+      "id": "tachyon_apple",
+      "category": "tachyon",
+      "title": "Tachyon: Apple — App Store, iCloud, обновления iOS/macOS, Apple Music, TV+ и Intelligence",
+      "desc": "[Маршрут: Напрямую (Direct) или в Прокси для Apple Intelligence] Все домены экосистемы Apple: apple.com, icloud.com, mzstatic.com, aaplimg.com, cdn-apple.com, itunes.apple.com и серверы Apple Intelligence / Siri.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/apple.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/apple.srs"
+    },
+    {
+      "id": "tachyon_microsoft",
+      "category": "tachyon",
+      "title": "Tachyon: Microsoft — Windows Update, Office 365, OneDrive, Xbox Live, Teams и Azure",
+      "desc": "[Маршрут: В Прокси / VPN (для Copilot, Xbox и ISO Windows) или Direct] Все сервисы Microsoft: microsoft.com, live.com, office.com, sharepoint.com, onedrive.com, xbox.com, microsoftonline.com, visualstudio.com и серверы обновлений Windows.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/microsoft.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/microsoft.srs"
+    },
+    {
+      "id": "tachyon_google_play",
+      "category": "tachyon",
+      "title": "Tachyon: Google Play — магазин приложений Android, обновления и APK-серверы (gvt1/gvt2)",
+      "desc": "[Маршрут: В Прокси / VPN (для платных приложений и смены региона) или Direct] Домены магазина Google Play и скачивания приложений Android: play.google.com, play.googleapis.com, android.clients.google.com, gvt1.com, gvt2.com и xn--ngstr-lra8j.com.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/google_play.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/google_play.srs"
+    },
+    {
+      "id": "tachyon_github",
+      "category": "tachyon",
+      "title": "Tachyon: GitHub — репозитории, GitHub Actions, Packages, Pages, Raw и Gist",
+      "desc": "[Маршрут: В Прокси / VPN (для Copilot и стабильной загрузки релизов) или Direct] Все домены GitHub: github.com, githubusercontent.com, githubassets.com, ghcr.io, github.io, gist.github.com и api.github.com.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/github.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/github.srs"
+    },
+    {
+      "id": "tachyon_docker",
+      "category": "tachyon",
+      "title": "Tachyon: Docker — Docker Hub, реестр образов (registry-1.docker.io) и пакеты",
+      "desc": "[Маршрут: Только в Прокси / VPN — геоблок по IP] Домены Docker, закрывшие скачивание контейнеров с российских IP: docker.com, hub.docker.com, docker.io, registry-1.docker.io, production.cloudflare.docker.com и download.docker.com.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/docker.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/docker.srs"
+    },
+    {
+      "id": "tachyon_hodca",
+      "category": "tachyon",
+      "title": "Tachyon: Центры сертификации (CA) — проверка SSL/TLS (OCSP / CRL): DigiCert, Sectigo, Let's Encrypt",
+      "desc": "[Маршрут: В Прокси / VPN] Серверы проверки отзыва SSL-сертификатов (OCSP и CRL) мировых удостоверяющих центров: DigiCert, Sectigo, GlobalSign, Entrust, Let's Encrypt, Amazon Trust, IdenTrust и SSL.com (устраняет зависания при открытии HTTPS-сайтов из-за региональных ограничений OCSP).",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/hodca.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/hodca.srs"
+    },
+    {
+      "id": "tachyon_jetbrains",
+      "category": "tachyon",
+      "title": "Tachyon: JetBrains, Android Studio и Gradle — IDE (IntelliJ, PyCharm, WebStorm, RustRover), плагины и SDK",
+      "desc": "[Маршрут: Только в Прокси / VPN — геоблок по IP] Все домены экосистемы JetBrains (jetbrains.com, marketplace.jetbrains.com, download.jetbrains.com, account.jetbrains.com, kotlinlang.org), загрузки Android Studio / SDK (dl.google.com, developer.android.com), Gradle и Maven Central.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/jetbrains.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/jetbrains.srs"
+    },
+    {
+      "id": "tachyon_gitlab_notion",
+      "category": "tachyon",
+      "title": "Tachyon: GitLab, Atlassian (Jira, Confluence, Trello), Notion, Miro и Linear — таск-трекеры и DevOps",
+      "desc": "[Маршрут: Только в Прокси / VPN — геоблок по IP] Рабочие пространства, репозитории и сервисы мониторинга, закрывшие доступ из РФ: GitLab (gitlab.com), Atlassian (Jira, Confluence, Bitbucket, Trello), Notion (notion.so), Miro, Linear, Asana, ClickUp, Monday, Airtable, Postman, Sentry, Datadog и Grafana Cloud.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/gitlab_notion.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/gitlab_notion.srs"
+    },
+    {
+      "id": "tachyon_figma_adobe",
+      "category": "tachyon",
+      "title": "Tachyon: Figma, Canva, Adobe Creative Cloud, Framer и Webflow — дизайн, вёрстка, 3D и фотостоки",
+      "desc": "[Маршрут: Только в Прокси / VPN — геоблок по IP] Платформы UI/UX-дизайна, графики и стоков: Figma (figma.com), Canva (canva.com), Adobe Creative Cloud & Firefly AI (adobe.com, adobe.io, behance.net), Framer, Webflow, Dribbble, Freepik, Flaticon, Envato, Shutterstock, Unsplash и Autodesk.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/figma_adobe.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/figma_adobe.srs"
+    },
+    {
+      "id": "tachyon_pkg_registries",
+      "category": "tachyon",
+      "title": "Tachyon: Пакетные менеджеры и реестры — HashiCorp (Terraform), npm, PyPI, Crates.io, Go, Brew, OpenWrt",
+      "desc": "[Маршрут: В Прокси / VPN] Репозитории пакетов, библиотек и Linux-дистрибутивов: HashiCorp (Terraform, Vagrant, Vault — жёсткий геоблок РФ), npm, Yarn, pnpm, Bun, Deno, jsDelivr, PyPI, Anaconda, PyTorch, Rust Crates.io, Go Proxy, NuGet, Packagist, Homebrew, GHCR, Quay.io, Kubernetes (k8s.io), Arch, Alpine, Debian/Ubuntu и OpenWrt.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/pkg_registries.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/pkg_registries.srs"
+    },
+    {
+      "id": "tachyon_paas_db",
+      "category": "tachyon",
+      "title": "Tachyon: PaaS, хостинг-платформы и облачные БД — Vercel, Supabase, Fly.io, Render, Netlify, Heroku, MongoDB, Redis",
+      "desc": "[Маршрут: В Прокси / VPN] Домены облачных платформ развёртывания и управляемых баз данных с региональными ограничениями доступа: Vercel (vercel.com, vercel.app), Supabase (supabase.com, supabase.co), Fly.io (fly.io, fly.dev), Render (render.com, onrender.com), Netlify (netlify.com, netlify.app), Heroku (heroku.com), MongoDB Atlas (mongodb.com, mongodb.net), Redis Cloud и Railway / Neon.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/paas_db.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/paas_db.srs"
+    },
+    {
+      "id": "tachyon_google_services",
+      "category": "tachyon",
+      "title": "Tachyon: Сервисы Google (Почта, Диск, Документы, Карты, Переводчик, Календарь — без YouTube и Gemini)",
+      "desc": "[Маршрут: Напрямую (Direct) или В Прокси / VPN по выбору] Основная экосистема поиска и офисных сервисов Google (google.com, gmail.com, drive.google.com, docs.google.com, maps.google.com, translate.google.com, gstatic.com, googleapis.com, googleusercontent.com), из которой исключены домены YouTube (youtube.com, googlevideo.com) и нейросетей Google AI (gemini.google.com, aistudio.google.com).",
+      "format": "binary",
+      "default_action": "direct",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/google_services.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/google_services.srs"
+    },
+    {
+      "id": "tachyon_captcha_auth",
+      "category": "tachyon",
+      "title": "Tachyon: Капчи и единый вход (SSO) — Cloudflare Turnstile, Google reCAPTCHA, hCaptcha, Arkose Labs и Auth0",
+      "desc": "[Маршрут: В Прокси / VPN или Direct (в зависимости от сайта)] Виджеты проверки на робота и провайдеры единой авторизации (SSO / OAuth / Passkeys): Cloudflare Turnstile (challenges.cloudflare.com), hCaptcha (hcaptcha.com), Google reCAPTCHA (recaptcha.net), Arkose Labs / FunCaptcha (arkoselabs.com, funcaptcha.com — капча в Steam, Roblox, EA, GitHub, OpenAI), GeeTest, DataDome, Auth0, Okta и Clerk.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/captcha_auth.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/captcha_auth.srs"
+    },
+    {
+      "id": "tachyon_cloud_gaming_remote",
+      "category": "tachyon",
+      "title": "Tachyon: Облачный гейминг и удалённый рабочий стол — GeForce NOW, Boosteroid, Parsec, TeamViewer, AnyDesk и RustDesk",
+      "desc": "[Маршрут: В Прокси / VPN] Сервисы облачного гейминга и удалённого управления ПК: NVIDIA GeForce NOW (geforcenow.com, nvidiagrid.net — проверяет зарубежный IP только при входе и старте игры, после чего видеопоток идёт напрямую), Boosteroid, Parsec (parsec.app), Shadow, а также TeamViewer, AnyDesk (anydesk.com), RustDesk, NoMachine, Tailscale и ZeroTier.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/cloud_gaming_remote.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/cloud_gaming_remote.srs"
+    },
+    {
+      "id": "tachyon_cloud_storage",
+      "category": "tachyon",
+      "title": "Tachyon: Облачные хранилища и файлообменники — MEGA, Dropbox, WeTransfer, Pixeldrain, GoFile, Catbox и MediaFire",
+      "desc": "[Маршрут: В Прокси / VPN или Desync] Зарубежные облачные диски и популярные файлообменники, где публикуют прошивки, моды и рабочие архивы: MEGA (mega.nz, mega.co.nz, mega.io), Dropbox (dropbox.com), WeTransfer (wetransfer.com, we.tl), Pixeldrain (pixeldrain.com), GoFile (gofile.io), Catbox (catbox.moe), MediaFire, Box.com, pCloud, Sync.com и TeraBox.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/cloud_storage.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/cloud_storage.srs"
+    },
+    {
+      "id": "tachyon_gamedev_3d",
+      "category": "tachyon",
+      "title": "Tachyon: 3D-графика, CAD и геймдев — Unity Hub, Autodesk, Blender, Chaos (V-Ray/Corona), Maxon, ArtStation и Fab",
+      "desc": "[Маршрут: Только в Прокси / VPN — геоблок по IP] Профессиональный софт для 3D-моделирования, рендера, CAD и разработки игр: Unity Engine, Unity Hub и Asset Store (unity.com, unity3d.com — закрыты для RU IP), Autodesk (AutoCAD, 3ds Max, Maya, Revit, Fusion 360 — autodesk.com), Chaos Group (V-Ray, Corona, Enscape), Maxon (Cinema 4D, Redshift, ZBrush), Blender, Godot, SideFX Houdini, Quixel Megascans / Fab.com, Sketchfab, ArtStation, Poly Haven и Printables.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/gamedev_3d.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/gamedev_3d.srs"
+    },
+    {
+      "id": "tachyon_security_passwords",
+      "category": "tachyon",
+      "title": "Tachyon: Менеджеры паролей, защищённая почта и антивирусы — Bitwarden, 1Password, Proton, VirusTotal и Malwarebytes",
+      "desc": "[Маршрут: В Прокси / VPN] Менеджеры паролей и ключей: Bitwarden (bitwarden.com, bitwarden.eu), 1Password (1password.com), NordPass, Dashlane, Keeper, Enpass; защищённая экосистема Proton (Proton Mail, Proton Pass, Proton Drive — proton.me, protonmail.com), Tuta (tuta.com); облачный сканер VirusTotal и обновления баз зарубежных антивирусов (Malwarebytes, Avast, AVG, ESET NOD32, Bitdefender, Norton, Avira).",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/security_passwords.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/security_passwords.srs"
+    },
+    {
+      "id": "tachyon_smarthome_iot",
+      "category": "tachyon",
+      "title": "Tachyon: Умный дом и 3D-печать — Home Assistant, HACS, Bambu Lab, Tuya (Smart Life), Aqara и Roborock",
+      "desc": "[Маршрут: В Прокси / VPN] Облачные сервисы и репозитории умного дома и 3D-принтеров: облако 3D-печати Bambu Lab / MakerWorld (bambulab.com, bblmw.com, makerworld.com — отправка заданий из Bambu Studio и видеопоток камеры через AWS), Creality Cloud, Prusa; экосистема Home Assistant и Nabu Casa (home-assistant.io, nabu.casa, esphome.io, zigbee2mqtt.io); глобальные облака Tuya / Smart Life, eWeLink (Sonoff), Aqara, Roborock, Dreame и Philips Hue.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/smarthome_iot.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/smarthome_iot.srs"
+    },
+    {
+      "id": "tachyon_smarttv_apps",
+      "category": "tachyon",
+      "title": "Tachyon: Smart TV: Samsung Tizen и LG webOS — активация Smart Hub, смена региона и магазины приложений ТВ",
+      "desc": "[Маршрут: Только в Прокси / VPN (на нужный регион при настройке/активации ТВ)] Серверы проверки геолокации, активации Smart Hub и каталогов приложений телевизоров Samsung Smart TV (Tizen OS: samsungcloudsolution.com, samsungotn.net, samsungqbe.com, samsungosp.com) и LG Smart TV (webOS / LG Content Store: lgappstv.com, lgtvsdp.com, lgtvcommon.com). Используется для настройки региона и активации Smart Hub на телевизорах из разных стран.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/smarttv_apps.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/smarttv_apps.srs"
+    },
+    {
+      "id": "tachyon_tv_boxes",
+      "category": "tachyon",
+      "title": "Tachyon: ТВ-приставки и медиаплееры — Apple TV, Android TV, NVIDIA Shield, Fire TV и Roku",
+      "desc": "[Маршрут: В Прокси / VPN или Direct] Серверы лаунчеров, прошивок и системных приложений ТВ-приставок и медиаплееров: Apple TV / tvOS (tv.apple.com, firecore.com Infuse), Android TV / Google TV / Chromecast (androidtvlauncherx-pa.googleapis.com, chromecast.com), NVIDIA Shield TV (shield.nvidia.com, ota.nvidia.com), Amazon Fire TV, Roku (roku.com, rokutime.com), а также медиаплееры Plex, Kodi, Dune HD, Zidoo, Ugoos, Homatics, Formuler и TiviMate.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/tv_boxes.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/tv_boxes.srs"
+    },
+    {
+      "id": "tachyon_smart_cars",
+      "category": "tachyon",
+      "title": "Tachyon: Умные автомобили и электрокары — LiXiang (Li Auto), Zeekr, BYD, Voyah, Geely, Xiaomi Auto, Tesla и BMW",
+      "desc": "[Маршрут: Напрямую (Direct) или в китайский/целевой прокси] Серверы телематики, OTA-обновлений, мастер-аккаунтов и штатной навигации современных автомобилей: китайские электрокары и гибриды LiXiang / Li Auto (lixiang.com, chj.com), Zeekr (zeekrlife.com, zeekr.com), BYD, Voyah, Geely, Changan, Xiaomi SU7, NIO, XPeng, а также приложения и облака Tesla (tesla.com), BMW (MyBMW / ConnectedDrive) и Mercedes me. Позволяет на роутере в авто не пускать китайскую телематику в европейский VPN во избежание региональных ограничений экранов.",
+      "format": "binary",
+      "default_action": "direct",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/smart_cars.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/smart_cars.srs"
+    },
+    {
+      "id": "tachyon_linux_repos",
+      "category": "tachyon",
+      "title": "Tachyon: Репозитории и пакеты Linux — Flathub, Snapcraft, Ubuntu PPA (Launchpad), Arch AUR, Proxmox, RedHat и Fedora",
+      "desc": "[Маршрут: В Прокси / VPN] Пакетные репозитории, магазины приложений Linux и серверные дистрибутивы с региональными ограничениями доступа (Red Hat, Fedora, Canonical Launchpad, Flathub): Flathub / Flatpak (flathub.org), Snapcraft (snapcraft.io), Ubuntu / Launchpad PPA (launchpad.net), Arch Linux & AUR (archlinux.org), Proxmox VE (proxmox.com), Red Hat (redhat.com), Fedora, Debian, Alpine, Kali и NixOS.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/linux_repos.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/linux_repos.srs"
+    },
+    {
+      "id": "tachyon_cloudflare",
+      "category": "tachyon",
+      "title": "Tachyon: Cloudflare — IPv4/IPv6-подсети глобальной сети CDN и защиты от DDoS",
+      "desc": "[Маршрут: В Прокси / VPN или Desync] Официальные IPv4/IPv6-подсети CDN Cloudflare для маршрутизации ресурсов, использующих TLS ECH (Encrypted Client Hello) и проксирование Cloudflare.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/cloudflare.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/cloudflare.srs"
+    },
+    {
+      "id": "tachyon_cloudfront",
+      "category": "tachyon",
+      "title": "Tachyon: Amazon CloudFront — IP-подсети глобальной CDN-сети AWS",
+      "desc": "[Маршрут: В Прокси / VPN] Диапазоны IP-адресов CDN Amazon CloudFront, на которых работают тысячи зарубежных веб-приложений, игровых сервисов и API.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/cloudfront.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/cloudfront.srs"
+    },
+    {
+      "id": "tachyon_fastly",
+      "category": "tachyon",
+      "title": "Tachyon: Fastly CDN — домены и инфраструктура сети доставки контента Fastly",
+      "desc": "[Маршрут: В Прокси / VPN] Домены и подсети CDN-провайдера Fastly (fastly.net, fastlylb.net, fsdn.com), используемого Reddit, GitHub, StackOverflow, PyPI и многими западными сервисами.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/fastly.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/fastly.srs"
+    },
+    {
+      "id": "tachyon_hetzner",
+      "category": "tachyon",
+      "title": "Tachyon: Hetzner — IP-подсети европейских датацентров Hetzner (Германия и Финляндия)",
+      "desc": "[Маршрут: В Прокси / VPN] Подсети европейских датацентров хостинг-провайдера Hetzner Online (Германия и Финляндия).",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/hetzner.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/hetzner.srs"
+    },
+    {
+      "id": "tachyon_ovh",
+      "category": "tachyon",
+      "title": "Tachyon: OVHcloud — IP-подсети европейских датацентров OVH",
+      "desc": "[Маршрут: В Прокси / VPN] Подсети облачного провайдера OVHcloud, на которых размещено множество игровых серверов, веб-проектов и API.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/ovh.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/ovh.srs"
+    },
+    {
+      "id": "tachyon_digitalocean",
+      "category": "tachyon",
+      "title": "Tachyon: DigitalOcean — IP-подсети облачного хостинга DigitalOcean",
+      "desc": "[Маршрут: В Прокси / VPN] Подсети глобальной облачной инфраструктуры и датацентров DigitalOcean.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/digitalocean.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/digitalocean.srs"
+    },
+    {
+      "id": "tachyon_speedtest",
+      "category": "tachyon",
+      "title": "Tachyon: Speedtest и проверка IP — Ookla Speedtest, Fast.com, 2ip, Whoer, BrowserLeaks и Ping.pe",
+      "desc": "[Маршрут: В Прокси / VPN (для теста скорости и IP туннеля) или Direct] Сервисы замера скорости интернета, проверки внешнего IP-адреса, DNS-утечек и маршрутов: Speedtest (speedtest.net, ookla.com), Fast.com, Cloudflare Speed, 2ip.ru / 2ip.io, Whoer.net, BrowserLeaks, IPLeak, IPinfo, Check-Host и Ping.pe.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/speedtest.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/speedtest.srs"
+    },
+    {
+      "id": "tachyon_doh_dot_dns",
+      "category": "tachyon",
+      "title": "Tachyon: Публичные шифрованные DNS (DoH / DoT) — Cloudflare 1.1.1.1, Google 8.8.8.8, Quad9, AdGuard и NextDNS",
+      "desc": "[Маршрут: В Прокси / VPN (для туннелирования DoH) или Блокировать (Block — для принудительного использования локального DNS роутера)] Полная база публичных серверов DNS-over-HTTPS (DoH) и DNS-over-TLS (DoT), включая домены и IP-адреса резолверов Cloudflare (1.1.1.1, cloudflare-dns.com), Google (8.8.8.8, dns.google), Quad9 (9.9.9.9, dns.quad9.net), AdGuard DNS, NextDNS, OpenDNS, Control D и Mullvad DNS.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/doh_dot_dns.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/doh_dot_dns.srs"
+    },
+    {
+      "id": "tachyon_vps_clouds",
+      "category": "tachyon",
+      "title": "Tachyon: Облачные хостинги (VPS) — IP-подсети Oracle Cloud, Vultr, Linode (Akamai), Scaleway и GCore",
+      "desc": "[Маршрут: В Прокси / VPN] Сводные IPv4/IPv6-подсети популярных зарубежных облачных провайдеров и VPS-хостингов: Oracle Cloud (AS31898), Vultr / Constant (AS20473), Linode / Akamai Connected Cloud (AS63949), Scaleway / Online.net (AS12876) и GCore Labs (AS199524) в дополнение к спискам Hetzner, OVH и DigitalOcean.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/vps_clouds.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/vps_clouds.srs"
+    },
+    {
+      "id": "tachyon_crypto",
+      "category": "tachyon",
+      "title": "Tachyon: Криптовалюты и Web3 — Bybit, Binance, OKX, Bitget, BingX, TradingView, CoinMarketCap и TON",
+      "desc": "[Маршрут: В Прокси / VPN (на статичный зарубежный IP) или Direct] Все ведущие криптобиржи, DEX, графики, аналитика и кошельки: Binance, Bybit, OKX, Bitget, BingX, KuCoin, Gate.io, HTX, MEXC, Kraken, Coinbase, Uniswap, Jupiter, Polymarket, TradingView, CoinMarketCap, CoinGecko, DeFiLlama, DexScreener, MetaMask, Phantom, Tonkeeper и RPC-ноды (Infura, Alchemy).",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/crypto.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/crypto.srs"
+    },
+    {
+      "id": "tachyon_paypal_fintech",
+      "category": "tachyon",
+      "title": "Tachyon: PayPal, Wise, Revolut и Stripe — международные платёжные системы, необанки и инвестиции",
+      "desc": "[Маршрут: Только в Прокси / VPN — геоблок по IP] Зарубежные финансовые сервисы, платёжные шлюзы и брокеры, ограничивающие вход с российских IP: PayPal (paypal.com), Wise (wise.com), Revolut (revolut.com), Stripe (stripe.com), Payoneer, Skrill, Neteller, N26, Monzo, Interactive Brokers, Investing.com и Bloomberg.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/paypal_fintech.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/paypal_fintech.srs"
+    },
+    {
+      "id": "tachyon_news",
+      "category": "tachyon",
+      "title": "Tachyon: СМИ и новости — зарубежные и независимые информационные издания и медиа",
+      "desc": "[Маршрут: В Прокси / VPN или Desync] Зарубежные и международные новостные агентства, издания и аналитические порталы.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/news.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/news.srs"
+    },
+    {
+      "id": "tachyon_torrent",
+      "category": "tachyon",
+      "title": "Tachyon: Торренты и трекеры — RuTracker, Rutor, NNM-Club, Kinozal, LostFilm, Nyaa",
+      "desc": "[Маршрут: В Desync / Zapret или Прокси] Торрент-трекеры, индексаторы и публичные анонсеры: RuTracker, Rutor, NNM-Club, Kinozal, Rustorka, Tapochek, LostFilm, The Pirate Bay, 1337x, YTS и Nyaa.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/torrent.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/torrent.srs"
+    },
+    {
+      "id": "tachyon_tor",
+      "category": "tachyon",
+      "title": "Tachyon: Tor и анонимайзеры — проект Tor, мосты, I2P, Freenet и Psiphon",
+      "desc": "[Маршрут: В Прокси / VPN] Домены и узлы Tor Project (torproject.org), каталогов мостов, оверлейных сетей I2P, Tails и Whonix.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/tor.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/tor.srs"
+    },
+    {
+      "id": "tachyon_porn",
+      "category": "tachyon",
+      "title": "Tachyon: Сайты 18+ (Adult) — Pornhub, XVideos, xHamster, OnlyFans, Fansly, Chaturbate",
+      "desc": "[Маршрут: В Прокси / VPN или Desync] Крупнейшие сайты категории 18+, видео-CDN и платформы подписок с региональными ограничениями доступа.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/porn.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/porn.srs"
+    },
+    {
+      "id": "tachyon_travel_booking",
+      "category": "tachyon",
+      "title": "Tachyon: Путешествия, отели и авиабилеты — Booking.com, Airbnb, TripAdvisor, Skyscanner, Agoda и Flightradar24",
+      "desc": "[Маршрут: Только в Прокси / VPN — геоблок по IP] Международные системы бронирования отелей, жилья и поиска авиабилетов: Booking.com (booking.com, bstatic.com — не показывает объекты размещения при входе с российских IP), Airbnb (airbnb.com, muscache.com — ограничивает доступ из РФ и РБ), Agoda, Hostelworld, Expedia, Hotels.com, Trip.com, Skyscanner, Kayak, Momondo, TripAdvisor, а также радар полётов Flightradar24 и MarineTraffic.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/travel_booking.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/travel_booking.srs"
+    },
+    {
+      "id": "tachyon_shopping_global",
+      "category": "tachyon",
+      "title": "Tachyon: Зарубежный шопинг и маркетплейсы — iHerb, Amazon, eBay, Poizon (Dewu), StockX, Farfetch, ASOS и IKEA",
+      "desc": "[Маршрут: Только в Прокси / VPN — региональные ограничения и геоблок] Иностранные интернет-магазины и маркетплейсы: iHerb (iherb.com), Amazon (amazon.com), eBay (ebay.com), маркетплейс Poizon / Dewu (dewu.com, poizon.com), StockX, GOAT, Chrono24, Farfetch, ASOS, Yoox, Net-a-Porter, Nike, Adidas, Uniqlo, Zara и IKEA.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/shopping_global.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/shopping_global.srs"
+    },
+    {
+      "id": "tachyon_edtech_learning",
+      "category": "tachyon",
+      "title": "Tachyon: Обучение, курсы и IT-платформы — Coursera, Udemy, Quizlet, Duolingo, LeetCode, Kaggle и edX",
+      "desc": "[Маршрут: В Прокси / VPN] Образовательные платформы, языковые сервисы и тренажёры для программистов: Coursera (coursera.org), Udemy (udemy.com), edX, Udacity, Khan Academy, карточки для запоминания слов Quizlet (quizlet.com), Duolingo (duolingo.com), Babbel, Busuu, AnkiWeb, а также алгоритмические и Data Science платформы LeetCode (leetcode.com), Kaggle (kaggle.com), HackerRank, Codewars и freeCodeCamp.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/edtech_learning.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/edtech_learning.srs"
+    },
+    {
+      "id": "tachyon_freelance_remote",
+      "category": "tachyon",
+      "title": "Tachyon: Фриланс и удалённая работа за рубежом — Upwork, Fiverr, Freelancer, Toptal, Deel и Payoneer",
+      "desc": "[Маршрут: Только в Прокси / VPN — строгий геоблок по IP] Международные биржи фриланса, контрактов и глобального найма (требуют постоянный не-российский IP): Upwork (upwork.com), Fiverr (fiverr.com), Freelancer.com, Toptal, PeoplePerHour, Guru, 99designs, Behance, Dribbble, а также платформы оформления контрактов и выплат удалённым сотрудникам Deel (deel.com), Remote.com, Oyster HR и Payoneer.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/freelance_remote.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/freelance_remote.srs"
+    },
+    {
+      "id": "tachyon_sports_fitness",
+      "category": "tachyon",
+      "title": "Tachyon: Спорт, велотрекеры и фитнес — Strava, Garmin Connect, Zwift, Komoot, Flashscore, F1 TV и UFC",
+      "desc": "[Маршрут: Только в Прокси / VPN] Спортивные трекеры, умные часы, велостанки и результаты матчей: Strava (strava.com), Garmin Connect (garmin.com, connect.garmin.com), виртуальный велотренажёр Zwift (zwift.com), велонавигатор Komoot, Wahoo, Whoop, MyFitnessPal, результаты матчей Flashscore (flashscore.com), Sofascore, Transfermarkt, F1 TV, UFC Fight Pass, NBA и NHL.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/sports_fitness.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/sports_fitness.srs"
+    },
+    {
+      "id": "tachyon_ads_hagezi_pro",
+      "category": "tachyon",
+      "title": "Tachyon: Реклама и трекеры (Hagezi Pro) — блокировка рекламы, аналитики и фишинга",
+      "desc": "[Маршрут: Блокировать (Block)] Сбалансированный список блокировки рекламных сетей, счётчиков аналитики, мобильных баннеров и фишинга (Hagezi Multi PRO).",
+      "format": "binary",
+      "default_action": "reject",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/ads_hagezi_pro.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/ads_hagezi_pro.srs"
+    },
+    {
+      "id": "tachyon_android_ads_block",
+      "category": "tachyon",
+      "title": "Tachyon: Реклама в играх и приложениях Android (Block) — AdMob, Unity Ads, AppLovin, IronSource, Яндекс и MyTarget",
+      "desc": "[Маршрут: Блокировать (Block)] Вырезает полноэкранную видеорекламу между уровнями в мобильных играх и баннеры внутри бесплатных приложений на Android (StevenBlack Hosts + AdGuard Mobile Ads + все главные рекламные SDK: Google AdMob, Unity Ads, AppLovin MAX, IronSource LevelPlay, Vungle/Liftoff, Mintegral, Chartboost, Pangle, InMobi, AdColony, Tapjoy, Bigo Ads, BidMachine, Яндекс Реклама / Mobile Ads SDK и VK MyTarget).",
+      "format": "binary",
+      "default_action": "reject",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/android_ads_block.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/android_ads_block.srs"
+    },
+    {
+      "id": "tachyon_win_spy",
+      "category": "tachyon",
+      "title": "Tachyon: Телеметрия Windows (Block) — домены слежки, диагностики и рекламы Microsoft",
+      "desc": "[Маршрут: Блокировать (Block)] Серверы сбора телеметрии, отчётов об ошибках и рекламных идентификаторов Windows 10/11 (vortex.data.microsoft.com, telecommand.telemetry.microsoft.com, settings-win.data.microsoft.com).",
+      "format": "binary",
+      "default_action": "reject",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/win_spy.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/win_spy.srs"
+    },
+    {
+      "id": "tachyon_xiaomi_smarttv_ads",
+      "category": "tachyon",
+      "title": "Tachyon: Реклама Xiaomi HyperOS/MIUI и Smart TV (Block) — баннеры в телефонах Xiaomi и ТВ Samsung / LG",
+      "desc": "[Маршрут: Блокировать (Block)] Вырезает встроенную системную рекламу и телеметрию в прошивках Xiaomi / Poco / Redmi (MIUI и HyperOS: api.ad.xiaomi.com, tracking.miui.com, mistat.xiaomi.com), а также рекламные баннеры и ACR-слежку на телевизорах Samsung Smart TV (Tizen) и LG webOS.",
+      "format": "binary",
+      "default_action": "reject",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/xiaomi_smarttv_ads.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/xiaomi_smarttv_ads.srs"
+    },
+    {
+      "id": "tachyon_gambling_block",
+      "category": "tachyon",
+      "title": "Tachyon: Казино, букмекеры и слоты (Block) — блокировка 1xBet, Stake, Melbet, Vulkan, Pin-Up и азартных игр",
+      "desc": "[Маршрут: Блокировать (Block)] Полная база онлайн-казино, нелегальных букмекеров, крипто-рулеток, слотов и их тысяч зеркал (Hagezi Gambling Medium + СНГ-казино: 1xBet, Melbet, Mostbet, Pin-Up, Vulkan, Vavada, Joycasino, Azino777, Stake, 1win, DragonMoney, Up-X и др.), агрессивно всплывающих на пиратских киносайтах.",
+      "format": "binary",
+      "default_action": "reject",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/gambling_block.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/gambling_block.srs"
+    },
+    {
+      "id": "tachyon_phishing_malware_block",
+      "category": "tachyon",
+      "title": "Tachyon: Фишинг, скам, крипто-дрейнеры и вредоносные сайты (Block) — защита без поломки кэшбэка",
+      "desc": "[Маршрут: Блокировать (Block)] Специализированный список блокировки фишинговых копий Steam / Telegram / Госуслуг / банков, телефонных мошенников, крипто-дрейнеров, ботнетов и вредоносных доменов (Hagezi Threat Intelligence Feeds Mini + Fake/Scam). Подходит тем, кто не хочет включать полный AdBlock, чтобы не ломать реферальные ссылки и кэшбэк-сервисы, но хочет защитить домашнюю сеть от скама и вирусов.",
+      "format": "binary",
+      "default_action": "reject",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/phishing_malware_block.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/phishing_malware_block.srs"
+    },
+    {
+      "id": "tachyon_telemetry_mobile_block",
+      "category": "tachyon",
+      "title": "Tachyon: Телеметрия Apple, Android, Huawei/Realme и мобильных SDK (Block) — AppsFlyer, Adjust, Branch и стучалки ОС",
+      "desc": "[Маршрут: Блокировать (Block)] Блокировка встроенной системной телеметрии смартфонов Apple iOS/macOS, Huawei EMUI/HarmonyOS, Realme/OPPO ColorOS, Vivo OriginOS, Amazon FireOS, а также самых навязчивых рекламных и трекинговых мобильных SDK внутри приложений (AppsFlyer, Adjust, Branch.io, Kochava, Singular, AppLovin, Unity Ads, IronSource, Vungle, Mintegral).",
+      "format": "binary",
+      "default_action": "reject",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/telemetry_mobile_block.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/telemetry_mobile_block.srs"
+    },
+    {
+      "id": "tachyon_et_spamhaus_block",
+      "category": "tachyon",
+      "title": "Tachyon: Emerging Threats, Spamhaus DROP и FireHOL Level 2 (Block) — базовая IP-защита от ботнетов и угона подсетей",
+      "desc": "[Маршрут: Блокировать (Block)] Базовый исходящий IP-фильтр сетевых угроз без ложных срабатываний (аналог профилей threat, etcompromised, spamhaus, firehol_level2 и dshield в banIP): атакующие и ботнет-адреса FireHOL Level 2, скомпрометированные узлы Emerging Threats (ET Block & Compromised), похищенные подсети Spamhaus DROP / eDROP и активные сканеры SANS DShield.",
+      "format": "binary",
+      "default_action": "reject",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/et_spamhaus_block.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/et_spamhaus_block.srs"
+    },
+    {
+      "id": "tachyon_hagezi_tif_ip_block",
+      "category": "tachyon",
+      "title": "Tachyon: HaGeZi Threat Intelligence IP и FireHOL Webclient (Block) — IP-адреса вредоносного ПО, C2 и фишинга",
+      "desc": "[Маршрут: Блокировать (Block)] Расширенный исходящий список опасных IP-адресов и подсетей (аналог профилей hagezi и webclient в banIP): серверы распространения вредоносного ПО, крипто-дрейнеров, троянов, командные узлы C2 и вредоносные веб-узлы по данным HaGeZi Threat Intelligence IP Feed и FireHOL Webclient. Блокирует прямое подключение по IP даже при обращениях мимо системного DNS.",
+      "format": "binary",
+      "default_action": "reject",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/hagezi_tif_ip_block.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/hagezi_tif_ip_block.srs"
+    },
+    {
+      "id": "tachyon_botnet_attackers_ip_block",
+      "category": "tachyon",
+      "title": "Tachyon: IPsum, CINS Army и Binary Defense (Block) — активные ботнеты, сканеры уязвимостей и брутфорс-узлы",
+      "desc": "[Маршрут: Блокировать (Block)] Сводный список IP-адресов с подтверждённой вредоносной активностью по данным десятков независимых сенсоров и ханипотов (аналог профилей ipsum, cinsscore и binarydefense в banIP): IPsum (Level 3+), CINS Army (Sentinel IPS) и Binary Defense ATIF.",
+      "format": "binary",
+      "default_action": "reject",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/botnet_attackers_ip_block.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/botnet_attackers_ip_block.srs"
+    },
+    {
+      "id": "tachyon_google_meet",
+      "category": "tachyon",
+      "title": "Tachyon: Google Meet — видеоконференции и медиа-серверы",
+      "desc": "Домены и подсети видеозвонков Google Meet.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/google_meet.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/google_meet.srs"
+    },
+    {
+      "id": "tachyon_geosite_ru",
+      "category": "tachyon",
+      "title": "Tachyon: GeoSite RU — все домены российского сегмента",
+      "desc": "Системная база доменов Рунета для маршрутизации национального трафика.",
+      "format": "binary",
+      "default_action": "direct",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/geosite_ru.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/geosite_ru.srs"
+    },
+    {
+      "id": "tachyon_geoip_ru",
+      "category": "tachyon",
+      "title": "Tachyon: GeoIP RU — IPv4/IPv6 подсети Российской Федерации",
+      "desc": "Системная база IP-подсетей России.",
+      "format": "binary",
+      "default_action": "direct",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/geoip_ru.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/geoip_ru.srs"
+    },
+    {
+      "id": "tachyon_geoip_us",
+      "category": "tachyon",
+      "title": "Tachyon: GeoIP US — IPv4/IPv6 подсети США",
+      "desc": "Системная база IP-подсетей США.",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/geoip_us.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/geoip_us.srs"
+    },
+    {
+      "id": "tachyon_geoip_cn",
+      "category": "tachyon",
+      "title": "Tachyon: GeoIP CN — IPv4/IPv6 подсети Китая",
+      "desc": "Системная база IP-подсетей КНР.",
+      "format": "binary",
+      "default_action": "direct",
+      "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/geoip_cn.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/geoip_cn.srs"
     }
   ]
 }

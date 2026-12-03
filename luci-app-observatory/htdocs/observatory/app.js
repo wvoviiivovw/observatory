@@ -1,20 +1,36 @@
 (() => {
   'use strict';
 
-  const KNOWN_THEMES = ['calm-slate', 'nord-mist', 'sage-dusk', 'warm-paper', 'dark', 'light'];
+  const KNOWN_THEMES = ['calm-slate', 'nord-mist', 'light', 'warm-paper'];
+  const LEGACY_THEME_MAP = {
+    dark: 'calm-slate',
+    radar: 'calm-slate',
+    midnight: 'calm-slate',
+    slate: 'calm-slate',
+    terminal: 'calm-slate',
+    amber: 'calm-slate',
+    crimson: 'calm-slate',
+    graphite: 'calm-slate',
+    emerald: 'nord-mist',
+    nord: 'nord-mist',
+    'sage-dusk': 'nord-mist',
+    warm: 'warm-paper',
+    sand: 'warm-paper',
+    daylight: 'light',
+    'clean-light': 'light'
+  };
 
   function normalizeTheme(t) {
     const id = String(t || '').toLowerCase().trim();
     if (KNOWN_THEMES.includes(id)) return id;
-    if (id === 'nord') return 'nord-mist';
-    if (id === 'emerald') return 'sage-dusk';
-    if (id === 'warm') return 'warm-paper';
-    if (id === 'terminal' || id === 'midnight' || id === 'graphite') return 'dark';
+    if (LEGACY_THEME_MAP[id]) return LEGACY_THEME_MAP[id];
     return 'calm-slate';
   }
 
   function readStoredTheme() {
     try {
+      const ui = localStorage.getItem('sm_ui_theme_v1');
+      if (ui) return normalizeTheme(ui);
       const v1 = localStorage.getItem('sm_theme_v1');
       if (v1) return normalizeTheme(v1);
       const legacy = localStorage.getItem('sm_theme');
@@ -23,9 +39,40 @@
     return 'calm-slate';
   }
 
+  const KNOWN_FONTS = ['inter', 'system', 'mono'];
+  const KNOWN_FONT_SIZES = ['sm', 'md', 'lg', 'xl'];
+
+  function normalizeFont(f) {
+    const id = String(f || '').toLowerCase().trim();
+    return KNOWN_FONTS.includes(id) ? id : 'inter';
+  }
+
+  function normalizeFontSize(sz) {
+    const id = String(sz || '').toLowerCase().trim();
+    return KNOWN_FONT_SIZES.includes(id) ? id : 'md';
+  }
+
+  function readStoredFont() {
+    try {
+      const v = localStorage.getItem('sm_ui_font_v1');
+      if (v) return normalizeFont(v);
+    } catch (_) {}
+    return 'inter';
+  }
+
+  function readStoredFontSize() {
+    try {
+      const v = localStorage.getItem('sm_ui_font_size_v1');
+      if (v) return normalizeFontSize(v);
+    } catch (_) {}
+    return 'md';
+  }
+
   const STATE = {
     tab: localStorage.getItem('sm_tab') || 'overview',
     theme: readStoredTheme(),
+    font: readStoredFont(),
+    fontSize: readStoredFontSize(),
     search: '',
     showDsaConduit: false,
     connFilter: 'all',
@@ -129,15 +176,39 @@
 
   function applyTheme(t, persist = true) {
     STATE.theme = normalizeTheme(t);
+    const mode = (STATE.theme === 'light' || STATE.theme === 'warm-paper') ? 'light' : 'dark';
     document.documentElement.setAttribute('data-theme', STATE.theme);
+    document.documentElement.setAttribute('data-sm-theme', STATE.theme);
+    document.documentElement.setAttribute('data-sm-mode', mode);
     if (persist) {
       try {
+        localStorage.setItem('sm_ui_theme_v1', STATE.theme);
         localStorage.setItem('sm_theme_v1', STATE.theme);
         localStorage.setItem('sm_theme', STATE.theme);
       } catch (_) {}
     }
     const sel = $('theme-select');
     if (sel && sel.value !== STATE.theme) sel.value = STATE.theme;
+  }
+
+  function applyFont(f, persist = false) {
+    STATE.font = normalizeFont(f);
+    document.documentElement.setAttribute('data-sm-font', STATE.font);
+    if (persist) {
+      try {
+        localStorage.setItem('sm_ui_font_v1', STATE.font);
+      } catch (_) {}
+    }
+  }
+
+  function applyFontSize(sz, persist = false) {
+    STATE.fontSize = normalizeFontSize(sz);
+    document.documentElement.setAttribute('data-sm-font-size', STATE.fontSize);
+    if (persist) {
+      try {
+        localStorage.setItem('sm_ui_font_size_v1', STATE.fontSize);
+      } catch (_) {}
+    }
   }
 
   function colorWithAlpha(color, alpha) {
@@ -156,7 +227,7 @@
     }
     const m = c.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
     if (m) return `rgba(${m[1]},${m[2]},${m[3]},${alpha})`;
-    return c || `rgba(110,168,214,${alpha})`;
+    return c || `rgba(109,163,216,${alpha})`;
   }
 
   function getThemePalette() {
@@ -166,16 +237,16 @@
       return (v && v.trim()) ? v.trim() : fallback;
     };
     const isLight = STATE.theme === 'light' || STATE.theme === 'warm-paper';
-    const rx = read('--rx', '#6ea8d6');
-    const tx = read('--tx', '#5fb896');
+    const rx = read('--rx', '#6da3d8');
+    const tx = read('--tx', '#63b38f');
     const accent = read('--accent', rx);
-    const accent2 = read('--accent-2', '#8c9fd4');
-    const green = read('--green', '#5fb896');
-    const amber = read('--amber', '#d9a95c');
-    const red = read('--red', '#d97782');
-    const textMuted = read('--text-muted', isLight ? '#61584d' : '#98a8be');
-    const border = read('--border', isLight ? 'rgba(45,39,32,0.11)' : 'rgba(148,174,214,0.13)');
-    const bgHover = read('--bg-hover', isLight ? 'rgba(45,39,32,0.045)' : 'rgba(148,174,214,0.07)');
+    const accent2 = read('--accent-2', '#a58cd4');
+    const green = read('--green', '#63b38f');
+    const amber = read('--amber', '#d6a456');
+    const red = read('--red', '#dc7378');
+    const textMuted = read('--text-muted', isLight ? '#475569' : '#a9b3c4');
+    const border = read('--border', isLight ? '#dfe4ec' : '#2b323e');
+    const bgHover = read('--bg-hover', isLight ? 'rgba(27,36,50,0.045)' : 'rgba(169,179,196,0.08)');
     return {
       isLight, rx, tx, accent, accent2, green, amber, red, textMuted, border, bgHover,
       rxFill: colorWithAlpha(rx, isLight ? 0.14 : 0.13),
@@ -729,10 +800,10 @@
 
     $('ov-wan-if').textContent = f.wan_iface || 'wan';
     $('ov-chart-wan-src').textContent = f.wan_iface || 'WAN';
-    $('ov-wan-val').innerHTML = `↓ ${esc(fmtBps(f.wan_rx_bps))} <span class="muted" style="font-size:14px">↑ ${esc(fmtBps(f.wan_tx_bps))}</span>`;
-    $('ov-ct-val').innerHTML = `↓ ${esc(fmtBps(sum.wan_transit_rx_bps))} <span class="muted" style="font-size:14px">↑ ${esc(fmtBps(sum.wan_transit_tx_bps))}</span>`;
+    $('ov-wan-val').innerHTML = `↓ ${esc(fmtBps(f.wan_rx_bps))} <span class="muted" style="font-size:var(--text-md)">↑ ${esc(fmtBps(f.wan_tx_bps))}</span>`;
+    $('ov-ct-val').innerHTML = `↓ ${esc(fmtBps(sum.wan_transit_rx_bps))} <span class="muted" style="font-size:var(--text-md)">↑ ${esc(fmtBps(sum.wan_transit_tx_bps))}</span>`;
     $('ov-ct-sub').textContent = `Всего за сессию: ↓ ${fmtBytes(sum.wan_transit_rx_bytes)} / ↑ ${fmtBytes(sum.wan_transit_tx_bytes)}`;
-    $('ov-svc-val').innerHTML = `↓ ${esc(fmtBps(sum.service_tunnel_rx_bps || f.service_rx_bps))} <span class="muted" style="font-size:14px">↑ ${esc(fmtBps(sum.service_tunnel_tx_bps || f.service_tx_bps))}</span>`;
+    $('ov-svc-val').innerHTML = `↓ ${esc(fmtBps(sum.service_tunnel_rx_bps || f.service_rx_bps))} <span class="muted" style="font-size:var(--text-md)">↑ ${esc(fmtBps(sum.service_tunnel_tx_bps || f.service_tx_bps))}</span>`;
     $('ov-ct-cnt').textContent = `${r.conntrack_count || 0} потоков`;
     $('ov-sys-val').textContent = `CPU ${(r.cpu_pct || 0).toFixed(1)}% • RAM ${(r.mem_used_pct || 0).toFixed(1)}%`;
     const rClash = STATE.slow?.ubus_snapshot?.router?.clash_status || {};
@@ -751,7 +822,7 @@
 
     $('ov-clients-body').innerHTML = clients.length ? clients.map((c) => `
       <tr>
-        <td><strong>${esc(c.name)}</strong><div class="muted mono" style="font-size:11px">${esc(c.ip)}</div></td>
+        <td><strong>${esc(c.name)}</strong><div class="muted mono" style="font-size:var(--text-xs)">${esc(c.ip)}</div></td>
         <td class="mono">${esc(fmtBps(c.down_bps))}</td>
         <td class="mono">${esc(fmtBps(c.up_bps))}</td>
         <td>${qualityTag(c.attr_quality)}</td>
@@ -793,7 +864,7 @@
             <tbody>
               ${list.map((i) => `
                 <tr>
-                  <td><strong>${esc(i.name)}</strong>${i.is_default_gw ? ' <span class="tag tag-blue">GW</span>' : ''}<div class="muted mono" style="font-size:11px">${esc(i.mac || i.master || '')}</div></td>
+                  <td><strong>${esc(i.name)}</strong>${i.is_default_gw ? ' <span class="tag tag-blue">GW</span>' : ''}<div class="muted mono" style="font-size:var(--text-xs)">${esc(i.mac || i.master || '')}</div></td>
                   <td><span class="tag ${i.state === 'up' ? 'tag-green' : ''}">${esc(i.state)}</span> <span class="tag">${esc(i.role)}</span></td>
                   <td class="mono">${esc(fmtBps(i.rx_bps))}</td>
                   <td class="mono">${esc(fmtBps(i.tx_bps))}</td>
@@ -829,7 +900,7 @@
               ${clients.map((c) => `
                 <tr>
                   <td><strong>${esc(c.name)}</strong>${c.is_router ? ' <span class="tag tag-purple">Router</span>' : ''}</td>
-                  <td class="mono"><div>${esc(c.ip)}</div><div class="muted" style="font-size:11px">${esc(c.mac || '—')}</div></td>
+                  <td class="mono"><div>${esc(c.ip)}</div><div class="muted" style="font-size:var(--text-xs)">${esc(c.mac || '—')}</div></td>
                   <td><span class="tag ${c.online ? 'tag-green' : ''}">${c.online ? 'online' : 'offline'}</span></td>
                   <td class="mono">${c.active_flows || 0}</td>
                   <td class="mono">↓ ${esc(fmtBps(c.down_bps))}<br>↑ ${esc(fmtBps(c.up_bps))}</td>
@@ -881,13 +952,13 @@
             <tbody>
               ${list.map((f) => `
                 <tr>
-                  <td><strong>${esc(f.client_name || f.client_ip)}</strong><div class="muted mono" style="font-size:11px">${esc(f.orig_src)}:${f.orig_sport}</div></td>
+                  <td><strong>${esc(f.client_name || f.client_ip)}</strong><div class="muted mono" style="font-size:var(--text-xs)">${esc(f.orig_src)}:${f.orig_sport}</div></td>
                   <td class="wrap">
                     <strong>${esc(f.domain || f.remote_ip)}</strong>:${f.remote_port}
                     ${f.service ? `<span class="tag">${esc(f.service)}</span>` : ''}
                     ${f.is_ext_dns53 ? ' <span class="tag tag-red">Внешн. DNS :53</span>' : ''}
                     ${f.is_dot_doh ? ' <span class="tag tag-amber">Вероятный DoT/DoH</span>' : ''}
-                    <div class="muted mono" style="font-size:11px">${esc(f.orig_dst)}:${f.orig_dport}</div>
+                    <div class="muted mono" style="font-size:var(--text-xs)">${esc(f.orig_dst)}:${f.orig_dport}</div>
                   </td>
                   <td>
                     <span class="tag">${esc(f.proto.toUpperCase())}</span>
@@ -898,7 +969,7 @@
                   <td class="mono">↓ ${esc(fmtBytes(f.down_bytes))}<br>↑ ${esc(fmtBytes(f.up_bytes))}</td>
                   <td>
                     ${qualityTag(f.attr_quality)}
-                    ${f.clash_chain ? `<div class="muted" style="font-size:11px">${esc(f.clash_chain)} ${f.clash_rule ? '• ' + esc(f.clash_rule) : ''}</div>` : ''}
+                    ${f.clash_chain ? `<div class="muted" style="font-size:var(--text-xs)">${esc(f.clash_chain)} ${f.clash_rule ? '• ' + esc(f.clash_rule) : ''}</div>` : ''}
                   </td>
                   <td>
                     <button class="btn btn-danger btn-sm" aria-label="Завершить поток" title="Завершить поток" data-kill-flow='${esc(JSON.stringify({ proto: f.proto, src: f.orig_src, dst: f.orig_dst, sport: f.orig_sport, dport: f.orig_dport }))}'>${ICON_CLOSE_SVG}</button>
@@ -967,9 +1038,9 @@
                   <td class="mono muted">${esc(q.time)}</td>
                   <td class="mono">${esc(q.client_ip)}</td>
                   <td><span class="tag">${esc(q.qtype)}</span></td>
-                  <td class="wrap"><strong>${esc(q.domain)}</strong><div class="muted mono" style="font-size:11px">${esc((q.answers || []).slice(0, 2).join(', '))}</div></td>
+                  <td class="wrap"><strong>${esc(q.domain)}</strong><div class="muted mono" style="font-size:var(--text-xs)">${esc((q.answers || []).slice(0, 2).join(', '))}</div></td>
                   <td><span class="tag ${q.status === 'BLOCKED' ? 'tag-red' : (q.status === 'CACHED' ? 'tag-green' : 'tag-blue')}">${esc(q.status)}</span></td>
-                  <td class="mono">${q.duration_ms != null ? q.duration_ms + ' мс' + (q.duration_coarse ? ' (~)' : '') : '—'}<div class="muted" style="font-size:11px">${esc(q.upstream)}</div></td>
+                  <td class="mono">${q.duration_ms != null ? q.duration_ms + ' мс' + (q.duration_coarse ? ' (~)' : '') : '—'}<div class="muted" style="font-size:var(--text-xs)">${esc(q.upstream)}</div></td>
                 </tr>`).join('') || '<tr><td colspan="6" class="muted">Записей пока нет</td></tr>'}
             </tbody>
           </table></div>
@@ -1151,7 +1222,7 @@
             }).join('')}
           </svg>
         </div>
-        <div id="triage-result" class="muted" style="font-size:12.5px" aria-live="polite">${STATE.triageHtml || ''}</div>
+        <div id="triage-result" class="muted" style="font-size:var(--text-sm)" aria-live="polite">${STATE.triageHtml || ''}</div>
       </div>
 
       <div class="two-col">
@@ -1388,7 +1459,7 @@
       <div class="two-col">
         <div class="card">
           <div class="card-title" style="margin-bottom:8px">Роутер — C++ демон (observatory_d)</div>
-          <div class="form-stack mono" style="font-size:12.5px">
+          <div class="form-stack mono" style="font-size:var(--text-sm)">
             <div>Fast procfs: <strong>${fmtStat(p.fast)}</strong></div>
             <div>Conntrack + Clash: <strong>${fmtStat(p.conntrack)}</strong></div>
             <div>DNS log tail: <strong>${fmtStat(p.dns)}</strong></div>
@@ -1398,7 +1469,7 @@
         </div>
         <div class="card">
           <div class="card-title" style="margin-bottom:8px">Браузер — UI и графики</div>
-          <div class="form-stack mono" style="font-size:12.5px">
+          <div class="form-stack mono" style="font-size:var(--text-sm)">
             <div>DOM patch: <strong>${dom.p50.toFixed(2)} / ${dom.p95.toFixed(2)} / ${dom.max.toFixed(2)} мс (N=${dom.n})</strong></div>
             <div>Canvas draw: <strong>${cvs.p50.toFixed(2)} / ${cvs.p95.toFixed(2)} / ${cvs.max.toFixed(2)} мс (N=${cvs.n})</strong></div>
             <div>WS шаг: <strong>${gap.p50.toFixed(0)} / ${gap.p95.toFixed(0)} / ${gap.max.toFixed(0)} мс (цель ${STATE.pollMs} мс)</strong></div>
@@ -1421,6 +1492,8 @@
 
   function bindGlobalEvents() {
     applyTheme(STATE.theme, false);
+    applyFont(STATE.font, false);
+    applyFontSize(STATE.fontSize, false);
     initSessionFromUrl();
     $('toasts')?.setAttribute('aria-live', 'polite');
     $('warnings-banner')?.setAttribute('aria-live', 'polite');
@@ -1444,11 +1517,25 @@
       renderAll(true);
     });
     window.addEventListener('storage', (ev) => {
-      if (!ev || (ev.key !== 'sm_theme_v1' && ev.key !== 'sm_theme')) return;
-      const next = readStoredTheme();
-      if (next !== STATE.theme) {
-        applyTheme(next, false);
-        renderAll(true);
+      if (!ev) return;
+      if (ev.key === null || ev.key === 'sm_ui_theme_v1' || ev.key === 'sm_theme_v1' || ev.key === 'sm_theme') {
+        const nextTheme = (ev.key && ev.newValue) ? normalizeTheme(ev.newValue) : readStoredTheme();
+        if (nextTheme !== STATE.theme) {
+          applyTheme(nextTheme, false);
+          renderAll(true);
+        }
+      }
+      if (ev.key === null || ev.key === 'sm_ui_font_v1') {
+        const nextFont = ev.key ? normalizeFont(ev.newValue) : readStoredFont();
+        if (nextFont !== STATE.font) {
+          applyFont(nextFont, false);
+        }
+      }
+      if (ev.key === null || ev.key === 'sm_ui_font_size_v1') {
+        const nextFontSize = ev.key ? normalizeFontSize(ev.newValue) : readStoredFontSize();
+        if (nextFontSize !== STATE.fontSize) {
+          applyFontSize(nextFontSize, false);
+        }
       }
     });
 

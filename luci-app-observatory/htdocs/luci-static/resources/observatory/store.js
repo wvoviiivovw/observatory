@@ -4,6 +4,8 @@
 var VALID_OBS_RANGES = ['live', '1h', '24h', '7d'];
 var VALID_TOPO_LAYOUTS = ['hier', 'radial', 'flows'];
 var VALID_UI_DENSITIES = ['normal', 'compact', 'dense'];
+var VALID_UI_FONTS = ['inter', 'system', 'mono'];
+var VALID_UI_FONT_SIZES = ['sm', 'md', 'lg', 'xl'];
 
 var DEFAULT_STATE = {
 	obsRange: 'live',
@@ -12,8 +14,11 @@ var DEFAULT_STATE = {
 	obsAnim: true,
 	showTicker: true,
 	showAlerts: true,
+	notifyAutoDismiss: true,
 	uiDensity: 'normal',
-	uiTheme: 'dark'
+	uiFont: 'inter',
+	uiFontSize: 'md',
+	uiTheme: 'calm-slate'
 };
 
 function normalizeUiDensity(val, fallback) {
@@ -21,6 +26,20 @@ function normalizeUiDensity(val, fallback) {
 	if (VALID_UI_DENSITIES.indexOf(s) >= 0) return s;
 	var fb = String(fallback || DEFAULT_STATE.uiDensity).trim().toLowerCase();
 	return VALID_UI_DENSITIES.indexOf(fb) >= 0 ? fb : DEFAULT_STATE.uiDensity;
+}
+
+function normalizeUiFont(val, fallback) {
+	var s = String(val || '').trim().toLowerCase();
+	if (VALID_UI_FONTS.indexOf(s) >= 0) return s;
+	var fb = String(fallback || DEFAULT_STATE.uiFont).trim().toLowerCase();
+	return VALID_UI_FONTS.indexOf(fb) >= 0 ? fb : DEFAULT_STATE.uiFont;
+}
+
+function normalizeUiFontSize(val, fallback) {
+	var s = String(val || '').trim().toLowerCase();
+	if (VALID_UI_FONT_SIZES.indexOf(s) >= 0) return s;
+	var fb = String(fallback || DEFAULT_STATE.uiFontSize).trim().toLowerCase();
+	return VALID_UI_FONT_SIZES.indexOf(fb) >= 0 ? fb : DEFAULT_STATE.uiFontSize;
 }
 
 function normalizeObsRange(val, fallback) {
@@ -166,15 +185,30 @@ var defaultPersistRegistry = {
 	},
 	uiTheme: {
 		storageKey: 'sm_theme_v1',
-		serialize: function(v) { return String(v || 'dark'); },
+		serialize: function(v) { return String(v || 'calm-slate'); },
 		deserialize: function(raw, fallback) {
-			return raw ? String(raw) : (fallback || 'dark');
+			return raw ? String(raw) : (fallback || 'calm-slate');
 		}
 	},
 	uiDensity: {
 		storageKey: 'sm_ui_density_v1',
 		serialize: function(v) { return normalizeUiDensity(v, DEFAULT_STATE.uiDensity); },
 		deserialize: function(raw, fallback) { return normalizeUiDensity(raw, fallback); }
+	},
+	uiFont: {
+		storageKey: 'sm_ui_font_v1',
+		serialize: function(v) { return normalizeUiFont(v, DEFAULT_STATE.uiFont); },
+		deserialize: function(raw, fallback) { return normalizeUiFont(raw, fallback); }
+	},
+	uiFontSize: {
+		storageKey: 'sm_ui_font_size_v1',
+		serialize: function(v) { return normalizeUiFontSize(v, DEFAULT_STATE.uiFontSize); },
+		deserialize: function(raw, fallback) { return normalizeUiFontSize(raw, fallback); }
+	},
+	notifyAutoDismiss: {
+		storageKey: 'sm_notify_auto_v1',
+		serialize: function(v) { return v === false ? '0' : '1'; },
+		deserialize: function(raw) { return raw !== '0'; }
 	},
 	obsFullscreen: {
 		storageKey: 'obs_fullscreen_v1',
@@ -430,6 +464,21 @@ function createStore(initialState, customRegistry) {
 	} else {
 		raw.showAlerts = raw.showAlerts !== false;
 	}
+	if (raw.notifyAutoDismiss === undefined) {
+		raw.notifyAutoDismiss = loadPersisted('notifyAutoDismiss', DEFAULT_STATE.notifyAutoDismiss);
+	} else {
+		raw.notifyAutoDismiss = raw.notifyAutoDismiss !== false;
+	}
+	if (raw.uiFont === undefined) {
+		raw.uiFont = loadPersisted('uiFont', DEFAULT_STATE.uiFont);
+	} else {
+		raw.uiFont = normalizeUiFont(raw.uiFont, DEFAULT_STATE.uiFont);
+	}
+	if (raw.uiFontSize === undefined) {
+		raw.uiFontSize = loadPersisted('uiFontSize', DEFAULT_STATE.uiFontSize);
+	} else {
+		raw.uiFontSize = normalizeUiFontSize(raw.uiFontSize, DEFAULT_STATE.uiFontSize);
+	}
 
 	return {
 		state: stateProxy,
@@ -448,6 +497,9 @@ return baseclass.extend({
 	DEFAULT_STATE: DEFAULT_STATE,
 	VALID_OBS_RANGES: VALID_OBS_RANGES,
 	VALID_TOPO_LAYOUTS: VALID_TOPO_LAYOUTS,
+	VALID_UI_DENSITIES: VALID_UI_DENSITIES,
+	VALID_UI_FONTS: VALID_UI_FONTS,
+	VALID_UI_FONT_SIZES: VALID_UI_FONT_SIZES,
 	createStore: createStore,
 	persistRegistry: defaultPersistRegistry
 });

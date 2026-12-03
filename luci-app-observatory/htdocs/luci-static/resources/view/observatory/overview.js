@@ -148,10 +148,13 @@ var savedTopoFlowRefreshMs = 3000;
 
 var savedUiTheme = styles.DEFAULT_THEME_ID || 'calm-slate';
 var savedUiDensity = 'normal';
+var savedUiFont = 'inter';
+var savedUiFontSize = 'md';
 var savedObsFullscreen = true;
 var savedObsAnim = true;
 var savedShowTicker = true;
 var savedShowAlerts = true;
+var savedNotifyAutoDismiss = true;
 var savedObsRange = 'live';
 var savedTopoLayout = 'hier';
 
@@ -159,12 +162,18 @@ try {
 			var rawTopoRefresh = window.localStorage ? Number(window.localStorage.getItem('sm_topo_flow_refresh_ms_v1')) : 0;
 			if (VALID_TOPO_FLOW_REFRESH_MS.indexOf(rawTopoRefresh) >= 0)
 				savedTopoFlowRefreshMs = rawTopoRefresh;
-			var rawTheme = window.localStorage ? window.localStorage.getItem('sm_theme_v1') : null;
+			var rawTheme = window.localStorage ? (window.localStorage.getItem('sm_theme_v1') || window.localStorage.getItem('sm_ui_theme_v1')) : null;
 			if (rawTheme)
 				savedUiTheme = styles.normalizeThemeId ? styles.normalizeThemeId(rawTheme) : rawTheme;
 			var rawDensity = window.localStorage ? window.localStorage.getItem('sm_ui_density_v1') : null;
 			if (rawDensity)
 				savedUiDensity = styles.normalizeDensityId ? styles.normalizeDensityId(rawDensity) : rawDensity;
+			var rawFont = window.localStorage ? window.localStorage.getItem('sm_ui_font_v1') : null;
+			if (rawFont)
+				savedUiFont = styles.normalizeFontId ? styles.normalizeFontId(rawFont) : rawFont;
+			var rawFontSize = window.localStorage ? window.localStorage.getItem('sm_ui_font_size_v1') : null;
+			if (rawFontSize)
+				savedUiFontSize = styles.normalizeFontSizeId ? styles.normalizeFontSizeId(rawFontSize) : rawFontSize;
 			var rawFs = window.localStorage ? window.localStorage.getItem('obs_fullscreen_v1') : null;
 			if (rawFs === '0') savedObsFullscreen = false;
 			var rawAnim = window.localStorage ? window.localStorage.getItem('obs_anim_v1') : null;
@@ -173,6 +182,8 @@ try {
 			if (rawShowTicker === '0') savedShowTicker = false;
 			var rawShowAlerts = window.localStorage ? window.localStorage.getItem('sm_show_alerts_v1') : null;
 			if (rawShowAlerts === '0') savedShowAlerts = false;
+			var rawNotifyAuto = window.localStorage ? window.localStorage.getItem('sm_notify_auto_v1') : null;
+			if (rawNotifyAuto === '0') savedNotifyAutoDismiss = false;
 			var rawRange = window.localStorage ? window.localStorage.getItem('obs_range_v1') : null;
 			if (rawRange === 'live' || rawRange === '1h' || rawRange === '24h' || rawRange === '7d')
 				savedObsRange = rawRange;
@@ -183,7 +194,10 @@ try {
 
 styles.applyTheme(savedUiTheme);
 if (styles.applyDensity) styles.applyDensity(savedUiDensity);
+if (styles.applyFont) styles.applyFont(savedUiFont);
+if (styles.applyFontSize) styles.applyFontSize(savedUiFontSize);
 if (styles.applyAnim) styles.applyAnim(savedObsAnim);
+if (styles.setNotifyAutoDismiss) styles.setNotifyAutoDismiss(savedNotifyAutoDismiss);
 
 var initPollMs = (initData && initData.status && initData.status.poll_ms) ? (Number(initData.status.poll_ms) || 2000) : 2000;
 
@@ -377,10 +391,13 @@ var smStore = store.createStore({
 			obsAnim: savedObsAnim,
 			showTicker: savedShowTicker,
 			showAlerts: savedShowAlerts,
+			notifyAutoDismiss: savedNotifyAutoDismiss,
 			obsRange: savedObsRange,
 			searchBarOpen: false,
 			trafficMetric: 'bytes',
 			uiDensity: savedUiDensity,
+			uiFont: savedUiFont,
+			uiFontSize: savedUiFontSize,
 			uiTheme: savedUiTheme
 		});
 
@@ -780,8 +797,11 @@ function svgEl(tag, attrs, children) {
 var root = E('div', { 'class': 'cbi-map sm-wrap' });
 styles.applyTheme(savedUiTheme, root);
 if (styles.applyDensity) styles.applyDensity(savedUiDensity, root);
+if (styles.applyFont) styles.applyFont(savedUiFont, root);
+if (styles.applyFontSize) styles.applyFontSize(savedUiFontSize, root);
 if (styles.applyFullscreen) styles.applyFullscreen(savedObsFullscreen, root);
 if (styles.applyAnim) styles.applyAnim(savedObsAnim);
+if (styles.installNotificationBridge) styles.installNotificationBridge(ui, { root: root, autoDismiss: savedNotifyAutoDismiss });
 if (root && root.classList) root.classList.toggle('obs-alerts-hidden', !savedShowAlerts);
 utils.invalidateThemeCache();
 
@@ -797,6 +817,7 @@ function setUiTheme(themeId, opts) {
 			state.uiTheme = norm;
 			if (!opts.skipPersist) {
 				smStore.persist('uiTheme', norm);
+				try { if (window.localStorage) window.localStorage.setItem('sm_ui_theme_v1', norm); } catch (e) {}
 			}
 			utils.invalidateThemeCache();
 			syncShellFooterTheme();
@@ -805,7 +826,9 @@ function setUiTheme(themeId, opts) {
 			if (themeListEl) {
 				var tBtns = themeListEl.querySelectorAll('[data-theme-id]');
 				for (var ti = 0; ti < tBtns.length; ti++) {
-					tBtns[ti].setAttribute('aria-pressed', tBtns[ti].getAttribute('data-theme-id') === norm ? 'true' : 'false');
+					var isAct = tBtns[ti].getAttribute('data-theme-id') === norm;
+					tBtns[ti].setAttribute('aria-pressed', isAct ? 'true' : 'false');
+					if (tBtns[ti].classList) tBtns[ti].classList.toggle('is-active', isAct);
 				}
 			}
 			redrawActiveCanvasesAfterLayout();
@@ -819,10 +842,13 @@ function setUiTheme(themeId, opts) {
 			return norm;
 		}
 
-function setUiDensity(densityId) {
+function setUiDensity(densityId, opts) {
+			opts = opts || {};
 			var norm = styles.applyDensity ? styles.applyDensity(densityId, root) : (densityId || 'normal');
 			state.uiDensity = norm;
-			smStore.persist('uiDensity', norm);
+			if (!opts.skipPersist) {
+				smStore.persist('uiDensity', norm);
+			}
 			redrawActiveCanvasesAfterLayout();
 			if (state.activeTab === 'topology' && ctx && ctx.rebuildGraphData && ctx.scheduleGraphRedraw) {
 				setTimeout(function() {
@@ -836,6 +862,41 @@ function setUiDensity(densityId) {
 				}, 40);
 			}
 			return norm;
+		}
+
+function setUiFont(fontId, opts) {
+			opts = opts || {};
+			var norm = styles.applyFont ? styles.applyFont(fontId, root) : (fontId || 'inter');
+			state.uiFont = norm;
+			if (!opts.skipPersist) {
+				smStore.persist('uiFont', norm);
+			}
+			utils.invalidateThemeCache();
+			redrawActiveCanvasesAfterLayout();
+			return norm;
+		}
+
+function setUiFontSize(sizeId, opts) {
+			opts = opts || {};
+			var norm = styles.applyFontSize ? styles.applyFontSize(sizeId, root) : (sizeId || 'md');
+			state.uiFontSize = norm;
+			if (!opts.skipPersist) {
+				smStore.persist('uiFontSize', norm);
+			}
+			utils.invalidateThemeCache();
+			redrawActiveCanvasesAfterLayout();
+			return norm;
+		}
+
+function setNotifyAutoDismiss(enabled, opts) {
+			opts = opts || {};
+			var on = (enabled === undefined || enabled === null) ? true : Boolean(enabled);
+			state.notifyAutoDismiss = on;
+			if (styles.setNotifyAutoDismiss) styles.setNotifyAutoDismiss(on);
+			if (!opts.skipPersist) {
+				smStore.persist('notifyAutoDismiss', on);
+			}
+			return on;
 		}
 
 function setObsFullscreen(enabled) {
@@ -1019,8 +1080,9 @@ function resetLocalPrefs() {
 				'sm_dash_charts_v1', 'sm_dash_cols_v1', 'sm_dash_tall_v1', 'sm_topo_tall_v1',
 				'sm_iface_cols_v1', 'sm_iface_sort_v1', 'sm_dash_smooth_v1',
 				'sm_dash_svc_mode_v1', 'sm_dns_summary_v1', 'sm_sankey_scale_v1', 'sm_limit_unit_v1',
-				'sm_poll_ms_v1', 'sm_theme_v1', 'sm_ui_density_v1', 'obs_fullscreen_v1', 'obs_anim_v1',
-				'sm_show_ticker_v1', 'sm_show_alerts_v1',
+				'sm_poll_ms_v1', 'sm_theme_v1', 'sm_ui_theme_v1', 'sm_ui_density_v1', 'sm_ui_font_v1', 'sm_ui_font_size_v1',
+				'obs_fullscreen_v1', 'obs_anim_v1',
+				'sm_show_ticker_v1', 'sm_show_alerts_v1', 'sm_notify_auto_v1',
 				'obs_range_v1', 'obs_topo_layout_v1',
 				'sm_drawer_width', 'sm_topo_flow_refresh_ms_v1',
 				'sm_dash_layout_v1', 'sm_dash_preset_v1', 'sm_dash_layout_v2'
@@ -1050,10 +1112,13 @@ function resetLocalPrefs() {
 			smStore.persist('topoLayout', 'hier');
 			setUiTheme(styles.DEFAULT_THEME_ID || 'calm-slate');
 			setUiDensity('normal');
+			setUiFont('inter');
+			setUiFontSize('md');
 			setObsFullscreen(true);
 			setObsAnim(true);
 			setShowTicker(true);
 			setShowAlerts(true);
+			setNotifyAutoDismiss(true);
 			setObsRange('live', { skipRender: true });
 			ctx.nextFastDueMs = 0;
 			ctx.fastStartedAtMs = 0;
@@ -1203,7 +1268,6 @@ var themePopEl = E('div', {
 					'type': 'button',
 					'role': 'menuitemradio',
 					'class': 'obs-theme-pop-item',
-					'style': 'padding:4px 7px;min-height:26px;',
 					'data-theme-id': th.id,
 					'title': fullTitle,
 					'aria-checked': (th.id === state.uiTheme) ? 'true' : 'false',
@@ -1217,7 +1281,7 @@ var themePopEl = E('div', {
 				}, [
 					E('span', { 'class': 'obs-theme-pop-swatches', 'aria-hidden': 'true' }, swEls),
 					E('span', { 'class': 'obs-theme-pop-name' }, label),
-					E('span', { 'style': 'font-size:10px;color:var(--obs-text3);opacity:0.8;flex:none;', 'aria-hidden': 'true' }, isLight ? '☀' : '☾'),
+					E('span', { 'style': 'font-size:var(--obs-text-2xs);color:var(--obs-text3);opacity:0.8;flex:none;', 'aria-hidden': 'true' }, isLight ? 'Светлая' : 'Тёмная'),
 					E('span', { 'class': 'obs-theme-pop-check', 'aria-hidden': 'true' }, icons.svg('check', { size: 13 }))
 				]);
 			}))
@@ -1537,7 +1601,7 @@ function buildShortcutKbdGroup(keys) {
 			var out = [];
 			for (var i = 0; i < keys.length; i++) {
 				if (i > 0)
-					out.push(E('span', { 'class': 'sm-text-muted', 'style': 'margin:0 3px;font-size:11px;' }, '–'));
+					out.push(E('span', { 'class': 'sm-text-muted', 'style': 'margin:0 3px;font-size:var(--obs-text-xs);' }, '–'));
 				out.push(E('kbd', { 'class': 'sm-kbd' }, keys[i]));
 			}
 			return E('span', { 'style': 'display:inline-flex;align-items:center;gap:2px;flex-shrink:0;' }, out);
@@ -1565,7 +1629,7 @@ var shortcutModalEl = E('div', {
 			E('div', {
 				'style': 'display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:8px;border-bottom:1px solid var(--sm-border-default);'
 			}, [
-				E('strong', { 'style': 'font-size:14px;' }, 'Горячие клавиши'),
+				E('strong', { 'style': 'font-size:var(--obs-text-md);' }, 'Горячие клавиши'),
 				E('button', {
 					'type': 'button',
 					'class': 'sm-btn quiet sm',
@@ -1774,6 +1838,10 @@ root.appendChild(shortcutBackdropEl);
 		ctx.drawProxyLiveChartFrame = modProxy.drawProxyLiveChartFrame;
 		ctx.getProxyAnimPhase = getProxyAnimPhase;
 		ctx.setUiTheme = setUiTheme;
+		ctx.setUiDensity = setUiDensity;
+		ctx.setUiFont = setUiFont;
+		ctx.setUiFontSize = setUiFontSize;
+		ctx.setNotifyAutoDismiss = setNotifyAutoDismiss;
 		ctx.setObsFullscreen = setObsFullscreen;
 		ctx.setObsAnim = setObsAnim;
 		ctx.setShowTicker = setShowTicker;
@@ -4064,11 +4132,23 @@ function onStorageThemeChange(ev) {
 				if (window.removeEventListener) window.removeEventListener('storage', onStorageThemeChange);
 				return;
 			}
-			if (!ev || ev.key !== 'sm_theme_v1') return;
-			var raw = ev.newValue || (styles.DEFAULT_THEME_ID || 'calm-slate');
-			var norm = styles.normalizeThemeId ? styles.normalizeThemeId(raw) : raw;
-			if (norm !== state.uiTheme) {
-				setUiTheme(norm, { skipPersist: true });
+			if (!ev || !ev.key) return;
+			if (ev.key === 'sm_theme_v1' || ev.key === 'sm_ui_theme_v1') {
+				var raw = ev.newValue || (styles.DEFAULT_THEME_ID || 'calm-slate');
+				var norm = styles.normalizeThemeId ? styles.normalizeThemeId(raw) : raw;
+				if (norm !== state.uiTheme) setUiTheme(norm, { skipPersist: true });
+			} else if (ev.key === 'sm_ui_density_v1') {
+				var normD = styles.normalizeDensityId ? styles.normalizeDensityId(ev.newValue || 'normal') : (ev.newValue || 'normal');
+				if (normD !== state.uiDensity) setUiDensity(normD, { skipPersist: true });
+			} else if (ev.key === 'sm_ui_font_v1') {
+				var normF = styles.normalizeFontId ? styles.normalizeFontId(ev.newValue || 'inter') : (ev.newValue || 'inter');
+				if (normF !== state.uiFont) setUiFont(normF, { skipPersist: true });
+			} else if (ev.key === 'sm_ui_font_size_v1') {
+				var normS = styles.normalizeFontSizeId ? styles.normalizeFontSizeId(ev.newValue || 'md') : (ev.newValue || 'md');
+				if (normS !== state.uiFontSize) setUiFontSize(normS, { skipPersist: true });
+			} else if (ev.key === 'sm_notify_auto_v1') {
+				var onN = ev.newValue !== '0';
+				if (onN !== state.notifyAutoDismiss) setNotifyAutoDismiss(onN, { skipPersist: true });
 			}
 		}
 

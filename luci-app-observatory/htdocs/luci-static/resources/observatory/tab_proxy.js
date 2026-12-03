@@ -1225,11 +1225,12 @@ return baseclass.extend({
 			function applyThemeToPortal(el) {
 				if (!el || typeof document === 'undefined') return;
 				var src = document.querySelector('.sm-wrap') || document.documentElement;
+				var rootEl = document.documentElement;
 				if (!src || typeof src.getAttribute !== 'function') return;
-				var theme = src.getAttribute('data-sm-theme') || (document.documentElement && document.documentElement.getAttribute('data-sm-theme'));
-				var mode = src.getAttribute('data-sm-mode') || (document.documentElement && document.documentElement.getAttribute('data-sm-mode'));
-				if (theme) el.setAttribute('data-sm-theme', theme);
-				if (mode) el.setAttribute('data-sm-mode', mode);
+				['data-sm-theme', 'data-sm-mode', 'data-sm-density', 'data-sm-font', 'data-sm-font-size'].forEach(function(attr) {
+					var val = src.getAttribute(attr) || (rootEl && rootEl.getAttribute(attr));
+					if (val) el.setAttribute(attr, val);
+				});
 			}
 
 			function positionPortal(el, triggerEl) {

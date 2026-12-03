@@ -760,7 +760,7 @@ return baseclass.extend({
 						makeLegendLineSample(pal.nodata, '4,4', 'DOWN / Порт не опр.'),
 						makeLegendLineSample(pal.cached, '2,4', 'L7 Домен'),
 						E('span', { 'class': 'sm-legend-item' }, [
-							E('span', { 'class': 'sm-badge xs err', 'style': 'padding:1px 4px;font-size:9px;' }, '⚠ Err'),
+							E('span', { 'class': 'sm-badge xs err', 'style': 'padding:1px 4px;font-size:var(--obs-text-2xs);' }, '⚠ Err'),
 							E('span', {}, 'Ошибки / дропы (на плашке)')
 						])
 					];

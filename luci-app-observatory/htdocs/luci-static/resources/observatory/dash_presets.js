@@ -360,7 +360,7 @@ return baseclass.extend({
 					}
 				}, [
 					E('label', { 'style': 'display:flex;align-items:center;gap:6px;cursor:pointer;margin:0;flex:1;min-width:0;' }, [
-						E('span', { 'class': 'obs-mono', 'style': 'cursor:grab;font-size:11px;color:var(--obs-text3);' }, '⋮⋮'),
+						E('span', { 'class': 'obs-mono', 'style': 'cursor:grab;font-size:var(--obs-text-xs);color:var(--obs-text3);' }, '⋮⋮'),
 						chk,
 						E('span', { 'style': 'font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;' }, sec.label)
 					]),
@@ -368,7 +368,7 @@ return baseclass.extend({
 						E('button', {
 							'type': 'button',
 							'class': 'obs-chip',
-							'style': 'padding:2px 7px;font-size:10px;',
+							'style': 'padding:2px 7px;font-size:var(--obs-text-2xs);',
 							'aria-pressed': sec.span === 'half' ? 'true' : 'false',
 							'title': 'Ширина блока: 100% или 50%',
 							'click': function() {
@@ -383,7 +383,7 @@ return baseclass.extend({
 						E('button', {
 							'type': 'button',
 							'class': 'obs-chip',
-							'style': 'padding:2px 7px;font-size:10px;',
+							'style': 'padding:2px 7px;font-size:var(--obs-text-2xs);',
 							'title': sec.collapsed ? 'Развернуть' : 'Свернуть',
 							'click': function() {
 								sec.collapsed = !sec.collapsed;
@@ -395,14 +395,14 @@ return baseclass.extend({
 						E('button', {
 							'type': 'button',
 							'class': 'obs-chip',
-							'style': 'padding:2px 6px;font-size:10px;',
+							'style': 'padding:2px 6px;font-size:var(--obs-text-2xs);',
 							'disabled': idx === 0 ? 'disabled' : null,
 							'click': function() { moveDashSection(idx, -1, false); }
 						}, '↑'),
 						E('button', {
 							'type': 'button',
 							'class': 'obs-chip',
-							'style': 'padding:2px 6px;font-size:10px;',
+							'style': 'padding:2px 6px;font-size:var(--obs-text-2xs);',
 							'disabled': idx === lay.sections.length - 1 ? 'disabled' : null,
 							'click': function() { moveDashSection(idx, 1, false); }
 						}, '↓')
@@ -421,13 +421,13 @@ return baseclass.extend({
 						E('button', {
 							'type': 'button',
 							'class': 'obs-chip',
-							'style': 'padding:2px 8px;font-size:10px;',
+							'style': 'padding:2px 8px;font-size:var(--obs-text-2xs);',
 							'click': function() { applyDashPreset('noc'); }
 						}, 'Сбросить'),
 						E('button', {
 							'type': 'button',
 							'class': 'obs-chip',
-							'style': 'padding:2px 8px;font-size:10px;',
+							'style': 'padding:2px 8px;font-size:var(--obs-text-2xs);',
 							'title': 'Закрыть',
 							'click': function() { closePopoverDomOnly(); }
 						}, '✕')
@@ -435,7 +435,7 @@ return baseclass.extend({
 				]),
 				E('div', { 'class': 'obs-label', 'style': 'margin:6px 0 6px;' }, 'Пресеты раскладки'),
 				E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px;' }, presetBtns),
-				activeMeta ? E('div', { 'style': 'font-size:11px;color:var(--obs-text3);margin-bottom:8px;line-height:1.4;' }, activeMeta.desc) : null,
+				activeMeta ? E('div', { 'style': 'font-size:var(--obs-text-xs);color:var(--obs-text3);margin-bottom:8px;line-height:1.4;' }, activeMeta.desc) : null,
 				E('div', { 'class': 'obs-label', 'style': 'margin:8px 0 6px;' }, 'Графики и плотность'),
 				E('div', { 'class': 'obs-kv' }, [
 					E('span', { 'class': 'k' }, 'Колонки графиков'),
@@ -443,7 +443,7 @@ return baseclass.extend({
 						E('button', {
 							'type': 'button',
 							'class': 'obs-chip',
-							'style': 'padding:2px 8px;font-size:10px;',
+							'style': 'padding:2px 8px;font-size:var(--obs-text-2xs);',
 							'aria-pressed': ctx.state.chartCols === 1 ? 'true' : 'false',
 							'click': function() {
 								ctx.state.chartCols = 1;
@@ -455,7 +455,7 @@ return baseclass.extend({
 						E('button', {
 							'type': 'button',
 							'class': 'obs-chip',
-							'style': 'padding:2px 8px;font-size:10px;',
+							'style': 'padding:2px 8px;font-size:var(--obs-text-2xs);',
 							'aria-pressed': ctx.state.chartCols === 2 ? 'true' : 'false',
 							'click': function() {
 								ctx.state.chartCols = 2;
@@ -472,7 +472,7 @@ return baseclass.extend({
 						E('button', {
 							'type': 'button',
 							'class': 'obs-chip',
-							'style': 'padding:2px 8px;font-size:10px;',
+							'style': 'padding:2px 8px;font-size:var(--obs-text-2xs);',
 							'aria-pressed': lay.density === 'compact' ? 'true' : 'false',
 							'click': function() {
 								lay.density = (lay.density === 'compact') ? 'normal' : 'compact';
@@ -486,7 +486,7 @@ return baseclass.extend({
 						E('button', {
 							'type': 'button',
 							'class': 'obs-chip',
-							'style': 'padding:2px 8px;font-size:10px;',
+							'style': 'padding:2px 8px;font-size:var(--obs-text-2xs);',
 							'aria-pressed': ctx.state.chartTall ? 'true' : 'false',
 							'click': function() {
 								ctx.state.chartTall = !ctx.state.chartTall;

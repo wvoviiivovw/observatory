@@ -1065,7 +1065,7 @@ function isDarkTheme() {
 		(de && de.getAttribute && de.getAttribute('data-sm-theme')) || '';
 	if (smTheme) {
 		smTheme = String(smTheme).toLowerCase().trim();
-		if (smTheme === 'light' || smTheme === 'warm' || smTheme === 'warm-paper') return false;
+		if (smTheme === 'light' || smTheme === 'warm' || smTheme === 'warm-paper' || smTheme === 'daylight' || smTheme === 'sand') return false;
 		if (smTheme === 'calm-slate' || smTheme === 'nord-mist' || smTheme === 'sage-dusk' ||
 			smTheme === 'dark' || smTheme === 'terminal' || smTheme === 'midnight' ||
 			smTheme === 'nord' || smTheme === 'emerald' || smTheme === 'graphite') return true;
@@ -1137,8 +1137,12 @@ function getThemeCacheKey() {
 	return [
 		wrap && wrap.getAttribute ? (wrap.getAttribute('data-sm-theme') || '') : '',
 		wrap && wrap.getAttribute ? (wrap.getAttribute('data-sm-mode') || '') : '',
+		wrap && wrap.getAttribute ? (wrap.getAttribute('data-sm-font') || '') : '',
+		wrap && wrap.getAttribute ? (wrap.getAttribute('data-sm-font-size') || '') : '',
 		de && de.getAttribute ? (de.getAttribute('data-sm-theme') || '') : '',
 		de && de.getAttribute ? (de.getAttribute('data-sm-mode') || '') : '',
+		de && de.getAttribute ? (de.getAttribute('data-sm-font') || '') : '',
+		de && de.getAttribute ? (de.getAttribute('data-sm-font-size') || '') : '',
 		de && de.getAttribute ? (de.getAttribute('data-darkmode') || '') : '',
 		de && de.getAttribute ? (de.getAttribute('data-theme') || '') : '',
 		body && body.getAttribute ? (body.getAttribute('data-darkmode') || '') : '',
@@ -1156,7 +1160,7 @@ function ensureThemeCacheObservers() {
 	if (typeof MutationObserver === 'function' && typeof document !== 'undefined') {
 		try {
 			if (!_themeMutObs) _themeMutObs = new MutationObserver(invalidateThemeCache);
-			var opts = { attributes: true, attributeFilter: ['data-darkmode', 'data-theme', 'data-sm-theme', 'data-sm-mode', 'class'] };
+			var opts = { attributes: true, attributeFilter: ['data-darkmode', 'data-theme', 'data-sm-theme', 'data-sm-mode', 'data-sm-font', 'data-sm-font-size', 'class'] };
 			if (!_themeObsDoc && document.documentElement) {
 				_themeMutObs.observe(document.documentElement, opts);
 				_themeObsDoc = true;

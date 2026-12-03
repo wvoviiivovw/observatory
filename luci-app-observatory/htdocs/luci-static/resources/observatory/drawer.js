@@ -121,7 +121,7 @@ return baseclass.extend({
 					E('i', { 'style': 'display:inline-block;width:9px;height:9px;border-radius:2px;background:' + (meta.col1 || pal.total) + ';' }),
 					E('span', {}, 'Потоки')
 				]));
-				items.push(E('span', { 'class': 'obs-mono', 'style': 'margin-left:auto;font-size:10.5px;color:var(--obs-text3);' },
+				items.push(E('span', { 'class': 'obs-mono', 'style': 'margin-left:auto;font-size:var(--obs-text-2xs);color:var(--obs-text3);' },
 					pts.length < 2
 						? ('Накопление (' + pts.length + '/2)...')
 						: ('Отсч.: ' + pts.length + ' · Пик: ' + (s1.hasData ? meta.fmtVal(s1.peak) : '—'))));
@@ -137,7 +137,7 @@ return baseclass.extend({
 				var peakTxt = (s1.hasData || s2.hasData)
 					? ('Пик: ↓ ' + utils.fmtBitsSpeed(s1.peak) + ' / ↑ ' + utils.fmtBitsSpeed(s2.peak))
 					: 'Пик: —';
-				items.push(E('span', { 'class': 'obs-mono', 'style': 'margin-left:auto;font-size:10.5px;color:var(--obs-text3);' },
+				items.push(E('span', { 'class': 'obs-mono', 'style': 'margin-left:auto;font-size:var(--obs-text-2xs);color:var(--obs-text3);' },
 					pts.length < 2
 						? ('Накопление (' + pts.length + '/2)...')
 						: (pts.length + ' тчк · ' + peakTxt)));
@@ -149,7 +149,7 @@ return baseclass.extend({
 			var isClient = ent.type === 'client';
 			var canvas = E('canvas', { 'id': 'sm-drawer-client-chart-cnv', 'style': 'width:100%;height:100%;display:block;touch-action:none;' });
 			var hoverTip = E('div', { 'id': 'sm-drawer-client-chart-tip', 'class': 'obs-chart-tip obs-mono', 'style': 'display:none;' });
-			var legendEl = E('div', { 'id': 'sm-drawer-client-chart-legend', 'class': 'obs-legend', 'style': 'margin-top:8px;font-size:10.5px;' });
+			var legendEl = E('div', { 'id': 'sm-drawer-client-chart-legend', 'class': 'obs-legend', 'style': 'margin-top:8px;font-size:var(--obs-text-2xs);' });
 			var hoverIdx = null;
 			var lastClientX = null;
 			var scrubTargetTs = null;
@@ -309,7 +309,7 @@ return baseclass.extend({
 					var b = E('button', {
 						'type': 'button',
 						'class': 'obs-chip',
-						'style': 'padding:2px 8px;font-size:9.5px;',
+						'style': 'padding:2px 8px;font-size:var(--obs-text-2xs);',
 						'aria-pressed': active ? 'true' : 'false',
 						'click': function() {
 							ctx.state.drawerChartMode = m.id;
@@ -527,13 +527,13 @@ return baseclass.extend({
 						}, item.domain),
 						E('span', {}, metaTxt)
 					]);
-				})) : E('div', { 'style': 'font-size:12px;color:var(--obs-text3);' }, 'Нет зафиксированных доменов в текущем срезе')
+				})) : E('div', { 'style': 'font-size:var(--obs-text-sm);color:var(--obs-text3);' }, 'Нет зафиксированных доменов в текущем срезе')
 			]);
 		}
 
 		function buildClientFlowsNodes(cFlows) {
 			if (!cFlows.length)
-				return E('div', { 'style': 'font-size:12px;color:var(--obs-text3);' }, 'Нет активных потоков conntrack');
+				return E('div', { 'style': 'font-size:var(--obs-text-sm);color:var(--obs-text3);' }, 'Нет активных потоков conntrack');
 			return E('div', {}, cFlows.slice(0, 14).map(function(fl) {
 				var am = utils.getConnAttrMeta(fl);
 				var spd = (Number(fl.rx_bps) || 0) + (Number(fl.tx_bps) || 0);
@@ -579,13 +579,13 @@ return baseclass.extend({
 
 		function buildClientDnsNodes(cDns) {
 			if (!cDns.length)
-				return E('div', { 'style': 'font-size:12px;color:var(--obs-text3);' }, 'Нет недавних DNS-запросов');
+				return E('div', { 'style': 'font-size:var(--obs-text-sm);color:var(--obs-text3);' }, 'Нет недавних DNS-запросов');
 			return E('div', {}, cDns.slice(0, 10).map(function(q) {
 				var st = q.status || 'NOERROR';
 				var isBlk = String(st).toUpperCase() === 'BLOCKED';
 				return E('div', { 'class': 'obs-dom-row', 'style': 'align-items:center;' }, [
 					E('div', { 'style': 'display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden;' }, [
-						E('span', { 'style': 'color:var(--obs-text3);font-size:10.5px;flex:none;' }, fmtDnsTime(q)),
+						E('span', { 'style': 'color:var(--obs-text3);font-size:var(--obs-text-2xs);flex:none;' }, fmtDnsTime(q)),
 						E('span', { 'class': 'obs-rcode ' + dnsStatusToRcodeCls(st) }, st),
 						E('b', {
 							'class': isBlk ? 'nb' : '',
@@ -600,7 +600,7 @@ return baseclass.extend({
 
 		function buildClientRulesNodes(cRules) {
 			if (!cRules.length) {
-				return E('div', { 'style': 'font-size:12px;color:var(--obs-text3);' },
+				return E('div', { 'style': 'font-size:var(--obs-text-sm);color:var(--obs-text3);' },
 					ctx.state.limitsData ? 'Совпадающих правил QoS нет' : 'Загрузка правил QoS...');
 			}
 			return E('div', {}, cRules.map(function(r) {
@@ -619,7 +619,7 @@ return baseclass.extend({
 
 		function buildDomainFlowsNodes(dFlows) {
 			if (!dFlows.length)
-				return E('div', { 'style': 'font-size:12px;color:var(--obs-text3);' }, 'Нет активных потоков');
+				return E('div', { 'style': 'font-size:var(--obs-text-sm);color:var(--obs-text3);' }, 'Нет активных потоков');
 			return E('div', {}, dFlows.slice(0, 12).map(function(fl) {
 				var cName = fl.client_name || fl.client_ip || '—';
 				var protoPort = String(fl.proto || 'tcp').toUpperCase() + ':' + (fl.remote_port || fl.dport || '');
@@ -842,7 +842,7 @@ return baseclass.extend({
 
 			var sel = E('select', {
 				'class': 'obs-inp',
-				'style': 'font-size:11.5px;max-width:220px;',
+				'style': 'font-size:var(--obs-text-xs);max-width:220px;',
 				'aria-label': 'Политика прокси truba-proxy'
 			}, opts);
 
@@ -1140,7 +1140,7 @@ return baseclass.extend({
 							'class': 'obs-chip',
 							'click': function() { openEntityDrawer('client', cip, dd.cliMap[cip], { ip: cip, hostname: dd.cliMap[cip] }); }
 						}, dd.cliMap[cip] + (dd.cliMap[cip] !== cip ? (' (' + cip + ')') : ''));
-					})) : E('div', { 'style': 'font-size:12px;color:var(--obs-text3);' }, 'Нет клиентов в текущем срезе')
+					})) : E('div', { 'style': 'font-size:var(--obs-text-sm);color:var(--obs-text3);' }, 'Нет клиентов в текущем срезе')
 				]));
 
 				var domFlowsCountBadge = E('span', { 'class': 'obs-pill dim' }, String(dFlows.length));
@@ -1235,7 +1235,7 @@ return baseclass.extend({
 							}, cl.name + ' (' + cl.count + ')'),
 							E('span', {}, utils.fmtBitsSpeed(cl.bps))
 						]);
-					})) : E('div', { 'style': 'font-size:12px;color:var(--obs-text3);' }, 'Нет активных клиентов')
+					})) : E('div', { 'style': 'font-size:var(--obs-text-sm);color:var(--obs-text3);' }, 'Нет активных клиентов')
 				]));
 
 				if (topDomsSvc.length) {

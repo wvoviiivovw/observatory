@@ -489,7 +489,7 @@ function buildProxyRulesPanel(ctx, helpers) {
 	var testInput = E('input', {
 		'id': 'sm-proxy-test-input',
 		'type': 'text',
-		'class': 'obs-inp obs-px-input obs-px-mono obs-ctx-search',
+		'class': 'xui-inp obs-inp obs-mono obs-ctx-search',
 		'aria-label': 'Домен или IP для проверки',
 		'placeholder': 'Домен или IP (например youtube.com, 8.8.8.8)...',
 		'value': state.proxyTestTarget || ''

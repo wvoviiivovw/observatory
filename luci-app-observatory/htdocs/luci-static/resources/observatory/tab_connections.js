@@ -160,7 +160,7 @@ return baseclass.extend({
 					E('span', { 'class': 'sev' }, 'WARN'),
 					E('div', { 'style': 'flex:1;min-width:0;display:flex;flex-direction:column;gap:6px;' }, utils.notNull([
 						E('div', { 'style': 'font-weight:600;color:var(--obs-text);' }, 'Обнаружен DNS в обход dnsmasq'),
-						E('div', { 'style': 'display:flex;flex-direction:column;gap:2px;font-size:12px;' }, parts),
+						E('div', { 'style': 'display:flex;flex-direction:column;gap:2px;font-size:var(--obs-text-sm);' }, parts),
 						chips.length ? E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:6px;margin-top:2px;' }, chips) : null
 					]))
 				])
@@ -210,7 +210,7 @@ return baseclass.extend({
 					E('span', { 'class': 'sev' }, 'INFO'),
 					E('div', { 'style': 'flex:1;min-width:0;display:flex;flex-direction:column;gap:4px;' }, [
 						E('div', { 'style': 'font-weight:600;color:var(--obs-text);' }, 'Ограничения полноты учёта и атрибуции потоков'),
-						E('div', { 'style': 'display:flex;flex-direction:column;gap:2px;font-size:12px;color:var(--obs-text2);' },
+						E('div', { 'style': 'display:flex;flex-direction:column;gap:2px;font-size:var(--obs-text-sm);color:var(--obs-text2);' },
 							notes.map(function(n) { return E('div', {}, '• ' + n); }))
 					])
 				])
@@ -346,7 +346,7 @@ return baseclass.extend({
 				if (cl && cl.doh_suspect && cl.ip) dohClientMap[cl.ip] = cl;
 			});
 
-			var footStyle = 'display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:8px 14px;border-top:1px solid var(--obs-line);font-size:11.5px;background:var(--obs-bg2);';
+			var footStyle = 'display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:8px 14px;border-top:1px solid var(--obs-line);font-size:var(--obs-text-xs);background:var(--obs-bg2);';
 
 			if (ctx.state.ssMode === 'sockets') {
 				var sockTotal = sockets.length;
@@ -445,7 +445,7 @@ return baseclass.extend({
 									E('td', { 'style': 'font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', 'title': locAddr }, locAddr),
 									E('td', { 'style': 'overflow:hidden;' }, utils.notNull([
 										s.domain ? E('div', { 'class': 'h', 'style': 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', 'title': s.domain }, s.domain) : null,
-										E('div', { 'style': 'color:var(--obs-text3);font-size:11px;font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', 'title': remAddr }, remAddr)
+										E('div', { 'style': 'color:var(--obs-text3);font-size:var(--obs-text-xs);font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', 'title': remAddr }, remAddr)
 									])),
 									E('td', { 'class': 'num', 'style': 'font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;' }, (s.recv_q != null ? s.recv_q : 0) + ' / ' + (s.send_q != null ? s.send_q : 0)),
 									E('td', { 'style': 'white-space:nowrap;' }, canKillSock ? ctx.renderConfirmBtn({
@@ -462,7 +462,7 @@ return baseclass.extend({
 												ui.addNotification(null, E('p', 'Ошибка: ' + err.message), 'danger');
 											});
 										}
-									}) : E('span', { 'style': 'color:var(--obs-text3);font-size:11px;' }, '—'))
+									}) : E('span', { 'style': 'color:var(--obs-text3);font-size:var(--obs-text-xs);' }, '—'))
 								]);
 							}) : [E('tr', {}, E('td', { 'colspan': '6', 'style': 'padding:20px;text-align:center;color:var(--obs-text3);' }, 'Сокеты по выбранному фильтру состояния или поиску не найдены'))])
 						])
@@ -707,7 +707,7 @@ return baseclass.extend({
 								(clObj && (clObj.ext_dns53_conns || 0) > 0) ? E('span', { 'class': 'obs-pill warn' }, 'DNS :53') : null,
 								dc ? E('span', { 'class': 'obs-pill warn' }, 'DoH/DoT') : null
 							])),
-							E('div', { 'style': 'font-size:11px;font-weight:400;color:var(--obs-text3);font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' }, (c.src || c.client_ip || '—') + ':' + (c.sport != null ? c.sport : '—'))
+							E('div', { 'style': 'font-size:var(--obs-text-xs);font-weight:400;color:var(--obs-text3);font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' }, (c.src || c.client_ip || '—') + ':' + (c.sport != null ? c.sport : '—'))
 						]),
 						E('td', { 'style': 'overflow:hidden;' }, [
 							E('div', { 'style': 'display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:0;overflow:hidden;' }, utils.notNull([
@@ -730,7 +730,7 @@ return baseclass.extend({
 									: (isDohFlow ? E('span', { 'class': 'obs-pill warn' }, Number(c.remote_port) === 853 ? 'DoT :853' : 'DoH :443')
 									: (isUnmatchedSuspect ? E('span', { 'class': 'obs-pill warn' }, 'без DNS') : null))
 							])),
-							E('div', { 'style': 'font-size:11px;color:var(--obs-text3);font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' },
+							E('div', { 'style': 'font-size:var(--obs-text-xs);color:var(--obs-text3);font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' },
 								(ipInfo.displayIp || c.remote_ip || '—') + ':' + (c.remote_port != null ? c.remote_port : '—') + ' · ' + (c.service || protoName) + ((c.dns_cname || c.cname) ? ' ↪ ' + (c.dns_cname || c.cname) : '') + (c.egress_dev && c.egress_dev !== 'br-lan' ? (' · via ' + c.egress_dev) : ''))
 						]),
 						E('td', { 'style': 'overflow:hidden;' }, [
@@ -739,15 +739,15 @@ return baseclass.extend({
 								offloadTag,
 								natTag
 							])),
-							E('div', { 'style': 'font-size:10.5px;color:var(--obs-text3);font-variant-numeric:tabular-nums;white-space:nowrap;' }, 'TTL ' + (c.ttl != null ? c.ttl : 0) + 'с')
+							E('div', { 'style': 'font-size:var(--obs-text-2xs);color:var(--obs-text3);font-variant-numeric:tabular-nums;white-space:nowrap;' }, 'TTL ' + (c.ttl != null ? c.ttl : 0) + 'с')
 						]),
 						E('td', { 'class': 'num', 'style': 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;' }, [
 							E('div', { 'style': 'color:var(--obs-cyan);white-space:nowrap;' }, '↓ ' + utils.fmtBitsSpeed(c.rx_bps)),
-							E('div', { 'style': 'font-size:11px;color:var(--obs-mint);white-space:nowrap;' }, '↑ ' + utils.fmtBitsSpeed(c.tx_bps))
+							E('div', { 'style': 'font-size:var(--obs-text-xs);color:var(--obs-mint);white-space:nowrap;' }, '↑ ' + utils.fmtBitsSpeed(c.tx_bps))
 						]),
 						E('td', { 'class': 'num', 'style': 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;' }, [
 							E('div', { 'style': 'white-space:nowrap;' }, '↓ ' + utils.fmtBytes(c.rx_bytes)),
-							E('div', { 'style': 'font-size:11px;color:var(--obs-text3);white-space:nowrap;' }, '↑ ' + utils.fmtBytes(c.tx_bytes))
+							E('div', { 'style': 'font-size:var(--obs-text-xs);color:var(--obs-text3);white-space:nowrap;' }, '↑ ' + utils.fmtBytes(c.tx_bytes))
 						]),
 						E('td', {
 							'style': 'white-space:nowrap;',
@@ -776,14 +776,14 @@ return baseclass.extend({
 							(truba_api.isAvailableCached() && isValidRoutableDomain(c.domain)) ? E('button', {
 								'type': 'button',
 								'class': 'obs-chip',
-								'style': 'padding:2px 6px;font-size:10.5px;',
+								'style': 'padding:2px 6px;font-size:var(--obs-text-2xs);',
 								'title': 'Добавить ' + c.domain + ' в секцию проксирования truba-proxy',
 								'click': function() { runTrubaQuickAdd(c.domain, 'section'); }
 							}, '+ Прокси') : null,
 							(truba_api.isAvailableCached() && isValidRoutableDomain(c.domain)) ? E('button', {
 								'type': 'button',
 								'class': 'obs-chip',
-								'style': 'padding:2px 6px;font-size:10.5px;',
+								'style': 'padding:2px 6px;font-size:var(--obs-text-2xs);',
 								'title': 'Добавить ' + c.domain + ' в исключения (Direct) truba-proxy',
 								'click': function() { runTrubaQuickAdd(c.domain, 'direct'); }
 							}, '+ Direct') : null
@@ -807,15 +807,15 @@ return baseclass.extend({
 								E('div', { 'style': 'display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;' }, [
 									E('div', {}, [
 										E('div', { 'class': 'obs-label', 'style': 'margin-bottom:4px;' }, 'Кортежи Conntrack (Original / Reply)'),
-										E('div', { 'class': 'obs-mono', 'style': 'font-size:11px;' }, 'Orig: ' + origTuple),
-										E('div', { 'class': 'obs-mono', 'style': 'font-size:11px;' }, 'Reply: ' + replyTuple),
-										E('div', { 'class': 'obs-mono', 'style': 'font-size:11px;color:var(--obs-text3);' }, 'NAT: ' + (c.nat_type || '—') + ' · Egress: ' + (c.egress_dev || '—'))
+										E('div', { 'class': 'obs-mono', 'style': 'font-size:var(--obs-text-xs);' }, 'Orig: ' + origTuple),
+										E('div', { 'class': 'obs-mono', 'style': 'font-size:var(--obs-text-xs);' }, 'Reply: ' + replyTuple),
+										E('div', { 'class': 'obs-mono', 'style': 'font-size:var(--obs-text-xs);color:var(--obs-text3);' }, 'NAT: ' + (c.nat_type || '—') + ' · Egress: ' + (c.egress_dev || '—'))
 									]),
 									E('div', {}, [
 										E('div', { 'class': 'obs-label', 'style': 'margin-bottom:4px;' }, 'Состояние ядра & Атрибуция L7'),
-										E('div', { 'class': 'obs-mono', 'style': 'font-size:11px;' },
+										E('div', { 'class': 'obs-mono', 'style': 'font-size:var(--obs-text-xs);' },
 											'Offload: ' + (c.offload ? String(c.offload) : 'Нет') + ' · Mark: ' + (c.mark != null ? String(c.mark) : '—') + ' · TTL: ' + (c.timeout_sec != null ? c.timeout_sec : (c.ttl || 0)) + 's'),
-										E('div', { 'class': 'obs-mono', 'style': 'font-size:11px;margin-top:2px;' }, attrChain || 'Нет данных атрибуции'),
+										E('div', { 'class': 'obs-mono', 'style': 'font-size:var(--obs-text-xs);margin-top:2px;' }, attrChain || 'Нет данных атрибуции'),
 										E('div', { 'style': 'display:flex;gap:5px;flex-wrap:wrap;margin-top:6px;' }, utils.notNull([
 											E('button', {
 												'type': 'button',
@@ -916,7 +916,7 @@ return baseclass.extend({
 						E('span', { 'class': 'sev' }, 'INFO'),
 						E('div', {}, [
 							E('div', { 'style': 'font-weight:600;' }, 'Ожидание данных о соединениях'),
-							E('div', { 'style': 'color:var(--obs-text3);font-size:12px;' }, 'Получение первого снимка активных потоков (conntrack) и локальных сокетов (ss)...')
+							E('div', { 'style': 'color:var(--obs-text3);font-size:var(--obs-text-sm);' }, 'Получение первого снимка активных потоков (conntrack) и локальных сокетов (ss)...')
 						])
 					])
 				]);

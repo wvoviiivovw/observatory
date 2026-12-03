@@ -18,7 +18,7 @@ return baseclass.extend({
 					E('span', { 'class': 'sev' }, sevTag),
 					E('div', { 'style': 'flex:1;min-width:0;display:flex;flex-direction:column;gap:4px;' }, utils.notNull([
 						title ? E('div', { 'style': 'font-weight:600;color:var(--obs-text);' }, title) : null,
-						body ? E('div', { 'style': 'font-size:12px;color:var(--obs-text2);' }, body) : null,
+						body ? E('div', { 'style': 'font-size:var(--obs-text-sm);color:var(--obs-text2);' }, body) : null,
 						(actions && actions.length) ? E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:6px;margin-top:4px;' }, actions) : null
 					]))
 				])
@@ -149,7 +149,7 @@ return baseclass.extend({
 				clientOpts.push(opt);
 			});
 
-			var hintStyle = 'font-size:11.5px;color:var(--obs-text3);margin-top:3px;';
+			var hintStyle = 'font-size:var(--obs-text-xs);color:var(--obs-text3);margin-top:3px;';
 			var fieldLabelStyle = 'display:block;margin-bottom:4px;';
 
 			var nameIn = E('input', {
@@ -392,7 +392,7 @@ return baseclass.extend({
 			var blockDohChk = E('input', { 'type': 'checkbox' });
 			blockDohChk.checked = editRule ? !!editRule.block_doh : true;
 			var dnsNoteEl = E('div', {});
-			var dnsChkWrap = E('label', { 'style': 'display:flex;align-items:center;gap:6px;margin-top:8px;cursor:pointer;font-size:12px;' }, [
+			var dnsChkWrap = E('label', { 'style': 'display:flex;align-items:center;gap:6px;margin-top:8px;cursor:pointer;font-size:var(--obs-text-sm);' }, [
 				blockDohChk,
 				'Дополнительно блокировать известные DoH-серверы (8.8.8.8, 1.1.1.1, 9.9.9.9, AdGuard, Quad9, NextDNS и др.) по IPv4/IPv6:443'
 			]);
@@ -408,7 +408,7 @@ return baseclass.extend({
 				)
 			]);
 
-			var typeDescNote = E('div', { 'style': 'font-size:11.5px;color:var(--obs-text3);padding:10px 14px 0;' }, '');
+			var typeDescNote = E('div', { 'style': 'font-size:var(--obs-text-xs);color:var(--obs-text3);padding:10px 14px 0;' }, '');
 			var typeBtns = {};
 
 			function syncRuleTypeUI() {
@@ -713,7 +713,7 @@ return baseclass.extend({
 				dnsOptsSection,
 				inetNoteSection,
 				E('div', { 'style': 'padding:12px 14px 14px;display:flex;flex-wrap:wrap;gap:14px;align-items:center;border-top:1px solid var(--obs-line);' }, [
-					E('label', { 'style': 'display:flex;align-items:center;gap:6px;font-weight:600;cursor:pointer;font-size:12.5px;' }, [schedChk, 'Применять по расписанию']),
+					E('label', { 'style': 'display:flex;align-items:center;gap:6px;font-weight:600;cursor:pointer;font-size:var(--obs-text-sm);' }, [schedChk, 'Применять по расписанию']),
 					E('div', { 'style': 'display:flex;align-items:center;gap:6px;' }, ['С:', startIn, 'До:', endIn]),
 					daysWrap,
 					E('div', { 'style': 'margin-left:auto;display:flex;gap:8px;' }, utils.notNull([saveBtn, cancelEditBtn]))
@@ -775,28 +775,28 @@ return baseclass.extend({
 							? ('dnsmasq Sinkhole (' + domArr.length + ' дом. → 0.0.0.0 / ::)')
 							: ('nftables IP-набор' + (lim && lim.has_dnsmasq_nftset ? ' (dnsmasq nftset)' : '') + ' · ' + domArr.length + ' дом. (' + (r.domain_ips_count || 0) + ' IP)');
 						paramCell = E('td', {}, [
-							E('div', { 'class': 'obs-mono', 'style': 'font-size:11.5px;' }, domPreview || '—'),
-							E('div', { 'style': 'font-size:10.5px;color:var(--obs-text3);' }, domSub)
+							E('div', { 'class': 'obs-mono', 'style': 'font-size:var(--obs-text-xs);' }, domPreview || '—'),
+							E('div', { 'style': 'font-size:var(--obs-text-2xs);color:var(--obs-text3);' }, domSub)
 						]);
 					} else if (rt === 'block_dns') {
 						paramCell = E('td', {}, [
-							E('div', { 'style': 'font-size:11.5px;font-weight:600;' }, 'Порт 53 (input + forward) + DoT 853'),
-							r.block_doh ? E('div', { 'style': 'font-size:10.5px;color:var(--obs-text3);' }, '+ Блокировка DoH IPv4/IPv6 (:443)') : null
+							E('div', { 'style': 'font-size:var(--obs-text-xs);font-weight:600;' }, 'Порт 53 (input + forward) + DoT 853'),
+							r.block_doh ? E('div', { 'style': 'font-size:var(--obs-text-2xs);color:var(--obs-text3);' }, '+ Блокировка DoH IPv4/IPv6 (:443)') : null
 						].filter(Boolean));
 					} else if (rt === 'block_doh') {
 						paramCell = E('td', {}, [
-							E('div', { 'style': 'font-size:11.5px;font-weight:600;' }, 'Внешний 53 + DoT 853 + DoH IP'),
-							E('div', { 'style': 'font-size:10.5px;color:var(--obs-text3);' }, 'Принудительный локальный DNS роутера')
+							E('div', { 'style': 'font-size:var(--obs-text-xs);font-weight:600;' }, 'Внешний 53 + DoT 853 + DoH IP'),
+							E('div', { 'style': 'font-size:var(--obs-text-2xs);color:var(--obs-text3);' }, 'Принудительный локальный DNS роутера')
 						]);
 					} else if (rt === 'block_ports') {
 						paramCell = E('td', {}, [
-							E('div', { 'class': 'obs-mono', 'style': 'font-size:11.5px;font-weight:600;' }, ((r.proto || 'tcpudp').toUpperCase()) + ': ' + (r.ports || '—')),
-							E('div', { 'style': 'font-size:10.5px;color:var(--obs-text3);' }, 'Блокировка портов (forward)')
+							E('div', { 'class': 'obs-mono', 'style': 'font-size:var(--obs-text-xs);font-weight:600;' }, ((r.proto || 'tcpudp').toUpperCase()) + ': ' + (r.ports || '—')),
+							E('div', { 'style': 'font-size:var(--obs-text-2xs);color:var(--obs-text3);' }, 'Блокировка портов (forward)')
 						]);
 					} else {
 						paramCell = E('td', {}, [
-							E('div', { 'style': 'font-size:11.5px;font-weight:600;' }, 'Полная блокировка интернета (WAN/VPN)'),
-							E('div', { 'style': 'font-size:10.5px;color:var(--obs-text3);' }, 'Локальная сеть LAN и роутер доступны')
+							E('div', { 'style': 'font-size:var(--obs-text-xs);font-weight:600;' }, 'Полная блокировка интернета (WAN/VPN)'),
+							E('div', { 'style': 'font-size:var(--obs-text-2xs);color:var(--obs-text3);' }, 'Локальная сеть LAN и роутер доступны')
 						]);
 					}
 
@@ -809,12 +809,12 @@ return baseclass.extend({
 					var hitsCell = hasHits
 						? E('td', {
 							'class': 'obs-mono',
-							'style': 'font-size:11px;',
+							'style': 'font-size:var(--obs-text-xs);',
 							'title': isDropCounter ? 'Пакеты, превысившие лимит скорости и отброшенные (drop) шейпером' : ''
 						}, utils.notNull([
 							E('div', {}, String(Number(r.hits_pkts) || 0) + ' пак.'),
 							E('div', { 'style': 'color:var(--obs-text3);' }, utils.fmtBytes(Number(r.hits_bytes) || 0)),
-							isDropCounter ? E('div', { 'style': 'font-size:10px;font-weight:600;color:var(--obs-amber);' }, 'срезано (drop)') : null
+							isDropCounter ? E('div', { 'style': 'font-size:var(--obs-text-2xs);font-weight:600;color:var(--obs-amber);' }, 'срезано (drop)') : null
 						]))
 						: E('td', { 'class': 'obs-mono', 'style': 'color:var(--obs-text3);' }, '—');
 
@@ -826,18 +826,18 @@ return baseclass.extend({
 								E('span', {}, r.name),
 								E('span', { 'class': 'obs-pill ' + metaTone }, meta.badge)
 							]),
-							E('div', { 'class': 'obs-mono', 'style': 'font-size:11px;margin-top:2px;color:var(--obs-text3);font-weight:400;' }, targetText)
+							E('div', { 'class': 'obs-mono', 'style': 'font-size:var(--obs-text-xs);margin-top:2px;color:var(--obs-text3);font-weight:400;' }, targetText)
 						]),
 						paramCell,
 						E('td', {}, r.schedule_enabled
 							? E('div', {}, [
 								E('span', { 'class': 'obs-mono', 'style': 'font-weight:600;' }, r.start_time + ' – ' + r.end_time),
-								E('div', { 'style': 'font-size:11px;color:var(--obs-text3);' }, utils.formatDaysLabel(r.days))
+								E('div', { 'style': 'font-size:var(--obs-text-xs);color:var(--obs-text3);' }, utils.formatDaysLabel(r.days))
 							])
 							: E('span', { 'style': 'color:var(--obs-text3);' }, 'Постоянно')),
 						E('td', {}, utils.notNull([
 							stBadge,
-							r.status_reason ? E('div', { 'style': 'font-size:10.5px;margin-top:2px;max-width:170px;color:var(--obs-text3);' }, r.status_reason) : null
+							r.status_reason ? E('div', { 'style': 'font-size:var(--obs-text-2xs);margin-top:2px;max-width:170px;color:var(--obs-text3);' }, r.status_reason) : null
 						])),
 						hitsCell,
 						E('td', {}, E('div', { 'style': 'display:flex;gap:5px;flex-wrap:wrap;align-items:center;' }, [

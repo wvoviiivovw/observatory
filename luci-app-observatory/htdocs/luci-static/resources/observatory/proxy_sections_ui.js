@@ -95,14 +95,20 @@ function makeSwitch(checked, onChange) {
 	return btn;
 }
 
-function mountModal(title, bodyEl, footerEl, wide) {
+function copyThemeAttrs(el) {
+	if (!el || typeof document === 'undefined') return;
 	var sourceEl = document.querySelector('.sm-wrap') || document.documentElement;
 	var rootEl = document.documentElement;
-	var theme = (sourceEl && sourceEl.getAttribute('data-sm-theme')) || (rootEl && rootEl.getAttribute('data-sm-theme')) || '';
-	var mode = (sourceEl && sourceEl.getAttribute('data-sm-mode')) || (rootEl && rootEl.getAttribute('data-sm-mode')) || '';
+	if (!sourceEl || typeof sourceEl.getAttribute !== 'function') return;
+	['data-sm-theme', 'data-sm-mode', 'data-sm-density', 'data-sm-font', 'data-sm-font-size'].forEach(function(attr) {
+		var val = sourceEl.getAttribute(attr) || (rootEl && rootEl.getAttribute(attr));
+		if (val) el.setAttribute(attr, val);
+	});
+}
+
+function mountModal(title, bodyEl, footerEl, wide) {
 	var backdrop = E('div', { 'class': 'xui-modal-backdrop' });
-	if (theme) backdrop.setAttribute('data-sm-theme', theme);
-	if (mode) backdrop.setAttribute('data-sm-mode', mode);
+	copyThemeAttrs(backdrop);
 	var modal = E('section', {
 		'class': 'xui-modal' + (wide ? ' wide' : ''),
 		'role': 'dialog',
@@ -121,8 +127,7 @@ function mountModal(title, bodyEl, footerEl, wide) {
 	var ownedMount = null;
 	if (!mount) {
 		ownedMount = E('div', { 'class': 'sm-wrap' });
-		if (theme) ownedMount.setAttribute('data-sm-theme', theme);
-		if (mode) ownedMount.setAttribute('data-sm-mode', mode);
+		copyThemeAttrs(ownedMount);
 		document.body.appendChild(ownedMount);
 		mount = ownedMount;
 	}
@@ -149,16 +154,6 @@ function mountModal(title, bodyEl, footerEl, wide) {
 }
 
 var activeDropdownClose = null;
-
-function copyThemeAttrs(el) {
-	if (!el || typeof document === 'undefined') return;
-	var sourceEl = document.querySelector('.sm-wrap') || document.documentElement;
-	var rootEl = document.documentElement;
-	var theme = (sourceEl && sourceEl.getAttribute('data-sm-theme')) || (rootEl && rootEl.getAttribute('data-sm-theme')) || '';
-	var mode = (sourceEl && sourceEl.getAttribute('data-sm-mode')) || (rootEl && rootEl.getAttribute('data-sm-mode')) || '';
-	if (theme) el.setAttribute('data-sm-theme', theme);
-	if (mode) el.setAttribute('data-sm-mode', mode);
-}
 
 function buildDropdown(triggerContent, items, opts) {
 	opts = opts || {};
@@ -525,7 +520,7 @@ function buildBalancerSelect(cfg, selectedValue) {
 }
 
 function formRow(label, control, full) {
-	return E('div', { 'class': 'xui-form-row' + (full ? ' full' : '') }, [
+	return E('div', { 'class': 'xui-form-row' + (full ? ' full align-top' : '') }, [
 		E('label', { 'class': 'xui-form-label' }, label),
 		E('div', { 'class': 'xui-form-ctrl' }, control)
 	]);
@@ -615,59 +610,8 @@ function openRouteModal(ctx, helpers, editItem) {
 	});
 	var ipIn = inputEl({ value: draft.ipText, placeholder: '8.8.8.8, 1.1.1.0/24, geoip:ru, ext:geoip_RU.dat:ru', mono: true });
 	ipIn.addEventListener('input', function() { draft.ipText = ipIn.value; });
-	var domainIn = inputEl({ value: draft.domainText, placeholder: 'google.com, .ru, .us, *.de, geosite:youtube', mono: true });
-	domainIn.addEventListener('input', function() { draft.domainText = domainIn.value; renderTldChips(); });
-	var QUICK_TLD_ZONES = [
-		{ token: '.ru', label: '.ru' },
-		{ token: '.xn--p1ai', label: '.рф', aliases: ['.рф', 'рф', '.xn--p1ai', 'xn--p1ai'] },
-		{ token: '.us', label: '.us' },
-		{ token: '.eu', label: '.eu' },
-		{ token: '.de', label: '.de' },
-		{ token: '.uk', label: '.uk' },
-		{ token: '.com', label: '.com' },
-		{ token: '.org', label: '.org' },
-		{ token: '.io', label: '.io' },
-		{ token: '.ai', label: '.ai' },
-		{ token: '.ua', label: '.ua' },
-		{ token: '.by', label: '.by' },
-		{ token: '.kz', label: '.kz' }
-	];
-	var tldChipsHost = E('div', { 'style': 'display:flex;gap:5px;flex-wrap:wrap;align-items:center;margin-top:6px;' });
-	function tldMatchesToken(rawTok, zone) {
-		var t = String(rawTok || '').trim().toLowerCase().replace(/\.+$/, '');
-		if (!t) return false;
-		if (t.indexOf('tld:') === 0) t = t.slice(4);
-		else if (t.indexOf('zone:') === 0) t = t.slice(5);
-		if (t.indexOf('*.') === 0 || t.indexOf('+.') === 0) t = '.' + t.slice(2);
-		var aliases = zone.aliases || [zone.token, zone.token.slice(1)];
-		return aliases.indexOf(t) >= 0 || ('.' + t) === zone.token;
-	}
-	function renderTldChips() {
-		tldChipsHost.innerHTML = '';
-		var curTokens = toArray(domainIn.value);
-		tldChipsHost.appendChild(E('span', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);margin-right:2px;' }, 'Зоны (TLD):'));
-		QUICK_TLD_ZONES.forEach(function(zone) {
-			var active = curTokens.some(function(tok) { return tldMatchesToken(tok, zone); });
-			tldChipsHost.appendChild(E('button', {
-				'type': 'button',
-				'class': 'xui-chip' + (active ? ' active' : ''),
-				'aria-pressed': active ? 'true' : 'false',
-				'title': active ? ('Убрать зону ' + zone.label) : ('Добавить все домены зоны ' + zone.label),
-				'click': function() {
-					var tokens = toArray(domainIn.value);
-					if (active) {
-						tokens = tokens.filter(function(tok) { return !tldMatchesToken(tok, zone); });
-					} else {
-						tokens.push(zone.token);
-					}
-					draft.domainText = tokens.join(' ');
-					domainIn.value = draft.domainText;
-					renderTldChips();
-				}
-			}, (active ? '✓ ' : '+ ') + zone.label));
-		});
-	}
-	renderTldChips();
+	var domainIn = inputEl({ value: draft.domainText, placeholder: 'google.com, .ru, *.de, geosite:youtube, ext:geosite_RU.dat:category-gov-ru', mono: true });
+	domainIn.addEventListener('input', function() { draft.domainText = domainIn.value; });
 	var portsIn = inputEl({ value: draft.ports, placeholder: '53, 443, 19294-19344', mono: true });
 	portsIn.addEventListener('input', function() { draft.ports = portsIn.value; });
 	var sourcePortsIn = inputEl({ value: draft.sourcePorts, placeholder: '1024-65535 (необязательно)', mono: true });
@@ -771,7 +715,6 @@ function openRouteModal(ctx, helpers, editItem) {
 					onApply: function(tokens) {
 						draft[draftKey] = tokens.join(' ');
 						input.value = draft[draftKey];
-						if (draftKey === 'domainText') renderTldChips();
 					},
 					onRefreshAssets: function() { return refreshConfig(h); }
 				});
@@ -791,10 +734,9 @@ function openRouteModal(ctx, helpers, editItem) {
 		]), true),
 		formRow('Домен', E('div', { 'style': 'width:100%;' }, [
 			E('div', { 'class': 'xui-input-group' }, [domainIn, geoPickerButton('geosite', domainIn, 'domainText')]),
-			tldChipsHost,
-			E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);margin-top:4px;' }, 'Домены (google.com), доменные зоны (.ru, .us, *.de, tld:uk), full:, keyword:, geosite: — через пробел или запятую'),
-			E('div', { 'class': 'xui-toolbar', 'style': 'margin-top:6px;' }, [rulesetChips, catalogBtn])
+			E('span', { 'class': 'xui-tag muted', 'style': 'white-space:normal;' }, 'Домены, зоны (.ru, *.de), full:, keyword: и geosite-токены можно смешивать')
 		]), true),
+		formRow('Списки', E('div', { 'class': 'xui-toolbar', 'style': 'width:100%;' }, [rulesetChips, catalogBtn]), true),
 		formRow('Порт назначения', portsIn, true),
 		advanced,
 		formRow('Тег исходящего', outSel),
@@ -1010,7 +952,7 @@ function destinationPills(section, cfg) {
 
 function pillList(items, emptyText) {
 	if (!items.length) return E('span', { 'class': 'xui-tag muted' }, emptyText || '—');
-	var host = E('div', { 'style': 'display:flex;gap:4px;flex-wrap:wrap;' });
+	var host = E('div', { 'class': 'xui-cell-pills' });
 	items.slice(0, 3).forEach(function(item) {
 		host.appendChild(E('span', { 'class': 'xui-tag ' + item.cls, 'title': item.title || item.label }, item.label));
 	});
@@ -1193,7 +1135,7 @@ function buildRoutesTable(ctx, helpers, cfg) {
 			if (!changed) return;
 			applySectionOrder(ctx, h, newIds);
 		});
-		row.appendChild(E('td', {}, E('div', { 'class': 'xui-toolbar-left' }, [handle, E('span', { 'class': 'obs-mono' }, String(index + 1))])));
+		row.appendChild(E('td', { 'class': 'xui-col-tight' }, E('div', { 'class': 'xui-cell-inline' }, [handle, E('span', { 'class': 'xui-route-idx obs-mono' }, String(index + 1))])));
 		var actions = buildDropdown('⋮', [
 			{ label: 'Редактировать', onClick: function() { openRouteModal(ctx, h, section); } },
 			{ label: 'Дублировать', onClick: function() {
@@ -1208,7 +1150,7 @@ function buildRoutesTable(ctx, helpers, cfg) {
 			{ sep: true },
 			{ label: 'Удалить', danger: true, onClick: function() { deleteRoute(section, h); } }
 		], { className: 'xui-icon-btn', right: true });
-		row.appendChild(E('td', {}, E('div', { 'class': 'xui-toolbar-left' }, [
+		row.appendChild(E('td', { 'class': 'xui-col-tight' }, E('div', { 'class': 'xui-cell-inline' }, [
 			E('button', { 'type': 'button', 'class': 'xui-icon-btn', 'aria-label': 'Редактировать', 'click': function() { openRouteModal(ctx, h, section); } }, icons.svg('edit', { size: 14 })),
 			actions
 		])));
@@ -1223,8 +1165,8 @@ function buildRoutesTable(ctx, helpers, cfg) {
 				notifyError('Ошибка переключения маршрута', err);
 			});
 		});
-		row.appendChild(E('td', {}, toggle));
-		row.appendChild(E('td', { 'class': 'h' }, section.name || '—'));
+		row.appendChild(E('td', { 'class': 'xui-col-tight' }, toggle));
+		row.appendChild(E('td', { 'class': 'h' }, E('div', { 'class': 'xui-route-name', 'title': section.name || null }, section.name || '—')));
 		row.appendChild(E('td', {}, pillList(networkPills(section), '—')));
 		row.appendChild(E('td', {}, pillList(destinationPills(section, cfg), '—')));
 		row.appendChild(E('td', {}, pillList(sourcePills(ctx, section), 'Все LAN')));
@@ -1235,14 +1177,25 @@ function buildRoutesTable(ctx, helpers, cfg) {
 		else if (outboundRef === 'direct') outboundPill = E('span', { 'class': 'xui-tag direct' }, '↗ direct');
 		else if (outboundRef === 'block' || outboundRef === 'reject') outboundPill = E('span', { 'class': 'xui-tag block' }, '× block');
 		else outboundPill = E('span', { 'class': 'xui-tag proto' }, '↗ ' + resolveOutboundLabel(cfg, outboundRef));
-		row.appendChild(E('td', {}, outboundPill));
-		row.appendChild(E('td', {}, balancer
+		row.appendChild(E('td', { 'class': 'xui-col-tight' }, outboundPill));
+		row.appendChild(E('td', { 'class': 'xui-col-tight' }, balancer
 			? E('span', { 'class': 'xui-tag balancer' }, '⚖ ' + resolveOutboundLabel(cfg, balancer))
 			: E('span', { 'class': 'xui-tag muted' }, '—')));
 		body.appendChild(row);
 	});
-	var table = E('div', { 'class': 'xui-table-wrap' }, E('table', { 'class': 'xui-table' }, [
-		E('thead', {}, E('tr', {}, ['#', 'Действия', 'Включить', 'Комментарий', 'Сеть', 'Пункт назначения', 'Источник (LAN)', 'Исходящие', 'Тег подписки'].map(function(x) { return E('th', {}, x); }))),
+	var routeHeaders = [
+		{ label: '#', tight: true },
+		{ label: 'Действия', tight: true },
+		{ label: 'Включить', tight: true },
+		{ label: 'Комментарий', tight: false },
+		{ label: 'Сеть', tight: false },
+		{ label: 'Пункт назначения', tight: false },
+		{ label: 'Источник (LAN)', tight: false },
+		{ label: 'Исходящие', tight: true },
+		{ label: 'Тег подписки', tight: true }
+	];
+	var table = E('div', { 'class': 'xui-table-wrap' }, E('table', { 'class': 'xui-table xui-routes-table' }, [
+		E('thead', {}, E('tr', {}, routeHeaders.map(function(col) { return E('th', col.tight ? { 'class': 'xui-col-tight' } : {}, col.label); }))),
 		body
 	]));
 	var wrap = E('section', { 'class': 'xui-card' }, [E('div', { 'class': 'xui-card-body' }, toolbar), table]);
@@ -1281,7 +1234,7 @@ function buildLegacyPortRules(ctx, helpers, cfg, portRules) {
 			E('td', {}, toArray(rule.ports).join(', ') || '—'),
 			E('td', {}, toArray(rule.clients).join(', ') || 'Все LAN'),
 			E('td', {}, E('span', { 'class': 'xui-tag ' + (outRef === 'direct' ? 'direct' : (outRef === 'reject' ? 'block' : 'proto')) }, resolveOutboundLabel(cfg, outRef))),
-			E('td', {}, E('div', { 'class': 'xui-toolbar-left' }, [
+			E('td', { 'class': 'xui-col-tight' }, E('div', { 'class': 'xui-cell-inline' }, [
 				E('button', { 'type': 'button', 'class': 'xui-btn ghost sm', 'click': function() { openLegacyPortRuleModal(ctx, h, rule); } }, 'Изменить'),
 				E('button', { 'type': 'button', 'class': 'xui-btn ghost sm', 'click': migrate }, 'Мигрировать'),
 				E('button', { 'type': 'button', 'class': 'xui-btn danger sm', 'click': function() {
@@ -1297,7 +1250,9 @@ function buildLegacyPortRules(ctx, helpers, cfg, portRules) {
 	return E('div', { 'class': 'xui-card-body', 'style': 'border-top:1px solid var(--obs-line);' }, [
 		E('div', { 'class': 'xui-alert info', 'style': 'margin-bottom:8px;' }, 'Существующие правила портов сохранены в формате legacy. Их можно редактировать, удалить или перенести в новую таблицу маршрутов.'),
 		E('div', { 'class': 'xui-table-wrap' }, E('table', { 'class': 'xui-table' }, [
-			E('thead', {}, E('tr', {}, ['Legacy-правило', 'Сеть', 'Порты', 'Источник', 'Исходящий', 'Действия'].map(function(x) { return E('th', {}, x); }))),
+			E('thead', {}, E('tr', {}, ['Legacy-правило', 'Сеть', 'Порты', 'Источник', 'Исходящий', 'Действия'].map(function(x) {
+				return E('th', x === 'Действия' ? { 'class': 'xui-col-tight' } : {}, x);
+			}))),
 			E('tbody', {}, rows)
 		]))
 	]);

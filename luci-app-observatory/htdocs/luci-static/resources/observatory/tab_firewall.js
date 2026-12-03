@@ -190,8 +190,8 @@ function createFirewallTab(ctx) {
 				'style': 'display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:6px 0;border-bottom:1px solid var(--obs-line);'
 			}, [
 				E('div', { 'style': 'min-width:0;' }, [
-					E('div', { 'style': 'font-size:13px;font-weight:600;color:var(--obs-text);' }, title),
-					E('div', { 'style': 'font-size:11.5px;color:var(--obs-text3);' }, hint)
+					E('div', { 'style': 'font-size:var(--obs-text-md);font-weight:600;color:var(--obs-text);' }, title),
+					E('div', { 'style': 'font-size:var(--obs-text-xs);color:var(--obs-text3);' }, hint)
 				]),
 				segEl
 			]);
@@ -213,8 +213,8 @@ function createFirewallTab(ctx) {
 				'style': 'display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid var(--obs-line);'
 			}, [
 				E('div', { 'style': 'min-width:0;' }, [
-					E('div', { 'style': 'font-size:13px;font-weight:600;color:var(--obs-text);' }, title),
-					E('div', { 'style': 'font-size:11.5px;color:var(--obs-text3);' }, hint)
+					E('div', { 'style': 'font-size:var(--obs-text-md);font-weight:600;color:var(--obs-text);' }, title),
+					E('div', { 'style': 'font-size:var(--obs-text-xs);color:var(--obs-text3);' }, hint)
 				]),
 				sw
 			]);
@@ -242,7 +242,7 @@ function createFirewallTab(ctx) {
 					}
 				});
 				var lbl = E('label', {
-					'style': 'display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:6px;cursor:pointer;user-select:none;font-size:12px;font-weight:600;border:1px solid ' +
+					'style': 'display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:6px;cursor:pointer;user-select:none;font-size:var(--obs-text-sm);font-weight:600;border:1px solid ' +
 						(checked ? 'var(--sm-success-border)' : 'var(--obs-line2)') +
 						';background:' + (checked ? 'var(--sm-success-bg)' : 'var(--obs-bg2)') +
 						';color:' + (checked ? 'var(--obs-mint)' : 'var(--obs-text2)') + ';'
@@ -254,8 +254,8 @@ function createFirewallTab(ctx) {
 			}));
 
 			fwdSection = E('div', { 'style': 'padding-top:4px;' }, [
-				E('div', { 'style': 'font-size:13px;font-weight:600;color:var(--obs-text);' }, 'Пересылка в зоны (forward_to)'),
-				E('div', { 'style': 'font-size:11.5px;color:var(--obs-text3);margin-top:2px;' }, 'Разрешить трафику из зоны «' + draft.name + '» пересылаться в выбранные зоны назначения'),
+				E('div', { 'style': 'font-size:var(--obs-text-md);font-weight:600;color:var(--obs-text);' }, 'Пересылка в зоны (forward_to)'),
+				E('div', { 'style': 'font-size:var(--obs-text-xs);color:var(--obs-text3);margin-top:2px;' }, 'Разрешить трафику из зоны «' + draft.name + '» пересылаться в выбранные зоны назначения'),
 				checksWrap
 			]);
 		}
@@ -342,8 +342,8 @@ function createFirewallTab(ctx) {
 				E('div', { 'style': 'min-width:0;' }, utils.notNull([
 					E('div', { 'class': 'obs-label', 'style': 'margin-bottom:3px;' }, 'Редактор зоны фаервола (UCI / fw4)'),
 					E('div', { 'style': 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' }, utils.notNull([
-						E('span', { 'style': 'font-size:17px;font-weight:700;color:var(--obs-text);' }, draft.name),
-						nets.length ? E('span', { 'class': 'obs-pill dim', 'style': 'font-size:11px;font-family:var(--obs-mono);' }, nets.join(', ')) : null
+						E('span', { 'style': 'font-size:var(--obs-text-lg);font-weight:700;color:var(--obs-text);' }, draft.name),
+						nets.length ? E('span', { 'class': 'obs-pill dim', 'style': 'font-size:var(--obs-text-xs);font-family:var(--obs-mono);' }, nets.join(', ')) : null
 					]))
 				])),
 				closeXBtn
@@ -407,7 +407,7 @@ function createFirewallTab(ctx) {
 			var editBtn = E('button', {
 				'type': 'button',
 				'class': 'obs-chip',
-				'style': 'padding:2px 9px;font-size:11px;flex:none;',
+				'style': 'padding:2px 9px;font-size:var(--obs-text-xs);flex:none;',
 				'title': 'Изменить политики и пересылки зоны ' + (z.name || ''),
 				'click': function() {
 					openZoneEditModal(z, fwData);
@@ -424,19 +424,19 @@ function createFirewallTab(ctx) {
 			]);
 
 			var netsRow = nets.length ? E('div', {
-				'style': 'display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:8px;font-size:11.5px;color:var(--obs-text3);'
+				'style': 'display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:8px;font-size:var(--obs-text-xs);color:var(--obs-text3);'
 			}, [E('span', {}, 'Сети:')].concat(nets.map(function(n) {
 				return E('span', {
 					'class': 'obs-mono',
-					'style': 'padding:1px 6px;border-radius:4px;background:var(--obs-bg2);border:1px solid var(--obs-line);color:var(--obs-text2);font-size:11px;'
+					'style': 'padding:1px 6px;border-radius:4px;background:var(--obs-bg2);border:1px solid var(--obs-line);color:var(--obs-text2);font-size:var(--obs-text-xs);'
 				}, n);
 			}))) : null;
 
 			var fwdRow = E('div', {
-				'style': 'display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:7px;font-size:11.5px;color:var(--obs-text3);'
+				'style': 'display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:7px;font-size:var(--obs-text-xs);color:var(--obs-text3);'
 			}, fwdTo.length
 				? [E('span', {}, 'Пересылка:')].concat(fwdTo.map(function(dst) {
-					return E('span', { 'class': 'obs-zt accept', 'style': 'font-size:11px;padding:1px 6px;' }, '→ ' + dst);
+					return E('span', { 'class': 'obs-zt accept', 'style': 'font-size:var(--obs-text-xs);padding:1px 6px;' }, '→ ' + dst);
 				}))
 				: [E('span', {}, 'Пересылка: нет')]
 			);
@@ -528,7 +528,7 @@ function createFirewallTab(ctx) {
 		return E('div', { 'class': 'obs-panel', 'id': 'sm-fw-matrix-panel', 'style': 'margin-bottom:14px;' }, [
 			E('div', { 'class': 'obs-panel-head' }, [
 				E('span', { 'class': 'obs-label' }, 'Матрица пересылки зон · Источник → Назначение'),
-				E('div', { 'class': 'right', 'style': 'font-size:11.5px;color:var(--obs-text3);gap:10px;' }, [
+				E('div', { 'class': 'right', 'style': 'font-size:var(--obs-text-xs);color:var(--obs-text3);gap:10px;' }, [
 					E('span', { 'style': 'color:var(--obs-mint);font-weight:600;' }, '✓ разрешено'),
 					E('span', { 'style': 'color:var(--obs-red);font-weight:600;' }, '✕ запрещено'),
 					E('span', {}, 'клик по ячейке переключает правило')
@@ -615,11 +615,11 @@ function createFirewallTab(ctx) {
 						'class': 'obs-confirm-wrap sm-confirm-wrap',
 						'style': 'display:inline-flex;align-items:center;gap:4px;white-space:nowrap;'
 					}, [
-						E('span', { 'class': 'sm-confirm-prompt', 'style': 'font-size:11px;' }, pendingEntry.nextEnabled ? 'Вкл?' : 'Выкл?'),
+						E('span', { 'class': 'sm-confirm-prompt', 'style': 'font-size:var(--obs-text-xs);' }, pendingEntry.nextEnabled ? 'Вкл?' : 'Выкл?'),
 						E('button', {
 							'type': 'button',
 							'class': 'obs-btn danger',
-							'style': 'padding:3px 8px;font-size:10.5px;',
+							'style': 'padding:3px 8px;font-size:var(--obs-text-2xs);',
 							'title': 'Подтвердить переключение правила «' + (r.name || r.id) + '»',
 							'click': function(ev) {
 								if (ev && ev.stopPropagation) ev.stopPropagation();
@@ -629,7 +629,7 @@ function createFirewallTab(ctx) {
 						E('button', {
 							'type': 'button',
 							'class': 'obs-btn ghost',
-							'style': 'padding:3px 8px;font-size:10.5px;',
+							'style': 'padding:3px 8px;font-size:var(--obs-text-2xs);',
 							'click': function(ev) {
 								if (ev && ev.stopPropagation) ev.stopPropagation();
 								clearFwPendingToggle(r.id);
@@ -675,7 +675,7 @@ function createFirewallTab(ctx) {
 					E('span', {}, r.name || r.id || '—'),
 					r.kind === 'redirect' ? E('span', {
 						'class': 'obs-pill dim',
-						'style': 'margin-left:6px;font-size:9px;padding:1px 5px;'
+						'style': 'margin-left:6px;font-size:var(--obs-text-2xs);padding:1px 5px;'
 					}, 'DNAT') : null
 				])),
 				E('td', {}, zoneTxt),
@@ -697,7 +697,7 @@ function createFirewallTab(ctx) {
 					E('span', { 'class': 'sev' }, 'WARN'),
 					E('div', {}, [
 						E('div', { 'style': 'font-weight:600;' }, 'Не удалось получить правила фаервола (fw4)'),
-						E('div', { 'style': 'font-size:12px;color:var(--obs-text3);' }, fwData.message || fwData.error || 'Проверьте доступность rpcd / getFirewallData.')
+						E('div', { 'style': 'font-size:var(--obs-text-sm);color:var(--obs-text3);' }, fwData.message || fwData.error || 'Проверьте доступность rpcd / getFirewallData.')
 					])
 				])
 			]));
@@ -707,7 +707,7 @@ function createFirewallTab(ctx) {
 					E('span', { 'class': 'sev' }, 'INFO'),
 					E('div', {}, [
 						E('div', { 'style': 'font-weight:600;' }, 'Служба nftables / fw4 не активна'),
-						E('div', { 'style': 'font-size:12px;color:var(--obs-text3);' }, 'Отображаются правила из /etc/config/firewall без живых счётчиков ядра.')
+						E('div', { 'style': 'font-size:var(--obs-text-sm);color:var(--obs-text3);' }, 'Отображаются правила из /etc/config/firewall без живых счётчиков ядра.')
 					])
 				])
 			]));

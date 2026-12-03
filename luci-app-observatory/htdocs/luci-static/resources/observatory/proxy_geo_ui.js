@@ -19,7 +19,8 @@ var CATALOG_CATEGORIES = [
 	{ id: 'social', label: 'Соцсети и мессенджеры' },
 	{ id: 'ai_dev', label: 'AI и разработка' },
 	{ id: 'gaming', label: 'Игровые платформы' },
-	{ id: 'filter', label: 'Фильтрация и торренты' }
+	{ id: 'filter', label: 'Фильтрация и торренты' },
+	{ id: 'tachyon', label: 'Tachyon (Dushnilin)' }
 ];
 
 function toArray(val) {
@@ -151,14 +152,20 @@ function refreshConfig(helpers) {
 	return Promise.resolve(null);
 }
 
-function mountModal(title, bodyEl, footerEl, wide) {
+function copyThemeAttrs(el) {
+	if (!el || typeof document === 'undefined') return;
 	var sourceEl = document.querySelector('.sm-wrap') || document.documentElement;
 	var rootEl = document.documentElement;
-	var theme = (sourceEl && sourceEl.getAttribute('data-sm-theme')) || (rootEl && rootEl.getAttribute('data-sm-theme')) || '';
-	var mode = (sourceEl && sourceEl.getAttribute('data-sm-mode')) || (rootEl && rootEl.getAttribute('data-sm-mode')) || '';
+	if (!sourceEl || typeof sourceEl.getAttribute !== 'function') return;
+	['data-sm-theme', 'data-sm-mode', 'data-sm-density', 'data-sm-font', 'data-sm-font-size'].forEach(function(attr) {
+		var val = sourceEl.getAttribute(attr) || (rootEl && rootEl.getAttribute(attr));
+		if (val) el.setAttribute(attr, val);
+	});
+}
+
+function mountModal(title, bodyEl, footerEl, wide) {
 	var backdrop = E('div', { 'class': 'xui-modal-backdrop' });
-	if (theme) backdrop.setAttribute('data-sm-theme', theme);
-	if (mode) backdrop.setAttribute('data-sm-mode', mode);
+	copyThemeAttrs(backdrop);
 	var modal = E('section', {
 		'class': 'xui-modal' + (wide ? ' wide' : ''),
 		'role': 'dialog',
@@ -182,8 +189,7 @@ function mountModal(title, bodyEl, footerEl, wide) {
 	var ownedMount = null;
 	if (!mount) {
 		ownedMount = E('div', { 'class': 'sm-wrap' });
-		if (theme) ownedMount.setAttribute('data-sm-theme', theme);
-		if (mode) ownedMount.setAttribute('data-sm-mode', mode);
+		copyThemeAttrs(ownedMount);
 		document.body.appendChild(ownedMount);
 		mount = ownedMount;
 	}
@@ -1200,7 +1206,7 @@ function openCatalogModal(ctx, helpers, opts) {
 						]),
 						E('div', { 'class': 'xui-tag muted obs-mono', 'style': 'margin-top:4px;white-space:normal;word-break:break-all;font-size:var(--xui-text-xs);font-weight:400;' }, customRulesetSourceLabel(cs))
 					]),
-					E('div', { 'style': 'display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end;' }, [
+					E('div', { 'class': 'xui-cell-inline' }, [
 						E('span', { 'class': 'xui-tag ' + meta.cls, 'style': 'font-size:var(--xui-text-xs);font-weight:500;' }, meta.label),
 						editBtn
 					])
@@ -1418,7 +1424,7 @@ function buildGeofilesCard(ctx, helpers) {
 					? E('span', { 'class': 'xui-tag net', 'title': 'Зеркало: ' + asset.mirror_url }, '+ зеркало')
 					: null
 			])),
-			E('div', { 'class': 'xui-toolbar-right' }, controls)
+			E('div', { 'class': 'xui-cell-inline' }, controls)
 		]));
 	});
 	body.appendChild(list);
@@ -1919,7 +1925,7 @@ function buildCustomRulesetsCard(ctx, helpers) {
 					E('div', { 'class': 'obs-mono xui-tag muted', 'style': 'margin-top:4px;word-break:break-all;white-space:normal;font-size:var(--xui-text-xs);', 'title': source }, source),
 					statusParts.length ? E('div', { 'class': 'xui-tag muted', 'style': 'margin-top:4px;font-size:var(--xui-text-xs);' }, statusParts.join(' · ')) : null
 				])),
-				E('div', { 'class': 'xui-toolbar-right' }, utils.notNull([refreshBtn, editBtn, delBtn]))
+				E('div', { 'class': 'xui-cell-inline' }, utils.notNull([refreshBtn, editBtn, delBtn]))
 			]));
 		});
 	}
