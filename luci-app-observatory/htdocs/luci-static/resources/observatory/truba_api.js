@@ -204,6 +204,12 @@ var callPreviewGeoTagRpc = rpc.declare({
 	params: ['path', 'kind', 'tag', 'limit']
 });
 
+var callSearchGeoAssetRpc = rpc.declare({
+	object: 'luci.truba_proxy',
+	method: 'searchGeoAsset',
+	params: ['path', 'kind', 'query', 'mode', 'case_sensitive', 'limit']
+});
+
 var callPreviewRulesetRpc = rpc.declare({
 	object: 'luci.truba_proxy',
 	method: 'previewRuleset',
@@ -348,6 +354,40 @@ function previewGeoTag(path, kind, tag, limit) {
 		var sid = getSessionId();
 		if (sid) headers['X-Session-Id'] = sid;
 		return fetch(getDaemonBaseUrl() + '/api/proxy/geo/preview?' + qs, {
+			method: 'GET',
+			mode: 'cors',
+			credentials: 'include',
+			headers: headers
+		}).then(function(resp) {
+			return resp.json().catch(function() { return null; }).then(function(data) {
+				if (!resp.ok || !data || data.ok === false)
+					throw new Error((data && data.error) || ('HTTP ' + resp.status));
+				return data;
+			});
+		});
+	});
+}
+
+function searchGeoAsset(path, kind, query, mode, caseSensitive, limit) {
+	var searchPath = String(path || '');
+	var searchKind = String(kind || 'auto');
+	var searchQuery = String(query || '').trim();
+	var searchMode = (mode === 'exact' || mode === 'regex' || mode === 'match') ? mode : 'substring';
+	var searchCase = !!caseSensitive;
+	var searchLimit = Number(limit) || 200;
+	if (searchLimit < 1) searchLimit = 1;
+	if (searchLimit > 500) searchLimit = 500;
+	return callSearchGeoAssetRpc(searchPath, searchKind, searchQuery, searchMode, searchCase, searchLimit).catch(function() {
+		var qs = 'path=' + encodeURIComponent(searchPath) +
+			'&kind=' + encodeURIComponent(searchKind) +
+			'&q=' + encodeURIComponent(searchQuery) +
+			'&mode=' + encodeURIComponent(searchMode) +
+			'&case=' + (searchCase ? '1' : '0') +
+			'&limit=' + encodeURIComponent(searchLimit);
+		var headers = { 'Accept': 'application/json' };
+		var sid = getSessionId();
+		if (sid) headers['X-Session-Id'] = sid;
+		return fetch(getDaemonBaseUrl() + '/api/proxy/geo/search?' + qs, {
 			method: 'GET',
 			mode: 'cors',
 			credentials: 'include',
@@ -715,6 +755,9 @@ return baseclass.extend({
 	clearPanelLogs: callClearPanelLogsRpc,
 	previewGeoTag: function(path, kind, tag, limit) {
 		return previewGeoTag(path, kind, tag, Number(limit) || 200);
+	},
+	searchGeoAsset: function(path, kind, query, mode, caseSensitive, limit) {
+		return searchGeoAsset(path, kind, query, mode, !!caseSensitive, Number(limit) || 200);
 	},
 	previewRuleset: function(id, kind, limit, query) {
 		return callPreviewRulesetRpc(

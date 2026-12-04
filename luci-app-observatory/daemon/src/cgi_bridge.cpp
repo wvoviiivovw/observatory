@@ -302,15 +302,18 @@ int run_cgi_bridge() {
 			q += "storage=" + gstor;
 		}
 		if (!q.empty()) path += "?" + q;
-	} else if (ep == "proxy_geo_inspect" || ep == "proxy_geo_preview") {
-		path = (ep == "proxy_geo_inspect") ? "/api/proxy/geo/inspect" : "/api/proxy/geo/preview";
+	} else if (ep == "proxy_geo_inspect" || ep == "proxy_geo_preview" || ep == "proxy_geo_search") {
+		if (ep == "proxy_geo_inspect") path = "/api/proxy/geo/inspect";
+		else if (ep == "proxy_geo_preview") path = "/api/proxy/geo/preview";
+		else path = "/api/proxy/geo/search";
 		// Forward only percent-encoded-safe values; the daemon re-validates
 		// (strict decode + geo path allowlist + realpath) exactly as for inspect.
 		auto is_safe_qv = [](std::string_view sv, size_t max_len) {
 			if (sv.empty() || sv.size() > max_len) return false;
 			for (unsigned char c : sv) {
 				if (!(std::isalnum(c) || c == '%' || c == '.' || c == '_' || c == '-' ||
-				      c == '/' || c == '@' || c == '!' || c == ':' || c == '~')) return false;
+				      c == '/' || c == '@' || c == '!' || c == ':' || c == '~' ||
+				      c == '*' || c == '\'' || c == '(' || c == ')' || c == '+')) return false;
 			}
 			return true;
 		};
@@ -330,6 +333,15 @@ int run_cgi_bridge() {
 			std::string glim = qs_param(qs, "limit");
 			if (is_safe_qv(gtag, 384)) add("tag", gtag);
 			if (auto lim = parse_u64(glim); lim && *lim >= 1 && *lim <= 1000) add("limit", std::to_string(*lim));
+		} else if (ep == "proxy_geo_search") {
+			std::string gq = qs_param(qs, "q");
+			std::string gmode = qs_param(qs, "mode");
+			std::string gcase = qs_param(qs, "case");
+			std::string glim = qs_param(qs, "limit");
+			if (is_safe_qv(gq, 768)) add("q", gq);
+			if (is_safe_qv(gmode, 16)) add("mode", gmode);
+			if (gcase == "1" || gcase == "0" || gcase == "true" || gcase == "false") add("case", gcase);
+			if (auto lim = parse_u64(glim); lim && *lim >= 1 && *lim <= 500) add("limit", std::to_string(*lim));
 		}
 		if (!q.empty()) path += "?" + q;
 	} else {

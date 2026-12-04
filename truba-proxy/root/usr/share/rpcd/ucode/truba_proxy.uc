@@ -224,6 +224,26 @@ const methods = {
 		}
 	},
 
+	searchGeoAsset: {
+		args: { path: '', kind: '', query: '', mode: '', case_sensitive: false, limit: 200 },
+		call: function(req) {
+			let a = req.args || {};
+			let p = (type(a.path) == 'string') ? trim(a.path) : '';
+			let k = (a.kind == 'geosite' || a.kind == 'geoip') ? a.kind : 'auto';
+			let q = (type(a.query) == 'string') ? trim(a.query) : '';
+			let m = (a.mode == 'exact' || a.mode == 'regex' || a.mode == 'match') ? a.mode : 'substring';
+			let cs = (a.case_sensitive == true || a.case_sensitive == 1 || a.case_sensitive == '1' || a.case_sensitive == 'true') ? '1' : '0';
+			let lim = int(a.limit || 200);
+			if (lim < 1) lim = 1;
+			if (lim > 500) lim = 500;
+			if (p == '' || length(p) > 256)
+				return { ok: false, error: 'invalid_path' };
+			if (q == '' || length(q) > 256)
+				return { ok: false, error: 'invalid_query' };
+			return run_cli('search-geo ' + sh_quote(p) + ' ' + sh_quote(k) + ' ' + sh_quote(q) + ' ' + sh_quote(m) + ' ' + cs + ' ' + lim);
+		}
+	},
+
 	previewRuleset: {
 		args: { id: '', kind: '', limit: 300, query: '' },
 		call: function(req) {

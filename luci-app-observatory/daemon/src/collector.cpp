@@ -632,6 +632,7 @@ void CollectorEngine::register_routes() {
         if (req.path == "/api/proxy/geo/upload") return handle_proxy_geo_upload(req);
         if (req.path == "/api/proxy/geo/inspect") return handle_proxy_geo_inspect(req);
         if (req.path == "/api/proxy/geo/preview") return handle_proxy_geo_preview(req);
+        if (req.path == "/api/proxy/geo/search") return handle_proxy_geo_search(req);
         return HttpResponse{404, "application/json; charset=utf-8", R"({"ok":false,"error":"not_found"})", {}};
     });
 
@@ -3015,6 +3016,74 @@ HttpResponse CollectorEngine::handle_proxy_geo_preview(const HttpRequest& req) {
 
     const std::string eff_path = resolve_existing_geo_path(resolved_path);
     std::string res = proxy_geo::preview_geo_tag(eff_path, geo_kind, tag, limit);
+    return HttpResponse{200, "application/json; charset=utf-8", std::move(res), {}};
+}
+
+HttpResponse CollectorEngine::handle_proxy_geo_search(const HttpRequest& req) {
+    if (!is_authorized(req, false)) {
+        return HttpResponse{401, "application/json; charset=utf-8", R"({"ok":false,"error":"unauthorized"})", {}};
+    }
+    if (req.method != "GET") {
+        return HttpResponse{405, "application/json; charset=utf-8", R"({"ok":false,"error":"method_not_allowed"})", {}};
+    }
+    mark_api_activity();
+
+    std::string path;
+    if (!percent_decode_strict(req.query_param("path"), path)) {
+        return HttpResponse{400, "application/json; charset=utf-8", R"({"ok":false,"error":"invalid_path"})", {}};
+    }
+    std::string resolved_path;
+    if (!is_allowlisted_geo_path(path, resolved_path)) {
+        return HttpResponse{400, "application/json; charset=utf-8", R"({"ok":false,"error":"invalid_path"})", {}};
+    }
+
+    std::string kind_s;
+    std::string raw_kind = req.query_param("kind");
+    if (raw_kind.empty()) {
+        kind_s = "auto";
+    } else if (!percent_decode_strict(raw_kind, kind_s)) {
+        return HttpResponse{400, "application/json; charset=utf-8", R"({"ok":false,"error":"invalid_kind"})", {}};
+    }
+    proxy_geo::GeoKind geo_kind = proxy_geo::GeoKind::Auto;
+    if (!proxy_geo::parse_geo_kind(kind_s, geo_kind)) {
+        return HttpResponse{400, "application/json; charset=utf-8", R"({"ok":false,"error":"invalid_kind"})", {}};
+    }
+
+    std::string query;
+    if (!percent_decode_strict(req.query_param("q"), query) || query.empty() ||
+        query.size() > proxy_geo::kMaxGeoSearchQueryBytes) {
+        return HttpResponse{400, "application/json; charset=utf-8", R"({"ok":false,"error":"invalid_query"})", {}};
+    }
+
+    std::string mode_s;
+    std::string raw_mode = req.query_param("mode");
+    if (raw_mode.empty()) {
+        mode_s = "substring";
+    } else if (!percent_decode_strict(raw_mode, mode_s)) {
+        return HttpResponse{400, "application/json; charset=utf-8", R"({"ok":false,"error":"invalid_mode"})", {}};
+    }
+    proxy_geo::SearchMode search_mode = proxy_geo::SearchMode::Substring;
+    if (!proxy_geo::parse_search_mode(mode_s, search_mode)) {
+        return HttpResponse{400, "application/json; charset=utf-8", R"({"ok":false,"error":"invalid_mode"})", {}};
+    }
+
+    std::string raw_case = req.query_param("case");
+    bool case_sensitive = (raw_case == "1" || raw_case == "true");
+
+    std::size_t limit = 200;
+    std::string raw_limit = req.query_param("limit");
+    if (!raw_limit.empty()) {
+        auto lim = parse_u64(raw_limit);
+        if (!lim || *lim < 1) {
+            return HttpResponse{400, "application/json; charset=utf-8", R"({"ok":false,"error":"invalid_limit"})", {}};
+        }
+        limit = *lim > proxy_geo::kMaxGeoSearchLimit ? proxy_geo::kMaxGeoSearchLimit
+                                                     : static_cast<std::size_t>(*lim);
+    }
+
+    const std::string eff_path = resolve_existing_geo_path(resolved_path);
+    std::string res = proxy_geo::search_geo_file(eff_path, geo_kind, query, search_mode,
+                                                 case_sensitive, limit, 6000);
     return HttpResponse{200, "application/json; charset=utf-8", std::move(res), {}};
 }
 

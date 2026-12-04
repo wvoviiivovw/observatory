@@ -2704,12 +2704,80 @@ void test_proxy_geo() {
         ::unlink(ep.c_str());
     }
     assert(has(sm::proxy_geo::match_geo_target("/nonexistent/geoip.dat", GeoKind::Auto, "cn", "1.1.1.1"), "\"ok\":false"));
-    // fuzz: preview/match on every prefix must not crash
+    // fuzz: preview/match/search on every prefix must not crash
     for (size_t n = 1; n < site.size(); ++n) {
         std::string p = write_tmp("geosite_fz2.dat", site.substr(0, n));
         (void)sm::proxy_geo::preview_geo_tag(p, GeoKind::GeoSite, "google", 3);
         (void)sm::proxy_geo::match_geo_target(p, GeoKind::GeoSite, "google,cn@ads", "g1.example");
+        (void)sm::proxy_geo::search_geo_file(p, GeoKind::GeoSite, "google", sm::proxy_geo::SearchMode::Substring, false, 10);
         ::unlink(p.c_str());
+    }
+
+    // ---- search_geo_file -------------------------------------------------
+    using sm::proxy_geo::SearchMode;
+    {
+        // parse_search_mode
+        SearchMode smode = SearchMode::Substring;
+        assert(sm::proxy_geo::parse_search_mode("", smode) && smode == SearchMode::Substring);
+        assert(sm::proxy_geo::parse_search_mode("substring", smode) && smode == SearchMode::Substring);
+        assert(sm::proxy_geo::parse_search_mode("EXACT", smode) && smode == SearchMode::Exact);
+        assert(sm::proxy_geo::parse_search_mode("Regex", smode) && smode == SearchMode::Regex);
+        assert(sm::proxy_geo::parse_search_mode("match", smode) && smode == SearchMode::Match);
+        assert(!sm::proxy_geo::parse_search_mode("bogus", smode));
+
+        // GeoSite substring (case-insensitive)
+        r = sm::proxy_geo::search_geo_file(site_p, GeoKind::Auto, "GOOGLE", SearchMode::Substring, false, 50);
+        assert(has(r, "\"ok\":true,\"kind\":\"geosite\""));
+        assert(has(r, "\"total_matches\":3,\"matched_tags\":1"));
+        assert(has(r, "{\"tag\":\"GOOGLE\",\"count\":3}"));
+        assert(has(r, "\"value\":\"www.google.cn\",\"attrs\":[\"cn\"]"));
+
+        // GeoSite substring (case-sensitive)
+        r = sm::proxy_geo::search_geo_file(site_p, GeoKind::GeoSite, "GOOGLE", SearchMode::Substring, true, 50);
+        assert(has(r, "\"ok\":true") && has(r, "\"total_matches\":0,\"matched_tags\":0"));
+
+        // GeoSite exact
+        r = sm::proxy_geo::search_geo_file(site_p, GeoKind::GeoSite, "www.google.cn", SearchMode::Exact, false, 50);
+        assert(has(r, "\"ok\":true") && has(r, "\"total_matches\":1") && has(r, "\"type\":\"full\""));
+
+        // GeoSite regex & invalid regex
+        r = sm::proxy_geo::search_geo_file(site_p, GeoKind::GeoSite, "baidu|gstatic", SearchMode::Regex, false, 50);
+        assert(has(r, "\"ok\":true") && has(r, "\"total_matches\":2,\"matched_tags\":2"));
+        assert(has(sm::proxy_geo::search_geo_file(site_p, GeoKind::GeoSite, "[unclosed", SearchMode::Regex, false, 50), "\"ok\":false"));
+
+        // GeoSite routing match mode (suffix, full, keyword, regex)
+        r = sm::proxy_geo::search_geo_file(site_p, GeoKind::GeoSite, "mail.google.com", SearchMode::Match, false, 50);
+        assert(has(r, "\"ok\":true") && has(r, "\"mode\":\"match\"") && has(r, "\"matched_tags\":1"));
+        assert(has(r, "\"tag\":\"GOOGLE\",\"type\":\"domain\",\"value\":\"google.com\""));
+        r = sm::proxy_geo::search_geo_file(site_p, GeoKind::GeoSite, "g7.example", SearchMode::Match, false, 50);
+        assert(has(r, "\"ok\":true") && has(r, "\"type\":\"regex\",\"value\":\"^g[0-9]\\\\.example$\""));
+        assert(has(sm::proxy_geo::search_geo_file(site_p, GeoKind::GeoSite, "not/a/domain", SearchMode::Match, false, 50), "invalid domain"));
+
+        // Truncation keeps accurate total_matches & matched_tags
+        r = sm::proxy_geo::search_geo_file(site_p, GeoKind::GeoSite, "google", SearchMode::Substring, false, 1);
+        assert(has(r, "\"limit\":1,\"total_matches\":3,\"matched_tags\":1") && has(r, "\"truncated\":true"));
+
+        // GeoIP: valid IP in substring mode performs bitwise CIDR containment (CN has 2 duplicate 1.2.3.0/24)
+        r = sm::proxy_geo::search_geo_file(ip_p, GeoKind::Auto, "1.2.3.42", SearchMode::Substring, false, 50);
+        assert(has(r, "\"ok\":true,\"kind\":\"geoip\"") && has(r, "\"total_matches\":2,\"matched_tags\":1"));
+        assert(has(r, "\"tag\":\"CN\",\"type\":\"cidr\",\"value\":\"1.2.3.0/24\""));
+
+        // GeoIP: IPv6 containment in match mode
+        r = sm::proxy_geo::search_geo_file(ip_p, GeoKind::GeoIP, "2001:db8::abcd", SearchMode::Match, false, 50);
+        assert(has(r, "\"ok\":true") && has(r, "\"total_matches\":1") && has(r, "\"value\":\"2001:db8::/32\""));
+        assert(has(sm::proxy_geo::search_geo_file(ip_p, GeoKind::GeoIP, "not-an-ip", SearchMode::Match, false, 50), "invalid ip address"));
+
+        // GeoIP: partial string in substring mode
+        r = sm::proxy_geo::search_geo_file(ip_p, GeoKind::GeoIP, "10.0.", SearchMode::Substring, false, 50);
+        assert(has(r, "\"ok\":true") && has(r, "\"total_matches\":1") && has(r, "\"tag\":\"private\""));
+
+        // GeoIP: exact CIDR canonical match
+        r = sm::proxy_geo::search_geo_file(ip_p, GeoKind::GeoIP, "2001:0db8::/32", SearchMode::Exact, false, 50);
+        assert(has(r, "\"ok\":true") && has(r, "\"total_matches\":1") && has(r, "\"value\":\"2001:db8::/32\""));
+
+        // Errors: empty query, missing file
+        assert(has(sm::proxy_geo::search_geo_file(site_p, GeoKind::Auto, "   "), "\"ok\":false"));
+        assert(has(sm::proxy_geo::search_geo_file("/nonexistent/geo.dat", GeoKind::Auto, "google"), "\"ok\":false"));
     }
 
     for (const auto& p : {site_p, noname_p, ip_p, ip_noname, out}) ::unlink(p.c_str());
@@ -2873,6 +2941,41 @@ void test_proxy_geo_http_and_watchdog() {
             "POST /api/proxy/geo/preview?path=%2Ftmp%2Ftruba_proxy%2Fgeo%2F" + fname + "&tag=youtube HTTP/1.1\r\n"
             "Host: 127.0.0.1\r\nX-Session-Id: " + ro_sid + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
         assert(p_post.find("405") != std::string::npos);
+
+        // GET /api/proxy/geo/search: global search endpoint
+        std::string s_unauth = http_exchange_close(port,
+            "GET /api/proxy/geo/search?path=%2Ftmp%2Ftruba_proxy%2Fgeo%2F" + fname + "&q=youtube HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\nConnection: close\r\n\r\n");
+        assert(s_unauth.find("401 Unauthorized") != std::string::npos);
+        std::string s_ok = http_exchange_close(port,
+            "GET /api/proxy/geo/search?path=%2Ftmp%2Ftruba_proxy%2Fgeo%2F" + fname + "&kind=geosite&q=youtube&mode=substring&limit=10 HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\nX-Session-Id: " + ro_sid + "\r\nConnection: close\r\n\r\n");
+        assert(s_ok.find("200 OK") != std::string::npos);
+        assert(s_ok.find("\"ok\":true") != std::string::npos);
+        assert(s_ok.find("\"total_matches\":1") != std::string::npos);
+        assert(s_ok.find("\"tag\":\"youtube\"") != std::string::npos);
+        std::string s_match = http_exchange_close(port,
+            "GET /api/proxy/geo/search?path=%2Ftmp%2Ftruba_proxy%2Fgeo%2F" + fname + "&kind=geosite&q=sub.discord.gg&mode=match HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\nX-Session-Id: " + ro_sid + "\r\nConnection: close\r\n\r\n");
+        assert(s_match.find("200 OK") != std::string::npos);
+        assert(s_match.find("\"total_matches\":1") != std::string::npos);
+        assert(s_match.find("\"tag\":\"discord\"") != std::string::npos);
+        std::string s_badmode = http_exchange_close(port,
+            "GET /api/proxy/geo/search?path=%2Ftmp%2Ftruba_proxy%2Fgeo%2F" + fname + "&q=youtube&mode=nope HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\nX-Session-Id: " + ro_sid + "\r\nConnection: close\r\n\r\n");
+        assert(s_badmode.find("400 Bad Request") != std::string::npos);
+        std::string s_noq = http_exchange_close(port,
+            "GET /api/proxy/geo/search?path=%2Ftmp%2Ftruba_proxy%2Fgeo%2F" + fname + " HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\nX-Session-Id: " + ro_sid + "\r\nConnection: close\r\n\r\n");
+        assert(s_noq.find("400 Bad Request") != std::string::npos);
+        std::string s_trav = http_exchange_close(port,
+            "GET /api/proxy/geo/search?path=%2Fetc%2Fpasswd&q=root HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\nX-Session-Id: " + ro_sid + "\r\nConnection: close\r\n\r\n");
+        assert(s_trav.find("400 Bad Request") != std::string::npos);
+        std::string s_post = http_exchange_close(port,
+            "POST /api/proxy/geo/search?path=%2Ftmp%2Ftruba_proxy%2Fgeo%2F" + fname + "&q=youtube HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\nX-Session-Id: " + ro_sid + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        assert(s_post.find("405") != std::string::npos);
 
         // GET /api/proxy/geo/inspect: 400 on traversal or non-allowlisted path
         std::string i_trav = http_exchange_close(port,

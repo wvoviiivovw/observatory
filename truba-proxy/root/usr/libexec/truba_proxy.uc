@@ -1495,6 +1495,46 @@ function cmd_preview_geo(path, kind, tag, limit_s) {
 	emit(j);
 }
 
+function cmd_search_geo(path, kind, query, mode, case_s, limit_s) {
+	if (!is_allowed_geo_path(path)) {
+		emit({ ok: false, error: 'path_not_allowed' });
+		return;
+	}
+	let eff_path = resolve_readable_geo_path(path);
+	if (!eff_path || !fs.access(eff_path, 'r')) {
+		emit({ ok: false, error: 'file_not_found' });
+		return;
+	}
+	if (!fs.access(OBSERVATORY_D, 'x')) {
+		emit({ ok: false, error: 'observatory_d_missing' });
+		return;
+	}
+	let q = (type(query) == 'string') ? trim(query) : '';
+	if (q == '' || length(q) > 256) {
+		emit({ ok: false, error: 'invalid_query' });
+		return;
+	}
+	let k = (kind == 'geosite' || kind == 'geoip') ? kind : 'auto';
+	let m = (mode == 'exact' || mode == 'regex' || mode == 'match') ? mode : 'substring';
+	let cs = (case_s == '1' || case_s == 'true');
+	let lim = int(limit_s || 200);
+	if (lim < 1) lim = 1;
+	if (lim > 500) lim = 500;
+	let cmd = sh_quote(OBSERVATORY_D) + ' --geo-kind ' + sh_quote(k) + ' --geo-mode ' + sh_quote(m);
+	if (cs) cmd += ' --geo-case';
+	cmd += ' --geo-search ' + sh_quote(eff_path) + ' ' + sh_quote(q) + ' ' + lim + ' 2>/dev/null';
+	let out = run_cmd(cmd);
+	let j = null;
+	if (out) {
+		try { j = json(trim(out)); } catch (e) { j = null; }
+	}
+	if (type(j) != 'object') {
+		emit({ ok: false, error: 'search_failed' });
+		return;
+	}
+	emit(j);
+}
+
 function collect_ruleset_entries(rules, q_lc, lim, state) {
 	if (type(rules) != 'array')
 		return;
@@ -3164,6 +3204,8 @@ else if (sub == 'inspect-geo')
 	cmd_inspect_geo(rest[0] || '', rest[1] || 'auto');
 else if (sub == 'preview-geo')
 	cmd_preview_geo(rest[0] || '', rest[1] || 'auto', rest[2] || '', rest[3] || '200');
+else if (sub == 'search-geo')
+	cmd_search_geo(rest[0] || '', rest[1] || 'auto', rest[2] || '', rest[3] || 'substring', rest[4] || '0', rest[5] || '200');
 else if (sub == 'preview-ruleset')
 	cmd_preview_ruleset(rest[0] || '', rest[1] || 'catalog', rest[2] || '300', rest[3] || '');
 else if (sub == 'test-outbound')

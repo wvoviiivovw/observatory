@@ -287,26 +287,72 @@ function geoToken(kind, asset, tag, attr) {
 	return base + (attr ? '@' + attr : '');
 }
 
+function highlightMatchNodes(text, query, mode, caseSensitive) {
+	var str = String(text || '—');
+	var q = String(query || '').trim();
+	if (!q || (mode !== 'substring' && mode !== 'exact'))
+		return [document.createTextNode(str)];
+	var hay = caseSensitive ? str : str.toLowerCase();
+	var needle = caseSensitive ? q : q.toLowerCase();
+	if (!needle) return [document.createTextNode(str)];
+	var nodes = [];
+	var pos = 0;
+	var idx = hay.indexOf(needle, pos);
+	if (idx < 0) return [document.createTextNode(str)];
+	while (idx >= 0) {
+		if (idx > pos) nodes.push(document.createTextNode(str.slice(pos, idx)));
+		nodes.push(E('mark', { 'class': 'xui-geo-hl' }, str.slice(idx, idx + needle.length)));
+		pos = idx + needle.length;
+		if (mode === 'exact') break;
+		idx = hay.indexOf(needle, pos);
+	}
+	if (pos < str.length) nodes.push(document.createTextNode(str.slice(pos)));
+	return nodes;
+}
+
 function openGeoCategoryModal(opts) {
 	opts = opts || {};
-	var kind = opts.kind === 'geoip' ? 'geoip' : 'geosite';
-	var assets = normalizeAssets(null, opts.geoAssets).filter(function(a) { return a.kind === kind; });
+	var allMode = opts.kind === 'all';
+	var kind = opts.kind === 'geoip' ? 'geoip' : (allMode ? 'all' : 'geosite');
+	var allNormalized = normalizeAssets(null, opts.geoAssets);
+	var assets = allMode ? allNormalized : allNormalized.filter(function(a) { return a.kind === kind; });
 	var selected = {};
 	toArray(opts.initialTokens).forEach(function(t) { selected[t] = true; });
 	var current = null;
-	var initialExt = toArray(opts.initialTokens).filter(function(t) { return t.indexOf('ext:') === 0; })[0];
-	if (initialExt) {
+	if (opts.initialAsset) {
+		var wantedId = idOf(opts.initialAsset) || opts.initialAsset.local_path || opts.initialAsset.filename;
+		current = assets.filter(function(a) {
+			return (idOf(a) || a.local_path || a.filename) === wantedId || a.filename === opts.initialAsset.filename;
+		})[0] || null;
+	}
+	var initialExt = !current ? toArray(opts.initialTokens).filter(function(t) { return t.indexOf('ext:') === 0; })[0] : null;
+	if (!current && initialExt) {
 		var extParts = initialExt.split(':');
 		var wanted = extParts[1] || '';
 		current = assets.filter(function(a) { return a.filename === wanted; })[0] || null;
 	}
+	if (!current && !allMode)
+		current = assets.filter(function(a) { return a.filename === kind + '.dat'; })[0] || null;
 	if (!current)
-		current = assets.filter(function(a) { return a.filename === kind + '.dat'; })[0] || assets[0] || null;
+		current = assets.filter(assetPresent)[0] || assets[0] || null;
 	if (!current) {
 		ui.addNotification(null, E('p', {}, 'Для этого типа нет зарегистрированных Geo-баз'), 'warning');
 		return null;
 	}
 
+	function assetKindOf(a) {
+		return (a && a.kind === 'geoip') ? 'geoip' : 'geosite';
+	}
+
+	function assetKeyOf(a) {
+		return idOf(a) || a.local_path || a.filename;
+	}
+
+	function presentAssets() {
+		return assets.filter(assetPresent);
+	}
+
+	var activeTab = opts.initialTab === 'search' ? 'search' : 'browse';
 	var inspectData = null;
 	var loading = false;
 	var loadError = '';
@@ -317,13 +363,75 @@ function openGeoCategoryModal(opts) {
 	var previewSeq = 0;
 	var inspectSeq = 0;
 	var updating = false;
+	var browseLoadedKey = '';
 
+	// Global search state
+	var globalSeq = 0;
+	var globalSearching = false;
+	var globalScope = (activeTab === 'search' && presentAssets().length > 1) ? 'all' : 'current';
+	var globalMode = 'substring';
+	var globalCase = false;
+	var globalQuery = String(opts.initialQuery || '');
+	var globalProgressText = '';
+	var globalError = '';
+	var globalActiveFilter = '__all__'; // '__all__' or assetKey + '::' + tagLc
+	var globalState = null; // { query, mode, caseSensitive, scope, filesScanned, filesTotal, totalMatches, elapsedMs, truncated, timedOut, errors, tags: [...], items: [...] }
+
+	var browseTabBtn = E('button', {
+		'type': 'button',
+		'class': 'xui-subtab' + (activeTab === 'browse' ? ' active' : ''),
+		'role': 'tab',
+		'aria-selected': activeTab === 'browse' ? 'true' : 'false'
+	}, 'Категории');
+	var searchTabBtn = E('button', {
+		'type': 'button',
+		'class': 'xui-subtab' + (activeTab === 'search' ? ' active' : ''),
+		'role': 'tab',
+		'aria-selected': activeTab === 'search' ? 'true' : 'false'
+	}, [icons.svg('search', { size: 13 }), ' Глобальный поиск']);
+	var tabsBar = E('div', { 'class': 'xui-subtabs', 'role': 'tablist', 'style': 'margin-bottom:10px;' }, [browseTabBtn, searchTabBtn]);
+
+	// Browse toolbar
 	var fileSel = selectEl(assets.map(function(a) {
-		return { value: idOf(a) || a.local_path || a.filename, label: a.filename };
-	}), idOf(current) || current.local_path || current.filename, 'min-width:170px;');
+		return { value: assetKeyOf(a), label: a.filename };
+	}), assetKeyOf(current), 'min-width:170px;');
 	var searchIn = inputEl({ type: 'search', placeholder: 'Поиск категории', style: 'flex:1 1 220px;min-width:150px;' });
 	var markBtn = E('button', { 'type': 'button', 'class': 'xui-btn sm' }, 'Отметить найденные (0)');
 	var metaEl = E('span', { 'class': 'xui-tag muted', 'style': 'margin-left:auto;' }, '');
+	var browseToolbar = E('div', { 'class': 'xui-toolbar', 'style': 'margin-bottom:10px;' }, [
+		E('div', { 'class': 'xui-toolbar-left' }, [fileSel, searchIn, markBtn]), metaEl
+	]);
+
+	// Global search toolbar
+	var globalScopeSel = selectEl([
+		{ value: 'current', label: 'Текущий файл (' + current.filename + ')' },
+		{ value: 'all', label: 'Все базы (' + presentAssets().length + ')' }
+	], globalScope, 'min-width:175px;');
+	var globalQueryIn = inputEl({
+		type: 'search',
+		value: globalQuery,
+		placeholder: 'Домен, подстрока, IP/CIDR или regex (youtube.com, 8.8.8.8)…',
+		style: 'flex:1 1 240px;min-width:180px;'
+	});
+	var globalModeSel = selectEl([
+		{ value: 'substring', label: 'Подстрока / IP' },
+		{ value: 'match', label: 'Совпадение правила' },
+		{ value: 'exact', label: 'Точное' },
+		{ value: 'regex', label: 'Regex' }
+	], globalMode, 'min-width:148px;');
+	var globalCaseBtn = E('button', {
+		'type': 'button',
+		'class': 'xui-btn sm xui-geo-case-btn',
+		'title': 'Учитывать регистр (Case Sensitive)',
+		'aria-pressed': 'false'
+	}, 'Aa');
+	var globalRunBtn = E('button', { 'type': 'button', 'class': 'xui-btn primary sm' }, [icons.svg('search', { size: 13 }), 'Найти']);
+	var globalToolbar = E('div', { 'class': 'xui-toolbar', 'style': 'margin-bottom:10px;' }, [
+		E('div', { 'class': 'xui-toolbar-left', 'style': 'flex:1 1 auto;' }, [
+			globalScopeSel, globalQueryIn, globalModeSel, globalCaseBtn, globalRunBtn
+		])
+	]);
+
 	var listEl = E('div', { 'class': 'xui-geo-list' });
 	var previewEl = E('div', { 'class': 'xui-geo-preview' });
 	var selectedBar = E('div', {
@@ -333,25 +441,64 @@ function openGeoCategoryModal(opts) {
 	});
 	var countEl = E('span', { 'class': 'xui-tag count' }, '0 выбрано');
 	var body = E('div', { 'class': 'xui-wrap' }, [
-		E('div', { 'class': 'xui-toolbar', 'style': 'margin-bottom:10px;' }, [
-			E('div', { 'class': 'xui-toolbar-left' }, [fileSel, searchIn, markBtn]), metaEl
-		]),
+		tabsBar,
+		browseToolbar,
+		globalToolbar,
 		selectedBar,
 		E('div', { 'class': 'xui-geo-browser' }, [listEl, previewEl])
 	]);
 	var closeBtn = E('button', { 'type': 'button', 'class': 'xui-btn' }, 'Закрыть');
 	var applyBtn = E('button', { 'type': 'button', 'class': 'xui-btn primary' }, 'Применить');
-	var modal = mountModal('Категории geo-баз', body, [
-		E('div', { 'class': 'xui-toolbar-left' }, [
-			E('span', { 'class': 'xui-tag muted' }, 'Отметьте категории — они станут токенами правила'), countEl
-		]),
+	var modalTitle = allMode ? 'Поиск и просмотр Geo-баз (.dat)' : 'Категории geo-баз';
+	var modal = mountModal(modalTitle, body, [
+		E('div', { 'class': 'xui-toolbar-left' }, utils.notNull([
+			E('span', { 'class': 'xui-tag muted' }, typeof opts.onApply === 'function'
+				? 'Отметьте категории — они станут токенами правила'
+				: 'Просмотр категорий и глобальный поиск по .dat базам'),
+			typeof opts.onApply === 'function' ? countEl : null
+		])),
 		E('div', { 'class': 'xui-toolbar-right' }, utils.notNull([closeBtn, typeof opts.onApply === 'function' ? applyBtn : null]))
 	], true);
-	closeBtn.addEventListener('click', modal.close);
+	function closeModal() {
+		globalSeq++;
+		globalSearching = false;
+		modal.close();
+	}
+	closeBtn.addEventListener('click', closeModal);
 	applyBtn.addEventListener('click', function() {
 		if (typeof opts.onApply === 'function') opts.onApply(Object.keys(selected).filter(function(k) { return selected[k]; }));
-		modal.close();
+		closeModal();
 	});
+
+	function syncScopeLabels() {
+		var presentCount = presentAssets().length;
+		if (globalScopeSel.options[0]) globalScopeSel.options[0].textContent = 'Текущий файл (' + current.filename + ')';
+		if (globalScopeSel.options[1]) {
+			globalScopeSel.options[1].textContent = 'Все базы (' + presentCount + ')';
+			globalScopeSel.options[1].disabled = presentCount <= 1;
+		}
+		if (presentCount <= 1 && globalScope === 'all') {
+			globalScope = 'current';
+			globalScopeSel.value = 'current';
+		}
+	}
+
+	function syncCaseBtn() {
+		var isMatch = globalMode === 'match';
+		globalCaseBtn.disabled = isMatch;
+		globalCaseBtn.classList.toggle('active', !isMatch && globalCase);
+		globalCaseBtn.setAttribute('aria-pressed', (!isMatch && globalCase) ? 'true' : 'false');
+	}
+
+	function syncRunBtn() {
+		if (globalSearching) {
+			globalRunBtn.className = 'xui-btn sm';
+			globalRunBtn.replaceChildren(icons.svg('spinner', { class: 'obs-inline-icon obs-icon-spin' }), document.createTextNode(' Стоп'));
+		} else {
+			globalRunBtn.className = 'xui-btn primary sm';
+			globalRunBtn.replaceChildren(icons.svg('search', { size: 13 }), document.createTextNode(' Найти'));
+		}
+	}
 
 	function selectedTokens() {
 		return Object.keys(selected).filter(function(k) { return selected[k]; });
@@ -372,7 +519,7 @@ function openGeoCategoryModal(opts) {
 	function renderSelectedBar() {
 		var tokens = selectedTokens();
 		selectedBar.innerHTML = '';
-		if (!tokens.length) {
+		if (!tokens.length || typeof opts.onApply !== 'function') {
 			selectedBar.hidden = true;
 			selectedBar.style.display = 'none';
 			return;
@@ -427,10 +574,6 @@ function openGeoCategoryModal(opts) {
 		renderSelectedBar();
 	}
 
-	function currentAssetKey() {
-		return idOf(current) || current.local_path || current.filename;
-	}
-
 	function allTags() {
 		return inspectData && Array.isArray(inspectData.tags) ? inspectData.tags : [];
 	}
@@ -459,11 +602,12 @@ function openGeoCategoryModal(opts) {
 		previewEl.appendChild(E('div', { 'class': 'xui-geo-preview-item', 'style': 'padding:18px;display:block;text-align:center;color:var(--obs-text3);' }, text));
 	}
 
-	function drawPreview(tag, data) {
+	function drawPreview(tag, data, initialFilter) {
 		previewEl.innerHTML = '';
+		var curKind = assetKindOf(current);
 		var items = data && Array.isArray(data.items) ? data.items : [];
 		var total = data && data.total != null ? data.total : items.length;
-		var filter = inputEl({ type: 'search', placeholder: 'Фильтр содержимого', style: 'width:100%;margin:8px 0;' });
+		var filter = inputEl({ type: 'search', value: initialFilter || '', placeholder: 'Фильтр содержимого', style: 'width:100%;margin:8px 0;' });
 		var itemsHost = E('div', { 'class': 'xui-geo-preview-items' });
 		previewEl.appendChild(E('div', { 'class': 'xui-toolbar' }, utils.notNull([
 			E('strong', { 'class': 'obs-mono' }, tag + ' · ' + fmtNumber(total) + ' записей'),
@@ -483,7 +627,7 @@ function openGeoCategoryModal(opts) {
 			}
 			filtered.forEach(function(item) {
 				itemsHost.appendChild(E('div', { 'class': 'xui-geo-preview-item' }, [
-					E('span', { 'class': 'xui-tag ' + (kind === 'geoip' ? 'geo-ip' : 'geo-site') }, item.type || (kind === 'geoip' ? 'cidr' : 'domain')),
+					E('span', { 'class': 'xui-tag ' + (curKind === 'geoip' ? 'geo-ip' : 'geo-site') }, item.type || (curKind === 'geoip' ? 'cidr' : 'domain')),
 					E('code', { 'style': 'word-break:break-all;' }, item.value || '—')
 				]));
 			});
@@ -492,40 +636,45 @@ function openGeoCategoryModal(opts) {
 		drawItems();
 	}
 
-	function loadPreview(tag) {
+	function loadPreview(tag, initialFilter) {
 		activeTag = tag;
 		if (!tag) {
 			renderPreviewEmpty('Выберите категорию слева, чтобы посмотреть её содержимое');
 			return;
 		}
-		var key = [current.local_path || current.filename, kind, tag].join('|');
+		var curKind = assetKindOf(current);
+		var key = [current.local_path || current.filename, curKind, tag].join('|');
 		if (previewCache[key]) {
-			drawPreview(tag, previewCache[key]);
+			drawPreview(tag, previewCache[key], initialFilter);
 			return;
 		}
 		var seq = ++previewSeq;
 		renderPreviewEmpty('Загрузка содержимого ' + tag + '…');
-		truba_api.previewGeoTag(current.local_path || current.filename, kind, tag, 200).then(function(res) {
-			if (seq !== previewSeq) return;
+		truba_api.previewGeoTag(current.local_path || current.filename, curKind, tag, 200).then(function(res) {
+			if (seq !== previewSeq || activeTab !== 'browse') return;
 			if (!res || res.ok === false) {
 				renderPreviewEmpty(errorText(res, 'Не удалось прочитать категорию'));
 				return;
 			}
 			previewCache[key] = res;
-			drawPreview(tag, res);
+			drawPreview(tag, res, initialFilter);
 		}).catch(function(err) {
-			if (seq === previewSeq) renderPreviewEmpty(String((err && err.message) || err));
+			if (seq === previewSeq && activeTab === 'browse') renderPreviewEmpty(String((err && err.message) || err));
 		});
 	}
 
 	function updateMarkButton(filtered) {
+		var curKind = assetKindOf(current);
 		var list = filtered || filteredTags();
-		var allMarked = list.length > 0 && list.every(function(t) { return !!selected[geoToken(kind, current, t.tag)]; });
+		var allMarked = list.length > 0 && list.every(function(t) { return !!selected[geoToken(curKind, current, t.tag)]; });
 		markBtn.textContent = (allMarked ? 'Снять найденные (' : 'Отметить найденные (') + fmtNumber(list.length) + ')';
 		markBtn.disabled = !list.length;
+		markBtn.hidden = typeof opts.onApply !== 'function';
 	}
 
 	function renderList() {
+		if (activeTab !== 'browse') return;
+		var curKind = assetKindOf(current);
 		listEl.innerHTML = '';
 		updateCount();
 		if (loading) {
@@ -554,22 +703,25 @@ function openGeoCategoryModal(opts) {
 			listEl.appendChild(E('div', { 'class': 'xui-geo-item', 'style': 'color:var(--obs-text3);justify-content:center;padding:16px;' }, 'Категории не найдены'));
 			return;
 		}
+		var selectable = typeof opts.onApply === 'function';
 		filtered.slice(0, visibleLimit).forEach(function(t) {
 			var tag = String(t.tag);
-			var baseToken = geoToken(kind, current, tag);
+			var baseToken = geoToken(curKind, current, tag);
 			var attrs = toArray(t.attrs).map(function(a) { return String(a).replace(/^@/, ''); }).filter(Boolean);
-			var cb = E('input', { 'type': 'checkbox', 'class': 'xui-cb', 'data-geo-token': baseToken, 'aria-label': 'Выбрать ' + tag });
-			cb.checked = !!selected[baseToken];
-			cb.addEventListener('click', function(ev) { ev.stopPropagation(); });
-			cb.addEventListener('change', function() {
-				if (cb.checked) selected[baseToken] = true;
-				else delete selected[baseToken];
-				updateCount();
-				updateMarkButton(filtered);
-			});
+			var cb = selectable ? E('input', { 'type': 'checkbox', 'class': 'xui-cb', 'data-geo-token': baseToken, 'aria-label': 'Выбрать ' + tag }) : null;
+			if (cb) {
+				cb.checked = !!selected[baseToken];
+				cb.addEventListener('click', function(ev) { ev.stopPropagation(); });
+				cb.addEventListener('change', function() {
+					if (cb.checked) selected[baseToken] = true;
+					else delete selected[baseToken];
+					updateCount();
+					updateMarkButton(filtered);
+				});
+			}
 			var attrHost = E('div', { 'style': 'display:flex;gap:4px;flex-wrap:wrap;margin-top:4px;' });
 			attrs.forEach(function(attr) {
-				var token = geoToken(kind, current, tag, attr);
+				var token = geoToken(curKind, current, tag, attr);
 				var attrBtn = E('button', {
 					'type': 'button',
 					'class': 'xui-tag attr',
@@ -578,6 +730,10 @@ function openGeoCategoryModal(opts) {
 					'title': token,
 					'click': function(ev) {
 						ev.stopPropagation();
+						if (!selectable) {
+							loadPreview(tag + '@' + attr);
+							return;
+						}
 						if (selected[token]) delete selected[token];
 						else selected[token] = true;
 						attrBtn.setAttribute('aria-pressed', selected[token] ? 'true' : 'false');
@@ -597,21 +753,21 @@ function openGeoCategoryModal(opts) {
 					loadPreview(tag);
 				},
 				'dblclick': function(ev) {
-					if (ev.target === cb || (ev.target && ev.target.closest && ev.target.closest('button, a, input'))) return;
+					if (!cb || ev.target === cb || (ev.target && ev.target.closest && ev.target.closest('button, a, input'))) return;
 					if (selected[baseToken]) delete selected[baseToken];
 					else selected[baseToken] = true;
 					cb.checked = !!selected[baseToken];
 					updateCount();
 					updateMarkButton(filtered);
 				}
-			}, [
+			}, utils.notNull([
 				cb,
 				E('div', { 'style': 'flex:1 1 auto;min-width:0;' }, utils.notNull([
 					E('div', { 'class': 'obs-mono', 'style': 'word-break:break-all;font-size:var(--xui-text-sm);font-weight:500;line-height:1.35;' }, tag),
 					attrs.length ? attrHost : null
 				])),
 				E('span', { 'class': 'xui-tag count', 'style': 'font-size:var(--xui-text-xs);font-weight:500;' }, fmtNumber(t.count != null ? t.count : t.entries || 0))
-			]);
+			]));
 			listEl.appendChild(row);
 		});
 		if (filtered.length > visibleLimit) {
@@ -624,24 +780,31 @@ function openGeoCategoryModal(opts) {
 		}
 	}
 
-	function loadAsset(asset) {
+	function loadAsset(asset, pendingTag, pendingFilter) {
 		current = asset || current;
-		activeTag = '';
+		fileSel.value = assetKeyOf(current);
+		syncScopeLabels();
+		activeTag = pendingTag || '';
 		loadError = '';
 		inspectData = null;
 		visibleLimit = 250;
+		browseLoadedKey = assetKeyOf(current);
 		previewSeq++;
-		renderPreviewEmpty('Выберите категорию слева, чтобы посмотреть её содержимое');
+		if (activeTab === 'browse') {
+			if (pendingTag) loadPreview(pendingTag, pendingFilter);
+			else renderPreviewEmpty('Выберите категорию слева, чтобы посмотреть её содержимое');
+		}
 		renderMeta();
 		if (!assetPresent(current)) {
 			loading = false;
 			renderList();
 			return;
 		}
+		var curKind = assetKindOf(current);
 		var seq = ++inspectSeq;
 		loading = true;
 		renderList();
-		truba_api.inspectGeoAsset(current.local_path || current.filename, kind).then(function(res) {
+		truba_api.inspectGeoAsset(current.local_path || current.filename, curKind).then(function(res) {
 			if (seq !== inspectSeq) return;
 			loading = false;
 			if (!res || res.ok === false) {
@@ -658,6 +821,336 @@ function openGeoCategoryModal(opts) {
 			loadError = String((err && err.message) || err || 'Ошибка inspectGeoAsset');
 			renderList();
 		});
+	}
+
+	function jumpToBrowseTag(asset, tag, filterText) {
+		query = tag;
+		searchIn.value = tag;
+		visibleLimit = 250;
+		activeTab = 'browse';
+		syncTabChrome();
+		if (assetKeyOf(current) === assetKeyOf(asset) && inspectData) {
+			activeTag = tag;
+			renderMeta();
+			renderList();
+			loadPreview(tag, filterText || '');
+		} else {
+			loadAsset(asset, tag, filterText || '');
+		}
+	}
+
+	function renderGlobalSearch() {
+		if (activeTab !== 'search') return;
+		listEl.innerHTML = '';
+		previewEl.innerHTML = '';
+		updateCount();
+		syncRunBtn();
+
+		if (globalError) {
+			listEl.appendChild(E('div', { 'class': 'xui-alert err', 'style': 'margin:12px;' }, globalError));
+			renderPreviewEmpty('Исправьте запрос и повторите поиск.');
+			return;
+		}
+
+		if (!globalState && !globalSearching) {
+			listEl.appendChild(E('div', { 'class': 'xui-geo-item', 'style': 'color:var(--obs-text3);justify-content:center;padding:18px;text-align:center;' },
+				'Введите домен, подстроку, IP или regex и нажмите «Найти»'));
+			previewEl.appendChild(E('div', { 'style': 'padding:18px;color:var(--obs-text3);font-size:var(--xui-text-sm);line-height:1.6;' }, [
+				E('div', { 'style': 'font-weight:600;color:var(--obs-text2);margin-bottom:6px;' }, 'Глобальный поиск по содержимому .dat'),
+				E('div', {}, '• Подстрока / IP — ищет по всем доменам (без учёта регистра), а для IP-адресов в GeoIP автоматически проверяет вхождение в CIDR.'),
+				E('div', {}, '• Совпадение правила — проверяет домен/IP по реальной логике маршрутизации (суффиксы, full, keyword, regex, CIDR).'),
+				E('div', {}, '• Точное / Regex — точное совпадение строки или регулярное выражение ECMAScript.')
+			]));
+			return;
+		}
+
+		var st = globalState || { tags: [], items: [], errors: [], totalMatches: 0, elapsedMs: 0, filesScanned: 0, filesTotal: 0 };
+		var showFileBadge = st.filesTotal > 1;
+		var selectable = typeof opts.onApply === 'function';
+
+		if (globalSearching && globalProgressText) {
+			listEl.appendChild(E('div', { 'class': 'xui-geo-item', 'style': 'background:var(--obs-bg1);' }, [
+				E('span', { 'style': 'display:inline-flex;align-items:center;gap:6px;font-size:var(--xui-text-xs);color:var(--obs-text2);' }, [
+					icons.svg('spinner', { class: 'obs-inline-icon obs-icon-spin' }), globalProgressText
+				])
+			]));
+		}
+
+		var allRow = E('div', {
+			'class': 'xui-geo-item' + (globalActiveFilter === '__all__' ? ' selected' : ''),
+			'click': function() {
+				globalActiveFilter = '__all__';
+				renderGlobalSearch();
+			}
+		}, [
+			E('div', { 'style': 'font-weight:600;' }, 'Все совпадения'),
+			E('span', { 'class': 'xui-tag count' }, fmtNumber(st.totalMatches))
+		]);
+		listEl.appendChild(allRow);
+
+		if (!st.tags.length && !globalSearching) {
+			listEl.appendChild(E('div', { 'class': 'xui-geo-item', 'style': 'color:var(--obs-text3);justify-content:center;padding:16px;' }, 'Совпадения не найдены'));
+		}
+
+		st.tags.forEach(function(th) {
+			var fKey = th.filterKey;
+			var tok = geoToken(th.kind, th.asset, th.tag);
+			var cb = selectable ? E('input', { 'type': 'checkbox', 'class': 'xui-cb', 'data-geo-token': tok, 'aria-label': 'Выбрать ' + th.tag }) : null;
+			if (cb) {
+				cb.checked = !!selected[tok];
+				cb.addEventListener('click', function(ev) { ev.stopPropagation(); });
+				cb.addEventListener('change', function() {
+					if (cb.checked) selected[tok] = true;
+					else delete selected[tok];
+					updateCount();
+				});
+			}
+			var row = E('div', {
+				'class': 'xui-geo-item' + (globalActiveFilter === fKey ? ' selected' : ''),
+				'click': function(ev) {
+					if (ev.target === cb || (ev.target && ev.target.closest && ev.target.closest('button, input'))) return;
+					globalActiveFilter = fKey;
+					renderGlobalSearch();
+				}
+			}, utils.notNull([
+				cb,
+				E('div', { 'style': 'flex:1 1 auto;min-width:0;' }, utils.notNull([
+					E('div', { 'class': 'obs-mono', 'style': 'word-break:break-all;font-size:var(--xui-text-sm);font-weight:500;' }, th.tag),
+					showFileBadge ? E('div', { 'style': 'margin-top:2px;' }, [
+						E('span', { 'class': 'xui-tag ' + (th.kind === 'geoip' ? 'geo-ip' : 'geo-site'), 'style': 'font-size:10px;' }, th.asset.filename)
+					]) : null
+				])),
+				E('span', { 'class': 'xui-tag count' }, fmtNumber(th.count))
+			]));
+			listEl.appendChild(row);
+		});
+
+		// Right pane: summary + matching items
+		var activeTagMeta = null;
+		if (globalActiveFilter !== '__all__') {
+			activeTagMeta = st.tags.filter(function(th) { return th.filterKey === globalActiveFilter; })[0] || null;
+		}
+		var visibleItems = activeTagMeta
+			? st.items.filter(function(it) { return it.filterKey === globalActiveFilter; })
+			: st.items;
+
+		var summaryParts = [
+			'Найдено ' + fmtNumber(st.totalMatches) + ' в ' + fmtNumber(st.tags.length) + ' кат.',
+			fmtNumber(st.elapsedMs) + ' мс'
+		];
+		if (st.filesTotal > 1) summaryParts.push(st.filesScanned + '/' + st.filesTotal + ' файлов');
+		var headerRight = utils.notNull([
+			st.truncated ? E('span', { 'class': 'xui-tag muted', 'title': 'Показан лимит записей на файл, но список категорий слева полный' }, 'показаны первые ' + fmtNumber(st.items.length)) : null,
+			st.timedOut ? E('span', { 'class': 'xui-tag warn' }, 'лимит времени') : null,
+			activeTagMeta ? E('button', {
+				'type': 'button',
+				'class': 'xui-btn ghost sm',
+				'click': function() {
+					jumpToBrowseTag(activeTagMeta.asset, activeTagMeta.tag, st.mode === 'substring' ? st.query : '');
+				}
+			}, 'Открыть категорию →') : null
+		]);
+		previewEl.appendChild(E('div', { 'class': 'xui-toolbar', 'style': 'margin-bottom:8px;' }, [
+			E('strong', { 'style': 'font-size:var(--xui-text-sm);' },
+				activeTagMeta ? (activeTagMeta.tag + ' (' + activeTagMeta.asset.filename + ')') : summaryParts.join(' · ')),
+			E('div', { 'class': 'xui-toolbar-right' }, headerRight)
+		]));
+
+		if (st.errors && st.errors.length) {
+			st.errors.forEach(function(er) {
+				previewEl.appendChild(E('div', { 'class': 'xui-alert warn', 'style': 'margin-bottom:8px;padding:6px 10px;font-size:var(--xui-text-xs);' }, er));
+			});
+		}
+
+		if (!visibleItems.length) {
+			if (globalSearching) {
+				previewEl.appendChild(E('div', { 'class': 'xui-geo-preview-item', 'style': 'color:var(--obs-text3);padding:16px;' }, [
+					icons.svg('spinner', { class: 'obs-inline-icon obs-icon-spin' }), ' Сканирование .dat…'
+				]));
+			} else if (activeTagMeta && activeTagMeta.count > 0) {
+				previewEl.appendChild(E('div', { 'class': 'xui-geo-preview-item', 'style': 'color:var(--obs-text3);padding:14px;display:block;' }, [
+					E('div', { 'style': 'margin-bottom:8px;' }, 'В категории ' + activeTagMeta.tag + ' найдено ' + fmtNumber(activeTagMeta.count) + ' совпадений (вышли за общий лимит выдачи файла).'),
+					E('button', {
+						'type': 'button',
+						'class': 'xui-btn sm',
+						'click': function() {
+							jumpToBrowseTag(activeTagMeta.asset, activeTagMeta.tag, st.mode === 'substring' ? st.query : '');
+						}
+					}, 'Открыть категорию ' + activeTagMeta.tag)
+				]));
+			} else {
+				previewEl.appendChild(E('div', { 'class': 'xui-geo-preview-item', 'style': 'color:var(--obs-text3);padding:16px;' }, 'Совпадения не найдены'));
+			}
+			return;
+		}
+
+		var itemsHost = E('div', { 'class': 'xui-geo-preview-items' });
+		visibleItems.forEach(function(item) {
+			var tagChip = E('button', {
+				'type': 'button',
+				'class': 'xui-tag muted',
+				'style': 'cursor:pointer;border:none;font-family:var(--obs-mono);',
+				'title': 'Перейти к категории ' + item.tag + ' (' + item.asset.filename + ')',
+				'click': function() {
+					jumpToBrowseTag(item.asset, item.tag, st.mode === 'substring' ? st.query : '');
+				}
+			}, item.tag);
+			var attrEls = toArray(item.attrs).map(function(a) {
+				return E('span', { 'class': 'xui-tag attr' }, '@' + a);
+			});
+			itemsHost.appendChild(E('div', { 'class': 'xui-geo-preview-item' }, utils.notNull([
+				showFileBadge ? E('span', { 'class': 'xui-tag ' + (item.kind === 'geoip' ? 'geo-ip' : 'geo-site'), 'style': 'font-size:10px;' }, item.asset.filename) : null,
+				tagChip,
+				E('span', { 'class': 'xui-tag ' + (item.kind === 'geoip' ? 'geo-ip' : 'geo-site') }, item.type || (item.kind === 'geoip' ? 'cidr' : 'domain')),
+				E('code', { 'style': 'word-break:break-all;flex:1 1 160px;' }, highlightMatchNodes(item.value, st.query, st.mode, st.caseSensitive))
+			]).concat(attrEls)));
+		});
+		previewEl.appendChild(itemsHost);
+	}
+
+	function runGlobalSearch() {
+		if (globalSearching) {
+			globalSeq++;
+			globalSearching = false;
+			globalProgressText = '';
+			renderGlobalSearch();
+			return;
+		}
+		var q = globalQueryIn.value.trim();
+		globalQuery = q;
+		if (!q) {
+			globalError = 'Введите строку поиска (домен, IP/CIDR или regex).';
+			renderGlobalSearch();
+			return;
+		}
+		var targets = (globalScope === 'all') ? presentAssets() : (assetPresent(current) ? [current] : []);
+		if (!targets.length) {
+			globalError = 'Нет скачанных .dat файлов для поиска. Сначала скачайте Geo-базу.';
+			renderGlobalSearch();
+			return;
+		}
+
+		globalError = '';
+		globalActiveFilter = '__all__';
+		var seq = ++globalSeq;
+		globalSearching = true;
+		var perFileLimit = targets.length > 1 ? 150 : 250;
+		var agg = {
+			query: q,
+			mode: globalMode,
+			caseSensitive: globalMode !== 'match' && globalCase,
+			scope: globalScope,
+			filesScanned: 0,
+			filesTotal: targets.length,
+			totalMatches: 0,
+			elapsedMs: 0,
+			truncated: false,
+			timedOut: false,
+			errors: [],
+			tags: [],
+			items: []
+		};
+		globalState = agg;
+
+		function nextFile(idx) {
+			if (seq !== globalSeq || !listEl.isConnected) return;
+			if (idx >= targets.length) {
+				globalSearching = false;
+				globalProgressText = '';
+				renderGlobalSearch();
+				return;
+			}
+			var a = targets[idx];
+			var aKind = assetKindOf(a);
+			var aKey = assetKeyOf(a);
+			globalProgressText = 'Сканирование ' + a.filename + ' (' + (idx + 1) + '/' + targets.length + ')…';
+			renderGlobalSearch();
+
+			truba_api.searchGeoAsset(a.local_path || a.filename, aKind, q, agg.mode, agg.caseSensitive, perFileLimit).then(function(res) {
+				if (seq !== globalSeq || !listEl.isConnected) return;
+				agg.filesScanned++;
+				if (!res || res.ok === false) {
+					var errMsg = errorText(res, 'ошибка поиска');
+					// In "match" across mixed geosite+geoip, invalid ip/domain on the opposite kind is expected — skip silently when scanning multiple files
+					var skipOpposite = (targets.length > 1 && agg.mode === 'match' && (errMsg.indexOf('invalid ip') >= 0 || errMsg.indexOf('invalid domain') >= 0));
+					if (!skipOpposite) agg.errors.push(a.filename + ': ' + errMsg);
+				} else {
+					agg.totalMatches += Number(res.total_matches || 0);
+					agg.elapsedMs += Number(res.elapsed_ms || 0);
+					if (res.truncated) agg.truncated = true;
+					if (res.timed_out) agg.timedOut = true;
+					toArray(res.tags).forEach(function(t) {
+						if (!t || !t.tag) return;
+						agg.tags.push({
+							asset: a,
+							kind: res.kind || aKind,
+							tag: String(t.tag),
+							count: Number(t.count || 0),
+							filterKey: aKey + '::' + String(t.tag).toLowerCase()
+						});
+					});
+					agg.tags.sort(function(x, y) {
+						if (y.count !== x.count) return y.count - x.count;
+						return x.tag.toLowerCase().localeCompare(y.tag.toLowerCase());
+					});
+					toArray(res.items).forEach(function(it) {
+						if (!it) return;
+						agg.items.push({
+							asset: a,
+							kind: res.kind || aKind,
+							tag: String(it.tag || ''),
+							type: String(it.type || ''),
+							value: String(it.value || ''),
+							attrs: toArray(it.attrs),
+							filterKey: aKey + '::' + String(it.tag || '').toLowerCase()
+						});
+					});
+				}
+				renderGlobalSearch();
+				nextFile(idx + 1);
+			}).catch(function(err) {
+				if (seq !== globalSeq || !listEl.isConnected) return;
+				agg.filesScanned++;
+				agg.errors.push(a.filename + ': ' + String((err && err.message) || err));
+				renderGlobalSearch();
+				nextFile(idx + 1);
+			});
+		}
+
+		nextFile(0);
+	}
+
+	function syncTabChrome() {
+		var isBrowse = activeTab === 'browse';
+		browseTabBtn.classList.toggle('active', isBrowse);
+		browseTabBtn.setAttribute('aria-selected', isBrowse ? 'true' : 'false');
+		searchTabBtn.classList.toggle('active', !isBrowse);
+		searchTabBtn.setAttribute('aria-selected', !isBrowse ? 'true' : 'false');
+		browseToolbar.hidden = !isBrowse;
+		browseToolbar.style.display = isBrowse ? '' : 'none';
+		globalToolbar.hidden = isBrowse;
+		globalToolbar.style.display = isBrowse ? 'none' : '';
+	}
+
+	function switchTab(nextTab) {
+		if (activeTab === nextTab) return;
+		activeTab = nextTab;
+		syncTabChrome();
+		if (activeTab === 'browse') {
+			if (browseLoadedKey !== assetKeyOf(current) || !inspectData) {
+				loadAsset(current);
+			} else {
+				renderMeta();
+				renderList();
+				if (activeTag) loadPreview(activeTag);
+				else renderPreviewEmpty('Выберите категорию слева, чтобы посмотреть её содержимое');
+			}
+		} else {
+			syncScopeLabels();
+			syncCaseBtn();
+			renderGlobalSearch();
+			setTimeout(function() { if (globalQueryIn.isConnected) globalQueryIn.focus(); }, 0);
+		}
 	}
 
 	function downloadCurrent() {
@@ -687,8 +1180,10 @@ function openGeoCategoryModal(opts) {
 		});
 	}
 
+	browseTabBtn.addEventListener('click', function() { switchTab('browse'); });
+	searchTabBtn.addEventListener('click', function() { switchTab('search'); });
 	fileSel.addEventListener('change', function() {
-		var next = assets.filter(function(a) { return (idOf(a) || a.local_path || a.filename) === fileSel.value; })[0];
+		var next = assets.filter(function(a) { return assetKeyOf(a) === fileSel.value; })[0];
 		if (next) loadAsset(next);
 	});
 	searchIn.addEventListener('input', function() {
@@ -697,18 +1192,49 @@ function openGeoCategoryModal(opts) {
 		renderList();
 	});
 	markBtn.addEventListener('click', function() {
+		var curKind = assetKindOf(current);
 		var filtered = filteredTags();
-		var allMarked = filtered.length > 0 && filtered.every(function(t) { return !!selected[geoToken(kind, current, t.tag)]; });
+		var allMarked = filtered.length > 0 && filtered.every(function(t) { return !!selected[geoToken(curKind, current, t.tag)]; });
 		filtered.forEach(function(t) {
-			var token = geoToken(kind, current, t.tag);
+			var token = geoToken(curKind, current, t.tag);
 			if (allMarked) delete selected[token];
 			else selected[token] = true;
 		});
 		renderList();
 	});
+	globalScopeSel.addEventListener('change', function() { globalScope = globalScopeSel.value; });
+	globalModeSel.addEventListener('change', function() {
+		globalMode = globalModeSel.value;
+		syncCaseBtn();
+	});
+	globalCaseBtn.addEventListener('click', function() {
+		if (globalMode === 'match') return;
+		globalCase = !globalCase;
+		syncCaseBtn();
+	});
+	globalRunBtn.addEventListener('click', runGlobalSearch);
+	globalQueryIn.addEventListener('keydown', function(ev) {
+		if (ev.key === 'Enter') {
+			ev.preventDefault();
+			if (globalSearching) {
+				globalSeq++;
+				globalSearching = false;
+			}
+			runGlobalSearch();
+		}
+	});
 
-	loadAsset(current);
+	syncTabChrome();
+	syncScopeLabels();
+	syncCaseBtn();
 	updateCount();
+	if (activeTab === 'browse') {
+		loadAsset(current);
+	} else {
+		renderGlobalSearch();
+		setTimeout(function() { if (globalQueryIn.isConnected) globalQueryIn.focus(); }, 0);
+		if (globalQuery.trim()) runGlobalSearch();
+	}
 	return modal;
 }
 
@@ -1609,10 +2135,11 @@ function buildGeofilesCard(ctx, helpers) {
 			'type': 'button',
 			'class': 'xui-btn ghost sm',
 			'disabled': present ? null : 'disabled',
-			'title': present ? 'Открыть двухпанельный браузер категорий' : 'Сначала скачайте файл',
+			'title': present ? 'Открыть двухпанельный браузер категорий и поиск' : 'Сначала скачайте файл',
 			'click': function() {
 				openGeoCategoryModal({
 					kind: asset.kind,
+					initialAsset: asset,
 					initialTokens: [],
 					geoAssets: normalizeAssets(cfg),
 					onRefreshAssets: function() { return refreshConfig(h); }
@@ -1755,8 +2282,24 @@ function buildGeofilesCard(ctx, helpers) {
 			});
 		}
 	}, 'Обновить все');
+	var hasAnyPresent = assets.some(assetPresent);
+	var globalSearchBtn = E('button', {
+		'type': 'button',
+		'class': 'xui-btn sm',
+		'disabled': hasAnyPresent ? null : 'disabled',
+		'title': hasAnyPresent ? 'Искать домены, IP/CIDR и regex сразу по всем скачанным .dat базам' : 'Сначала скачайте хотя бы одну Geo-базу',
+		'click': function() {
+			openGeoCategoryModal({
+				kind: 'all',
+				initialTab: 'search',
+				initialTokens: [],
+				geoAssets: normalizeAssets(cfg),
+				onRefreshAssets: function() { return refreshConfig(h); }
+			});
+		}
+	}, [icons.svg('search', { size: 14 }), 'Глобальный поиск']);
 	body.appendChild(E('div', { 'class': 'xui-toolbar', 'style': 'margin-top:10px;' }, [
-		E('div', { 'class': 'xui-toolbar-left' }, [uploadBtn, fileInput]),
+		E('div', { 'class': 'xui-toolbar-left' }, [globalSearchBtn, uploadBtn, fileInput]),
 		E('div', { 'class': 'xui-toolbar-right' }, [updateAllBtn])
 	]));
 	var card = collapseCard('geofiles', 'Geo-базы (.dat)', assets.length, body, state.proxyGeoFilesOpen !== false);

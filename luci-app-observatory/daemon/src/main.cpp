@@ -53,6 +53,10 @@ void print_usage(const char* prog) {
                  "  --geo-export <file.dat> <tags_csv> <out.json> Export tags as sing-box rule-set v3\n"
                  "  --geo-preview <file.dat> <tag[@attr]> [limit] List items of one tag (limit 1..1000, default 200)\n"
                  "  --geo-match <file.dat> <tags_csv> <target>    Test a domain/IP against tags\n"
+                 "  --geo-search <file.dat> <query> [limit]       Search entries across all tags (limit 1..500, default 200)\n"
+                 "  --geo-mode substring|exact|regex|match        Search mode for --geo-search (default substring)\n"
+                 "  --geo-case                                    Case-sensitive matching for --geo-search\n"
+                 "  --geo-timeout <ms>                            Time budget ms for --geo-search (500..15000, default 6000)\n"
                  "  --geo-kind auto|geosite|geoip                 Kind hint for --geo-* (default auto)\n"
                  "  --help            Show this help\n",
                  prog);
@@ -86,9 +90,11 @@ int main(int argc, char** argv) {
     }
     {
         std::string geo_inspect, geo_file, geo_tags, geo_out, geo_kind_s = "auto";
-        std::string geo_target;
+        std::string geo_target, geo_query, geo_mode_s = "substring";
         std::size_t geo_limit = 200;
-        bool do_inspect = false, do_export = false, do_preview = false, do_match = false;
+        std::size_t geo_timeout_ms = 6000;
+        bool geo_case = false;
+        bool do_inspect = false, do_export = false, do_preview = false, do_match = false, do_search = false;
         bool bad_limit = false;
         for (int i = 1; i < argc; ++i) {
             std::string_view a(argv[i]);
@@ -117,17 +123,48 @@ int main(int argc, char** argv) {
                 geo_tags = argv[++i];
                 geo_target = argv[++i];
                 do_match = true;
+            } else if (a == "--geo-search" && i + 2 < argc) {
+                geo_file = argv[++i];
+                geo_query = argv[++i];
+                do_search = true;
+                if (i + 1 < argc && argv[i + 1][0] != '-') {
+                    char* end = nullptr;
+                    const char* ls = argv[++i];
+                    errno = 0;
+                    const unsigned long long v = std::strtoull(ls, &end, 10);
+                    if (errno != 0 || !end || *end != '\0' || end == ls) bad_limit = true;
+                    else geo_limit = v > sm::proxy_geo::kMaxGeoSearchLimit
+                                         ? sm::proxy_geo::kMaxGeoSearchLimit
+                                         : static_cast<std::size_t>(v);
+                }
+            } else if (a == "--geo-mode" && i + 1 < argc) {
+                geo_mode_s = argv[++i];
+            } else if (a == "--geo-case") {
+                geo_case = true;
+            } else if (a == "--geo-timeout" && i + 1 < argc) {
+                char* end = nullptr;
+                const char* ts = argv[++i];
+                errno = 0;
+                const unsigned long long v = std::strtoull(ts, &end, 10);
+                if (errno == 0 && end && *end == '\0' && end != ts) {
+                    geo_timeout_ms = static_cast<std::size_t>(v > 15000ull ? 15000ull : v);
+                }
             } else if (a == "--geo-kind" && i + 1 < argc) {
                 geo_kind_s = argv[++i];
             }
         }
-        if (do_inspect || do_export || do_preview || do_match) {
+        if (do_inspect || do_export || do_preview || do_match || do_search) {
             sm::proxy_geo::GeoKind gk = sm::proxy_geo::GeoKind::Auto;
+            sm::proxy_geo::SearchMode gm = sm::proxy_geo::SearchMode::Substring;
             std::string res;
             if (!sm::proxy_geo::parse_geo_kind(geo_kind_s, gk)) {
                 res = "{\"ok\":false,\"error\":\"invalid --geo-kind\"}";
-            } else if (do_preview && bad_limit) {
+            } else if ((do_preview || do_search) && bad_limit) {
                 res = "{\"ok\":false,\"error\":\"invalid limit\"}";
+            } else if (do_search && !sm::proxy_geo::parse_search_mode(geo_mode_s, gm)) {
+                res = "{\"ok\":false,\"error\":\"invalid --geo-mode\"}";
+            } else if (do_search) {
+                res = sm::proxy_geo::search_geo_file(geo_file, gk, geo_query, gm, geo_case, geo_limit, geo_timeout_ms);
             } else if (do_preview) {
                 res = sm::proxy_geo::preview_geo_tag(geo_file, gk, geo_tags, geo_limit);
             } else if (do_match) {
