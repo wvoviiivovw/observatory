@@ -2729,7 +2729,7 @@ void test_proxy_geo() {
         r = sm::proxy_geo::search_geo_file(site_p, GeoKind::Auto, "GOOGLE", SearchMode::Substring, false, 50);
         assert(has(r, "\"ok\":true,\"kind\":\"geosite\""));
         assert(has(r, "\"total_matches\":3,\"matched_tags\":1"));
-        assert(has(r, "{\"tag\":\"GOOGLE\",\"count\":3}"));
+        assert(has(r, "{\"tag\":\"GOOGLE\",\"count\":3,\"samples\":[\"google.com\",\"www.google.cn\"]}"));
         assert(has(r, "\"value\":\"www.google.cn\",\"attrs\":[\"cn\"]"));
 
         // GeoSite substring (case-sensitive)

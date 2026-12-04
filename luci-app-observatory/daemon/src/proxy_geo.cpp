@@ -1192,7 +1192,9 @@ std::string search_geo_file(std::string_view path, GeoKind kind, std::string_vie
         struct TagHit {
             std::string tag;
             size_t count = 0;
+            std::vector<std::string> samples;
         };
+        constexpr std::size_t kMaxSamplesPerTag = 5;
 
         std::vector<HitItem> items;
         items.reserve(std::min<std::size_t>(limit, 256));
@@ -1232,6 +1234,7 @@ std::string search_geo_file(std::string_view path, GeoKind kind, std::string_vie
             bool tag_known = false;
             std::string tag_lc;
             size_t entry_hits = 0;
+            std::vector<std::string> entry_samples;
 
             Reader er(eb);
             while (!er.eof() && !timed_out) {
@@ -1279,6 +1282,13 @@ std::string search_geo_file(std::string_view path, GeoKind kind, std::string_vie
                         if (hit) {
                             ++total_matches;
                             ++entry_hits;
+                            if (entry_samples.size() < kMaxSamplesPerTag) {
+                                std::string sv(vsv);
+                                if (std::find(entry_samples.begin(), entry_samples.end(), sv) ==
+                                    entry_samples.end()) {
+                                    entry_samples.push_back(std::move(sv));
+                                }
+                            }
                             if (items.size() < limit) {
                                 HitItem hi;
                                 hi.tag = std::string(tag_sv);
@@ -1335,12 +1345,21 @@ std::string search_geo_file(std::string_view path, GeoKind kind, std::string_vie
                         if (hit) {
                             ++total_matches;
                             ++entry_hits;
+                            if (formatted.empty() &&
+                                (entry_samples.size() < kMaxSamplesPerTag || items.size() < limit)) {
+                                formatted = format_cidr(ipb, prefix);
+                            }
+                            if (entry_samples.size() < kMaxSamplesPerTag && !formatted.empty()) {
+                                if (std::find(entry_samples.begin(), entry_samples.end(), formatted) ==
+                                    entry_samples.end()) {
+                                    entry_samples.push_back(formatted);
+                                }
+                            }
                             if (items.size() < limit) {
                                 HitItem hi;
                                 hi.tag = std::string(tag_sv);
                                 hi.type = "cidr";
-                                hi.value = formatted.empty() ? format_cidr(ipb, prefix)
-                                                             : std::move(formatted);
+                                hi.value = std::move(formatted);
                                 items.push_back(std::move(hi));
                             }
                         }
@@ -1358,9 +1377,17 @@ std::string search_geo_file(std::string_view path, GeoKind kind, std::string_vie
                 tag_lc = lower(tag_sv);
                 auto it = tag_hits.find(tag_lc);
                 if (it == tag_hits.end()) {
-                    tag_hits.emplace(std::move(tag_lc), TagHit{std::string(tag_sv), entry_hits});
+                    tag_hits.emplace(std::move(tag_lc),
+                                     TagHit{std::string(tag_sv), entry_hits, std::move(entry_samples)});
                 } else {
                     it->second.count += entry_hits;
+                    for (auto& s : entry_samples) {
+                        if (it->second.samples.size() >= kMaxSamplesPerTag) break;
+                        if (std::find(it->second.samples.begin(), it->second.samples.end(), s) ==
+                            it->second.samples.end()) {
+                            it->second.samples.push_back(std::move(s));
+                        }
+                    }
                 }
             }
         }
@@ -1401,7 +1428,8 @@ std::string search_geo_file(std::string_view path, GeoKind kind, std::string_vie
         for (size_t i = 0; i < sorted_tags.size(); ++i) {
             if (i) o += ',';
             o += "{\"tag\":" + json_escape_string(sorted_tags[i].tag) +
-                 ",\"count\":" + std::to_string(sorted_tags[i].count) + "}";
+                 ",\"count\":" + std::to_string(sorted_tags[i].count) +
+                 ",\"samples\":" + str_array(sorted_tags[i].samples) + "}";
         }
         o += "],\"items\":[";
         for (size_t i = 0; i < items.size(); ++i) {

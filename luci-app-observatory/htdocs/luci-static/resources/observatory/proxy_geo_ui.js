@@ -905,6 +905,9 @@ function openGeoCategoryModal(opts) {
 					updateCount();
 				});
 			}
+			var sampleLine = (th.samples && th.samples.length)
+				? th.samples.join(', ') + (th.count > th.samples.length ? ', …' : '')
+				: '';
 			var row = E('div', {
 				'class': 'xui-geo-item' + (globalActiveFilter === fKey ? ' selected' : ''),
 				'click': function(ev) {
@@ -915,10 +918,14 @@ function openGeoCategoryModal(opts) {
 			}, utils.notNull([
 				cb,
 				E('div', { 'style': 'flex:1 1 auto;min-width:0;' }, utils.notNull([
-					E('div', { 'class': 'obs-mono', 'style': 'word-break:break-all;font-size:var(--xui-text-sm);font-weight:500;' }, th.tag),
-					showFileBadge ? E('div', { 'style': 'margin-top:2px;' }, [
-						E('span', { 'class': 'xui-tag ' + (th.kind === 'geoip' ? 'geo-ip' : 'geo-site'), 'style': 'font-size:10px;' }, th.asset.filename)
-					]) : null
+					E('div', { 'style': 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;' }, utils.notNull([
+						E('span', { 'class': 'obs-mono', 'style': 'word-break:break-all;font-size:var(--xui-text-sm);font-weight:500;' }, th.tag),
+						showFileBadge ? E('span', { 'class': 'xui-tag ' + (th.kind === 'geoip' ? 'geo-ip' : 'geo-site'), 'style': 'font-size:10px;' }, th.asset.filename) : null
+					])),
+					sampleLine ? E('div', {
+						'class': 'xui-geo-desc obs-mono',
+						'style': 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px;'
+					}, sampleLine) : null
 				])),
 				E('span', { 'class': 'xui-tag count' }, fmtNumber(th.count))
 			]));
@@ -968,8 +975,17 @@ function openGeoCategoryModal(opts) {
 					icons.svg('spinner', { class: 'obs-inline-icon obs-icon-spin' }), ' Сканирование .dat…'
 				]));
 			} else if (activeTagMeta && activeTagMeta.count > 0) {
-				previewEl.appendChild(E('div', { 'class': 'xui-geo-preview-item', 'style': 'color:var(--obs-text3);padding:14px;display:block;' }, [
-					E('div', { 'style': 'margin-bottom:8px;' }, 'В категории ' + activeTagMeta.tag + ' найдено ' + fmtNumber(activeTagMeta.count) + ' совпадений (вышли за общий лимит выдачи файла).'),
+				var sampleNodes = (activeTagMeta.samples || []).map(function(sv) {
+					return E('div', { 'class': 'xui-geo-preview-item' }, [
+						E('span', { 'class': 'xui-tag ' + (activeTagMeta.kind === 'geoip' ? 'geo-ip' : 'geo-site') }, activeTagMeta.kind === 'geoip' ? 'cidr' : 'sample'),
+						E('code', { 'style': 'word-break:break-all;flex:1 1 160px;' }, highlightMatchNodes(sv, st.query, st.mode, st.caseSensitive))
+					]);
+				});
+				if (sampleNodes.length) {
+					previewEl.appendChild(E('div', { 'class': 'xui-geo-preview-items', 'style': 'margin-bottom:10px;' }, sampleNodes));
+				}
+				previewEl.appendChild(E('div', { 'class': 'xui-geo-preview-item', 'style': 'color:var(--obs-text3);padding:10px 6px;display:block;' }, [
+					E('div', { 'style': 'margin-bottom:8px;' }, 'Всего в категории ' + activeTagMeta.tag + ' найдено ' + fmtNumber(activeTagMeta.count) + ' совпадений.'),
 					E('button', {
 						'type': 'button',
 						'class': 'xui-btn sm',
@@ -1086,6 +1102,7 @@ function openGeoCategoryModal(opts) {
 							kind: res.kind || aKind,
 							tag: String(t.tag),
 							count: Number(t.count || 0),
+							samples: toArray(t.samples),
 							filterKey: aKey + '::' + String(t.tag).toLowerCase()
 						});
 					});
