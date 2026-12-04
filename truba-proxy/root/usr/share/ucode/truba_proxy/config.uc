@@ -181,13 +181,21 @@ function v_plain_ws(x) {
 	return match(x, /^[^\r\n]*$/) ? null : 'forbidden characters';
 }
 
+function v_gomemlimit(x) {
+	if (x == '' || x == 'auto' || x == 'off' || x == 'none' || x == '0')
+		return null;
+	if (match(x, /^[1-9][0-9]{0,3}(KiB|MiB|GiB|KB|MB|GB|B)$/))
+		return null;
+	return 'invalid gomemlimit (use e.g. 32MiB, 64MiB, 128MiB, auto, or off)';
+}
+
 const SCHEMAS = {
 	main: {
 		mode: F_enum(['external', 'managed']),
 		enabled: F_bool(),
 		engine: F_enum(['auto', 'sing-box-extended', 'podkop-engine', 'sing-box']),
 		low_ram_mode: F_enum(['auto', '0', '1']),
-		gomemlimit: F_str(12, /^[0-9]{2,4}(MiB|GiB|MB|GB)$/),
+		gomemlimit: { k: 's', max: 16, v: v_gomemlimit },
 		intercept_mode: F_enum(['tun', 'tproxy']),
 		tun_iface: { k: 's', v: function(x) { return is_valid_ifname(x) ? null : 'invalid interface'; } },
 		tun_stack: F_enum(['system', 'gvisor', 'mixed']),
@@ -1085,8 +1093,11 @@ function save_global(args) {
 			if (old_dir == RAM_GEO_DIR || old_dir == PERSIST_GEO_DIR || (old_persist_geo && old_dir == old_persist_geo)) {
 				let target_lp = new_geo_dir + '/' + fn;
 				c.set(PKG, sid, 'local_path', target_lp);
-				if (new_persist_geo && lp != target_lp && fs.access(lp, 'r'))
-					persist_file_from_ram(lp, target_lp, 4096);
+				if (new_persist_geo && lp != target_lp && fs.access(lp, 'r')) {
+					let pr = persist_file_from_ram(lp, target_lp, 4096);
+					if (pr.ok && old_dir == RAM_GEO_DIR && match(fn, /\.dat$/i))
+						try { fs.unlink(lp); } catch (e) {}
+				}
 			}
 		}
 		if (new_persist_geo) {
@@ -1094,8 +1105,11 @@ function save_global(args) {
 			try { ram_files = fs.lsdir(RAM_GEO_DIR); } catch (e) { ram_files = null; }
 			for (let i = 0; ram_files && i < length(ram_files); i++) {
 				let fn = ram_files[i];
-				if (match(fn, /\.(dat|srs|lst|txt|json)$/i))
-					persist_file_from_ram(RAM_GEO_DIR + '/' + fn, new_persist_geo + '/' + fn, 4096);
+				if (match(fn, /\.(dat|srs|lst|txt|json)$/i)) {
+					let pr = persist_file_from_ram(RAM_GEO_DIR + '/' + fn, new_persist_geo + '/' + fn, 4096);
+					if (pr.ok && match(fn, /\.dat$/i))
+						try { fs.unlink(RAM_GEO_DIR + '/' + fn); } catch (e) {}
+				}
 			}
 		}
 	}

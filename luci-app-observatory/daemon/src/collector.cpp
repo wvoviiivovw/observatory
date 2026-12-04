@@ -2874,23 +2874,39 @@ HttpResponse CollectorEngine::handle_proxy_geo_upload(const HttpRequest& req) {
         }
     }
 
-    if (std::rename(ram_tmp.c_str(), ram_path.c_str()) != 0) {
-        ::unlink(ram_tmp.c_str());
-        return HttpResponse{500, "application/json; charset=utf-8", R"({"ok":false,"error":"rename_failed"})", {}};
-    }
-
     std::string final_path = ram_path;
     bool persisted = false;
+    bool ram_staged = false;
     if (!persist_dir.empty() && persist_dir != ram_dir) {
         if (!mkdir_p(persist_dir)) {
+            ::unlink(ram_tmp.c_str());
             return HttpResponse{500, "application/json; charset=utf-8", R"({"ok":false,"error":"mkdir_failed"})", {}};
         }
         const std::string persist_path = persist_dir + "/" + name;
         if (!write_buffer_atomic(persist_path, req.body)) {
+            ::unlink(ram_tmp.c_str());
             return HttpResponse{500, "application/json; charset=utf-8", R"({"ok":false,"error":"persist_write_failed"})", {}};
         }
         final_path = persist_path;
         persisted = true;
+        if (ext_lower == ".dat") {
+            // Keep large .dat files only on persistent storage (read-only) to avoid wasting RAM tmpfs.
+            ::unlink(ram_tmp.c_str());
+            ::unlink(ram_path.c_str());
+            ram_staged = false;
+        } else {
+            if (std::rename(ram_tmp.c_str(), ram_path.c_str()) == 0) {
+                ram_staged = true;
+            } else {
+                ::unlink(ram_tmp.c_str());
+            }
+        }
+    } else {
+        if (std::rename(ram_tmp.c_str(), ram_path.c_str()) != 0) {
+            ::unlink(ram_tmp.c_str());
+            return HttpResponse{500, "application/json; charset=utf-8", R"({"ok":false,"error":"rename_failed"})", {}};
+        }
+        ram_staged = true;
     }
 
     JsonWriter w(512);
@@ -2899,7 +2915,7 @@ HttpResponse CollectorEngine::handle_proxy_geo_upload(const HttpRequest& req) {
     w.kv_string("path", final_path);
     w.kv_string("ram_path", ram_path);
     w.kv_bool("persisted", persisted);
-    w.kv_bool("ram_staged", true);
+    w.kv_bool("ram_staged", ram_staged);
     w.kv_uint("size", req.body.size());
     if (ext_lower == ".dat") {
         w.kv_raw("inspect", inspect_json);

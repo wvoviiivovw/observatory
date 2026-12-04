@@ -61,7 +61,7 @@ define Package/truba-proxy/postinst
 if [ -x /etc/init.d/truba_proxy ]; then
 	/etc/init.d/truba_proxy enable >/dev/null 2>&1 || true
 fi
-# One-time migration from legacy default geo_storage='tmp' to persistent 'flash' (staged into RAM at start)
+# One-time migration from legacy default geo_storage='tmp' to persistent 'flash' (.dat read directly from flash; only .srs/subs staged to RAM)
 if command -v uci >/dev/null 2>&1 && [ -f /etc/config/truba_proxy ]; then
 	migrated="$$(uci -q get truba_proxy.settings.geo_storage_v2 || echo 0)"
 	if [ "$$migrated" != "1" ]; then

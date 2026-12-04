@@ -456,6 +456,22 @@ function is_low_ram_effective(cfg) {
 	return false;
 }
 
+function resolve_effective_gomemlimit(cfg) {
+	let raw = (cfg && cfg.gomemlimit != null) ? trim('' + cfg.gomemlimit) : '';
+	let low = lc(raw);
+	if (low == 'off' || low == '0' || low == 'none')
+		return '';
+	if (raw == '' || low == 'auto') {
+		if (is_low_ram_effective(cfg))
+			return '32MiB';
+		let kb = read_memtotal_kb();
+		if (kb > 0 && kb <= 524288)
+			return '64MiB';
+		return '96MiB';
+	}
+	return raw;
+}
+
 // ---------- decoders ----------
 
 function url_decode(s) {
@@ -782,4 +798,4 @@ function read_engine_logs(max_lines) {
 	return matched;
 }
 
-export { now_ms, find_bin, run_cmd, run_cmd_status, run_cmd_capture, sh_quote, read_trimmed, is_valid_ipv4, is_valid_ipv6, is_valid_ip, is_valid_cidr, is_valid_mac, is_valid_ifname, normalize_domain_token, normalize_domains_list, normalize_ports_spec, content_unchanged, write_if_changed, ensure_dir, free_kb_for_dir, is_file_up_to_date, copy_file_stream_atomic, stage_file_to_ram, persist_file_from_ram, read_memtotal_kb, is_low_ram_effective, url_decode, url_decode_plus, base64_decode, expand_mirror_urls, PANEL_LOG_PATH, ACTIVE_OP_PATH, format_log_time, panel_log, read_panel_logs, clear_panel_logs, write_active_op, clear_active_op, read_active_op, read_engine_logs };
+export { now_ms, find_bin, run_cmd, run_cmd_status, run_cmd_capture, sh_quote, read_trimmed, is_valid_ipv4, is_valid_ipv6, is_valid_ip, is_valid_cidr, is_valid_mac, is_valid_ifname, normalize_domain_token, normalize_domains_list, normalize_ports_spec, content_unchanged, write_if_changed, ensure_dir, free_kb_for_dir, is_file_up_to_date, copy_file_stream_atomic, stage_file_to_ram, persist_file_from_ram, read_memtotal_kb, is_low_ram_effective, resolve_effective_gomemlimit, url_decode, url_decode_plus, base64_decode, expand_mirror_urls, PANEL_LOG_PATH, ACTIVE_OP_PATH, format_log_time, panel_log, read_panel_logs, clear_panel_logs, write_active_op, clear_active_op, read_active_op, read_engine_logs };

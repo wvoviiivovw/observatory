@@ -31,7 +31,7 @@ start_service() {
 		if [ ! -f "$CONF_FILE" ] || [ ! -f "$NET_FILE" ] || [ ! -f "$NFT_FILE" ]; then
 			ucode "$ORCH_UC" compile --boot >/dev/null 2>&1 || true
 		else
-			# Ensure persistent .dat/.srs/subs are staged in RAM even on restart after partial /tmp cleanup.
+			# Ensure persistent .srs/subs are staged in RAM and clean up any stale .dat RAM duplicates.
 			ucode "$ORCH_UC" stage-assets >/dev/null 2>&1 || true
 		fi
 	fi
@@ -49,7 +49,7 @@ start_service() {
 	fi
 
 	low_ram_mode="$(uci -q get truba_proxy.settings.low_ram_mode || uci -q get truba_proxy.global.low_ram_mode || echo "auto")"
-	gomemlimit="$(uci -q get truba_proxy.settings.gomemlimit || echo "32MiB")"
+	gomemlimit="$(uci -q get truba_proxy.settings.gomemlimit 2>/dev/null || echo "")"
 	mem_total="$(awk '/MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null || echo 0)"
 
 	if [ "$low_ram_mode" = "1" ]; then
@@ -57,6 +57,25 @@ start_service() {
 	elif [ "$low_ram_mode" = "auto" ] && [ "$mem_total" -le 131072 ] 2>/dev/null; then
 		is_low_ram=1
 	fi
+
+	local eff_gomem=""
+	case "$gomemlimit" in
+		""|auto)
+			if [ "$is_low_ram" -eq 1 ]; then
+				eff_gomem="32MiB"
+			elif [ "$mem_total" -gt 0 ] 2>/dev/null && [ "$mem_total" -le 524288 ] 2>/dev/null; then
+				eff_gomem="64MiB"
+			else
+				eff_gomem="96MiB"
+			fi
+			;;
+		off|0|none)
+			eff_gomem=""
+			;;
+		*)
+			eff_gomem="$gomemlimit"
+			;;
+	esac
 
 	mkdir -p /tmp/truba_proxy
 
@@ -69,8 +88,12 @@ start_service() {
 	procd_set_param respawn
 	procd_set_param limits nofile="65536 65536"
 
-	if [ "$is_low_ram" -eq 1 ]; then
-		procd_set_param env GOGC=20 GOMEMLIMIT="$gomemlimit"
+	if [ "$is_low_ram" -eq 1 ] && [ -n "$eff_gomem" ]; then
+		procd_set_param env GOGC=20 GOMEMLIMIT="$eff_gomem"
+	elif [ "$is_low_ram" -eq 1 ]; then
+		procd_set_param env GOGC=20
+	elif [ -n "$eff_gomem" ]; then
+		procd_set_param env GOMEMLIMIT="$eff_gomem"
 	fi
 
 	procd_close_instance

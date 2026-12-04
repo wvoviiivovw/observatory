@@ -1593,6 +1593,8 @@ function buildGeofilesCard(ctx, helpers) {
 	var cfg = state.trubaConfig || {};
 	var assets = normalizeAssets(cfg);
 	var body = E('div', { 'class': 'xui-card-body' });
+	body.appendChild(E('div', { 'class': 'xui-card-sub', 'style': 'margin-bottom:10px;' },
+		'Крупные .dat базы используются только при компиляции правил (.srs) и просмотре категорий — в режиме Flash/Custom они сохраняются после перезагрузки и читаются напрямую с носителя без копирования в ОЗУ.'));
 	var list = E('div', { 'class': 'xui-geo-list-card' });
 
 	assets.forEach(function(asset) {
@@ -1653,12 +1655,12 @@ function buildGeofilesCard(ctx, helpers) {
 		}
 		var storBadge = null;
 		if (present) {
-			if (asset.persisted && asset.ram_staged)
-				storBadge = E('span', { 'class': 'xui-tag direct', 'title': 'Хранится постоянно (' + (asset.persist_path || asset.local_path || '') + ') и загружено в RAM (' + (asset.ram_path || '/tmp/truba_proxy/geo/' + filename) + ')' }, 'Flash + RAM');
-			else if (asset.persisted)
-				storBadge = E('span', { 'class': 'xui-tag proto', 'title': 'Хранится постоянно: ' + (asset.persist_path || asset.local_path || '') + ' (загрузится в RAM при старте)' }, 'Flash');
+			if (asset.persisted && !asset.ram_staged)
+				storBadge = E('span', { 'class': 'xui-tag direct', 'title': 'Хранится постоянно: ' + (asset.persist_path || asset.local_path || '') + ' — читается напрямую (read-only), не занимает ОЗУ' }, 'Flash (0 RAM)');
+			else if (asset.persisted && asset.ram_staged)
+				storBadge = E('span', { 'class': 'xui-tag warn', 'title': 'Хранится постоянно (' + (asset.persist_path || asset.local_path || '') + '), но осталась копия в RAM (' + (asset.ram_path || '/tmp/truba_proxy/geo/' + filename) + ') — очистится при следующем применении' }, 'Flash + копия RAM');
 			else if (asset.ram_staged)
-				storBadge = E('span', { 'class': 'xui-tag warn', 'title': 'Только в RAM: ' + (asset.ram_path || asset.local_path || '') }, 'RAM');
+				storBadge = E('span', { 'class': 'xui-tag warn', 'title': 'Только в RAM: ' + (asset.ram_path || asset.local_path || '') + ' (занимает ОЗУ, очистится при перезагрузке)' }, 'Только RAM');
 		}
 		list.appendChild(E('div', { 'class': 'xui-geo-row' }, [
 			E('div', { 'class': 'xui-toolbar-left' }, utils.notNull([
@@ -1772,10 +1774,18 @@ function openCustomGeoSourceModal(ctx, helpers) {
 		{ value: 'geosite', label: 'GeoSite (домены)' },
 		{ value: 'geoip', label: 'GeoIP (CIDR)' }
 	], 'geosite');
-	var storageSel = selectEl([
-		{ value: 'flash', label: 'Flash → RAM (/etc/truba_proxy/geo — персистентно)' },
-		{ value: 'tmp', label: 'Только RAM tmpfs (/tmp)' }
-	], (cfg.global && cfg.global.geo_storage === 'tmp') ? 'tmp' : 'flash');
+	var customDir = (cfg.global && cfg.global.geo_storage === 'custom' && cfg.global.geo_custom_dir)
+		? String(cfg.global.geo_custom_dir).replace(/\/+$/, '')
+		: '';
+	var storageChoices = [
+		{ value: 'flash', label: 'Flash (/etc/truba_proxy/geo — персистентно, 0 МБ RAM)' }
+	];
+	if (customDir) {
+		storageChoices.push({ value: 'custom', label: 'Пользовательский каталог (' + customDir + ' — персистентно, 0 МБ RAM)' });
+	}
+	storageChoices.push({ value: 'tmp', label: 'Только RAM tmpfs (/tmp — занимает ОЗУ, до перезагрузки)' });
+	var defaultStorage = (cfg.global && cfg.global.geo_storage === 'tmp') ? 'tmp' : (customDir ? 'custom' : 'flash');
+	var storageSel = selectEl(storageChoices, defaultStorage);
 	var body = E('div', { 'class': 'xui-form' }, [
 		E('div', { 'class': 'xui-form-row' }, [E('label', { 'class': 'xui-form-label' }, 'Название'), E('div', { 'class': 'xui-form-ctrl' }, nameIn)]),
 		E('div', { 'class': 'xui-form-row' }, [E('label', { 'class': 'xui-form-label' }, 'HTTPS URL .dat'), E('div', { 'class': 'xui-form-ctrl' }, urlIn)]),
@@ -1803,7 +1813,9 @@ function openCustomGeoSourceModal(ctx, helpers) {
 		saveBtn.disabled = true;
 		var urlName = url.split('?')[0].split('#')[0].split('/').pop() || (kindSel.value + '_custom.dat');
 		urlName = urlName.replace(/[^a-zA-Z0-9._-]/g, '_');
-		var dir = storageSel.value === 'flash' ? '/etc/truba_proxy/geo/' : '/tmp/truba_proxy/geo/';
+		var dir = storageSel.value === 'tmp'
+			? '/tmp/truba_proxy/geo/'
+			: (storageSel.value === 'custom' && customDir ? (customDir + '/') : '/etc/truba_proxy/geo/');
 		truba_api.saveGeoAsset({
 			name: name,
 			kind: kindSel.value,

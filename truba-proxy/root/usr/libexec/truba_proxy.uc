@@ -3,7 +3,7 @@
 
 import * as fs from 'fs';
 import * as uci from 'uci';
-import { find_bin, run_cmd, run_cmd_status, run_cmd_capture, sh_quote, read_trimmed, write_if_changed, ensure_dir, free_kb_for_dir, stage_file_to_ram, persist_file_from_ram, read_memtotal_kb, is_low_ram_effective, is_valid_ip, is_valid_ipv4, is_valid_ipv6, is_valid_cidr, normalize_ports_spec, normalize_domain_token, normalize_domains_list, now_ms, expand_mirror_urls, panel_log, read_panel_logs, clear_panel_logs, write_active_op, clear_active_op, read_active_op, read_engine_logs } from 'truba_proxy.common';
+import { find_bin, run_cmd, run_cmd_status, run_cmd_capture, sh_quote, read_trimmed, write_if_changed, ensure_dir, free_kb_for_dir, stage_file_to_ram, persist_file_from_ram, read_memtotal_kb, is_low_ram_effective, resolve_effective_gomemlimit, is_valid_ip, is_valid_ipv4, is_valid_ipv6, is_valid_cidr, normalize_ports_spec, normalize_domain_token, normalize_domains_list, now_ms, expand_mirror_urls, panel_log, read_panel_logs, clear_panel_logs, write_active_op, clear_active_op, read_active_op, read_engine_logs } from 'truba_proxy.common';
 import { parse_proxy_uri, parse_subscription_payload } from 'truba_proxy.uri_parser';
 import { get_raw_config, save_outbound, merge_geo_assets, reset_default_geofiles, resolve_persist_geo_dir, resolve_persist_rs_dir, resolve_persist_subs_dir, as_list, sub_meta_path, sub_nodes_path, SUBS_DIR, RAM_GEO_DIR, GEO_PATH_PREFIXES } from 'truba_proxy.config';
 import { gather_ctx, prepare_rulesets, stage_persistent_assets, load_catalog, list_to_ruleset, http_get, is_srs, parse_geo_token, resolve_geo_file_path, detect_ipv6_available, build as compile_build, RUN_DIR, RS_DIR, OBSERVATORY_D, TPROXY_MARK, TUN_MARK, SINGBOX_MARK, TPROXY_TABLE, TUN_TABLE } from 'truba_proxy.compiler';
@@ -365,6 +365,8 @@ function cmd_status() {
 		mem_total_kb: read_memtotal_kb(),
 		low_ram_mode: g.low_ram_mode || 'auto',
 		low_ram_effective: is_low_ram_effective(g),
+		gomemlimit: g.gomemlimit != null ? g.gomemlimit : '',
+		gomemlimit_effective: resolve_effective_gomemlimit(g),
 		running: pid > 0,
 		pid: pid,
 		nft_table: nft_table_exists(),
@@ -1299,8 +1301,8 @@ function do_update_geo(target_id, respect_interval, on_progress) {
 				try { cur_st = fs.stat(ram_dest); } catch (e) { cur_st = null; }
 			}
 			if (cur_st && cur_st.size >= 16 && (now_ts - int(cur_st.mtime || 0)) < (int(a.update_interval_h) * 3600)) {
-				if (persist_dest != '' && fs.access(persist_dest, 'r'))
-					stage_file_to_ram(persist_dest, ram_dest, 8192);
+				if (persist_dest != '' && fs.access(persist_dest, 'r') && ram_dest != persist_dest && match(ram_dest, /\.dat$/i) && fs.access(ram_dest, 'r'))
+					try { fs.unlink(ram_dest); } catch (e) {}
 				push(results, { id: a.id, name: a.name, path: primary_dest, ram_path: ram_dest, persist_path: persist_dest, ok: true, skipped: true, persisted: persist_dest != '' && fs.access(persist_dest, 'r') == true, ram_staged: fs.access(ram_dest, 'r') == true, size: cur_st.size, mtime: int(cur_st.mtime || 0) });
 				any_ok = true;
 				continue;
@@ -1337,6 +1339,38 @@ function do_update_geo(target_id, respect_interval, on_progress) {
 				r.error = 'empty_file';
 				try { fs.unlink(tmp); } catch (e) {}
 				panel_log('update-geo', 'download', 'error', 'Пустой файл Geo-базы ' + (a.name || a.id), used_url);
+			} else if (persist_dest != '') {
+				// Persist directly from validated temp file to flash/custom dir and free RAM immediately.
+				let pr = persist_file_from_ram(tmp, persist_dest, 4096);
+				if (pr.ok) {
+					try { fs.unlink(tmp); } catch (e) {}
+					if (ram_dest != persist_dest && fs.access(ram_dest, 'r'))
+						try { fs.unlink(ram_dest); } catch (e) {}
+					r.ok = true;
+					r.persisted = true;
+					r.ram_staged = false;
+					r.size = st.size;
+					r.mtime = time();
+					any_ok = true;
+					panel_log('update-geo', 'done', 'ok', 'Обновлена Geo-база ' + (a.name || a.id) + ' (' + int(st.size / 1024) + ' КБ)', used_url);
+				} else {
+					// Fallback to RAM copy if persistent storage is full/unwritable
+					let mv = false;
+					try { mv = (fs.rename(tmp, ram_dest) == true); } catch (e) { mv = false; }
+					if (!mv) {
+						r.error = pr.error || 'persist_failed';
+						try { fs.unlink(tmp); } catch (e) {}
+					} else {
+						r.ok = true;
+						r.persisted = false;
+						r.ram_staged = true;
+						r.warning = pr.error || 'persist_failed';
+						r.size = st.size;
+						r.mtime = time();
+						any_ok = true;
+						panel_log('update-geo', 'done', 'warn', 'Обновлена Geo-база ' + (a.name || a.id) + ' только в RAM (' + (pr.error || 'persist_failed') + ')', used_url);
+					}
+				}
 			} else {
 				let mv = false;
 				try { mv = (fs.rename(tmp, ram_dest) == true); } catch (e) { mv = false; }
@@ -1349,15 +1383,6 @@ function do_update_geo(target_id, respect_interval, on_progress) {
 					r.size = st.size;
 					r.mtime = time();
 					any_ok = true;
-					if (persist_dest != '') {
-						let pr = persist_file_from_ram(ram_dest, persist_dest, 4096);
-						if (pr.ok) {
-							r.persisted = true;
-						} else {
-							r.persisted = false;
-							r.warning = pr.error || 'persist_failed';
-						}
-					}
 					panel_log('update-geo', 'done', 'ok', 'Обновлена Geo-база ' + (a.name || a.id) + ' (' + int(st.size / 1024) + ' КБ)', used_url);
 				}
 			}
@@ -1390,29 +1415,22 @@ function is_allowed_geo_path(p) {
 function resolve_readable_geo_path(path) {
 	if (!is_allowed_geo_path(path))
 		return null;
+	if (fs.access(path, 'r'))
+		return path;
 	let sl = rindex(path, '/');
 	let fn = sl >= 0 ? substr(path, sl + 1) : '';
-	if (fs.access(path, 'r')) {
-		if (fn != '' && substr(path, 0, length(RAM_GEO_DIR) + 1) != (RAM_GEO_DIR + '/')) {
-			let sr = stage_file_to_ram(path, RAM_GEO_DIR + '/' + fn, 8192);
-			return sr.path;
-		}
-		return path;
-	}
 	if (fn == '')
 		return null;
-	let ram_alt = RAM_GEO_DIR + '/' + fn;
-	if (fs.access(ram_alt, 'r'))
-		return ram_alt;
 	let cfg = get_raw_config();
 	let pdir = resolve_persist_geo_dir(cfg.global || {});
 	if (pdir) {
 		let per_alt = pdir + '/' + fn;
-		if (fs.access(per_alt, 'r')) {
-			let sr = stage_file_to_ram(per_alt, ram_alt, 8192);
-			return sr.path;
-		}
+		if (fs.access(per_alt, 'r'))
+			return per_alt;
 	}
+	let ram_alt = RAM_GEO_DIR + '/' + fn;
+	if (fs.access(ram_alt, 'r'))
+		return ram_alt;
 	return null;
 }
 

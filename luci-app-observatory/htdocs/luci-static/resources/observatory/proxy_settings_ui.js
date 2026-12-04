@@ -148,6 +148,20 @@ function isValidIPv4Cidr(value) {
 	}) && Number(m[2]) >= 0 && Number(m[2]) <= 32;
 }
 
+function isValidGoMemLimit(value) {
+	var s = String(value == null ? '' : value).trim();
+	if (!s) return true;
+	var low = s.toLowerCase();
+	if (low === 'auto' || low === 'off' || low === 'none' || low === '0') return true;
+	return /^[1-9]\d{0,3}(KiB|MiB|GiB|KB|MB|GB|B)$/.test(s);
+}
+
+function geoStorageMetaLabel(mode) {
+	if (mode === 'tmp') return 'RAM tmpfs';
+	if (mode === 'custom') return 'Custom (0 RAM для .dat)';
+	return 'Flash (0 RAM для .dat)';
+}
+
 var DNS_PRESETS = {
 	remote_dns: [
 		{ label: 'Cloudflare DoH · 1.1.1.1', value: 'https://1.1.1.1/dns-query' },
@@ -807,7 +821,7 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 			enabled: g.enabled !== '0' && g.enabled !== false && g.enabled !== 0 ? '1' : '0',
 			engine: g.engine || 'auto',
 			low_ram_mode: g.low_ram_mode || 'auto',
-			gomemlimit: g.gomemlimit || '32MiB',
+			gomemlimit: g.gomemlimit != null ? String(g.gomemlimit) : 'auto',
 			source_ifaces: asStringArray(g.source_ifaces, ['br-lan']),
 			wan_iface: String(g.wan_iface || ''),
 			restart_on_wan_up: g.restart_on_wan_up !== '0' && g.restart_on_wan_up !== false && g.restart_on_wan_up !== 0 ? '1' : '0',
@@ -1228,17 +1242,53 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 	var lowRamSel = E('select', { 'class': 'xui-select obs-inp obs-set-select' }, [
 		E('option', { 'value': 'auto', 'selected': draft.low_ram_mode === 'auto' ? 'selected' : null }, 'Авто (включается при ОЗУ ≤ 128 МБ)'),
 		E('option', { 'value': '1', 'selected': draft.low_ram_mode === '1' ? 'selected' : null }, 'Принудительно Вкл (TPROXY + GOGC=20)'),
-		E('option', { 'value': '0', 'selected': draft.low_ram_mode === '0' ? 'selected' : null }, 'Выкл (полный профиль)')
+		E('option', { 'value': '0', 'selected': draft.low_ram_mode === '0' ? 'selected' : null }, 'Выкл (стандартный профиль)')
 	]);
 	lowRamSel.addEventListener('change', function() { draft.low_ram_mode = lowRamSel.value; syncDirtyUi(); });
 
 	var gomemIn = E('input', {
 		'type': 'text',
+		'id': 'sm-proxy-gomemlimit',
+		'data-focus-key': 'proxy-gomemlimit',
 		'class': 'xui-inp obs-inp obs-mono',
-		'placeholder': '32MiB',
+		'placeholder': 'auto / 64MiB / off',
+		'aria-describedby': 'sm-proxy-gomemlimit-error',
 		'value': draft.gomemlimit
 	});
-	gomemIn.addEventListener('input', function() { draft.gomemlimit = gomemIn.value; syncDirtyUi(); });
+	var gomemError = E('div', { 'id': 'sm-proxy-gomemlimit-error', 'class': 'obs-px-field-error', 'role': 'alert', 'hidden': 'hidden' });
+	var gomemPresets = ['auto', '32MiB', '64MiB', '128MiB', '256MiB', 'off'];
+	var gomemPresetBtns = [];
+	function syncGomemPresetChips() {
+		var cur = String(draft.gomemlimit == null ? '' : draft.gomemlimit).trim();
+		gomemPresetBtns.forEach(function(item) {
+			var act = cur.toLowerCase() === item.val.toLowerCase() || (item.val === 'auto' && cur === '');
+			item.btn.setAttribute('aria-pressed', act ? 'true' : 'false');
+		});
+	}
+	var gomemChipsHost = E('div', { 'class': 'xui-node-meta', 'style': 'margin-top:6px;' }, gomemPresets.map(function(val) {
+		var btn = E('button', {
+			'type': 'button',
+			'class': 'xui-chip',
+			'aria-pressed': 'false',
+			'click': function() {
+				draft.gomemlimit = val;
+				gomemIn.value = val;
+				setCoreFieldError(gomemIn, gomemError, '');
+				syncGomemPresetChips();
+				syncDirtyUi();
+			}
+		}, val === 'auto' ? 'Авто' : (val === 'off' ? 'Выкл (off)' : val));
+		gomemPresetBtns.push({ val: val, btn: btn });
+		return btn;
+	}));
+	syncGomemPresetChips();
+	gomemIn.addEventListener('input', function() {
+		draft.gomemlimit = gomemIn.value;
+		if (gomemIn.getAttribute('aria-invalid') === 'true')
+			setCoreFieldError(gomemIn, gomemError, isValidGoMemLimit(draft.gomemlimit) ? '' : 'Укажите значение вида 32MiB, 64MiB, 128MiB, auto или off.');
+		syncGomemPresetChips();
+		syncDirtyUi();
+	});
 
 	var clashListenIn = E('input', {
 		'type': 'text',
@@ -1291,16 +1341,16 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 		'data-focus-key': 'proxy-geo-storage',
 		'class': 'xui-select obs-inp obs-set-select'
 	}, [
-		E('option', { 'value': 'flash', 'selected': draft.geo_storage === 'flash' ? 'selected' : null }, 'Flash → RAM (/etc/truba_proxy/geo → /tmp — персистентно, рекомендуется)'),
-		E('option', { 'value': 'custom', 'selected': draft.geo_storage === 'custom' ? 'selected' : null }, 'Пользовательский каталог → RAM (USB/SD → /tmp — персистентно)'),
-		E('option', { 'value': 'tmp', 'selected': draft.geo_storage === 'tmp' ? 'selected' : null }, 'Только RAM tmpfs (/tmp/truba_proxy/geo — очищается при перезагрузке)')
+		E('option', { 'value': 'flash', 'selected': draft.geo_storage === 'flash' ? 'selected' : null }, 'Flash — прямое чтение .dat (/etc/truba_proxy/geo — персистентно, 0 МБ RAM, рекомендуется)'),
+		E('option', { 'value': 'custom', 'selected': draft.geo_storage === 'custom' ? 'selected' : null }, 'Пользовательский каталог — прямое чтение .dat (USB/SD — персистентно, 0 МБ RAM)'),
+		E('option', { 'value': 'tmp', 'selected': draft.geo_storage === 'tmp' ? 'selected' : null }, 'Только RAM tmpfs (/tmp/truba_proxy/geo — занимает ОЗУ, очищается при перезагрузке)')
 	]);
 	var geoCustomDirRow = null;
 	var geoCollapseMetaEl = null;
 	geoStorageSel.addEventListener('change', function() {
 		draft.geo_storage = geoStorageSel.value;
 		if (geoCustomDirRow) geoCustomDirRow.hidden = (draft.geo_storage !== 'custom');
-		if (geoCollapseMetaEl) geoCollapseMetaEl.textContent = draft.geo_storage || 'flash';
+		if (geoCollapseMetaEl) geoCollapseMetaEl.textContent = geoStorageMetaLabel(draft.geo_storage);
 		syncDirtyUi();
 	});
 
@@ -1342,10 +1392,15 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 		if (t && engCapabilities.indexOf(t) < 0) engCapabilities.push(t);
 	});
 
+	var effGomem = st.gomemlimit_effective != null ? String(st.gomemlimit_effective).trim() : '';
 	var summaryMetaPills = utils.notNull([
 		E('span', { 'class': 'xui-tag muted', 'title': 'Настроенное предпочтение движка' }, 'Выбор: ' + (draft.engine || 'auto')),
 		engInfo.path ? E('span', { 'class': 'xui-tag addr', 'title': 'Точный путь обнаруженного бинарника' }, engInfo.path) : null,
-		memMb ? E('span', { 'class': 'xui-tag ' + (st.low_ram_effective ? 'warn' : 'direct') }, 'RAM: ' + memMb + ' МБ' + (st.low_ram_effective ? ' · Low-RAM' : '')) : null,
+		memMb ? E('span', { 'class': 'xui-tag ' + (st.low_ram_effective ? 'warn' : 'direct') }, 'RAM: ' + memMb + ' МБ' + (st.low_ram_effective ? ' · Low-RAM (GOGC=20)' : '')) : null,
+		st.gomemlimit_effective != null ? E('span', {
+			'class': 'xui-tag ' + (effGomem ? 'direct' : 'muted'),
+			'title': effGomem ? ('Активный мягкий лимит Go runtime, передаваемый в sing-box: GOMEMLIMIT=' + effGomem) : 'Лимит GOMEMLIMIT отключён (Go GC работает без ограничения)'
+		}, 'GOMEMLIMIT: ' + (effGomem || 'выкл')) : null,
 		E('span', { 'class': 'xui-tag net', 'title': 'Не пересекается с маской 0x0fff0000 шейпера observatory_qos.uc' }, 'fwmark: ' + (st.mark_mask || '0x000000ff') + ' (QoS-safe)'),
 		engCapabilities.length ? E('span', { 'class': 'xui-tag muted', 'title': 'Capabilities / build tags: ' + engCapabilities.join(', ') }, 'Tags: ' + engCapabilities.slice(0, 6).join(' · ') + (engCapabilities.length > 6 ? ' +' + (engCapabilities.length - 6) : '')) : null
 	]);
@@ -1359,15 +1414,15 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 			'engine'
 		),
 		makeSettingRow(
-			'Профиль экономии памяти (64–128 МБ RAM)',
-			'Ограничивает потребление ОЗУ на роутерах с малым объёмом памяти.',
+			'Профиль экономии памяти (Low-RAM, ≤ 128 МБ ОЗУ)',
+			'Включает агрессивный сборщик мусора (GOGC=20) и рекомендует TPROXY на слабых роутерах. Заданный ниже GOMEMLIMIT применяется всегда, независимо от этого профиля.',
 			lowRamSel,
 			'low_ram_mode'
 		),
 		makeSettingRow(
-			'Лимит Go Runtime (GOMEMLIMIT)',
-			'Мягкий предел памяти сборщика мусора Go (например 24MiB или 32MiB).',
-			gomemIn,
+			'Лимит памяти ядра Go (GOMEMLIMIT)',
+			'Мягкий предел ОЗУ для sing-box — действует в любом профиле RAM. Режим auto подбирает лимит по объёму памяти (32MiB ≤128 МБ · 64MiB ≤512 МБ · 96MiB >512 МБ); off отключает лимит. Применяется после «Применить и проверить».',
+			wrapCoreControl(gomemIn, gomemError, gomemChipsHost),
 			'gomemlimit'
 		),
 		makeFlagRow('watchdog_enabled', 'Watchdog авто-перезапуска ядра', 'Контролирует работу процесса sing-box в observatory_d и перезапускает его при сбое.')
@@ -1733,10 +1788,15 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 	geoCustomDirRow = makeSettingRow('Пользовательская директория Geo (geo_custom_dir)', 'Абсолютный путь в /etc/truba_proxy/, /mnt/ или /tmp/truba_proxy/.', geoCustomDirIn, 'geo_custom_dir');
 	geoCustomDirRow.hidden = (draft.geo_storage !== 'custom');
 	var geoSettings = E('div', { 'class': 'xui-form' }, [
-		makeSettingRow('Хранилище Geo-файлов и Rule-Sets (geo_storage)', 'Постоянное хранилище .dat и .srs файлов. При запуске и перезагрузке роутера файлы автоматически загружаются в RAM (/tmp/truba_proxy) для быстрой работы.', geoStorageSel, 'geo_storage'),
+		makeSettingRow(
+			'Хранилище Geo-файлов и Rule-Sets (geo_storage)',
+			'Крупные .dat базы хранятся постоянно и читаются напрямую с диска (только чтение, без износа Flash и без копирования в RAM). В RAM (/tmp/truba_proxy) размещаются только компактные скомпилированные .srs rule-set (~1–2 МБ), подписки и кэш FakeIP.',
+			geoStorageSel,
+			'geo_storage'
+		),
 		geoCustomDirRow
 	]);
-	var geoStorageCollapse = buildSettingsCollapse(ctx, 'geo-storage', 'Хранилище Geo-файлов', geoSettings, true, draft.geo_storage || 'flash', ['geo_storage', 'geo_custom_dir']);
+	var geoStorageCollapse = buildSettingsCollapse(ctx, 'geo-storage', 'Хранилище Geo-файлов', geoSettings, true, geoStorageMetaLabel(draft.geo_storage || 'flash'), ['geo_storage', 'geo_custom_dir']);
 	geoCollapseMetaEl = geoStorageCollapse.querySelector('.xui-collapse-head .xui-tag.muted');
 	container.appendChild(geoStorageCollapse);
 
@@ -1774,7 +1834,8 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 	function validateCoreSettings(focusFirst) {
 		var firstInvalid = null;
 		[
-			{ input: tproxyPortIn, error: tproxyPortError, valid: isValidTcpPort(draft.tproxy_port), message: 'Укажите целый порт от 1 до 65535.' }
+			{ input: tproxyPortIn, error: tproxyPortError, valid: isValidTcpPort(draft.tproxy_port), message: 'Укажите целый порт от 1 до 65535.' },
+			{ input: gomemIn, error: gomemError, valid: isValidGoMemLimit(draft.gomemlimit), message: 'Укажите значение вида 32MiB, 64MiB, 128MiB, auto или off.' }
 		].forEach(function(check) {
 			setCoreFieldError(check.input, check.error, check.valid ? '' : check.message);
 			if (!check.valid && !firstInvalid) firstInvalid = check.input;

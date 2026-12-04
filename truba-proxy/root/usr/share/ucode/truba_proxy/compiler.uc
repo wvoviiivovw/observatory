@@ -314,6 +314,7 @@ function stage_persistent_assets(cfg) {
 	let g = (cfg && cfg.global) ? cfg.global : {};
 	let warnings = [];
 	let geo_staged = 0;
+	let geo_ram_freed = 0;
 	let rs_staged = 0;
 	let subs_staged = 0;
 	ensure_dir(RUN_DIR);
@@ -321,21 +322,23 @@ function stage_persistent_assets(cfg) {
 	ensure_dir(RS_DIR);
 	ensure_dir(SUBS_DIR);
 
-	// 1. Stage configured & built-in Geo (.dat) assets from persistent storage into RAM
+	// 1. Geo (.dat) assets stay on persistent storage (read-only during compile/inspect — zero RAM duplication).
+	// Reclaim any legacy .dat duplicates left in RAM tmpfs, and only stage small non-.dat geo files (.srs/.lst/.txt/.json).
 	let merged = merge_geo_assets(g, (cfg && cfg.geo_assets) ? cfg.geo_assets : []);
-	let staged_geo_names = {};
 	for (let i = 0; i < length(merged); i++) {
 		let a = merged[i];
 		if (!a || !a.persist_path || a.persist_path == '' || !a.ram_path || a.persist_path == a.ram_path)
 			continue;
 		if (!fs.access(a.persist_path, 'r'))
 			continue;
-		let sr = stage_file_to_ram(a.persist_path, a.ram_path, 8192);
-		staged_geo_names[a.filename || ''] = true;
-		if (sr.staged)
-			geo_staged++;
-		else if (sr.warning)
-			push(warnings, 'geo ' + (a.filename || a.id) + ': ' + sr.warning);
+		if (match(a.ram_path, /\.dat$/i)) {
+			if (fs.access(a.ram_path, 'r')) {
+				try {
+					if (fs.unlink(a.ram_path) == true)
+						geo_ram_freed++;
+				} catch (e) {}
+			}
+		}
 	}
 	let persist_geo = resolve_persist_geo_dir(g);
 	if (persist_geo && persist_geo != RAM_GEO_DIR && fs.access(persist_geo, 'r')) {
@@ -343,7 +346,17 @@ function stage_persistent_assets(cfg) {
 		try { entries = fs.lsdir(persist_geo); } catch (e) { entries = null; }
 		for (let i = 0; entries && i < length(entries); i++) {
 			let fn = entries[i];
-			if (staged_geo_names[fn] || !match(fn, /\.(dat|srs|lst|txt|json)$/i))
+			if (match(fn, /\.dat$/i)) {
+				let ram_dup = RAM_GEO_DIR + '/' + fn;
+				if (fs.access(ram_dup, 'r')) {
+					try {
+						if (fs.unlink(ram_dup) == true)
+							geo_ram_freed++;
+					} catch (e) {}
+				}
+				continue;
+			}
+			if (!match(fn, /\.(srs|lst|txt|json)$/i))
 				continue;
 			let sr = stage_file_to_ram(persist_geo + '/' + fn, RAM_GEO_DIR + '/' + fn, 8192);
 			if (sr.staged)
@@ -390,7 +403,7 @@ function stage_persistent_assets(cfg) {
 		stage_file_to_ram(persist_cache_db, ram_cache_db, 2048);
 	}
 
-	return { ok: true, geo_staged: geo_staged, rs_staged: rs_staged, subs_staged: subs_staged, warnings: warnings };
+	return { ok: true, geo_staged: geo_staged, geo_ram_freed: geo_ram_freed, rs_staged: rs_staged, subs_staged: subs_staged, warnings: warnings };
 }
 
 function resolve_geo_file_path(cfg, filename) {
@@ -400,21 +413,17 @@ function resolve_geo_file_path(cfg, filename) {
 	for (let i = 0; i < length(merged); i++) {
 		let a = merged[i];
 		if (lc(a.filename || '') == lf || lc(a.name || '') == lf || lc(a.id || '') == lf) {
-			if (a.persist_path && a.persist_path != '' && fs.access(a.persist_path, 'r')) {
-				let sr = stage_file_to_ram(a.persist_path, a.ram_path, 8192);
-				return sr.path;
-			}
+			if (a.persist_path && a.persist_path != '' && fs.access(a.persist_path, 'r'))
+				return a.persist_path;
 			if (a.ram_path && fs.access(a.ram_path, 'r'))
 				return a.ram_path;
-			return a.ram_path || a.local_path;
+			return a.persist_path || a.local_path || a.ram_path;
 		}
 	}
 	let persist_geo = resolve_persist_geo_dir(g);
 	let ram_cand = RAM_GEO_DIR + '/' + filename;
-	if (persist_geo && fs.access(persist_geo + '/' + filename, 'r')) {
-		let sr = stage_file_to_ram(persist_geo + '/' + filename, ram_cand, 8192);
-		return sr.path;
-	}
+	if (persist_geo && fs.access(persist_geo + '/' + filename, 'r'))
+		return persist_geo + '/' + filename;
 	if (fs.access(ram_cand, 'r'))
 		return ram_cand;
 	return resolve_geo_dir(g) + '/' + filename;
@@ -852,7 +861,7 @@ function prepare_rulesets(cfg, ctx, force, target_id, on_progress, offline_boot)
 			let geo_path = null;
 			if (asset) {
 				if (asset.persist_path && asset.persist_path != '' && fs.access(asset.persist_path, 'r')) {
-					geo_path = stage_file_to_ram(asset.persist_path, asset.ram_path, 8192).path;
+					geo_path = asset.persist_path;
 				} else if (asset.ram_path && fs.access(asset.ram_path, 'r')) {
 					geo_path = asset.ram_path;
 				} else {
