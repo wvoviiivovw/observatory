@@ -13,7 +13,7 @@ define Package/observatory-daemon
   SECTION:=net
   CATEGORY:=Network
   TITLE:=Native C++20 WebSocket & telemetry daemon for luci-app-observatory
-  DEPENDS:=+libstdcpp +libubus +libubox +libblobmsg-json
+  DEPENDS:=+libstdcpp +libubus +libubox +libblobmsg-json +(mips||mipsel):libatomic
 endef
 
 define Package/observatory-daemon/description
@@ -39,7 +39,7 @@ define Build/Compile
 		USE_LIBUBUS=1 \
 		NO_STRIP=1 \
 		TARGET_CXXFLAGS="$(TARGET_CXXFLAGS) $(TARGET_CPPFLAGS)" \
-		TARGET_LDFLAGS="$(TARGET_LDFLAGS)"
+		TARGET_LDFLAGS="$(TARGET_LDFLAGS) $(if $(CONFIG_mips)$(CONFIG_mipsel),-latomic)"
 endef
 
 define Package/observatory-daemon/install
