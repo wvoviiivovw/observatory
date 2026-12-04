@@ -58,7 +58,7 @@ function notifyError(prefix, err, helpers) {
 
 function refreshConfig(helpers) {
 	if (helpers && typeof helpers.fetchTrubaConfig === 'function')
-		return Promise.resolve(helpers.fetchTrubaConfig(true));
+		return Promise.resolve(helpers.fetchTrubaConfig(true, { forceRender: true }));
 	return Promise.resolve(null);
 }
 

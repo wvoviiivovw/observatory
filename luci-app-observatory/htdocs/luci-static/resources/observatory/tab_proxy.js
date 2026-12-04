@@ -797,9 +797,15 @@ return baseclass.extend({
 					if (curSub === 'overview') {
 						if (ctx.state.proxyData) updateProxyInPlace(ctx.contentEl, ctx.state.proxyData);
 					} else if (curSub !== 'logs') {
-						var allowInteractive = !hadConfig || !!opts.forceRender;
-						if (canBackgroundRenderSubPanel({ allowInteractive: allowInteractive }))
+						var subHost = getSubPanelHost();
+						var forceNow = !!opts.forceRender || (!!force && (!isInteractiveFormSubTab(curSub) || !isFormControlFocused(subHost)));
+						if (forceNow) {
+							ctx.state._proxySubpanelRenderDeferred = false;
 							renderSubTabPanel();
+						} else if (canBackgroundRenderSubPanel({ allowInteractive: !hadConfig })) {
+							ctx.state._proxySubpanelRenderDeferred = false;
+							renderSubTabPanel();
+						}
 					}
 				}
 				return res;
