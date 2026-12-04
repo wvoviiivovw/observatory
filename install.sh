@@ -78,13 +78,19 @@ fi
 
 # Detect HTTP downloader available on BusyBox/OpenWrt
 DL_TOOL=""
-if command -v curl >/dev/null 2>&1; then
-	DL_TOOL="curl"
-elif command -v uclient-fetch >/dev/null 2>&1; then
-	DL_TOOL="uclient-fetch"
-elif command -v wget >/dev/null 2>&1; then
-	DL_TOOL="wget"
-else
+detect_dl_tool() {
+	if command -v curl >/dev/null 2>&1; then
+		DL_TOOL="curl"
+	elif command -v uclient-fetch >/dev/null 2>&1; then
+		DL_TOOL="uclient-fetch"
+	elif command -v wget >/dev/null 2>&1; then
+		DL_TOOL="wget"
+	else
+		DL_TOOL=""
+	fi
+}
+detect_dl_tool
+if [ -z "$DL_TOOL" ]; then
 	err "No downloader found (need curl, uclient-fetch, or wget)."
 	exit 1
 fi
@@ -92,8 +98,8 @@ fi
 fetch_stdout() {
 	url="$1"
 	case "$DL_TOOL" in
-		curl)          curl -fsSL --connect-timeout 15 --max-time 60 "$url" ;;
-		uclient-fetch) uclient-fetch -qO- "$url" ;;
+		curl)          curl -fsSL --retry 2 --retry-delay 2 --connect-timeout 15 --max-time 60 "$url" ;;
+		uclient-fetch) uclient-fetch -T 20 -qO- "$url" ;;
 		wget)          wget -qO- "$url" ;;
 	esac
 }
@@ -102,8 +108,8 @@ fetch_file() {
 	url="$1"
 	dest="$2"
 	case "$DL_TOOL" in
-		curl)          curl -fsSL --connect-timeout 15 --max-time 180 -o "$dest" "$url" ;;
-		uclient-fetch) uclient-fetch -qO "$dest" "$url" ;;
+		curl)          curl -fsSL --retry 2 --retry-delay 2 --connect-timeout 15 --max-time 180 -o "$dest" "$url" ;;
+		uclient-fetch) uclient-fetch -T 30 -qO "$dest" "$url" ;;
 		wget)          wget -qO "$dest" "$url" ;;
 	esac
 }
@@ -205,6 +211,21 @@ printf '    Pkg format : .%s (%s)\n' "$PKG_EXT" "$PKG_MGR"
 printf '    Arch       : %s\n' "$ARCH"
 printf '    truba-proxy: %s\n' "$([ "$WITH_TRUBA" = "1" ] && echo yes || echo no)"
 printf '    Keep config: %s\n' "$([ "$KEEP_CONFIG" = "1" ] && echo yes || echo no)"
+
+# OpenWrt's BusyBox uclient-fetch (and its wget symlink) stalls on GitHub Releases
+# long (~1 KB) 302 redirect Location headers. Install curl automatically when fetching
+# from GitHub Releases on stock OpenWrt so downloads succeed reliably.
+if [ "$DL_TOOL" != "curl" ] && [ -z "$BASE_URL_OVERRIDE" ]; then
+	log "Installing curl for reliable GitHub Releases redirects..."
+	if [ "$PKG_MGR" = "apk" ]; then
+		apk update >/dev/null 2>&1 || true
+		apk add --no-interactive curl >/dev/null 2>&1 || warn "Could not auto-install curl; falling back to ${DL_TOOL}."
+	else
+		opkg update >/dev/null 2>&1 || true
+		opkg install curl >/dev/null 2>&1 || warn "Could not auto-install curl; falling back to ${DL_TOOL}."
+	fi
+	detect_dl_tool
+fi
 
 # Resolve release assets via GitHub Releases API (or custom mirror URL)
 ASSETS_FILE="$WORK_DIR/assets.txt"
