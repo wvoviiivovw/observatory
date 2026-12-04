@@ -291,7 +291,7 @@ if [ -n "$SUMS_URL" ] && command -v sha256sum >/dev/null 2>&1; then
 		log "Verifying SHA-256 checksums..."
 		for f in $PKG_LIST; do
 			bn="$(basename "$f")"
-			expected="$(awk -v name="$bn" '$2 == name || $2 ~ ("/" name "$") { print $1; exit }' "$WORK_DIR/SHA256SUMS")"
+			expected="$(awk -v name="$bn" -v arch="$ARCH" '$2 == name || $2 == (arch "/" name) || $2 == ("all/" name) { print $1; exit }' "$WORK_DIR/SHA256SUMS")"
 			if [ -n "$expected" ]; then
 				actual="$(sha256sum "$f" | awk '{print $1}')"
 				if [ "$actual" != "$expected" ]; then
