@@ -298,7 +298,7 @@ cmd_up() {
 	echo "✅ OpenWrt ${OPENWRT_VER} lab VM is UP (PID $(cat "${PID_FILE}"))"
 	echo "   SSH      : ./lab_openwrt.sh ssh   (or ssh -i ${SSH_KEY} -p ${SSH_PORT} root@127.0.0.1)"
 	echo "   LuCI     : http://127.0.0.1:${LUCI_PORT}/  (user: root / pass: ${ROOT_PASS})"
-	echo "   Lite UI  : http://127.0.0.1:${DAEMON_PORT}/"
+	echo "   Daemon   : http://127.0.0.1:${DAEMON_PORT}/api/health"
 	echo "   Clash UI : http://127.0.0.1:${CLASH_PORT}/ui/"
 }
 
@@ -390,7 +390,7 @@ REMOTE_EOF
 
 	echo "✅ Deployed to local OpenWrt VM."
 	echo "   LuCI    : http://127.0.0.1:${LUCI_PORT}/  (root / ${ROOT_PASS})"
-	echo "   Lite UI : http://127.0.0.1:${DAEMON_PORT}/"
+	echo "   Daemon  : http://127.0.0.1:${DAEMON_PORT}/api/health"
 }
 
 cmd_sync() {
@@ -399,7 +399,6 @@ cmd_sync() {
 	tar -C "${SCRIPT_DIR}" -cf - \
 		luci-app-observatory/htdocs/luci-static/resources/observatory \
 		luci-app-observatory/htdocs/luci-static/resources/view/observatory \
-		luci-app-observatory/htdocs/observatory \
 		luci-app-observatory/root/usr/share/rpcd/ucode/observatory.uc \
 		luci-app-observatory/root/usr/share/rpcd/acl.d/luci-app-observatory.json \
 		luci-app-observatory/root/usr/share/ucode/observatory \
@@ -414,7 +413,6 @@ cmd_sync() {
 			tar -xf - -C /tmp/_sync
 			cp -rf /tmp/_sync/luci-app-observatory/htdocs/luci-static/resources/observatory/* /www/luci-static/resources/observatory/
 			cp -rf /tmp/_sync/luci-app-observatory/htdocs/luci-static/resources/view/observatory/* /www/luci-static/resources/view/observatory/
-			cp -rf /tmp/_sync/luci-app-observatory/htdocs/observatory/* /www/observatory/
 			cp -f /tmp/_sync/luci-app-observatory/root/usr/share/rpcd/ucode/observatory.uc /usr/share/rpcd/ucode/observatory.uc
 			cp -f /tmp/_sync/luci-app-observatory/root/usr/share/rpcd/acl.d/luci-app-observatory.json /usr/share/rpcd/acl.d/luci-app-observatory.json
 			cp -rf /tmp/_sync/luci-app-observatory/root/usr/share/ucode/observatory/* /usr/share/ucode/observatory/
@@ -470,7 +468,7 @@ cmd_status() {
 		echo "Status   : RUNNING (PID $(cat "${PID_FILE}"))"
 		echo "SSH      : 127.0.0.1:${SSH_PORT}"
 		echo "LuCI     : http://127.0.0.1:${LUCI_PORT}/ (root / ${ROOT_PASS})"
-		echo "Lite UI  : http://127.0.0.1:${DAEMON_PORT}/"
+		echo "Daemon   : http://127.0.0.1:${DAEMON_PORT}/api/health"
 		echo "Clash UI : http://127.0.0.1:${CLASH_PORT}/ui/"
 		if ssh_ready; then
 			echo "Packages :"

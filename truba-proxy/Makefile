@@ -14,7 +14,7 @@ define Package/truba-proxy
   SUBMENU:=Routing and Redirection
   TITLE:=Router proxy orchestrator (sing-box TUN/TPROXY & routing manager)
   PKGARCH:=all
-  DEPENDS:=+ucode +ucode-mod-fs +ucode-mod-uci +rpcd-mod-ucode +kmod-nft-tproxy +kmod-nft-socket
+  DEPENDS:=+ucode +ucode-mod-fs +ucode-mod-uci +rpcd-mod-ucode +kmod-nft-tproxy +kmod-nft-socket +kmod-tun
 endef
 
 define Package/truba-proxy/description

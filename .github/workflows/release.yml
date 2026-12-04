@@ -1,0 +1,136 @@
+name: Build & Publish OpenWrt Packages
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Release tag name (e.g. v2.1.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk-2512:
+    name: OpenWrt 25.12 (.apk) — ${{ matrix.arch }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch:
+          - aarch64_cortex-a53
+          - aarch64_cortex-a72
+          - aarch64_cortex-a76
+          - aarch64_generic
+          - x86_64
+          - arm_cortex-a7_neon-vfpv4
+          - arm_cortex-a9_vfpv3-d16
+          - arm_cortex-a15_neon-vfpv4
+          - mipsel_24kc
+          - mips_24kc
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build .apk for ${{ matrix.arch }}
+        run: |
+          chmod +x build_packages.sh packaging/docker/build_sdk.sh
+          ./build_packages.sh --arch "${{ matrix.arch }}" --tag openwrt-25.12 --out dist/packages
+
+      - name: Stage flat release assets (.apk)
+        run: |
+          mkdir -p release-assets
+          arch="${{ matrix.arch }}"
+          for f in dist/packages/"${arch}"/observatory-daemon-*.apk; do
+            [ -f "$f" ] || continue
+            base="$(basename "$f" .apk)"
+            cp "$f" "release-assets/${base}-${arch}.apk"
+          done
+          if [ "${arch}" = "aarch64_cortex-a53" ]; then
+            for f in dist/packages/all/luci-app-observatory-*.apk dist/packages/all/truba-proxy-*.apk; do
+              [ -f "$f" ] || continue
+              base="$(basename "$f" .apk)"
+              cp "$f" "release-assets/${base}-all.apk"
+            done
+          fi
+          ls -lh release-assets/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk-${{ matrix.arch }}
+          path: release-assets/*.apk
+
+  build-ipk-2410:
+    name: OpenWrt 24.10 (.ipk) — ${{ matrix.arch }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch:
+          - aarch64_cortex-a53
+          - aarch64_cortex-a72
+          - aarch64_generic
+          - x86_64
+          - arm_cortex-a7_neon-vfpv4
+          - mipsel_24kc
+          - mips_24kc
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build .ipk for ${{ matrix.arch }}
+        run: |
+          chmod +x build_packages.sh packaging/docker/build_sdk.sh
+          ./build_packages.sh --arch "${{ matrix.arch }}" --tag openwrt-24.10 --out dist/packages
+
+      - name: Stage flat release assets (.ipk)
+        run: |
+          mkdir -p release-assets
+          arch="${{ matrix.arch }}"
+          for f in dist/packages/"${arch}"/observatory-daemon*.ipk; do
+            [ -f "$f" ] || continue
+            cp "$f" "release-assets/$(basename "$f")"
+          done
+          if [ "${arch}" = "aarch64_cortex-a53" ]; then
+            for f in dist/packages/all/luci-app-observatory*.ipk dist/packages/all/truba-proxy*.ipk; do
+              [ -f "$f" ] || continue
+              cp "$f" "release-assets/$(basename "$f")"
+            done
+          fi
+          ls -lh release-assets/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ipk-${{ matrix.arch }}
+          path: release-assets/*.ipk
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-apk-2512, build-ipk-2410]
+    if: always() && (needs.build-apk-2512.result == 'success' || needs.build-ipk-2410.result == 'success')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: all-artifacts
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS
+        run: |
+          cd all-artifacts
+          if ls *.apk >/dev/null 2>&1; then
+            sha256sum *.apk | LC_ALL=C sort > SHA256SUMS-apk.txt
+          fi
+          if ls *.ipk >/dev/null 2>&1; then
+            sha256sum *.ipk | LC_ALL=C sort > SHA256SUMS-ipk.txt
+          fi
+          ls -lh
+
+      - name: Publish Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag_name || github.ref_name }}
+          generate_release_notes: true
+          files: all-artifacts/*

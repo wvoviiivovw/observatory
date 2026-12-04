@@ -1142,17 +1142,6 @@ var luciRelEl = E('span', {}, '— LuCI');
 var luciSysEl = E('span', { 'class': 'hide-m', 'id': 'obs-luci-sys' }, '');
 var luciClockEl = E('span', { 'id': 'obs-luci-clock', 'class': 'obs-mono' }, '--:--:--');
 
-var transportBadge = E('span', { 'class': 'sm-badge muted sm-mono', 'style': 'display:none;' }, '');
-
-var proxyBadge = E('span', {
-			'class': 'sm-badge ok sm-mono sm-clickable',
-			'style': 'display:none;',
-			'title': 'Открыть вкладку Proxy / Тунелирование',
-			'click': function() {
-				switchTab('proxy');
-			}
-		}, '');
-
 function setButtonIconLabel(btn, iconName, label) {
 			if (!btn || (btn._obsIconName === iconName && btn._obsIconLabel === label)) return;
 			btn._obsIconName = iconName;
@@ -1390,8 +1379,6 @@ var luciBarEl = E('div', { 'class': 'obs-luci-bar' }, [
 			E('div', { 'class': 'obs-luci-right' }, [
 				E('div', { 'class': 'obs-shell-status' }, [
 					luciSysEl,
-					transportBadge,
-					proxyBadge,
 					luciClockEl
 				]),
 				shellActionsEl
@@ -1414,9 +1401,7 @@ var radarSvgEl = svgEl('svg', { 'class': 'obs-radar', 'viewBox': '0 0 46 46', 'a
 			svgEl('circle', { cx: 23, cy: 23, r: 2, style: 'fill:var(--obs-cyan)' })
 		]);
 
-var liveBadgeTextEl = E('span', {}, 'LIVE');
-var liveBadgeEl = E('span', { 'id': 'obs-live-badge', 'class': 'obs-live-badge' }, [E('i'), liveBadgeTextEl]);
-var headerSubEl = E('div', { 'class': 'sub' }, 'сетевая обсерватория · luci-app-observatory · conntrack + dnsmasq');
+var headerSubEl = E('div', { 'class': 'sub' }, 'luci-app-observatory · v2.0');
 
 var hsUptimeEl = E('span', { 'class': 'v up', 'id': 'obs-hs-uptime' }, '—');
 var hsLoadEl = E('span', { 'class': 'v', 'id': 'obs-hs-load' }, '—');
@@ -1427,7 +1412,7 @@ var appHeaderEl = E('div', { 'class': 'obs-app-header', 'id': 'obs-top', 'role':
 			E('div', { 'class': 'obs-brand' }, [
 				radarSvgEl,
 				E('div', {}, [
-					E('h1', {}, ['Observatory', ' ', liveBadgeEl]),
+					E('h1', {}, 'Observatory'),
 					headerSubEl
 				])
 			]),
@@ -1762,6 +1747,9 @@ root.appendChild(shortcutBackdropEl);
 		ctx.scheduleGraphRedraw = modTopology.scheduleGraphRedraw;
 		ctx.drawSankey = modTopology.drawSankey;
 		ctx.renderTab = renderTab;
+		ctx.hasFocusedFormControl = hasFocusedFormControl;
+		ctx.isFormControlFocused = hasFocusedFormControl;
+		ctx.hasOpenModal = hasOpenModal;
 		ctx.switchTab = switchTab;
 		ctx.openSettingsPackages = function() {
 			state.settingsFocusPackages = true;
@@ -1827,6 +1815,7 @@ root.appendChild(shortcutBackdropEl);
 		ctx.updateTopologyInPlace = modTopology.updateTopologyInPlace;
 		ctx.updateInspectorInPlace = modTopology.updateInspectorInPlace;
 		ctx.updateSettingsInPlace = modSettings.updateSettingsInPlace;
+		ctx.updateSettingsLiveInPlace = modSettings.updateSettingsLiveInPlace;
 		ctx.stopGraphAnim = modTopology.stopGraphAnim;
 		ctx.buildDashboardTab = modDashboard.buildDashboardTab;
 		ctx.buildTopologyTab = modTopology.buildTopologyTab;
@@ -2650,26 +2639,12 @@ function updateTopbar() {
 				hsMemEl.textContent = memTotalMb > 0 ? (memUsedMb + ' / ' + memTotalMb + ' МБ') : (memPct + '%');
 				hsMemEl.className = 'v ' + (memPct >= 88 ? 'crit' : (memPct >= 75 ? 'warn' : 'up'));
 
-				var ebpfFlag = ((snap && snap.diagnostics && snap.diagnostics.ebpf_active) || (snap && snap.perf && snap.perf.ebpf_active)) ? 'eBPF + ' : '';
-				var daemonFlag = (ds && (ds.wsOpen || ds.active)) ? ' · observatory_d' : '';
-				headerSubEl.textContent = 'сетевая обсерватория · luci-app-observatory · v2.0 · ' + ebpfFlag + 'conntrack + dnsmasq' + daemonFlag;
-
-				var csTop = r.clash_status || (snap && snap.diagnostics && snap.diagnostics.clash_status) || (state.proxyData && state.proxyData.status) || null;
-				if (csTop && (csTop.detected || csTop.reachable)) {
-					proxyBadge.style.display = '';
-					proxyBadge.className = (csTop.reachable && csTop.auth_ok !== false)
-						? 'sm-badge ok sm-mono sm-clickable'
-						: (csTop.reachable && csTop.auth_ok === false ? 'sm-badge err sm-mono sm-clickable' : 'sm-badge warn sm-mono sm-clickable');
-					proxyBadge.textContent = 'Proxy: ' + (csTop.engine || csTop.pkg || 'Clash') + (csTop.reachable ? (csTop.auth_ok === false ? ' (401)' : (csTop.mode ? ' · ' + csTop.mode : ' · OK')) : ' (offline)');
-				} else {
-					proxyBadge.style.display = 'none';
-				}
+				headerSubEl.textContent = 'luci-app-observatory · v2.0';
 			} else {
 				hsUptimeEl.textContent = '—';
 				hsLoadEl.textContent = '—';
 				hsWanEl.textContent = 'подключение...';
 				hsWanEl.className = 'v warn';
-				proxyBadge.style.display = 'none';
 			}
 
 			// Tab counter badges
@@ -2679,47 +2654,9 @@ function updateTopbar() {
 			tabClientsNumEl.textContent = String(cliCnt);
 			tabConnsNumEl.textContent = String(connCnt);
 
-			// Live status pill
-			if (state.paused) {
-				liveBadgeEl.className = 'obs-live-badge paused';
-				liveBadgeTextEl.textContent = 'ПАУЗА';
-			} else if (state.lastError && !snap) {
-				liveBadgeEl.className = 'obs-live-badge err';
-				liveBadgeTextEl.textContent = 'ОФФЛАЙН';
-			} else {
-				liveBadgeEl.className = 'obs-live-badge';
-				liveBadgeTextEl.textContent = 'LIVE';
-			}
-
 			if (ds) {
-				var trMode = ds.wsOpen ? 'ws' : (ds.mode || 'init');
-				if (trMode === 'init') {
-					transportBadge.style.display = 'none';
-				} else {
-					transportBadge.style.display = '';
-					var trErr = ds.wsLastError || ds.lastError || '';
-					if (trMode === 'ws') {
-						transportBadge.className = 'sm-badge ok sm-mono';
-						transportBadge.textContent = 'WS';
-						transportBadge.title = trErr || ('WebSocket (C++ демон :' + ds.port + ')');
-					} else if (trMode === 'http') {
-						transportBadge.className = 'sm-badge ok sm-mono';
-						transportBadge.textContent = 'HTTP';
-						transportBadge.title = trErr || ('HTTP (C++ демон :' + ds.port + ')');
-					} else if (trMode === 'cgi') {
-						transportBadge.className = 'sm-badge info sm-mono';
-						transportBadge.textContent = 'CGI';
-						transportBadge.title = trErr || 'Same-Origin CGI мост';
-					} else {
-						transportBadge.className = 'sm-badge warn sm-mono';
-						transportBadge.textContent = 'RPCD';
-						transportBadge.title = trErr || 'Fallback на ubus rpcd';
-					}
-				}
 				footerMetaEl.textContent = 'транспорт: ' + (ds.wsOpen ? 'WebSocket' : String(ds.mode || 'ubus').toUpperCase()) +
 					(state.lastUpdatedMs ? (' · обновлено ' + utils.fmtTimeClock(state.lastUpdatedMs)) : '');
-			} else {
-				transportBadge.style.display = 'none';
 			}
 
 			if (fsToggleBtn) syncFsToggleBtn();
@@ -2761,6 +2698,8 @@ function updateTopbar() {
 			}
 			updateTickerBar();
 			updateAnomalyStrip();
+			if (state.activeTab === 'settings' && ctx.updateSettingsLiveInPlace)
+				ctx.updateSettingsLiveInPlace();
 		}
 
 function refreshCurrentTabDataOnly(opts) {
@@ -2863,10 +2802,56 @@ function refreshCurrentTabDataOnly(opts) {
 				ctx.fetchProxyData(false);
 				return;
 			}
-			renderTab();
+			renderTab({ background: true });
 		}
 
-function renderTab() {
+var lastSelectInteractEl = null;
+var lastSelectInteractAtMs = 0;
+
+function hasOpenModal() {
+			if (typeof document === 'undefined' || !document.querySelector) return false;
+			var modal = document.querySelector('.xui-modal-backdrop, .obs-fw-modal');
+			return !!(modal && modal.isConnected && !modal.hidden);
+		}
+
+function isFormControlNode(el) {
+			if (!el || typeof el !== 'object') return false;
+			var tag = String(el.tagName || '').toUpperCase();
+			if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT')
+				return true;
+			if (el.isContentEditable)
+				return true;
+			if (typeof el.getAttribute === 'function') {
+				var ce = el.getAttribute('contenteditable');
+				if (ce === '' || ce === 'true' || ce === 'plaintext-only')
+					return true;
+			}
+			return false;
+		}
+
+function hasFocusedFormControl(container) {
+			if (typeof document === 'undefined') return false;
+			var scope = (container && typeof container.contains === 'function') ? container : contentEl;
+			if (!scope) return false;
+			var act = document.activeElement;
+			if (act && scope.contains(act) && isFormControlNode(act))
+				return true;
+			if (lastSelectInteractEl && lastSelectInteractEl.isConnected && scope.contains(lastSelectInteractEl)) {
+				if ((Date.now() - lastSelectInteractAtMs) < 1500)
+					return true;
+			}
+			return false;
+		}
+
+function renderTab(opts) {
+			opts = opts || {};
+			if (opts.background && contentEl && contentEl.childNodes && contentEl.childNodes.length > 0) {
+				if (hasFocusedFormControl(contentEl) || hasOpenModal()) {
+					state._pendingBackgroundRenderTab = true;
+					return;
+				}
+			}
+			state._pendingBackgroundRenderTab = false;
 			ctx.stopGraphAnim();
 			stopChartAnim();
 			contentEl.innerHTML = '';
@@ -3553,7 +3538,7 @@ function fetchFirewallData(force) {
 			if (ctx.updateFirewallInPlace && document.getElementById('sm-fw-body')) {
 				ctx.updateFirewallInPlace(contentEl);
 			} else {
-				renderTab();
+				renderTab({ background: true });
 			}
 		}
 		return state.firewallData;
@@ -3577,9 +3562,9 @@ function fetchLimits() {
 							ctx.updateLimitsInPlace();
 						} else {
 							var formPanel = document.getElementById('sm-limits-form-panel');
-							var hasActiveFocus = formPanel && formPanel.contains(document.activeElement);
+							var hasActiveFocus = (formPanel && formPanel.contains(document.activeElement)) || hasFocusedFormControl(contentEl);
 							if (!ctx.state.limitsFormOpen && !ctx.state.editingRuleId && !ctx.state.prefillLimit && !hasActiveFocus) {
-								renderTab();
+								renderTab({ background: true });
 							}
 						}
 					} else if (state.activeTab === 'dashboard' && state.snapshot) {
@@ -3817,7 +3802,7 @@ function pollOnce(force, userInitiated) {
 					updateTopbar();
 					fetchAlertsIfNeeded(false);
 					if (firstLoad)
-						renderTab();
+						renderTab({ background: true });
 					else
 						refreshCurrentTabDataOnly(userInitiated ? { force: true } : { fromLive: true });
 
@@ -3840,7 +3825,7 @@ function pollOnce(force, userInitiated) {
 						state.lastError = 'Пустой ответ от luci.observatory';
 					}
 					updateTopbar();
-					if (!state.snapshot) renderTab();
+					if (!state.snapshot) renderTab({ background: true });
 					fallbackFetchRouterStatus();
 				}
 				scheduleNext(startedAt);
@@ -3855,7 +3840,7 @@ function pollOnce(force, userInitiated) {
 					state.lastError = err ? err.message : 'Сбой вызова RPC';
 				}
 				updateTopbar();
-				if (!state.snapshot) renderTab();
+				if (!state.snapshot) renderTab({ background: true });
 				fallbackFetchRouterStatus();
 				scheduleNext(startedAt);
 			});
@@ -4152,11 +4137,45 @@ function onStorageThemeChange(ev) {
 			}
 		}
 
+function onDocSelectInteract(ev) {
+			if (!root.isConnected) {
+				if (document.removeEventListener) {
+					document.removeEventListener('pointerdown', onDocSelectInteract, true);
+					document.removeEventListener('mousedown', onDocSelectInteract, true);
+					document.removeEventListener('change', onDocSelectDone, true);
+				}
+				return;
+			}
+			var tgt = ev && ev.target;
+			if (!tgt || !tgt.tagName) return;
+			var selEl = null;
+			if (String(tgt.tagName).toUpperCase() === 'SELECT') selEl = tgt;
+			else if (typeof tgt.closest === 'function') selEl = tgt.closest('select');
+			if (selEl && root.contains(selEl)) {
+				lastSelectInteractEl = selEl;
+				lastSelectInteractAtMs = Date.now();
+			} else if (lastSelectInteractEl && tgt !== lastSelectInteractEl && !lastSelectInteractEl.contains(tgt)) {
+				lastSelectInteractEl = null;
+				lastSelectInteractAtMs = 0;
+			}
+		}
+
+function onDocSelectDone(ev) {
+			if (!root.isConnected) return;
+			var tgt = ev && ev.target;
+			if (tgt && lastSelectInteractEl === tgt) {
+				lastSelectInteractAtMs = 0;
+			}
+		}
+
 if (document.addEventListener) {
 			document.addEventListener('keydown', onDocKeyDown);
 			document.addEventListener('click', onDocClickOutside);
 			document.addEventListener('visibilitychange', onVisibilityChange);
 			document.addEventListener('fullscreenchange', onFullscreenChange);
+			document.addEventListener('pointerdown', onDocSelectInteract, true);
+			document.addEventListener('mousedown', onDocSelectInteract, true);
+			document.addEventListener('change', onDocSelectDone, true);
 		}
 
 if (window.addEventListener) {
@@ -4354,7 +4373,7 @@ if (shellActionsMedia) {
 								applyRingHistory(ringPayload, state.snapshot);
 							}
 							updateTopbar();
-							renderTab();
+							renderTab({ background: true });
 						}
 					}
 				},
@@ -4583,7 +4602,7 @@ if (shellActionsMedia) {
 						if (document.getElementById('sm-dns-body') && ctx.updateDnsInPlace)
 							ctx.updateDnsInPlace();
 						else
-							renderTab();
+							renderTab({ background: true });
 					}
 				},
 				onSlow: function(slow) {
@@ -4677,7 +4696,7 @@ if (shellActionsMedia) {
 					scheduleNext(Date.now());
 					updateTopbar();
 					if (firstSnapFromSlow) {
-						renderTab();
+						renderTab({ background: true });
 						return;
 					}
 					if (state.drawerEntity && ctx.updateEntityDrawerInPlace)
@@ -4702,9 +4721,9 @@ if (shellActionsMedia) {
 								ctx.updateLimitsInPlace();
 							} else {
 								var formPanel = document.getElementById('sm-limits-form-panel');
-								var hasActiveFocus = formPanel && formPanel.contains(document.activeElement);
+								var hasActiveFocus = (formPanel && formPanel.contains(document.activeElement)) || hasFocusedFormControl(contentEl);
 								if (!ctx.state.limitsFormOpen && !ctx.state.editingRuleId && !ctx.state.prefillLimit && !hasActiveFocus) {
-									renderTab();
+									renderTab({ background: true });
 								}
 							}
 						} else if (ctx.updateFirewallInPlace && document.getElementById('sm-fw-body')) {

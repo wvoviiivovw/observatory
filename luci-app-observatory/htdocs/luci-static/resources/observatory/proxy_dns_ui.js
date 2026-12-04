@@ -5,10 +5,21 @@
 'require observatory.utils as utils';
 'require observatory.icons as icons';
 
+var DNS_PROTOCOLS = [
+	{ id: 'doh', short: 'DoH', label: 'DoH / HTTPS', scheme: 'https' },
+	{ id: 'h3', short: 'DoH3', label: 'DoH3 / HTTP/3', scheme: 'h3' },
+	{ id: 'dot', short: 'DoT', label: 'DoT / TLS', scheme: 'tls' },
+	{ id: 'doq', short: 'DoQ', label: 'DoQ / QUIC', scheme: 'quic' },
+	{ id: 'tcp', short: 'TCP', label: 'TCP DNS', scheme: 'tcp' },
+	{ id: 'udp', short: 'UDP', label: 'UDP DNS', scheme: 'udp' }
+];
+
 var DOH_NORMAL_SERVERS = [
 	{ id: 'quad9', name: 'Quad9', host: 'dns.quad9.net/dns-query', url: 'https://dns.quad9.net/dns-query', bootstrap: '9.9.9.9' },
 	{ id: 'cloudflare', name: 'Cloudflare', host: 'cloudflare-dns.com/dns-query', url: 'https://cloudflare-dns.com/dns-query', bootstrap: '1.1.1.1' },
 	{ id: 'google', name: 'Google', host: 'dns.google/dns-query', url: 'https://dns.google/dns-query', bootstrap: '8.8.8.8' },
+	{ id: 'adguard', name: 'AdGuard', host: 'dns.adguard-dns.com/dns-query', url: 'https://dns.adguard-dns.com/dns-query', bootstrap: '94.140.14.14' },
+	{ id: 'mullvad', name: 'Mullvad', host: 'dns.mullvad.net/dns-query', url: 'https://dns.mullvad.net/dns-query', bootstrap: '194.242.2.2' },
 	{ id: 'yandex', name: 'Яндекс', host: 'common.dot.dns.yandex.net/dns-query', url: 'https://common.dot.dns.yandex.net/dns-query', bootstrap: '77.88.8.8' },
 	{ id: 'yandex_safe', name: 'Яндекс · Защита от угроз', host: 'safe.dot.dns.yandex.net/dns-query', url: 'https://safe.dot.dns.yandex.net/dns-query', bootstrap: '77.88.8.8' },
 	{ id: 'yandex_family', name: 'Яндекс · Семейный фильтр', host: 'family.dot.dns.yandex.net/dns-query', url: 'https://family.dot.dns.yandex.net/dns-query', bootstrap: '77.88.8.8' },
@@ -34,10 +45,23 @@ var DOH_GEO_SERVERS = [
 	{ id: 'quicbest', name: 'quic.best', host: 'w.quic.best/dns-query', url: 'https://w.quic.best/dns-query' }
 ];
 
+var H3_NORMAL_SERVERS = [
+	{ id: 'cloudflare_h3', name: 'Cloudflare', host: 'cloudflare-dns.com/dns-query', url: 'h3://cloudflare-dns.com/dns-query', bootstrap: '1.1.1.1' },
+	{ id: 'google_h3', name: 'Google', host: 'dns.google/dns-query', url: 'h3://dns.google/dns-query', bootstrap: '8.8.8.8' },
+	{ id: 'adguard_h3', name: 'AdGuard', host: 'dns.adguard-dns.com/dns-query', url: 'h3://dns.adguard-dns.com/dns-query', bootstrap: '94.140.14.14' },
+	{ id: 'adguard_unfiltered_h3', name: 'AdGuard · Без фильтра', host: 'unfiltered.adguard-dns.com/dns-query', url: 'h3://unfiltered.adguard-dns.com/dns-query', bootstrap: '94.140.14.14' },
+	{ id: 'quad9_h3', name: 'Quad9', host: 'dns.quad9.net/dns-query', url: 'h3://dns.quad9.net/dns-query', bootstrap: '9.9.9.9' },
+	{ id: 'mullvad_h3', name: 'Mullvad', host: 'dns.mullvad.net/dns-query', url: 'h3://dns.mullvad.net/dns-query', bootstrap: '194.242.2.2' },
+	{ id: 'nextdns_h3', name: 'NextDNS', host: 'dns.nextdns.io/dns-query', url: 'h3://dns.nextdns.io/dns-query', bootstrap: '45.90.28.0' },
+	{ id: 'controld_h3', name: 'Control D', host: 'freedns.controld.com/p0', url: 'h3://freedns.controld.com/p0', bootstrap: '76.76.2.0' }
+];
+
 var DOT_NORMAL_SERVERS = [
 	{ id: 'quad9', name: 'Quad9', host: 'dns.quad9.net:853', url: 'tls://dns.quad9.net', bootstrap: '9.9.9.9' },
 	{ id: 'cloudflare', name: 'Cloudflare', host: '1.1.1.1:853', url: 'tls://1.1.1.1', bootstrap: '1.1.1.1' },
 	{ id: 'google', name: 'Google', host: 'dns.google:853', url: 'tls://dns.google', bootstrap: '8.8.8.8' },
+	{ id: 'adguard_dot', name: 'AdGuard', host: 'dns.adguard-dns.com:853', url: 'tls://dns.adguard-dns.com', bootstrap: '94.140.14.14' },
+	{ id: 'mullvad_dot', name: 'Mullvad', host: 'dns.mullvad.net:853', url: 'tls://dns.mullvad.net', bootstrap: '194.242.2.2' },
 	{ id: 'yandex', name: 'Яндекс', host: 'common.dot.dns.yandex.net:853', url: 'tls://common.dot.dns.yandex.net', bootstrap: '77.88.8.8' },
 	{ id: 'yandex_safe', name: 'Яндекс · Защита от угроз', host: 'safe.dot.dns.yandex.net:853', url: 'tls://safe.dot.dns.yandex.net', bootstrap: '77.88.8.8' },
 	{ id: 'yandex_family', name: 'Яндекс · Семейный фильтр', host: 'family.dot.dns.yandex.net:853', url: 'tls://family.dot.dns.yandex.net', bootstrap: '77.88.8.8' },
@@ -45,17 +69,53 @@ var DOT_NORMAL_SERVERS = [
 	{ id: 'dns4eu', name: 'DNS4EU', host: 'unfiltered.joindns4.eu:853', url: 'tls://unfiltered.joindns4.eu', bootstrap: '86.54.11.100' }
 ];
 
+var DOQ_NORMAL_SERVERS = [
+	{ id: 'adguard_doq', name: 'AdGuard', host: 'dns.adguard-dns.com:853', url: 'quic://dns.adguard-dns.com', bootstrap: '94.140.14.14' },
+	{ id: 'adguard_unfiltered_doq', name: 'AdGuard · Без фильтра', host: 'unfiltered.adguard-dns.com:853', url: 'quic://unfiltered.adguard-dns.com', bootstrap: '94.140.14.14' },
+	{ id: 'adguard_family_doq', name: 'AdGuard · Семейный', host: 'family.adguard-dns.com:853', url: 'quic://family.adguard-dns.com', bootstrap: '94.140.14.15' },
+	{ id: 'nextdns_doq', name: 'NextDNS', host: 'dns.nextdns.io:853', url: 'quic://dns.nextdns.io', bootstrap: '45.90.28.0' },
+	{ id: 'mullvad_doq', name: 'Mullvad', host: 'dns.mullvad.net:853', url: 'quic://dns.mullvad.net', bootstrap: '194.242.2.2' },
+	{ id: 'controld_doq', name: 'Control D', host: 'p0.freedns.controld.com:853', url: 'quic://p0.freedns.controld.com', bootstrap: '76.76.2.0' },
+	{ id: 'dns4eu_doq', name: 'DNS4EU', host: 'unfiltered.joindns4.eu:853', url: 'quic://unfiltered.joindns4.eu', bootstrap: '86.54.11.100' }
+];
+
+var TCP_NORMAL_SERVERS = [
+	{ id: 'cloudflare_tcp', name: 'Cloudflare', host: '1.1.1.1:53', url: 'tcp://1.1.1.1', bootstrap: '1.1.1.1' },
+	{ id: 'google_tcp', name: 'Google', host: '8.8.8.8:53', url: 'tcp://8.8.8.8', bootstrap: '8.8.8.8' },
+	{ id: 'quad9_tcp', name: 'Quad9', host: '9.9.9.9:53', url: 'tcp://9.9.9.9', bootstrap: '9.9.9.9' },
+	{ id: 'adguard_tcp', name: 'AdGuard', host: '94.140.14.14:53', url: 'tcp://94.140.14.14', bootstrap: '94.140.14.14' },
+	{ id: 'yandex_tcp', name: 'Яндекс', host: '77.88.8.8:53', url: 'tcp://77.88.8.8', bootstrap: '77.88.8.8' },
+	{ id: 'controld_tcp', name: 'Control D', host: '76.76.2.0:53', url: 'tcp://76.76.2.0', bootstrap: '76.76.2.0' },
+	{ id: 'dns4eu_tcp', name: 'DNS4EU', host: '86.54.11.100:53', url: 'tcp://86.54.11.100', bootstrap: '86.54.11.100' }
+];
+
 var UDP_NORMAL_SERVERS = [
 	{ id: 'quad9', name: 'Quad9', host: '9.9.9.9', url: 'udp://9.9.9.9', bootstrap: '9.9.9.9' },
 	{ id: 'cloudflare', name: 'Cloudflare', host: '1.1.1.1', url: 'udp://1.1.1.1', bootstrap: '1.1.1.1' },
 	{ id: 'google', name: 'Google', host: '8.8.8.8', url: 'udp://8.8.8.8', bootstrap: '8.8.8.8' },
+	{ id: 'adguard_udp', name: 'AdGuard', host: '94.140.14.14', url: 'udp://94.140.14.14', bootstrap: '94.140.14.14' },
 	{ id: 'yandex', name: 'Яндекс', host: '77.88.8.8', url: 'udp://77.88.8.8', bootstrap: '77.88.8.8' },
 	{ id: 'yandex_safe', name: 'Яндекс · Защита от угроз', host: '77.88.8.88', url: 'udp://77.88.8.88', bootstrap: '77.88.8.8' },
 	{ id: 'yandex_family', name: 'Яндекс · Семейный фильтр', host: '77.88.8.7', url: 'udp://77.88.8.7', bootstrap: '77.88.8.8' },
 	{ id: 'dns4eu', name: 'DNS4EU', host: '86.54.11.100', url: 'udp://86.54.11.100', bootstrap: '86.54.11.100' }
 ];
 
+var FALLBACK_PRESETS = [
+	{ label: 'Cloudflare DoT', url: 'tls://1.1.1.1' },
+	{ label: 'Google DoH', url: 'https://dns.google/dns-query' },
+	{ label: 'Quad9 DoH', url: 'https://dns.quad9.net/dns-query' },
+	{ label: '8.8.8.8 UDP', url: 'udp://8.8.8.8' }
+];
+
 var FAKEIP_PRESETS = ['198.18.0.0/15', '198.20.0.0/15', '198.22.0.0/15'];
+
+var CACHE_CAPACITY_OPTIONS = [
+	{ value: '0', label: 'Авто (по умолчанию)' },
+	{ value: '4096', label: '4 096 записей' },
+	{ value: '8192', label: '8 192 записи' },
+	{ value: '16384', label: '16 384 записи' },
+	{ value: '32768', label: '32 768 записей' }
+];
 
 function isFlagOn(v, defVal) {
 	if (v === undefined || v === null || v === '') return !!defVal;
@@ -68,35 +128,212 @@ function asArray(v) {
 	return String(v).split(/[\n,;]+/).map(function(x) { return x.trim(); }).filter(Boolean);
 }
 
+function isValidIpv4(ip) {
+	var s = String(ip || '').trim();
+	var parts = s.split('.');
+	if (parts.length !== 4) return false;
+	for (var i = 0; i < 4; i++) {
+		if (!/^\d{1,3}$/.test(parts[i])) return false;
+		var n = Number(parts[i]);
+		if (n < 0 || n > 255) return false;
+	}
+	return true;
+}
+
+function isValidIpv6(ip) {
+	var s = String(ip || '').trim();
+	if (!s || s.indexOf(':') < 0 || s.indexOf(':::') >= 0) return false;
+	var halves = s.split('::');
+	if (halves.length > 2) return false;
+	var groups = 0;
+	for (var h = 0; h < halves.length; h++) {
+		if (halves[h] === '') continue;
+		var segs = halves[h].split(':');
+		for (var i = 0; i < segs.length; i++) {
+			if (i === segs.length - 1 && h === halves.length - 1 && segs[i].indexOf('.') >= 0) {
+				if (!isValidIpv4(segs[i])) return false;
+				groups += 2;
+			} else {
+				if (!/^[0-9a-fA-F]{1,4}$/.test(segs[i])) return false;
+				groups += 1;
+			}
+		}
+	}
+	return halves.length === 2 ? groups <= 7 : groups === 8;
+}
+
+function isValidIp(ip) {
+	return isValidIpv4(ip) || isValidIpv6(ip);
+}
+
+function isValidIpv4Cidr(cidr) {
+	var s = String(cidr || '').trim();
+	var idx = s.indexOf('/');
+	if (idx <= 0) return false;
+	var ip = s.slice(0, idx);
+	var pfx = s.slice(idx + 1);
+	if (!isValidIpv4(ip) || !/^\d{1,2}$/.test(pfx)) return false;
+	var n = Number(pfx);
+	return n >= 0 && n <= 32;
+}
+
+function isValidIpv6Cidr(cidr) {
+	var s = String(cidr || '').trim();
+	var idx = s.indexOf('/');
+	if (idx <= 0) return false;
+	var ip = s.slice(0, idx);
+	var pfx = s.slice(idx + 1);
+	if (!isValidIpv6(ip) || !/^\d{1,3}$/.test(pfx)) return false;
+	var n = Number(pfx);
+	return n >= 0 && n <= 128;
+}
+
+function isValidCidrOrIp(val) {
+	var s = String(val || '').trim();
+	return isValidIp(s) || isValidIpv4Cidr(s) || isValidIpv6Cidr(s);
+}
+
+function isValidHostname(host) {
+	var s = String(host || '').trim();
+	if (!s || s.length > 253) return false;
+	return /^[a-zA-Z0-9](?:[a-zA-Z0-9_-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9_-]{0,61}[a-zA-Z0-9])?)*$/.test(s);
+}
+
+function normalizeProtoId(raw) {
+	var p = String(raw || 'doh').trim().toLowerCase();
+	if (p === 'https' || p === 'http') return 'doh';
+	if (p === 'tls') return 'dot';
+	if (p === 'quic') return 'doq';
+	if (p === 'doh' || p === 'h3' || p === 'dot' || p === 'doq' || p === 'tcp' || p === 'udp') return p;
+	return 'doh';
+}
+
+function getProtoMeta(proto) {
+	var id = normalizeProtoId(proto);
+	for (var i = 0; i < DNS_PROTOCOLS.length; i++) {
+		if (DNS_PROTOCOLS[i].id === id) return DNS_PROTOCOLS[i];
+	}
+	return DNS_PROTOCOLS[0];
+}
+
 function normalizeServerUrl(raw, proto) {
 	var s = String(raw || '').trim();
 	if (!s) return '';
-	if (proto === 'doh') {
+	var p = normalizeProtoId(proto);
+	if (p === 'doh') {
 		if (/^https?:\/\//i.test(s)) return s;
-		if (s.indexOf('/') >= 0) return 'https://' + s.replace(/^\/+/, '');
-		return 'https://' + s + '/dns-query';
+		var strippedDoh = s.replace(/^[a-z0-9]+:\/\//i, '');
+		if (strippedDoh.indexOf('/') >= 0) return 'https://' + strippedDoh.replace(/^\/+/, '');
+		return 'https://' + strippedDoh + '/dns-query';
 	}
-	if (proto === 'dot') {
-		if (/^tls:\/\//i.test(s)) return s;
-		return 'tls://' + s.replace(/^[a-z]+:\/\//i, '');
+	if (p === 'h3') {
+		if (/^h3:\/\//i.test(s)) {
+			var restH3 = s.slice(5);
+			if (restH3.indexOf('/') < 0) return s + '/dns-query';
+			return s;
+		}
+		var strippedH3 = s.replace(/^[a-z0-9]+:\/\//i, '');
+		if (strippedH3.indexOf('/') >= 0) return 'h3://' + strippedH3.replace(/^\/+/, '');
+		return 'h3://' + strippedH3 + '/dns-query';
 	}
-	if (/^udp:\/\//i.test(s)) return s;
-	return 'udp://' + s.replace(/^[a-z]+:\/\//i, '');
+	var bare = s.replace(/^[a-z0-9]+:\/\//i, '').replace(/\/.*$/, '');
+	if (!bare) return '';
+	if (isValidIpv6(bare)) bare = '[' + bare + ']';
+	if (p === 'dot') return 'tls://' + bare;
+	if (p === 'doq') return 'quic://' + bare;
+	if (p === 'tcp') return 'tcp://' + bare;
+	return 'udp://' + bare;
+}
+
+function normalizeFallbackUrl(raw, defaultProto) {
+	var s = String(raw || '').trim();
+	if (!s) return '';
+	if (/^(https?|h3|tls|quic|tcp|udp):\/\//i.test(s)) {
+		if (/^h3:\/\//i.test(s) && s.slice(5).indexOf('/') < 0)
+			return s + '/dns-query';
+		return s;
+	}
+	if (isValidIp(s)) {
+		return 'udp://' + (isValidIpv6(s) ? ('[' + s + ']') : s);
+	}
+	return normalizeServerUrl(s, defaultProto || 'doh');
+}
+
+function validateServerUrl(url, expectedProto) {
+	var s = String(url || '').trim();
+	var m = s.match(/^([a-z0-9]+):\/\/(\[[0-9a-fA-F:]+\]|[^\/:\s]+)(?::(\d{1,5}))?(\/[^\s]*)?$/i);
+	if (!m) return { ok: false, error: 'Некорректный формат адреса DNS-сервера: ' + s };
+	var scheme = m[1].toLowerCase();
+	var host = m[2];
+	var port = m[3] ? Number(m[3]) : null;
+	var path = m[4] || '';
+
+	var allowedSchemes = { https: true, http: true, h3: true, tls: true, quic: true, tcp: true, udp: true };
+	if (!allowedSchemes[scheme])
+		return { ok: false, error: 'Неподдерживаемая схема DNS: ' + scheme + '://' };
+
+	if (expectedProto) {
+		var p = normalizeProtoId(expectedProto);
+		var schemeOk = (p === 'doh' && (scheme === 'https' || scheme === 'http')) ||
+			(p === 'h3' && scheme === 'h3') ||
+			(p === 'dot' && scheme === 'tls') ||
+			(p === 'doq' && scheme === 'quic') ||
+			(p === 'tcp' && scheme === 'tcp') ||
+			(p === 'udp' && scheme === 'udp');
+		if (!schemeOk)
+			return { ok: false, error: 'Схема ' + scheme + ':// не соответствует протоколу ' + getProtoMeta(p).label };
+	}
+
+	var hostOk = false;
+	if (host.charAt(0) === '[' && host.charAt(host.length - 1) === ']') {
+		hostOk = isValidIpv6(host.slice(1, -1));
+	} else {
+		hostOk = isValidIpv4(host) || isValidHostname(host);
+	}
+	if (!hostOk)
+		return { ok: false, error: 'Некорректный хост или IP в адресе DNS: ' + host };
+
+	if (port !== null && (isNaN(port) || port < 1 || port > 65535))
+		return { ok: false, error: 'Некорректный порт DNS: ' + m[3] };
+
+	if ((scheme === 'tls' || scheme === 'quic' || scheme === 'tcp' || scheme === 'udp') && path !== '')
+		return { ok: false, error: 'Для ' + scheme + ':// путь не используется' };
+
+	return { ok: true };
 }
 
 function getCatalogForProto(proto) {
-	if (proto === 'dot') return { normal: DOT_NORMAL_SERVERS, geo: [] };
-	if (proto === 'udp') return { normal: UDP_NORMAL_SERVERS, geo: [] };
+	var p = normalizeProtoId(proto);
+	if (p === 'h3') return { normal: H3_NORMAL_SERVERS, geo: [] };
+	if (p === 'dot') return { normal: DOT_NORMAL_SERVERS, geo: [] };
+	if (p === 'doq') return { normal: DOQ_NORMAL_SERVERS, geo: [] };
+	if (p === 'tcp') return { normal: TCP_NORMAL_SERVERS, geo: [] };
+	if (p === 'udp') return { normal: UDP_NORMAL_SERVERS, geo: [] };
 	return { normal: DOH_NORMAL_SERVERS, geo: DOH_GEO_SERVERS };
+}
+
+function pickDefaultServerForProto(proto) {
+	var cat = getCatalogForProto(proto);
+	for (var i = 0; i < cat.normal.length; i++) {
+		if (cat.normal[i].name === 'Cloudflare') return cat.normal[i].url;
+	}
+	return cat.normal.length ? cat.normal[0].url : 'https://cloudflare-dns.com/dns-query';
 }
 
 function findServerMeta(url) {
 	var u = String(url || '').trim().toLowerCase();
-	var all = DOH_NORMAL_SERVERS.concat(DOH_GEO_SERVERS, DOT_NORMAL_SERVERS, UDP_NORMAL_SERVERS);
+	var all = DOH_NORMAL_SERVERS.concat(
+		DOH_GEO_SERVERS,
+		H3_NORMAL_SERVERS,
+		DOT_NORMAL_SERVERS,
+		DOQ_NORMAL_SERVERS,
+		TCP_NORMAL_SERVERS,
+		UDP_NORMAL_SERVERS
+	);
 	for (var i = 0; i < all.length; i++) {
 		if (all[i].url.toLowerCase() === u) return all[i];
 	}
-	var clean = String(url || '').replace(/^[a-z]+:\/\//i, '').split('/')[0];
+	var clean = String(url || '').replace(/^[a-z0-9]+:\/\//i, '').split('/')[0];
 	return { id: clean, name: clean || url, host: clean, url: url };
 }
 
@@ -113,15 +350,90 @@ function computeAutoBootstrap(servers) {
 	return ips;
 }
 
-function makeSwitch(checked, onChange, ariaLabel) {
+function parseDomainLines(text) {
+	var raw = String(text || '').split(/[\r\n,;]+/);
+	var out = [];
+	var seen = {};
+	for (var i = 0; i < raw.length; i++) {
+		var line = raw[i].trim();
+		if (!line || line.charAt(0) === '#' || line.slice(0, 2) === '//') continue;
+		line = line.replace(/\s+#.*$/, '').trim();
+		if (!line) continue;
+		if (!/^(?:full|keyword|domain|regexp):/i.test(line)) {
+			line = line.replace(/^\*\./, '').replace(/^\.+/, '').replace(/\.+$/, '').toLowerCase();
+		}
+		if (line && !seen[line]) {
+			seen[line] = true;
+			out.push(line);
+		}
+	}
+	return out;
+}
+
+function parseCustomHosts(rawVal) {
+	var list = asArray(rawVal);
+	var out = [];
+	var seen = {};
+	for (var i = 0; i < list.length; i++) {
+		var item = String(list[i] || '').trim();
+		if (!item || item.charAt(0) === '#') continue;
+		var dom = '';
+		var ip = '';
+		var eq = item.indexOf('=');
+		if (eq > 0) {
+			dom = item.slice(0, eq).trim().toLowerCase();
+			ip = item.slice(eq + 1).trim();
+		} else {
+			var sp = item.split(/\s+/);
+			if (sp.length >= 2) {
+				dom = sp[0].trim().toLowerCase();
+				ip = sp[1].trim();
+			}
+		}
+		if (dom && ip) {
+			var key = dom + '=' + ip;
+			if (!seen[key]) {
+				seen[key] = true;
+				out.push({ domain: dom, ip: ip });
+			}
+		}
+	}
+	return out;
+}
+
+function formatApplyStep(raw) {
+	var s = String(raw || '').trim();
+	if (!s) return '';
+	var low = s.toLowerCase();
+	if (low === 'queued' || low === 'starting' || low === 'init') return 'Запуск применения...';
+	if (low === 'compile' || low === 'compiling') return 'Компиляция конфига...';
+	if (low === 'check' || low === 'checking' || low === 'validate' || low === 'validating') return 'Проверка конфига...';
+	if (low === 'rulesets' || low === 'prepare' || low === 'preparing') return 'Подготовка списков...';
+	if (low === 'nft' || low === 'nftables' || low === 'firewall') return 'Применение правил nftables...';
+	if (low === 'dns' || low === 'dnsmasq') return 'Обновление DNS...';
+	if (low === 'apply' || low === 'applying' || low === 'restart' || low === 'reloading') return 'Применение настроек...';
+	if (low === 'done' || low === 'finished') return 'Готово';
+	return s;
+}
+
+function isMissingJobMethodErr(err) {
+	var msg = String((err && err.message) || err || '').toLowerCase();
+	return msg.indexOf('method not found') >= 0 || msg.indexOf('not found') >= 0 ||
+		msg.indexOf('-32601') >= 0 || msg.indexOf('invalid_job_op') >= 0 ||
+		msg.indexOf('startjob_failed') >= 0 || msg.indexOf('access denied') >= 0;
+}
+
+function makeSwitch(checked, onChange, ariaLabel, disabled) {
 	var btn = E('button', {
 		'type': 'button',
 		'class': 'xui-switch',
 		'aria-pressed': checked ? 'true' : 'false',
-		'aria-label': ariaLabel || ''
+		'aria-label': ariaLabel || '',
+		'disabled': disabled ? 'disabled' : null
 	});
 	btn._checked = !!checked;
 	btn.addEventListener('click', function() {
+		if (btn.disabled) return;
 		btn._checked = !btn._checked;
 		btn.setAttribute('aria-pressed', btn._checked ? 'true' : 'false');
 		if (typeof onChange === 'function') onChange(btn._checked, btn);
@@ -136,18 +448,26 @@ function initDraftFromConfig(ctx) {
 	if (ctx.state.proxyDnsDraft && ctx.state.proxyDnsDraftSeq === seq)
 		return ctx.state.proxyDnsDraft;
 
-	var proto = g.dns_protocol || 'doh';
-	if (proto !== 'doh' && proto !== 'dot' && proto !== 'udp') proto = 'doh';
+	var proto = normalizeProtoId(g.dns_protocol || 'doh');
 	var servers = asArray(g.dns_servers);
 	if (!servers.length && g.remote_dns)
 		servers = [g.remote_dns];
 	if (!servers.length)
-		servers = ['https://cloudflare-dns.com/dns-query'];
+		servers = [pickDefaultServerForProto(proto)];
 
 	var fakeRange = g.fakeip_range || '198.18.0.0/15';
+	var fakeV6 = (g.dns_fakeip_v6 != null && String(g.dns_fakeip_v6).trim() !== '')
+		? String(g.dns_fakeip_v6).trim()
+		: 'fc00::/18';
+	var ecsVal = String(g.dns_client_subnet || g.dns_ecs || '').trim();
+	var capRaw = (g.dns_cache_capacity != null && g.dns_cache_capacity !== '')
+		? String(parseInt(g.dns_cache_capacity, 10) || 0)
+		: '0';
+
 	var draft = {
 		dns_protocol: proto,
 		dns_servers: servers.slice(),
+		dns_fallback_server: String(g.dns_fallback_server || '').trim(),
 		dns_list_strategy: g.dns_list_strategy || 'parallel',
 		dns_bootstrap_mode: g.dns_bootstrap_mode || 'auto',
 		dns_bootstrap_list: asArray(g.dns_bootstrap_list).length ? asArray(g.dns_bootstrap_list) : [g.bootstrap_dns || '1.1.1.1'],
@@ -156,13 +476,25 @@ function initDraftFromConfig(ctx) {
 		dns_ru_mode: g.dns_ru_mode || (isFlagOn(g.exclude_ru_default, true) ? 'isp' : 'proxy'),
 		dns_hijack: isFlagOn(g.dns_hijack, true),
 		block_doh: isFlagOn(g.block_doh, true),
+		dns_block_https_rr: isFlagOn(g.dns_block_https_rr, false),
+		dns_independent_cache: isFlagOn(g.dns_independent_cache, true),
+		dns_reverse_mapping: isFlagOn(g.dns_reverse_mapping, true),
+		dns_disable_cache: isFlagOn(g.dns_disable_cache, false),
+		dns_disable_expire: isFlagOn(g.dns_disable_expire, false),
+		dns_cache_capacity: capRaw,
 		dns_ttl: g.dns_ttl != null && g.dns_ttl !== '' ? Number(g.dns_ttl) : 60,
-		dns_ecs: g.dns_ecs || '',
+		dns_client_subnet: ecsVal,
 		dns_ecs_auto: isFlagOn(g.dns_ecs_auto, false),
 		dns_zone_forwards: asArray(g.dns_zone_forwards).join('\n'),
+		dns_force_proxy_domains: asArray(g.dns_force_proxy_domains).join('\n'),
+		dns_force_direct_domains: asArray(g.dns_force_direct_domains).join('\n'),
+		dns_custom_hosts: parseCustomHosts(g.dns_custom_hosts),
+		new_host_domain: '',
+		new_host_ip: '',
 		dns_mode: g.dns_mode || 'fakeip',
 		fakeip_range: fakeRange,
-		fakeip_custom: FAKEIP_PRESETS.indexOf(fakeRange) < 0
+		fakeip_custom: FAKEIP_PRESETS.indexOf(fakeRange) < 0,
+		dns_fakeip_v6: fakeV6
 	};
 	ctx.state.proxyDnsDraft = draft;
 	ctx.state.proxyDnsDraftSeq = seq;
@@ -176,11 +508,160 @@ function buildProxyDnsPanel(ctx, helpers) {
 	var draft = initDraftFromConfig(ctx);
 	var latencies = state.proxyDnsLatencies || {};
 	var testing = !!state.proxyDnsTesting;
-	var advOpen = !!state.proxyDnsAdvOpen;
+	var engineOpen = !!state.proxyDnsEngineOpen;
+	var rulesOpen = !!state.proxyDnsRulesOpen;
 	var ispDns = Array.isArray(cfg.isp_dns) ? cfg.isp_dns : [];
 
 	function rerender() {
 		if (typeof h.renderSubTabPanel === 'function') h.renderSubTabPanel();
+	}
+
+	var BUSY_BTN_BG = 'color-mix(in srgb, var(--obs-amber, #f59e0b) 28%, var(--obs-bg2))';
+	var BUSY_BTN_COLOR = 'var(--obs-amber, #f59e0b)';
+	var BUSY_BTN_STYLE = 'background:' + BUSY_BTN_BG + ';border-color:' + BUSY_BTN_COLOR + ';color:' + BUSY_BTN_COLOR + ';';
+
+	function syncDnsSaveButtonsInPlace(busy, andApply) {
+		if (!ctx.root || !ctx.root.isConnected) return;
+		var saveBtn = ctx.root.querySelector('[data-dns-save-btn="1"]');
+		var applyBtn = ctx.root.querySelector('[data-dns-apply-btn="1"]');
+		var statusEl = ctx.root.querySelector('[data-dns-apply-status="1"]');
+		if (saveBtn) {
+			saveBtn.disabled = !!busy;
+			if (busy && !andApply) {
+				saveBtn.setAttribute('aria-busy', 'true');
+				if (saveBtn.classList) saveBtn.classList.add('is-busy');
+				saveBtn.style.background = BUSY_BTN_BG;
+				saveBtn.style.borderColor = BUSY_BTN_COLOR;
+				saveBtn.style.color = BUSY_BTN_COLOR;
+			} else {
+				saveBtn.removeAttribute('aria-busy');
+				if (saveBtn.classList) saveBtn.classList.remove('is-busy');
+				saveBtn.style.background = '';
+				saveBtn.style.borderColor = '';
+				saveBtn.style.color = '';
+			}
+		}
+		if (applyBtn) {
+			applyBtn.disabled = !!busy;
+			if (busy && andApply) {
+				applyBtn.setAttribute('aria-busy', 'true');
+				if (applyBtn.classList) applyBtn.classList.add('is-busy');
+				applyBtn.style.background = BUSY_BTN_BG;
+				applyBtn.style.borderColor = BUSY_BTN_COLOR;
+				applyBtn.style.color = BUSY_BTN_COLOR;
+			} else {
+				applyBtn.removeAttribute('aria-busy');
+				if (applyBtn.classList) applyBtn.classList.remove('is-busy');
+				applyBtn.style.background = '';
+				applyBtn.style.borderColor = '';
+				applyBtn.style.color = '';
+			}
+		}
+		if (statusEl) {
+			if (busy && state.proxyDnsApplyStep) {
+				statusEl.textContent = state.proxyDnsApplyStep;
+				statusEl.style.display = 'inline-flex';
+			} else {
+				statusEl.textContent = '';
+				statusEl.style.display = 'none';
+			}
+		}
+	}
+
+	function setApplyProgress(text) {
+		var label = formatApplyStep(text);
+		if (!label) return;
+		state.proxyDnsApplyStep = label;
+		if (!ctx.root || !ctx.root.isConnected) return;
+		var statusEl = ctx.root.querySelector('[data-dns-apply-status="1"]');
+		if (statusEl) {
+			statusEl.textContent = label;
+			statusEl.style.display = 'inline-flex';
+		}
+	}
+
+	function runApplyWithProgress(onStep) {
+		var emit = function(st) {
+			if (typeof onStep !== 'function') return;
+			if (typeof st === 'string') {
+				onStep(st);
+				return;
+			}
+			if (st && typeof st === 'object') {
+				var msg = st.step || st.message || st.status || '';
+				if (msg) onStep(String(msg));
+			}
+		};
+
+		if (typeof h.runProxyAction === 'function') {
+			return Promise.resolve(h.runProxyAction('apply', { onProgress: emit }));
+		}
+		if (typeof truba_api.runTrackedAction === 'function') {
+			return Promise.resolve(truba_api.runTrackedAction('apply', { onProgress: emit }));
+		}
+		if (typeof truba_api.startJob === 'function' && typeof truba_api.getJobStatus === 'function') {
+			var pollIntervalMs = 600;
+			var maxWaitMs = 240000;
+			var startedAt = Date.now();
+			return truba_api.startJob('apply', {}).then(function(startRes) {
+				if (!startRes || startRes.ok !== true || !startRes.job_id) {
+					var errCode = (startRes && startRes.error) ? String(startRes.error) : 'startJob_failed';
+					if (errCode === 'invalid_job_op' || errCode === 'startJob_failed')
+						return truba_api.applyConfig({ onProgress: emit });
+					throw new Error(errCode);
+				}
+				var jobId = String(startRes.job_id);
+				if (startRes.step) emit(startRes.step);
+				else emit('Компиляция конфига...');
+				var lastStep = String(startRes.step || '');
+				var consecutiveErrors = 0;
+
+				return new Promise(function(resolve, reject) {
+					function scheduleNext() {
+						setTimeout(pollOnce, pollIntervalMs);
+					}
+					function pollOnce() {
+						if ((Date.now() - startedAt) > maxWaitMs) {
+							reject(new Error('Превышено время ожидания применения конфигурации'));
+							return;
+						}
+						truba_api.getJobStatus(jobId).then(function(st) {
+							consecutiveErrors = 0;
+							if (!st || typeof st !== 'object') {
+								scheduleNext();
+								return;
+							}
+							if (st.step && String(st.step) !== lastStep) {
+								lastStep = String(st.step);
+								emit(st);
+							}
+							if (st.state === 'done') {
+								resolve(st.result !== undefined ? st.result : { ok: true });
+								return;
+							}
+							if (st.state === 'error' || st.ok === false) {
+								reject(new Error(st.error || st.step || 'Ошибка применения конфигурации'));
+								return;
+							}
+							scheduleNext();
+						}).catch(function(err) {
+							consecutiveErrors++;
+							if (consecutiveErrors <= 6) {
+								scheduleNext();
+								return;
+							}
+							reject(err || new Error('Ошибка опроса статуса применения'));
+						});
+					}
+					scheduleNext();
+				});
+			}).catch(function(err) {
+				if (isMissingJobMethodErr(err) && typeof truba_api.applyConfig === 'function')
+					return truba_api.applyConfig({ onProgress: emit });
+				throw err;
+			});
+		}
+		return truba_api.applyConfig({ onProgress: emit });
 	}
 
 	function toggleServer(url) {
@@ -268,16 +749,137 @@ function buildProxyDnsPanel(ctx, helpers) {
 		});
 	}
 
+	function addHostEntry() {
+		var dom = String(draft.new_host_domain || '').trim().toLowerCase();
+		var ip = String(draft.new_host_ip || '').trim();
+		if (!dom || !ip) {
+			ui.addNotification(null, E('p', 'Укажите домен и IP-адрес для статической записи'), 'warning');
+			return;
+		}
+		if (!isValidHostname(dom)) {
+			ui.addNotification(null, E('p', 'Некорректное имя домена: ' + dom), 'warning');
+			return;
+		}
+		if (!isValidIp(ip)) {
+			ui.addNotification(null, E('p', 'Некорректный IPv4/IPv6-адрес: ' + ip), 'warning');
+			return;
+		}
+		for (var i = 0; i < draft.dns_custom_hosts.length; i++) {
+			if (draft.dns_custom_hosts[i].domain === dom && draft.dns_custom_hosts[i].ip === ip) {
+				ui.addNotification(null, E('p', 'Такая запись уже добавлена: ' + dom + ' = ' + ip), 'warning');
+				return;
+			}
+		}
+		draft.dns_custom_hosts.push({ domain: dom, ip: ip });
+		draft.new_host_domain = '';
+		draft.new_host_ip = '';
+		rerender();
+	}
+
+	function removeHostEntry(idx) {
+		draft.dns_custom_hosts.splice(idx, 1);
+		rerender();
+	}
+
 	function saveDns(andApply) {
+		if (!draft.dns_servers.length) {
+			ui.addNotification(null, E('p', 'Выберите хотя бы один DNS-сервер'), 'warning');
+			return;
+		}
+
+		// Validate fallback server if specified
+		var fallbackRaw = String(draft.dns_fallback_server || '').trim();
+		var fallbackNorm = '';
+		if (fallbackRaw) {
+			fallbackNorm = normalizeFallbackUrl(fallbackRaw, draft.dns_protocol);
+			var fbCheck = validateServerUrl(fallbackNorm, null);
+			if (!fbCheck.ok) {
+				ui.addNotification(null, E('p', 'Резервный DNS: ' + fbCheck.error), 'warning');
+				return;
+			}
+			draft.dns_fallback_server = fallbackNorm;
+		}
+
+		// Validate EDNS0 client_subnet if specified
+		var ecsVal = String(draft.dns_client_subnet || '').trim();
+		if (ecsVal && !isValidCidrOrIp(ecsVal)) {
+			ui.addNotification(null, E('p', 'Некорректный EDNS0 Client Subnet (ожидается IP или CIDR, например 1.2.3.0/24)'), 'warning');
+			return;
+		}
+
+		// Validate FakeIP ranges when FakeIP mode is active
+		var fakeRangeV4 = String(draft.fakeip_range || '198.18.0.0/15').trim();
+		var fakeRangeV6 = String(draft.dns_fakeip_v6 || '').trim();
+		if (draft.dns_mode === 'fakeip') {
+			if (!isValidIpv4Cidr(fakeRangeV4)) {
+				ui.addNotification(null, E('p', 'Некорректный IPv4-пул FakeIP (пример: 198.18.0.0/15)'), 'warning');
+				return;
+			}
+			if (fakeRangeV6 && !isValidIpv6Cidr(fakeRangeV6)) {
+				ui.addNotification(null, E('p', 'Некорректный IPv6-пул FakeIP (пример: fc00::/18)'), 'warning');
+				return;
+			}
+		}
+
+		// Validate custom bootstrap IPs
 		var autoBs = computeAutoBootstrap(draft.dns_servers);
 		var bsList = draft.dns_bootstrap_mode === 'custom'
 			? draft.dns_bootstrap_list.filter(Boolean)
 			: autoBs;
+		if (draft.dns_bootstrap_mode === 'custom') {
+			if (!bsList.length) {
+				ui.addNotification(null, E('p', 'Укажите хотя бы один IP-адрес для Bootstrap DNS'), 'warning');
+				return;
+			}
+			for (var bi = 0; bi < bsList.length; bi++) {
+				if (!isValidIp(bsList[bi])) {
+					ui.addNotification(null, E('p', 'Некорректный IP Bootstrap DNS: ' + bsList[bi]), 'warning');
+					return;
+				}
+			}
+		}
+
+		// Commit pending host entry if user filled both inputs
+		var pendingHostDom = String(draft.new_host_domain || '').trim().toLowerCase();
+		var pendingHostIp = String(draft.new_host_ip || '').trim();
+		if (pendingHostDom || pendingHostIp) {
+			if (!pendingHostDom || !pendingHostIp || !isValidHostname(pendingHostDom) || !isValidIp(pendingHostIp)) {
+				ui.addNotification(null, E('p', 'Завершите или очистите незаполненную статическую DNS-запись (домен и IP)'), 'warning');
+				return;
+			}
+			var dupHost = false;
+			for (var hi = 0; hi < draft.dns_custom_hosts.length; hi++) {
+				if (draft.dns_custom_hosts[hi].domain === pendingHostDom && draft.dns_custom_hosts[hi].ip === pendingHostIp) {
+					dupHost = true;
+					break;
+				}
+			}
+			if (!dupHost) draft.dns_custom_hosts.push({ domain: pendingHostDom, ip: pendingHostIp });
+			draft.new_host_domain = '';
+			draft.new_host_ip = '';
+		}
+
+		var customHostsArr = [];
+		for (var ci = 0; ci < draft.dns_custom_hosts.length; ci++) {
+			var he = draft.dns_custom_hosts[ci];
+			if (!isValidHostname(he.domain) || !isValidIp(he.ip)) {
+				ui.addNotification(null, E('p', 'Некорректная статическая запись Hosts: ' + he.domain + '=' + he.ip), 'warning');
+				return;
+			}
+			customHostsArr.push(he.domain + '=' + he.ip);
+		}
+
 		var zoneLines = String(draft.dns_zone_forwards || '').split(/\r?\n/).map(function(x) { return x.trim(); }).filter(Boolean);
+		var forceProxyDomains = parseDomainLines(draft.dns_force_proxy_domains);
+		var forceDirectDomains = parseDomainLines(draft.dns_force_direct_domains);
+		var ttlNum = (draft.dns_ttl === '' || draft.dns_ttl == null || isNaN(Number(draft.dns_ttl))) ? 60 : Number(draft.dns_ttl);
+		var capNum = Math.max(0, Math.min(1048576, parseInt(draft.dns_cache_capacity, 10) || 0));
+
 		var payload = {
 			dns_protocol: draft.dns_protocol,
 			dns_servers: draft.dns_servers.slice(),
-			remote_dns: draft.dns_servers[0] || 'https://cloudflare-dns.com/dns-query',
+			remote_dns: draft.dns_servers[0] || pickDefaultServerForProto(draft.dns_protocol),
+			dns_fallback_server: fallbackNorm,
 			dns_list_strategy: draft.dns_list_strategy,
 			dns_bootstrap_mode: draft.dns_bootstrap_mode,
 			dns_bootstrap_list: bsList,
@@ -288,41 +890,77 @@ function buildProxyDnsPanel(ctx, helpers) {
 			exclude_ru_default: draft.dns_ru_mode === 'proxy' ? '0' : '1',
 			dns_hijack: draft.dns_hijack ? '1' : '0',
 			block_doh: draft.block_doh ? '1' : '0',
-			dns_ttl: String(Math.max(0, Math.min(86400, Number(draft.dns_ttl) || 60))),
-			dns_ecs: String(draft.dns_ecs || '').trim(),
+			dns_block_https_rr: draft.dns_block_https_rr ? '1' : '0',
+			dns_independent_cache: draft.dns_independent_cache ? '1' : '0',
+			dns_reverse_mapping: draft.dns_reverse_mapping ? '1' : '0',
+			dns_disable_cache: draft.dns_disable_cache ? '1' : '0',
+			dns_disable_expire: draft.dns_disable_expire ? '1' : '0',
+			dns_cache_capacity: String(capNum),
+			dns_ttl: String(Math.max(0, Math.min(86400, Math.round(ttlNum)))),
+			dns_client_subnet: ecsVal,
+			dns_ecs: ecsVal,
 			dns_ecs_auto: draft.dns_ecs_auto ? '1' : '0',
 			dns_zone_forwards: zoneLines,
+			dns_force_proxy_domains: forceProxyDomains,
+			dns_force_direct_domains: forceDirectDomains,
+			dns_custom_hosts: customHostsArr,
 			dns_mode: draft.dns_mode || 'fakeip',
-			fakeip_range: String(draft.fakeip_range || '198.18.0.0/15').trim()
+			fakeip_range: fakeRangeV4,
+			dns_fakeip_v6: fakeRangeV6
 		};
+
 		state.proxyDnsSaving = true;
-		rerender();
+		state.proxyDnsSavingApply = !!andApply;
+		state.proxyDnsApplyStep = 'Сохранение...';
+		syncDnsSaveButtonsInPlace(true, !!andApply);
+
 		truba_api.saveGlobal(payload).then(function(res) {
 			if (!res || res.ok !== true)
 				throw new Error((res && res.error) || 'saveGlobal failed');
-			if (andApply)
-				return truba_api.applyConfig();
+			if (andApply) {
+				setApplyProgress('Компиляция...');
+				return runApplyWithProgress(function(step) {
+					setApplyProgress(step);
+				});
+			}
 			return { ok: true };
 		}).then(function(applyRes) {
 			state.proxyDnsSaving = false;
+			state.proxyDnsSavingApply = false;
+			state.proxyDnsApplyStep = '';
+			syncDnsSaveButtonsInPlace(false, false);
 			if (andApply && applyRes && applyRes.ok === false) {
-				ui.addNotification(null, E('p', 'DNS сохранён, но ошибка применения: ' + (applyRes.error || (applyRes.errors && applyRes.errors[0]) || '')), 'warning');
+				var errDetail = applyRes.error || (Array.isArray(applyRes.errors) ? applyRes.errors.join('; ') : '') || 'неизвестная ошибка';
+				ui.addNotification(null, E('p', 'DNS сохранён, но ошибка применения: ' + errDetail), 'warning');
 			} else {
 				ui.addNotification(null, E('p', andApply ? 'Настройки DNS сохранены и применены' : 'Настройки DNS сохранены'), 'info');
 			}
 			if (typeof h.fetchTrubaConfig === 'function') h.fetchTrubaConfig(true);
-			else rerender();
 		}).catch(function(err) {
 			state.proxyDnsSaving = false;
+			state.proxyDnsSavingApply = false;
+			state.proxyDnsApplyStep = '';
+			syncDnsSaveButtonsInPlace(false, false);
 			ui.addNotification(null, E('p', 'Ошибка сохранения DNS: ' + (err ? err.message : '')), 'danger');
-			rerender();
 		});
 	}
 
 	var protoHints = {
-		doh: 'DNS over HTTPS: ссылка https://... или адрес сервера. Голый адрес (dns.example.com) — допишем /dns-query; ссылка или адрес с путём берутся как есть.',
-		dot: 'DNS over TLS (порт 853): шифрованный DNS по TCP/TLS. Формат: tls://dns.quad9.net или голый домен/IP.',
-		udp: 'Классический UDP DNS (порт 53): минимальная задержка без шифрования. Рекомендуется включать «DNS через VPN» или использовать DoH/DoT.'
+		doh: 'DoH / HTTPS (https://...): шифрованный DNS поверх HTTPS (порт 443), неотличим от обычного веб-трафика. Голый хост (dns.quad9.net) автоматически дополняется до /dns-query.',
+		h3: 'DoH3 / HTTP/3 (h3://...): DNS поверх QUIC/HTTP3 — ниже задержки и нет блокировки очереди TCP (head-of-line blocking). Требует рабочий UDP/443.',
+		dot: 'DoT / TLS (tls://...): шифрованный DNS поверх TCP/TLS (порт 853). Формат: tls://dns.quad9.net или голый домен/IP.',
+		doq: 'DoQ / QUIC (quic://...): нативный DNS поверх QUIC (порт 853/UDP) с 0-RTT и быстрым восстановлением соединений. Поддерживается AdGuard, NextDNS, Mullvad, Control D.',
+		tcp: 'TCP DNS (tcp://...): открытый DNS по TCP (порт 53). Полезен при обрезании UDP или когда DNS пущен через прокси-туннель («DNS через VPN»).',
+		udp: 'UDP DNS (udp://...): классический DNS (порт 53) с минимальными накладными расходами, без шифрования. Рекомендуется включать «DNS через VPN» или использовать DoH/DoH3/DoT/DoQ.'
+	};
+
+	var customPlaceholders = {
+		doh: 'Свой: https://dns.quad9.net/dns-query',
+		h3: 'Свой: h3://cloudflare-dns.com/dns-query',
+		dot: 'Свой: tls://dns.quad9.net',
+		doq: 'Свой: quic://dns.adguard-dns.com',
+		tcp: 'Свой: tcp://1.1.1.1',
+		udp: 'Свой: 9.9.9.9 или udp://9.9.9.9'
 	};
 
 	var stratHints = {
@@ -332,23 +970,18 @@ function buildProxyDnsPanel(ctx, helpers) {
 	};
 
 	// 1. Protocol & Server Order Card
-	var protoSeg = E('div', { 'class': 'xui-seg' }, [
-		{ id: 'doh', label: 'DoH' },
-		{ id: 'dot', label: 'DoT' },
-		{ id: 'udp', label: 'UDP' }
-	].map(function(p) {
+	var protoSeg = E('div', { 'class': 'xui-seg' }, DNS_PROTOCOLS.map(function(p) {
 		return E('button', {
 			'type': 'button',
 			'class': 'xui-seg-btn' + (draft.dns_protocol === p.id ? ' active' : ''),
+			'title': p.label + ' (' + p.scheme + '://)',
 			'click': function() {
 				if (draft.dns_protocol === p.id) return;
 				draft.dns_protocol = p.id;
-				var cat = getCatalogForProto(p.id);
-				if (cat.normal.length)
-					draft.dns_servers = [cat.normal[1] ? cat.normal[1].url : cat.normal[0].url];
+				draft.dns_servers = [pickDefaultServerForProto(p.id)];
 				rerender();
 			}
-		}, p.label);
+		}, p.short);
 	}));
 
 	var orderRows = draft.dns_servers.map(function(url, idx) {
@@ -419,6 +1052,15 @@ function buildProxyDnsPanel(ctx, helpers) {
 		}, st.label);
 	}));
 
+	var fallbackInput = E('input', {
+		'type': 'text',
+		'class': 'xui-input obs-inp obs-mono',
+		'style': 'flex:1;min-width:240px;',
+		'placeholder': 'Опционально: tls://1.1.1.1, https://dns.google/dns-query или udp://8.8.8.8',
+		'value': draft.dns_fallback_server,
+		'input': function(ev) { draft.dns_fallback_server = ev.target.value; }
+	});
+
 	var catalog = getCatalogForProto(draft.dns_protocol);
 	function renderServerGrid(list) {
 		return E('div', { 'class': 'xui-dns-grid' }, list.map(function(srv) {
@@ -449,14 +1091,18 @@ function buildProxyDnsPanel(ctx, helpers) {
 	var customInput = E('input', {
 		'type': 'text',
 		'class': 'xui-input obs-inp obs-mono',
-		'placeholder': draft.dns_protocol === 'doh'
-			? 'Свой: https://dns.quad9.net/dns-query'
-			: (draft.dns_protocol === 'dot' ? 'Свой: tls://dns.quad9.net' : 'Свой: 9.9.9.9')
+		'placeholder': customPlaceholders[draft.dns_protocol] || customPlaceholders.doh
 	});
 
 	function addCustomServer() {
-		var norm = normalizeServerUrl(customInput.value, draft.dns_protocol);
-		if (!norm) return;
+		var raw = String(customInput.value || '').trim();
+		if (!raw) return;
+		var norm = normalizeServerUrl(raw, draft.dns_protocol);
+		var check = validateServerUrl(norm, draft.dns_protocol);
+		if (!check.ok) {
+			ui.addNotification(null, E('p', check.error), 'warning');
+			return;
+		}
 		if (draft.dns_servers.indexOf(norm) < 0)
 			draft.dns_servers.push(norm);
 		customInput.value = '';
@@ -470,14 +1116,15 @@ function buildProxyDnsPanel(ctx, helpers) {
 		}
 	});
 
-	var protoTitle = draft.dns_protocol.toUpperCase();
+	var protoMeta = getProtoMeta(draft.dns_protocol);
+	var protoTitle = protoMeta.label;
 	var serversCard = E('div', { 'class': 'xui-card' }, [
 		E('div', { 'class': 'xui-card-body', 'style': 'display:flex;flex-direction:column;gap:14px;' }, utils.notNull([
 			E('div', { 'style': 'display:flex;align-items:center;gap:14px;flex-wrap:wrap;' }, [
 				E('span', { 'style': 'font-size:var(--xui-text-sm);color:var(--obs-text2);font-weight:500;' }, 'Протокол'),
 				protoSeg
 			]),
-			E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);line-height:1.45;' }, protoHints[draft.dns_protocol]),
+			E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);line-height:1.45;' }, protoHints[draft.dns_protocol] || protoHints.doh),
 			E('div', { 'style': 'font-size:var(--xui-text-md);font-weight:600;color:var(--obs-text);margin-top:2px;' }, 'Порядок серверов'),
 			E('div', { 'style': 'display:flex;flex-direction:column;gap:8px;' }, orderRows),
 			E('div', { 'style': 'display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-top:4px;' }, [
@@ -485,10 +1132,44 @@ function buildProxyDnsPanel(ctx, helpers) {
 				stratSeg
 			]),
 			E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);line-height:1.45;' }, stratHints[draft.dns_list_strategy]),
-			E('div', { 'style': 'font-size:var(--xui-text-md);font-weight:600;color:var(--obs-text);margin-top:6px;' }, 'Серверы ' + protoTitle),
+			// Optional fallback remote DNS server
+			E('div', { 'style': 'display:flex;flex-direction:column;gap:8px;padding-top:10px;border-top:1px solid var(--obs-line);' }, [
+				E('div', { 'style': 'display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;' }, [
+					E('span', { 'style': 'font-size:var(--xui-text-sm);font-weight:600;color:var(--obs-text);' }, 'Резервный удалённый DNS (fallback)'),
+					E('span', { 'class': 'xui-tag muted' }, draft.dns_fallback_server ? 'активен' : 'не задан')
+				]),
+				E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);line-height:1.45;' },
+					'Запасной сервер на случай сбоя основного DNS (можно указать другой протокол, например tls:// или udp:// при сбое QUIC/DoH3).'),
+				E('div', { 'style': 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;max-width:620px;' }, utils.notNull([
+					fallbackInput,
+					draft.dns_fallback_server ? E('button', {
+						'type': 'button',
+						'class': 'xui-btn ghost',
+						'click': function() {
+							draft.dns_fallback_server = '';
+							rerender();
+						}
+					}, 'Очистить') : null
+				])),
+				E('div', { 'style': 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;' }, FALLBACK_PRESETS.map(function(fp) {
+					var activeFb = draft.dns_fallback_server === fp.url;
+					return E('button', {
+						'type': 'button',
+						'class': 'xui-btn' + (activeFb ? ' primary' : ' ghost'),
+						'style': 'padding:3px 9px;font-size:var(--xui-text-xs);',
+						'click': function() {
+							draft.dns_fallback_server = activeFb ? '' : fp.url;
+							rerender();
+						}
+					}, fp.label);
+				}))
+			]),
+			E('div', { 'style': 'font-size:var(--xui-text-md);font-weight:600;color:var(--obs-text);margin-top:6px;padding-top:10px;border-top:1px solid var(--obs-line);' }, 'Серверы ' + protoTitle),
 			E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text2);' }, [
-				E('strong', {}, 'Обычные'),
-				' · только шифрование: провайдер не видит запросы и не может их подменить. Подходят всем.'
+				E('strong', {}, 'Рекомендуемые'),
+				(draft.dns_protocol === 'tcp' || draft.dns_protocol === 'udp')
+					? ' · открытые DNS-серверы без шифрования транспорта (быстрые, лучше использовать с «DNS через VPN»).'
+					: ' · шифрованный DNS: провайдер не видит запросы и не может их подменить. Подходят всем.'
 			]),
 			renderServerGrid(catalog.normal),
 			catalog.geo.length ? E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text2);margin-top:4px;' }, [
@@ -496,7 +1177,7 @@ function buildProxyDnsPanel(ctx, helpers) {
 				' · отдают адреса своих прокси для закрытых сервисов. Через VPN не нужны — только для сервисов, которые идут напрямую.'
 			]) : null,
 			catalog.geo.length ? renderServerGrid(catalog.geo) : null,
-			E('div', { 'class': 'xui-input-group', 'style': 'max-width:520px;margin-top:4px;' }, [
+			E('div', { 'class': 'xui-input-group', 'style': 'max-width:540px;margin-top:4px;' }, [
 				customInput,
 				E('button', {
 					'type': 'button',
@@ -520,11 +1201,11 @@ function buildProxyDnsPanel(ctx, helpers) {
 				}, 'Только проверить')
 			]),
 			E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);line-height:1.4;' },
-				'«Подобрать лучшие» проверит все обычные серверы ' + protoTitle + ' напрямую с роутера и поставит в список до 4 самых быстрых. Серверы с обходом геоблокировок выбираются вручную.')
+				'«Подобрать лучшие» проверит все рекомендуемые серверы ' + protoTitle + ' напрямую с роутера и поставит в список до 4 самых быстрых.')
 		]))
 	]);
 
-	// 2. Bootstrap, RU Sites, Hijack & Protection Card
+	// 2. Bootstrap, RU Sites, Leak Protection & Record Filtering Card
 	var autoBsIps = computeAutoBootstrap(draft.dns_servers);
 	var bsSeg = E('div', { 'class': 'xui-seg' }, [
 		{ id: 'auto', label: 'Авто' },
@@ -646,7 +1327,7 @@ function buildProxyDnsPanel(ctx, helpers) {
 			// Bootstrap DNS
 			E('div', { 'style': 'display:flex;flex-direction:column;gap:8px;' }, utils.notNull([
 				E('div', { 'style': 'font-size:var(--xui-text-md);font-weight:600;color:var(--obs-text);' }, 'Bootstrap DNS'),
-				E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);' }, 'Обычный DNS, через который sing-box узнаёт адреса самих серверов DoH/DoT (например, dns.quad9.net).'),
+				E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);' }, 'Обычный DNS, через который sing-box узнаёт адреса самих серверов DoH/DoH3/DoT/DoQ (например, dns.quad9.net).'),
 				E('div', { 'style': 'display:flex;align-items:center;gap:12px;flex-wrap:wrap;' }, utils.notNull([
 					E('span', { 'style': 'font-size:var(--xui-text-sm);color:var(--obs-text2);font-weight:500;' }, 'Адреса'),
 					bsSeg,
@@ -662,7 +1343,7 @@ function buildProxyDnsPanel(ctx, helpers) {
 					makeSwitch(draft.dns_via_vpn, function(v) { draft.dns_via_vpn = v; rerender(); }, 'DNS через VPN'),
 					E('div', {}, [
 						E('div', { 'style': 'font-size:var(--xui-text-sm);font-weight:600;color:var(--obs-text);' }, 'DNS через VPN'),
-						E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);margin-top:2px;' }, 'Запросы к DNS-серверам пойдут через выбранный прокси-outbound. Помогает, если провайдер блокирует или подменяет DoH/DoT.')
+						E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);margin-top:2px;' }, 'Запросы к DNS-серверам пойдут через выбранный прокси-outbound. Помогает, если провайдер блокирует или подменяет DoH/DoT/DoQ.')
 					])
 				]),
 				draft.dns_via_vpn ? E('div', { 'style': 'display:flex;flex-direction:column;gap:6px;padding-left:50px;' }, [
@@ -684,8 +1365,9 @@ function buildProxyDnsPanel(ctx, helpers) {
 						'Сайты в .ru, .su и .рф тогда не идут через VPN по спискам доменов — даже если они есть в выбранных сервисах. Через VPN по IP-адресам и устройствам всё работает как раньше.')
 					: null
 			])),
-			// Hijack + Block DoH
-			E('div', { 'style': 'display:flex;flex-direction:column;gap:12px;padding-top:8px;' }, [
+			// Leak protection & record filtering
+			E('div', { 'style': 'display:flex;flex-direction:column;gap:12px;padding-top:10px;border-top:1px solid var(--obs-line);' }, [
+				E('div', { 'style': 'font-size:var(--xui-text-md);font-weight:600;color:var(--obs-text);' }, 'Защита от утечек и фильтрация запросов'),
 				E('div', { 'style': 'display:flex;align-items:flex-start;gap:12px;' }, [
 					makeSwitch(draft.dns_hijack, function(v) { draft.dns_hijack = v; }, 'Перехватывать DNS устройств'),
 					E('div', {}, [
@@ -699,12 +1381,19 @@ function buildProxyDnsPanel(ctx, helpers) {
 						E('div', { 'style': 'font-size:var(--xui-text-sm);font-weight:600;color:var(--obs-text);' }, 'Не пускать приложения в обход DNS роутера'),
 						E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);margin-top:2px;' }, 'Прямые запросы к публичным DoH/DoT (Cloudflare, Google, Quad9, AdGuard, Яндекс и другим) будут закрыты — браузеры и приложения вернутся к DNS роутера.')
 					])
+				]),
+				E('div', { 'style': 'display:flex;align-items:flex-start;gap:12px;' }, [
+					makeSwitch(draft.dns_block_https_rr, function(v) { draft.dns_block_https_rr = v; }, 'Блокировать HTTPS/SVCB (Type65) DNS-запросы'),
+					E('div', {}, [
+						E('div', { 'style': 'font-size:var(--xui-text-sm);font-weight:600;color:var(--obs-text);' }, 'Блокировать HTTPS/SVCB (Type65) DNS-запросы'),
+						E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);margin-top:2px;' }, 'Отклоняет DNS-записи типа HTTPS/SVCB — предотвращает обход SNI через ECH и скрытый переход на сторонний DoH в Safari, Chrome и iOS.')
+					])
 				])
 			])
 		]))
 	]);
 
-	// 3. Collapsible Advanced Card (TTL, ECS, Zone Forwards, FakeIP Pool)
+	// 3. Collapsible sing-box DNS Engine, Cache Tuning & FakeIP Card
 	var fakePoolSeg = E('div', { 'class': 'xui-seg' }, FAKEIP_PRESETS.map(function(cidr) {
 		var active = !draft.fakeip_custom && draft.fakeip_range === cidr;
 		return E('button', {
@@ -727,27 +1416,98 @@ function buildProxyDnsPanel(ctx, helpers) {
 		}, 'Свой')
 	]));
 
-	var advCard = E('div', { 'class': 'xui-collapse' }, utils.notNull([
+	var capOptions = CACHE_CAPACITY_OPTIONS.slice();
+	var capFound = false;
+	for (var ci0 = 0; ci0 < capOptions.length; ci0++) {
+		if (capOptions[ci0].value === String(draft.dns_cache_capacity)) {
+			capFound = true;
+			break;
+		}
+	}
+	if (!capFound && draft.dns_cache_capacity) {
+		capOptions.push({ value: String(draft.dns_cache_capacity), label: String(draft.dns_cache_capacity) + ' записей' });
+	}
+	var cacheCapSelect = E('select', {
+		'class': 'xui-select',
+		'style': 'max-width:230px;',
+		'aria-label': 'Размер LRU-кэша sing-box',
+		'disabled': draft.dns_disable_cache ? 'disabled' : null
+	}, capOptions.map(function(opt) {
+		var o = E('option', { 'value': opt.value }, opt.label);
+		if (opt.value === String(draft.dns_cache_capacity)) o.selected = true;
+		return o;
+	}));
+	cacheCapSelect.value = String(draft.dns_cache_capacity || '0');
+	cacheCapSelect.addEventListener('change', function() {
+		draft.dns_cache_capacity = cacheCapSelect.value;
+	});
+
+	var engineSummaryParts = [draft.dns_mode === 'realip' ? 'Real-IP' : 'FakeIP'];
+	if (draft.dns_disable_cache) engineSummaryParts.push('Кэш выкл');
+	else if (Number(draft.dns_cache_capacity) > 0) engineSummaryParts.push('LRU ' + draft.dns_cache_capacity);
+	else engineSummaryParts.push('Кэш: авто');
+	if (draft.dns_client_subnet) engineSummaryParts.push('ECS');
+
+	var engineCard = E('div', { 'class': 'xui-collapse' }, utils.notNull([
 		E('button', {
 			'type': 'button',
 			'class': 'xui-collapse-head',
-			'aria-expanded': advOpen ? 'true' : 'false',
+			'aria-expanded': engineOpen ? 'true' : 'false',
 			'click': function() {
-				state.proxyDnsAdvOpen = !advOpen;
+				state.proxyDnsEngineOpen = !engineOpen;
 				rerender();
 			}
 		}, [
-			E('span', {}, 'Дополнительно'),
+			E('span', {}, 'Движок DNS, кэш sing-box и FakeIP'),
 			E('span', { 'class': 'xui-toolbar-right' }, [
-				E('span', { 'class': 'xui-tag muted' }, 'TTL · ECS · Зоны · FakeIP'),
-				E('span', { 'class': 'xui-collapse-marker', 'aria-hidden': 'true' }, advOpen ? '▴' : '▾')
+				E('span', { 'class': 'xui-tag muted' }, engineSummaryParts.join(' · ')),
+				E('span', { 'class': 'xui-collapse-marker', 'aria-hidden': 'true' }, engineOpen ? '▴' : '▾')
 			])
 		]),
-		advOpen ? E('div', { 'class': 'xui-collapse-body', 'style': 'display:flex;flex-direction:column;gap:14px;' }, utils.notNull([
+		engineOpen ? E('div', { 'class': 'xui-collapse-body', 'style': 'display:flex;flex-direction:column;gap:14px;' }, utils.notNull([
+			// sing-box engine & cache flags
+			E('div', { 'style': 'display:flex;flex-direction:column;gap:12px;' }, [
+				E('div', { 'style': 'font-size:var(--xui-text-md);font-weight:600;color:var(--obs-text);' }, 'Кэш и обработка DNS в sing-box'),
+				E('div', { 'style': 'display:flex;align-items:flex-start;gap:12px;' }, [
+					makeSwitch(draft.dns_independent_cache, function(v) { draft.dns_independent_cache = v; }, 'Независимый кэш по серверам'),
+					E('div', {}, [
+						E('div', { 'style': 'font-size:var(--xui-text-sm);font-weight:600;color:var(--obs-text);' }, 'Независимый кэш по серверам (independent_cache)'),
+						E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);margin-top:2px;' }, 'Каждый DNS-сервер хранит кэш отдельно — защищает от отравления кэша и смешивания ответов при Split-DNS.')
+					])
+				]),
+				E('div', { 'style': 'display:flex;align-items:flex-start;gap:12px;' }, [
+					makeSwitch(draft.dns_reverse_mapping, function(v) { draft.dns_reverse_mapping = v; }, 'Обратное сопоставление IP → домен'),
+					E('div', {}, [
+						E('div', { 'style': 'font-size:var(--xui-text-sm);font-weight:600;color:var(--obs-text);' }, 'Обратное сопоставление IP → домен (reverse_mapping)'),
+						E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);margin-top:2px;' }, 'Запоминает IP-ответы для точного отображения доменов в логах, подключениях и правилах маршрутизации.')
+					])
+				]),
+				E('div', { 'style': 'display:flex;align-items:flex-start;gap:12px;' }, [
+					makeSwitch(draft.dns_disable_cache, function(v) {
+						draft.dns_disable_cache = v;
+						rerender();
+					}, 'Отключить DNS-кэш sing-box'),
+					E('div', {}, [
+						E('div', { 'style': 'font-size:var(--xui-text-sm);font-weight:600;color:var(--obs-text);' }, 'Отключить DNS-кэш sing-box (disable_cache)'),
+						E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);margin-top:2px;' }, 'Каждый запрос отправляется напрямую к DNS-серверам без кэширования внутри sing-box.')
+					])
+				]),
+				E('div', { 'style': 'display:flex;align-items:flex-start;gap:12px;' + (draft.dns_disable_cache ? 'opacity:0.55;' : '') }, [
+					makeSwitch(draft.dns_disable_expire, function(v) { draft.dns_disable_expire = v; }, 'Игнорировать TTL кэша', draft.dns_disable_cache),
+					E('div', {}, [
+						E('div', { 'style': 'font-size:var(--xui-text-sm);font-weight:600;color:var(--obs-text);' }, 'Игнорировать TTL кэша (disable_expire)'),
+						E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);margin-top:2px;' }, 'Не сбрасывать записи из кэша sing-box по истечении TTL (ускоряет повторные запросы, но дольше обновляет сменившиеся IP).')
+					])
+				]),
+				E('div', { 'style': 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;' + (draft.dns_disable_cache ? 'opacity:0.55;' : '') }, [
+					E('span', { 'style': 'font-size:var(--xui-text-sm);font-weight:500;color:var(--obs-text2);min-width:170px;' }, 'Размер LRU-кэша (cache_capacity)'),
+					cacheCapSelect
+				])
+			]),
 			// TTL
-			E('div', { 'style': 'display:flex;flex-direction:column;gap:6px;' }, [
+			E('div', { 'style': 'display:flex;flex-direction:column;gap:6px;padding-top:10px;border-top:1px solid var(--obs-line);' }, [
 				E('div', { 'style': 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;' }, [
-					E('span', { 'style': 'font-size:var(--xui-text-sm);font-weight:500;color:var(--obs-text2);min-width:155px;' }, 'Время жизни записи'),
+					E('span', { 'style': 'font-size:var(--xui-text-sm);font-weight:500;color:var(--obs-text2);min-width:170px;' }, 'Время жизни записи (TTL)'),
 					E('input', {
 						'type': 'number',
 						'min': '0',
@@ -755,51 +1515,38 @@ function buildProxyDnsPanel(ctx, helpers) {
 						'class': 'xui-input obs-inp obs-mono',
 						'style': 'width:96px;',
 						'value': String(draft.dns_ttl),
-						'input': function(ev) { draft.dns_ttl = Number(ev.target.value) || 0; }
+						'input': function(ev) { draft.dns_ttl = ev.target.value === '' ? '' : Number(ev.target.value); }
 					}),
 					E('span', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);' }, 'секунд')
 				]),
-				E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);' }, 'Сколько устройства помнят адрес сайта, полученный от роутера. Меньше — быстрее подхватываются смены адресов, больше — меньше запросов. Обычно 60.')
+				E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);' }, 'Максимальный TTL записей, которые роутер отдаёт устройствам (dnsmasq). Меньше — быстрее подхватываются смены адресов. Обычно 60.')
 			]),
-			// ECS
-			E('div', { 'style': 'display:flex;flex-direction:column;gap:8px;' }, [
+			// EDNS0 Client Subnet
+			E('div', { 'style': 'display:flex;flex-direction:column;gap:8px;padding-top:10px;border-top:1px solid var(--obs-line);' }, [
 				E('div', { 'style': 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;' }, [
-					E('span', { 'style': 'font-size:var(--xui-text-sm);font-weight:500;color:var(--obs-text2);min-width:155px;' }, 'EDNS Client Subnet'),
+					E('span', { 'style': 'font-size:var(--xui-text-sm);font-weight:500;color:var(--obs-text2);min-width:170px;' }, 'EDNS0 Client Subnet'),
 					E('input', {
 						'type': 'text',
 						'class': 'xui-input obs-inp obs-mono',
 						'style': 'width:220px;',
-						'placeholder': '203.0.113.0/24',
-						'value': draft.dns_ecs,
-						'input': function(ev) { draft.dns_ecs = ev.target.value; }
+						'placeholder': '1.2.3.0/24',
+						'value': draft.dns_client_subnet,
+						'input': function(ev) { draft.dns_client_subnet = ev.target.value; }
 					})
 				]),
-				E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);' }, 'Подсеть, которую DNS-сервер получит вместе с запросом, чтобы выдать ближайший к ней узел CDN. Обычно оставляют пустым.'),
+				E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);' }, 'Подсеть client_subnet (CIDR), передаваемая DNS-серверу для точной CDN-геолокации. Обычно оставляют пустым.'),
 				E('div', { 'style': 'display:flex;align-items:flex-start;gap:12px;' }, [
-					makeSwitch(draft.dns_ecs_auto, function(v) { draft.dns_ecs_auto = v; }, 'Определять подсеть сама'),
+					makeSwitch(draft.dns_ecs_auto, function(v) { draft.dns_ecs_auto = v; }, 'Определять подсеть автоматически'),
 					E('div', {}, [
-						E('div', { 'style': 'font-size:var(--xui-text-sm);font-weight:600;color:var(--obs-text);' }, 'Определять подсеть сама'),
+						E('div', { 'style': 'font-size:var(--xui-text-sm);font-weight:600;color:var(--obs-text);' }, 'Определять подсеть автоматически'),
 						E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);margin-top:2px;' }, 'Панель возьмёт внешний адрес роутера — даже за NAT провайдера — и подставит его как ECS.')
 					])
 				])
 			]),
-			// Zone forwards
-			E('div', { 'style': 'display:flex;flex-direction:column;gap:6px;padding-top:6px;border-top:1px solid var(--obs-line);' }, [
-				E('div', { 'style': 'font-size:var(--xui-text-md);font-weight:600;color:var(--obs-text);' }, 'Пересылка по зонам'),
-				E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);' }, 'Домены этих зон роутер спросит у указанного DNS напрямую, мимо прокси. По строке на зону: «зона сервер».'),
-				E('textarea', {
-					'class': 'xui-input obs-inp obs-mono',
-					'rows': '4',
-					'style': 'font-size:var(--xui-text-sm);width:100%;min-height:84px;',
-					'placeholder': 'corp.local 10.0.0.53\nlan 192.168.1.1',
-					'input': function(ev) { draft.dns_zone_forwards = ev.target.value; }
-				}, draft.dns_zone_forwards),
-				E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);' }, 'Зоны ru, su и рф задаются выбором «Российские сайты» выше — здесь их писать не нужно.')
-			]),
-			// Fake IP pool
-			E('div', { 'style': 'display:flex;flex-direction:column;gap:8px;padding-top:6px;border-top:1px solid var(--obs-line);' }, utils.notNull([
+			// Fake IP pool (IPv4 + IPv6)
+			E('div', { 'style': 'display:flex;flex-direction:column;gap:10px;padding-top:10px;border-top:1px solid var(--obs-line);' }, utils.notNull([
 				E('div', { 'style': 'display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;' }, [
-					E('div', { 'style': 'font-size:var(--xui-text-md);font-weight:600;color:var(--obs-text);' }, 'Пул Fake IP'),
+					E('div', { 'style': 'font-size:var(--xui-text-md);font-weight:600;color:var(--obs-text);' }, 'Режим FakeIP / Real-IP'),
 					E('div', { 'class': 'xui-seg' }, [
 						E('button', {
 							'type': 'button',
@@ -813,47 +1560,208 @@ function buildProxyDnsPanel(ctx, helpers) {
 						}, 'Real-IP')
 					])
 				]),
-				E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);line-height:1.45;' }, 'Из этих адресов sing-box выдаёт устройствам «подставные» адреса сайтов, которые идут через прокси. 198.18.0.0/15 отведён специально для этого.'),
-				draft.dns_mode === 'fakeip' ? E('div', { 'style': 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;' }, utils.notNull([
-					fakePoolSeg,
-					draft.fakeip_custom ? E('input', {
-						'type': 'text',
-						'class': 'xui-input obs-inp obs-mono',
-						'style': 'width:170px;',
-						'placeholder': '198.18.0.0/15',
-						'value': draft.fakeip_range,
-						'input': function(ev) { draft.fakeip_range = ev.target.value; }
-					}) : null
-				])) : null
+				E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);line-height:1.45;' }, 'В режиме FakeIP sing-box выдаёт устройствам подставные адреса для проксируемых сайтов (ускоряет подключение и предотвращает DNS-утечки). 198.18.0.0/15 и fc00::/18 отведены специально для этого.'),
+				draft.dns_mode === 'fakeip' ? E('div', { 'style': 'display:flex;flex-direction:column;gap:10px;' }, [
+					E('div', { 'style': 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;' }, utils.notNull([
+						E('span', { 'style': 'font-size:var(--xui-text-sm);font-weight:500;color:var(--obs-text2);min-width:170px;' }, 'FakeIP IPv4 (inet4_range)'),
+						fakePoolSeg,
+						draft.fakeip_custom ? E('input', {
+							'type': 'text',
+							'class': 'xui-input obs-inp obs-mono',
+							'style': 'width:170px;',
+							'placeholder': '198.18.0.0/15',
+							'value': draft.fakeip_range,
+							'input': function(ev) { draft.fakeip_range = ev.target.value; }
+						}) : null
+					])),
+					E('div', { 'style': 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;' }, [
+						E('span', { 'style': 'font-size:var(--xui-text-sm);font-weight:500;color:var(--obs-text2);min-width:170px;' }, 'FakeIP IPv6 (inet6_range)'),
+						E('input', {
+							'type': 'text',
+							'class': 'xui-input obs-inp obs-mono',
+							'style': 'width:200px;',
+							'placeholder': 'fc00::/18',
+							'value': draft.dns_fakeip_v6,
+							'input': function(ev) { draft.dns_fakeip_v6 = ev.target.value; }
+						}),
+						E('span', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);' }, 'по умолчанию fc00::/18')
+					])
+				]) : null
 			]))
 		])) : null
 	]));
 
-	// Action bar
+	// 4. Collapsible Custom Split-DNS Overrides, Static Hosts & Zone Forwards Card
+	var proxyDomCount = parseDomainLines(draft.dns_force_proxy_domains).length;
+	var directDomCount = parseDomainLines(draft.dns_force_direct_domains).length;
+	var hostsCount = draft.dns_custom_hosts.length;
+	var zoneCount = String(draft.dns_zone_forwards || '').split(/\r?\n/).map(function(x) { return x.trim(); }).filter(Boolean).length;
+
+	var rulesBadges = [];
+	if (proxyDomCount) rulesBadges.push('Proxy: ' + proxyDomCount);
+	if (directDomCount) rulesBadges.push('Direct: ' + directDomCount);
+	if (hostsCount) rulesBadges.push('Hosts: ' + hostsCount);
+	if (zoneCount) rulesBadges.push('Зоны: ' + zoneCount);
+	var rulesSummary = rulesBadges.length ? rulesBadges.join(' · ') : 'Split-DNS · Hosts · Зоны';
+
+	var newHostDomInput = E('input', {
+		'type': 'text',
+		'class': 'xui-input obs-inp obs-mono',
+		'style': 'flex:1;min-width:160px;',
+		'placeholder': 'Домен: nas.lan',
+		'value': draft.new_host_domain,
+		'input': function(ev) { draft.new_host_domain = ev.target.value; }
+	});
+	var newHostIpInput = E('input', {
+		'type': 'text',
+		'class': 'xui-input obs-inp obs-mono',
+		'style': 'flex:1;min-width:140px;',
+		'placeholder': 'IP: 192.168.1.50',
+		'value': draft.new_host_ip,
+		'input': function(ev) { draft.new_host_ip = ev.target.value; }
+	});
+	var onHostKeydown = function(ev) {
+		if (ev.key === 'Enter') {
+			ev.preventDefault();
+			addHostEntry();
+		}
+	};
+	newHostDomInput.addEventListener('keydown', onHostKeydown);
+	newHostIpInput.addEventListener('keydown', onHostKeydown);
+
+	var hostRows = draft.dns_custom_hosts.map(function(entry, idx) {
+		return E('div', {
+			'class': 'xui-dns-order-row',
+			'style': 'padding:7px 10px;'
+		}, [
+			E('div', { 'style': 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0;' }, [
+				E('span', { 'class': 'obs-mono', 'style': 'font-size:var(--xui-text-sm);font-weight:600;color:var(--obs-text);' }, entry.domain),
+				E('span', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);' }, '→'),
+				E('span', { 'class': 'xui-tag direct obs-mono' }, entry.ip)
+			]),
+			E('button', {
+				'type': 'button',
+				'class': 'xui-icon-btn',
+				'title': 'Удалить запись',
+				'click': function() { removeHostEntry(idx); }
+			}, '×')
+		]);
+	});
+
+	var rulesCard = E('div', { 'class': 'xui-collapse' }, utils.notNull([
+		E('button', {
+			'type': 'button',
+			'class': 'xui-collapse-head',
+			'aria-expanded': rulesOpen ? 'true' : 'false',
+			'click': function() {
+				state.proxyDnsRulesOpen = !rulesOpen;
+				rerender();
+			}
+		}, [
+			E('span', {}, 'Доменные правила DNS и статические записи (Hosts)'),
+			E('span', { 'class': 'xui-toolbar-right' }, [
+				E('span', { 'class': 'xui-tag ' + (rulesBadges.length ? 'net' : 'muted') }, rulesSummary),
+				E('span', { 'class': 'xui-collapse-marker', 'aria-hidden': 'true' }, rulesOpen ? '▴' : '▾')
+			])
+		]),
+		rulesOpen ? E('div', { 'class': 'xui-collapse-body', 'style': 'display:flex;flex-direction:column;gap:16px;' }, [
+			// Force proxy domains + Force direct domains side by side on wide screens
+			E('div', { 'style': 'display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;' }, [
+				E('div', { 'style': 'display:flex;flex-direction:column;gap:6px;' }, [
+					E('div', { 'style': 'font-size:var(--xui-text-sm);font-weight:600;color:var(--obs-text);' }, 'Всегда через Proxy / Remote DNS'),
+					E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);line-height:1.4;' }, 'Доменные суффиксы (по одному на строку), которые всегда резолвятся через удалённый DNS / FakeIP.'),
+					E('textarea', {
+						'class': 'xui-input obs-inp obs-mono',
+						'rows': '4',
+						'style': 'font-size:var(--xui-text-sm);width:100%;min-height:88px;',
+						'placeholder': 'openai.com\nclaude.ai\ninstagram.com',
+						'input': function(ev) { draft.dns_force_proxy_domains = ev.target.value; }
+					}, draft.dns_force_proxy_domains)
+				]),
+				E('div', { 'style': 'display:flex;flex-direction:column;gap:6px;' }, [
+					E('div', { 'style': 'font-size:var(--xui-text-sm);font-weight:600;color:var(--obs-text);' }, 'Всегда напрямую через локальный DNS (ISP)'),
+					E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);line-height:1.4;' }, 'Доменные суффиксы (по одному на строку), которые всегда резолвятся напрямую через DNS провайдера.'),
+					E('textarea', {
+						'class': 'xui-input obs-inp obs-mono',
+						'rows': '4',
+						'style': 'font-size:var(--xui-text-sm);width:100%;min-height:88px;',
+						'placeholder': 'gosuslugi.ru\nsberbank.ru\nlocal.corp',
+						'input': function(ev) { draft.dns_force_direct_domains = ev.target.value; }
+					}, draft.dns_force_direct_domains)
+				])
+			]),
+			// Static DNS Hosts (sing-box hosts server)
+			E('div', { 'style': 'display:flex;flex-direction:column;gap:8px;padding-top:10px;border-top:1px solid var(--obs-line);' }, utils.notNull([
+				E('div', { 'style': 'font-size:var(--xui-text-md);font-weight:600;color:var(--obs-text);' }, 'Статические DNS-записи (sing-box hosts)'),
+				E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);line-height:1.45;' }, 'Локальные сопоставления домен → IPv4/IPv6 (аналог /etc/hosts внутри sing-box). Имеют наивысший приоритет при резолве.'),
+				hostRows.length
+					? E('div', { 'style': 'display:flex;flex-direction:column;gap:6px;' }, hostRows)
+					: E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);font-style:italic;' }, 'Статические записи не заданы.'),
+				E('div', { 'style': 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;max-width:620px;margin-top:2px;' }, [
+					newHostDomInput,
+					newHostIpInput,
+					E('button', {
+						'type': 'button',
+						'class': 'xui-btn',
+						'click': addHostEntry
+					}, '+ Добавить')
+				])
+			])),
+			// Zone forwards
+			E('div', { 'style': 'display:flex;flex-direction:column;gap:6px;padding-top:10px;border-top:1px solid var(--obs-line);' }, [
+				E('div', { 'style': 'font-size:var(--xui-text-md);font-weight:600;color:var(--obs-text);' }, 'Пересылка по зонам (Zone Forwards)'),
+				E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);' }, 'Домены этих зон роутер спросит у указанного DNS напрямую, мимо прокси. По строке на зону: «зона сервер».'),
+				E('textarea', {
+					'class': 'xui-input obs-inp obs-mono',
+					'rows': '3',
+					'style': 'font-size:var(--xui-text-sm);width:100%;min-height:74px;',
+					'placeholder': 'corp.local 10.0.0.53\nlan 192.168.1.1',
+					'input': function(ev) { draft.dns_zone_forwards = ev.target.value; }
+				}, draft.dns_zone_forwards),
+				E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);' }, 'Зоны ru, su и рф задаются выбором «Российские сайты» выше — здесь их писать не нужно.')
+			])
+		]) : null
+	]));
+
+	// Action bar with live progress indicator
+	var dnsApplyBusy = !!((state.proxyDnsSaving && state.proxyDnsSavingApply) || (state.trubaActionBusy && state.trubaActionOp === 'apply'));
+	var dnsSaveOnlyBusy = !!(state.proxyDnsSaving && !state.proxyDnsSavingApply);
 	var footerBar = E('div', { 'class': 'xui-settings-actions' }, [
-		E('div', { 'class': 'xui-toolbar-left' }, [
-			E('span', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);' }, 'Выбрано серверов: ' + draft.dns_servers.length + ' · ' + protoTitle)
+		E('div', { 'class': 'xui-toolbar-left', 'style': 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;' }, [
+			E('span', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);' }, 'Выбрано серверов: ' + draft.dns_servers.length + ' · ' + protoTitle),
+			E('span', {
+				'class': 'xui-tag net',
+				'data-dns-apply-status': '1',
+				'style': state.proxyDnsSaving && state.proxyDnsApplyStep ? 'display:inline-flex;' : 'display:none;'
+			}, state.proxyDnsApplyStep || '')
 		]),
 		E('div', { 'class': 'xui-toolbar-right' }, [
 			E('button', {
 				'type': 'button',
-				'class': 'xui-btn ghost',
-				'disabled': state.proxyDnsSaving ? 'disabled' : null,
+				'class': 'xui-btn ghost' + (dnsSaveOnlyBusy ? ' is-busy' : ''),
+				'data-dns-save-btn': '1',
+				'disabled': (state.proxyDnsSaving || state.trubaActionBusy) ? 'disabled' : null,
+				'aria-busy': dnsSaveOnlyBusy ? 'true' : null,
+				'style': dnsSaveOnlyBusy ? BUSY_BTN_STYLE : null,
 				'click': function() { saveDns(false); }
 			}, 'Сохранить'),
 			E('button', {
 				'type': 'button',
-				'class': 'xui-btn primary',
-				'disabled': state.proxyDnsSaving ? 'disabled' : null,
+				'class': 'xui-btn primary' + (dnsApplyBusy ? ' is-busy' : ''),
+				'data-dns-apply-btn': '1',
+				'disabled': (state.proxyDnsSaving || state.trubaActionBusy) ? 'disabled' : null,
+				'aria-busy': dnsApplyBusy ? 'true' : null,
+				'style': dnsApplyBusy ? BUSY_BTN_STYLE : null,
 				'click': function() { saveDns(true); }
-			}, state.proxyDnsSaving ? 'Сохранение...' : 'Сохранить и применить')
+			}, 'Сохранить и применить')
 		])
 	]);
 
 	return E('div', { 'class': 'xui-wrap' }, [
 		serversCard,
 		policyCard,
-		advCard,
+		engineCard,
+		rulesCard,
 		footerBar
 	]);
 }

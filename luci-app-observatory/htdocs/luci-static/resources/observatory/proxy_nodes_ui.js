@@ -1004,14 +1004,23 @@ function refreshSubscription(ctx, helpers, sub, onDone) {
 	ctx.state.trubaSubRefreshing[sid] = true;
 	if (typeof onDone === 'function') onDone();
 	renderPanel(helpers);
-	truba_api.refreshSubscription(sid).then(function(res) {
-		if (!res || res.ok !== true) throw new Error((res && (res.error || res.message)) || 'Ошибка обновления');
+	truba_api.refreshSubscription(sid, {
+		onProgress: function(st) {
+			if (!st) return;
+			var msg = st.message || st.step;
+			if (msg) ctx.state.trubaSubStep = String(msg);
+		}
+	}).then(function(res) {
+		if (!res || res.ok !== true) throw new Error((res && (res.detail || res.error || res.message)) || 'Ошибка обновления');
 		ui.addNotification(null, E('p', 'Подписка «' + (sub.name || sid) + '» обновлена'), 'info');
 		return refreshAfterSave(helpers);
 	}).catch(function(err) {
-		ui.addNotification(null, E('p', 'Ошибка обновления подписки: ' + (err ? err.message : '')), 'danger');
+		var msg = (err && (err.detail || err.message)) || '';
+		if (helpers && typeof helpers.notifyActionError === 'function') helpers.notifyActionError('Ошибка обновления подписки', msg);
+		else ui.addNotification(null, E('p', 'Ошибка обновления подписки: ' + msg), 'danger');
 	}).then(function() {
 		delete ctx.state.trubaSubRefreshing[sid];
+		ctx.state.trubaSubStep = '';
 		if (typeof onDone === 'function') onDone();
 		renderPanel(helpers);
 	});
@@ -1050,22 +1059,38 @@ function openSubscriptionsManager(ctx, helpers) {
 			E('div', { 'class': 'xui-toolbar-right' }, [
 				E('button', {
 					'type': 'button', 'class': 'xui-btn', 'disabled': (!subs.length || state.trubaSubRefreshingAll) ? 'disabled' : null,
-					'click': function() {
+					'click': function(ev) {
+						var btn = ev.currentTarget;
 						state.trubaSubRefreshingAll = true;
+						state.trubaSubRefreshStep = 'Обновление подписок...';
 						draw();
-						truba_api.refreshSubscription('').then(function(res) {
-							if (!res || res.ok !== true) throw new Error((res && (res.error || res.message)) || 'Ошибка обновления');
+						truba_api.refreshSubscription('', {
+							onProgress: function(st) {
+								var msg = st && (st.message || st.step);
+								if (!msg) return;
+								state.trubaSubRefreshStep = String(msg);
+								if (btn && btn.isConnected) {
+									btn.replaceChildren(icons.svg('spinner', { class: 'obs-inline-icon obs-icon-spin' }), document.createTextNode(' ' + state.trubaSubRefreshStep));
+								}
+							}
+						}).then(function(res) {
+							if (!res || res.ok !== true) throw new Error((res && (res.detail || res.error || res.message)) || 'Ошибка обновления');
 							ui.addNotification(null, E('p', 'Все подписки обновлены'), 'info');
 							return refreshAfterSave(helpers);
 						}).catch(function(err) {
-							ui.addNotification(null, E('p', 'Ошибка обновления всех подписок: ' + (err ? err.message : '')), 'danger');
+							var msg = (err && (err.detail || err.message)) || '';
+							if (helpers && typeof helpers.notifyActionError === 'function') helpers.notifyActionError('Ошибка обновления всех подписок', msg);
+							else ui.addNotification(null, E('p', 'Ошибка обновления всех подписок: ' + msg), 'danger');
 						}).then(function() {
 							state.trubaSubRefreshingAll = false;
+							state.trubaSubRefreshStep = '';
 							draw();
 							renderPanel(helpers);
 						});
 					}
-				}, state.trubaSubRefreshingAll ? 'Обновление…' : '↻ Обновить все'),
+				}, state.trubaSubRefreshingAll
+					? [icons.svg('spinner', { class: 'obs-inline-icon obs-icon-spin' }), state.trubaSubRefreshStep || 'Обновление…']
+					: '↻ Обновить все'),
 				E('button', { 'type': 'button', 'class': 'xui-btn primary', 'click': function() { openSubscriptionEditor(ctx, helpers, null, draw); } }, '+ Добавить')
 			])
 		]);
@@ -1466,7 +1491,10 @@ function buildProxyNodesPanel(ctx, helpers) {
 			if (res && Array.isArray(res.interfaces)) state.trubaSysIfaces = res.interfaces;
 			else if (Array.isArray(res)) state.trubaSysIfaces = res;
 			else state.trubaSysIfaces = [];
-			renderPanel(h);
+			var isFocused = (typeof h.isFormControlFocused === 'function' && h.isFormControlFocused()) ||
+				(ctx && typeof ctx.isFormControlFocused === 'function' && ctx.isFormControlFocused());
+			var modalOpen = !!(ctx && typeof ctx.hasOpenModal === 'function' && ctx.hasOpenModal());
+			if (!isFocused && !modalOpen) renderPanel(h);
 		}).catch(function() {
 			state.trubaSysIfacesLoading = false;
 			state.trubaSysIfaces = [];
@@ -1533,8 +1561,79 @@ function buildProxyNodesPanel(ctx, helpers) {
 			if (typeof h.fetchTrubaStatus === 'function') h.fetchTrubaStatus(true);
 		}
 	}, icons.svg('refresh', { size: 15 }));
+	var BUSY_BTN_BG = 'color-mix(in srgb, var(--obs-amber, #f59e0b) 28%, var(--obs-bg2))';
+	var BUSY_BTN_COLOR = 'var(--obs-amber, #f59e0b)';
+	var BUSY_BTN_STYLE = 'background:' + BUSY_BTN_BG + ';border-color:' + BUSY_BTN_COLOR + ';color:' + BUSY_BTN_COLOR + ';';
+	function setApplyNodesBusy(btn, busy) {
+		if (!btn || !btn.isConnected) return;
+		if (busy) {
+			btn.disabled = true;
+			btn.setAttribute('aria-busy', 'true');
+			if (btn.classList) btn.classList.add('is-busy');
+			btn.style.background = BUSY_BTN_BG;
+			btn.style.borderColor = BUSY_BTN_COLOR;
+			btn.style.color = BUSY_BTN_COLOR;
+		} else {
+			btn.disabled = false;
+			btn.removeAttribute('aria-busy');
+			if (btn.classList) btn.classList.remove('is-busy');
+			btn.style.background = '';
+			btn.style.borderColor = '';
+			btn.style.color = '';
+		}
+	}
+	var applyNodesIsBusy = !!(state.trubaApplying || (state.trubaActionBusy && state.trubaActionOp === 'apply'));
+	var applyNodesBtn = null;
+	applyNodesBtn = E('button', {
+		'type': 'button',
+		'class': 'xui-btn' + (applyNodesIsBusy ? ' is-busy' : ''),
+		'disabled': (state.trubaApplying || state.trubaActionBusy) ? 'disabled' : null,
+		'aria-busy': applyNodesIsBusy ? 'true' : null,
+		'style': applyNodesIsBusy ? BUSY_BTN_STYLE : null,
+		'title': 'Применить изменения Outbounds и перезагрузить конфигурацию прокси',
+		'click': function() {
+			if (state.trubaApplying || state.trubaActionBusy) return;
+			if (typeof h.runProxyAction === 'function') {
+				h.runProxyAction('apply', {
+					btnEl: applyNodesBtn,
+					successMessage: 'Outbounds и конфигурация применены!',
+					errorPrefix: 'Ошибка применения конфигурации'
+				});
+				return;
+			}
+			state.trubaApplying = true;
+			state.trubaApplyStep = 'Применение...';
+			setApplyNodesBusy(applyNodesBtn, true);
+			truba_api.runTrackedAction('apply', {
+				onProgress: function(st) {
+					var msg = st && (st.message || st.step);
+					if (!msg) return;
+					state.trubaApplyStep = String(msg);
+				}
+			}).then(function(res) {
+				state.trubaApplying = false;
+				state.trubaApplyStep = '';
+				setApplyNodesBusy(applyNodesBtn, false);
+				if (!res || res.ok === false) {
+					ui.addNotification(null, E('p', 'Ошибка применения: ' + ((res && (res.detail || res.error || res.message)) || '')), 'danger');
+				} else {
+					ui.addNotification(null, E('p', 'Outbounds и конфигурация применены!'), 'info');
+				}
+				if (typeof h.fetchTrubaStatus === 'function') h.fetchTrubaStatus(true);
+				if (typeof h.fetchProxyData === 'function') h.fetchProxyData(true);
+				renderPanel(h);
+			}).catch(function(err) {
+				state.trubaApplying = false;
+				state.trubaApplyStep = '';
+				setApplyNodesBusy(applyNodesBtn, false);
+				ui.addNotification(null, E('p', 'Ошибка применения: ' + (err ? (err.detail || err.message) : '')), 'danger');
+				renderPanel(h);
+			});
+		}
+	}, [icons.svg('play', { class: 'obs-inline-icon' }), 'Применить']);
+
 	container.appendChild(E('div', { 'class': 'xui-toolbar' }, [
-		E('div', { 'class': 'xui-toolbar-left' }, [addBtn, subsBtn, moreMenu]),
+		E('div', { 'class': 'xui-toolbar-left' }, [addBtn, subsBtn, applyNodesBtn, moreMenu]),
 		E('div', { 'class': 'xui-toolbar-right' }, [modeSeg, testAllBtn, refreshBtn])
 	]));
 	if (state.trubaConfigError) container.appendChild(E('div', { 'class': 'xui-alert err' }, String(state.trubaConfigError)));

@@ -545,11 +545,12 @@ else
 fi
 
 echo "==> [2/4] Cleaning previous installation (keep_config=${KEEP_CONFIG:-0})..."
-# Save configs before cleanup if --keep-config was requested
-rm -f /tmp/obs_keep_observatory.conf /tmp/obs_keep_truba_proxy.conf 2>/dev/null || true
+# Save configs (and FakeIP cache.db so LAN clients do not hit missing fakeip record) before cleanup if --keep-config was requested
+rm -f /tmp/obs_keep_observatory.conf /tmp/obs_keep_truba_proxy.conf /tmp/obs_keep_cache.db 2>/dev/null || true
 if [ "${KEEP_CONFIG:-0}" = "1" ]; then
 	[ -s /etc/config/observatory ] && cp /etc/config/observatory /tmp/obs_keep_observatory.conf 2>/dev/null || true
 	[ -s /etc/config/truba_proxy ] && cp /etc/config/truba_proxy /tmp/obs_keep_truba_proxy.conf 2>/dev/null || true
+	[ -s /tmp/truba_proxy/cache.db ] && cp /tmp/truba_proxy/cache.db /tmp/obs_keep_cache.db 2>/dev/null || true
 fi
 cleanup_observatory_stack "${KEEP_CONFIG:-0}" 0
 
@@ -581,9 +582,13 @@ if [ "${KEEP_CONFIG:-0}" = "1" ]; then
 		cp /tmp/obs_keep_truba_proxy.conf /etc/config/truba_proxy
 		chmod 644 /etc/config/truba_proxy 2>/dev/null || true
 	fi
+	if [ -s /tmp/obs_keep_cache.db ]; then
+		mkdir -p /tmp/truba_proxy 2>/dev/null || true
+		cp /tmp/obs_keep_cache.db /tmp/truba_proxy/cache.db 2>/dev/null || true
+	fi
 fi
 rm -f /etc/config/observatory.apk-new /etc/config/truba_proxy.apk-new 2>/dev/null || true
-rm -f /tmp/obs_keep_observatory.conf /tmp/obs_keep_truba_proxy.conf 2>/dev/null || true
+rm -f /tmp/obs_keep_observatory.conf /tmp/obs_keep_truba_proxy.conf /tmp/obs_keep_cache.db 2>/dev/null || true
 
 echo "==> [4/4] Verifying installed packages, syntax, services, and clean config..."
 for pkg in luci-app-observatory observatory-daemon; do
@@ -763,5 +768,5 @@ echo "==> Deploying .apk bundle to ${TARGET} (${BUNDLE_SIZE} bytes compressed)..
 
 echo ""
 echo "✅ Installed via apk on ${TARGET} (arch=${ARCH}, clean_0_config=$([ "${KEEP_CONFIG}" -eq 1 ] && echo no || echo yes))."
-echo "🌐 Open UI: http://${TARGET#*@}:9095/  (or LuCI -> Status -> Observatory)"
+echo "🌐 Open LuCI -> Status -> Observatory (observatory_d API/WS on :9095)"
 echo "🧹 To uninstall completely later: ./install_to_router.sh ${TARGET} --uninstall"

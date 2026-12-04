@@ -70,7 +70,7 @@ public:
 	static constexpr size_t kMaxWorkQueue = 128;
 	static constexpr int64_t kIdleHttpTimeoutMs = 30000;
 
-	HttpWsServer(std::string bind_ip, uint16_t port, std::string www_root);
+	HttpWsServer(std::string bind_ip, uint16_t port);
 	~HttpWsServer();
 
 	HttpWsServer(const HttpWsServer&) = delete;
@@ -104,7 +104,6 @@ private:
 	std::string bind_ip_;
 	uint16_t port_ = 9095;
 	uint16_t actual_port_ = 0;
-	std::string www_root_;
 
 	UniqueFd listen_fd_;
 	UniqueFd epoll_fd_;
@@ -165,7 +164,6 @@ private:
 	void stop_and_join_workers();
 	void notify_wake();
 	void recompute_active_channels_locked();
-	HttpResponse serve_static(std::string_view rel_path) const;
 };
 
 } // namespace sm

@@ -1,6 +1,40 @@
-# OpenWrt `luci-app-observatory` (Observatory)
+# OpenWrt `luci-app-observatory` (Observatory) + `truba-proxy`
 
-Интерактивный сетевой монитор, L1→L7 диагностика и планировщик ограничений скорости для **OpenWrt 23.05 / 24.10 / 25.12+** с гибридной архитектурой: `ucode` + `rpcd` (базовый RPC-бэкенд и управление QoS/UCI/пакетами) + нативный клиентский LuCI JS + **C++20 демон `observatory_d`** (мультиархитектурный `.apk`/`.ipk` пакет или статический бинарник с автоматическим фолбэком на `rpcd`/`ubus`).
+Интерактивный сетевой монитор, L1→L7 диагностика, планировщик QoS и встроенный прокси-оркестратор (`sing-box` TUN + TPROXY) для **OpenWrt 24.10 / 25.12+** с гибридной архитектурой: `ucode` + `rpcd` + нативный клиентский LuCI JS + **C++20 демон `observatory_d`** (WebSocket/API на `:9095`, с автоматическим фолбэком на `rpcd`/`ubus`).
+
+## Быстрый старт (одна команда на роутере)
+
+Подключитесь к роутеру по SSH и выполните **одну команду** — скрипт [install.sh](install.sh) сам определит архитектуру роутера (`aarch64_cortex-a53`, `x86_64`, `mipsel_24kc` и др.), формат пакетов (`.apk` на OpenWrt 25.12+ или `.ipk` на 24.10), скачает нужные пакеты из последнего GitHub Release, проверит SHA-256, сохранит существующие конфиги (и FakeIP `cache.db`) и перезапустит сервисы:
+
+```sh
+sh -c "$(curl -fsSL https://raw.githubusercontent.com/wvoviiivovw/observatory/main/install.sh)"
+```
+
+Если на роутере нет `curl` (стоковый OpenWrt с `uclient-fetch`):
+
+```sh
+uclient-fetch -qO- https://raw.githubusercontent.com/wvoviiivovw/observatory/main/install.sh | sh
+```
+
+### Полезные флаги установщика
+
+```sh
+# Установить вместе с ядром sing-box из репозиториев OpenWrt:
+uclient-fetch -qO- https://raw.githubusercontent.com/wvoviiivovw/observatory/main/install.sh | sh -s -- --with-singbox
+
+# Установить только Observatory (без прокси-оркестратора truba-proxy):
+uclient-fetch -qO- https://raw.githubusercontent.com/wvoviiivovw/observatory/main/install.sh | sh -s -- --no-truba
+
+# Чистая установка со сбросом предыдущих конфигов:
+uclient-fetch -qO- https://raw.githubusercontent.com/wvoviiivovw/observatory/main/install.sh | sh -s -- --clean
+
+# Полное удаление с роутера:
+uclient-fetch -qO- https://raw.githubusercontent.com/wvoviiivovw/observatory/main/install.sh | sh -s -- --uninstall
+```
+
+После установки откройте в LuCI: **Status → Observatory** (`/cgi-bin/luci/admin/status/observatory`).
+
+> **Для мейнтейнеров:** релизные `.apk`/`.ipk` для всех архитектур автоматически собираются и публикуются в GitHub Releases воркфлоу [.github/workflows/release.yml](.github/workflows/release.yml) при пуше тега `v*` (например, `git tag v2.1.0 && git push origin v2.1.0`) или ручном запуске `workflow_dispatch`.
 
 ## Вкладки и возможности
 
@@ -75,10 +109,14 @@ opkg remove luci-app-observatory observatory-daemon truba-proxy
 
 Пакет **`truba-proxy`** интегрирует в Observatory управление роутерным проксированием уровня Forkozz:
 - **Перехват трафика**: одновременная поддержка **TUN (`singtun0`)** и **TPROXY (`:10805`)** с чистой изоляцией в таблице `inet truba_proxy` (битовая маска `0x000000ff`, не пересекается с QoS маской `0x0fff0000`);
-- **Поддерживаемые движки**: семейство `sing-box` (`sing-box-extended`, `podkop-engine`, стоковый `sing-box`);
+- **Трафик самого роутера (`OUTPUT`)**: настраиваемый режим (`По секциям` / `Direct с защитой FakeIP` / `Через выбранный Outbound`) с анти-петлевой меткой `default_mark = 0x04` — `github.com`, `apk` и обновления списков стабильно работают с самого роутера;
+- **Поддерживаемые движки**: семейство `sing-box` 1.11 / 1.12 / 1.13 / 1.14+ (`sing-box-extended`, `podkop-engine`, стоковый `sing-box`), автоматический фолбэк `tun_stack` без `with_gvisor` и проверка `/dev/net/tun`;
+- **Расширенный Split-DNS (`sing-box`)**: `DoH`, `DoH3 (HTTP/3)`, `DoT`, `DoQ`, `TCP`, `UDP`, резервный сервер, FakeIP IPv4/IPv6 с корректным `query_type: ["A", "AAAA"]`, кэш/LRU, `reverse_mapping`, EDNS0 Client Subnet, блокировка `HTTPS/SVCB` RR, статические `Hosts` и автофильтр IP-списков из `dns.rules`;
+- **Политики клиентов по Outbound'ам**: выбор маршрутизации для конкретного устройства в парадигме `По секциям → любой Outbound → Direct → Блок`;
+- **Журнал операций панели и live-прогресс**: вкладка **«Логи»** с пошаговым журналом компиляции, валидации (`sing-box check`, `nft`, `dnsmasq`), рестартов и очищенными логами ядра `sing-box`;
 - **Low-RAM профиль (64–128 МБ RAM)**: автоматически активируется при `MemTotal <= 128 МБ` (или настраивается в UI), переключает на эффективный TPROXY без userspace gVisor стека, ограничивает память (`GOGC=20`, `GOMEMLIMIT=32MiB`), отключает тяжёлые буферы;
 - **Port-Based Routing и `bypass_kernel`**: глобальные и секционные правила портов и диапазонов (например UDP `50000-50100` для Discord Voice), плюс аппаратный `bypass_kernel` в `nftables` для торрентов и прямого трафика в обход userspace прокси;
-- **Каталог готовых правил (Community Rule-Sets, `.srs`)**: 42 встроенных набора правил по 6 категориям (РФ/обход блокировок, видео/стриминг, соцсети и мессенджеры, AI/Dev, игры, фильтрация рекламы);
+- **Каталог готовых правил (Community Rule-Sets, `.srs`)**: встроенный каталог наборов правил (включая Tachyon и базовые РФ-пресеты) с предпросмотром доменов;
 - **Кастомные `geoip.dat` и `geosite.dat`**: zero-dependency Protobuf декодер в `observatory_d` (`--geo-inspect`, `--geo-export`) извлекает только нужные теги в компактный `.srs` через `sing-box rule-set compile` — flash и RAM роутера защищены от 15+ МБ баз;
 - **Защита NAND Flash и отказоустойчивость**: все сгенерированные файлы (`config.json`, `truba_proxy.nft`, DNS drop-in) пишутся в `tmpfs` (`/tmp/truba_proxy/`); pre-flight валидация перед перезапуском; автоматический откат `last_good`;
 - **Кнопка экстренного сброса (Panic Button)**: `/usr/libexec/truba_proxy.uc restore` моментально сносит таблицу `inet truba_proxy`, чистит `ip rule 100..119`, восстанавливает стандартный DNS и останавливает ядро (< 2 сек).
@@ -152,7 +190,7 @@ uclient-fetch -qO- 'http://127.0.0.1/cgi-bin/observatory_api?ep=health'
 ubus -v list luci.observatory
 ```
 
-Откройте после установки: **Status → Observatory** (`/cgi-bin/luci/admin/status/observatory`) или Standalone Live UI `http://<router>:9095/`.
+Откройте после установки в LuCI: **Status → Observatory** (`/cgi-bin/luci/admin/status/observatory`). Порт `:9095` используется только как API/WebSocket бэкенд `observatory_d` для LuCI (`/api/*`, `/ws`).
 
 ## Локальный предпросмотр интерфейса (без роутера)
 

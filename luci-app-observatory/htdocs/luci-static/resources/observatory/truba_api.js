@@ -266,6 +266,17 @@ var callGetSystemInterfacesRpc = rpc.declare({
 	method: 'getSystemInterfaces'
 });
 
+var callGetPanelLogsRpc = rpc.declare({
+	object: 'luci.truba_proxy',
+	method: 'getPanelLogs',
+	params: ['limit', 'include_engine']
+});
+
+var callClearPanelLogsRpc = rpc.declare({
+	object: 'luci.truba_proxy',
+	method: 'clearPanelLogs'
+});
+
 var _detectCache = null;
 var _detectPromise = null;
 var _lastStatus = null;
@@ -407,26 +418,45 @@ function isMethodMissingErr(err) {
 		msg.indexOf('access denied') >= 0;
 }
 
+function normalizeJobProgress(raw, fallbackOp) {
+	var obj = (raw && typeof raw === 'object') ? raw : {};
+	var msg = String(obj.message || obj.step || '').trim();
+	var stage = String(obj.stage || obj.op || fallbackOp || '').trim();
+	var progress = (obj.progress != null && isFinite(Number(obj.progress))) ? Number(obj.progress) : 0;
+	return Object.assign({}, obj, {
+		stage: stage,
+		message: msg,
+		step: msg,
+		progress: progress
+	});
+}
+
 function runAsyncJob(op, params, fallbackFn, opts) {
 	opts = opts || {};
 	var onProgress = typeof opts.onProgress === 'function' ? opts.onProgress : null;
 	var pollIntervalMs = Number(opts.pollIntervalMs) || 600;
 	var maxWaitMs = Number(opts.timeoutMs) || 300000;
 	var startedAt = Date.now();
+	var opName = String(op || '');
 
-	return callStartJobRpc(String(op || ''), params || {}).then(function(startRes) {
+	return callStartJobRpc(opName, params || {}).then(function(startRes) {
 		if (!startRes || startRes.ok !== true || !startRes.job_id) {
 			var errMsg = (startRes && startRes.error) ? String(startRes.error) : 'startJob_failed';
+			if (opts.altOp && errMsg === 'invalid_job_op') {
+				var nextOpts = Object.assign({}, opts, { altOp: '' });
+				return runAsyncJob(opts.altOp, params, fallbackFn, nextOpts);
+			}
 			if (typeof fallbackFn === 'function' && (errMsg === 'invalid_job_op' || errMsg === 'startJob_failed'))
 				return fallbackFn();
 			throw new Error(errMsg);
 		}
 		var jobId = String(startRes.job_id);
-		if (onProgress) {
-			try { onProgress(startRes); } catch (_) {}
+		var initProg = normalizeJobProgress(startRes, opName);
+		if (onProgress && initProg.message) {
+			try { onProgress(initProg); } catch (_) {}
 		}
 		var consecutiveErrors = 0;
-		var lastStep = String(startRes.step || '');
+		var lastSig = initProg.stage + '|' + initProg.message + '|' + initProg.progress;
 
 		return new Promise(function(resolve, reject) {
 			function scheduleNext() {
@@ -443,16 +473,22 @@ function runAsyncJob(op, params, fallbackFn, opts) {
 						scheduleNext();
 						return;
 					}
-					if (onProgress && st.step && String(st.step) !== lastStep) {
-						lastStep = String(st.step);
-						try { onProgress(st); } catch (_) {}
+					var prog = normalizeJobProgress(st, opName);
+					var sig = prog.stage + '|' + prog.message + '|' + prog.progress;
+					if (onProgress && prog.message && sig !== lastSig) {
+						lastSig = sig;
+						try { onProgress(prog); } catch (_) {}
 					}
 					if (st.state === 'done') {
 						resolve(st.result !== undefined ? st.result : { ok: true });
 						return;
 					}
 					if (st.state === 'error' || st.ok === false) {
-						reject(new Error(st.error || st.step || 'Фоновая задача завершилась с ошибкой'));
+						var errObj = new Error(st.error || st.detail || st.message || st.step || 'Фоновая задача завершилась с ошибкой');
+						if (st.detail) errObj.detail = st.detail;
+						if (st.result) errObj.result = st.result;
+						errObj.jobStatus = st;
+						reject(errObj);
 						return;
 					}
 					scheduleNext();
@@ -469,10 +505,147 @@ function runAsyncJob(op, params, fallbackFn, opts) {
 			scheduleNext();
 		});
 	}).catch(function(err) {
+		if (opts.altOp && isMethodMissingErr(err)) {
+			var nextOpts = Object.assign({}, opts, { altOp: '' });
+			return runAsyncJob(opts.altOp, params, fallbackFn, nextOpts);
+		}
 		if (typeof fallbackFn === 'function' && isMethodMissingErr(err))
 			return fallbackFn();
 		throw err;
 	});
+}
+
+function getTrackedActionDefaults(op) {
+	var norm = String(op || '').toLowerCase();
+	if (norm === 'apply') {
+		return {
+			altOp: '',
+			initialMessage: 'Компиляция конфига...',
+			fallbackFn: callApplyConfigRpc
+		};
+	}
+	if (norm === 'stop' || norm === 'stop-proxy') {
+		return {
+			altOp: norm === 'stop' ? 'stop-proxy' : 'stop',
+			initialMessage: 'Остановка прокси...',
+			fallbackFn: callStopProxyRpc
+		};
+	}
+	if (norm === 'restore' || norm === 'restore-native') {
+		return {
+			altOp: norm === 'restore' ? 'restore-native' : 'restore',
+			initialMessage: 'Восстановление прямого WAN...',
+			fallbackFn: callRestoreNativeInternetRpc
+		};
+	}
+	if (norm === 'restart' || norm === 'restart-proxy' || norm === 'restart_service') {
+		return {
+			altOp: norm === 'restart' ? 'restart-proxy' : '',
+			initialMessage: 'Перезапуск ядра...',
+			fallbackFn: callApplyConfigRpc
+		};
+	}
+	return { altOp: '', initialMessage: 'Выполнение...', fallbackFn: null };
+}
+
+function runTrackedAction(op, opts) {
+	opts = opts || {};
+	var def = getTrackedActionDefaults(op);
+	var fallbackFn = (typeof opts.fallbackFn === 'function') ? opts.fallbackFn : def.fallbackFn;
+	var initMsg = String(opts.initialMessage || def.initialMessage || '').trim();
+	var mergedOpts = Object.assign({}, opts, {
+		altOp: opts.altOp !== undefined ? opts.altOp : def.altOp
+	});
+	if (typeof mergedOpts.onProgress === 'function' && initMsg) {
+		try {
+			mergedOpts.onProgress(normalizeJobProgress({
+				stage: String(op || ''),
+				message: initMsg,
+				step: initMsg,
+				progress: 0
+			}, op));
+		} catch (_) {}
+	}
+	return runAsyncJob(op, opts.params || {}, fallbackFn, mergedOpts);
+}
+
+function isBuiltinClientOutbound(ob) {
+	if (!ob) return false;
+	var id = String(ob.id || ob['.name'] || ob.tag || '').toLowerCase();
+	var type = String(ob.type || '').toLowerCase();
+	return id === 'direct' || id === 'blocked' || id === 'block' ||
+		type === 'direct' || type === 'block' || type === 'blackhole';
+}
+
+function buildClientPolicyChoices(outbounds) {
+	var opts = [
+		{ value: 'default', label: 'По секциям (Общие правила)' }
+	];
+	(Array.isArray(outbounds) ? outbounds : []).forEach(function(ob) {
+		if (!ob || isBuiltinClientOutbound(ob)) return;
+		var oid = String(ob.id || ob['.name'] || ob.tag || '').trim();
+		if (!oid) return;
+		var name = String(ob.name || ob.tag || oid).trim();
+		var type = String(ob.type || 'proxy').trim();
+		var disabledSuffix = ob.enabled === '0' ? ' · выкл' : '';
+		opts.push({
+			value: 'outbound:' + oid,
+			label: name + ' (' + type + ')' + disabledSuffix
+		});
+	});
+	opts.push({ value: 'direct', label: 'Direct (Напрямую)' });
+	opts.push({ value: 'block', label: 'Блок (Запретить)' });
+	return opts;
+}
+
+function encodeClientPolicyValue(pol) {
+	if (!pol || !pol.mode || pol.mode === 'default')
+		return 'default';
+	if (pol.mode === 'outbound' && pol.outbound_ref)
+		return 'outbound:' + String(pol.outbound_ref);
+	if (pol.mode === 'direct')
+		return 'direct';
+	if (pol.mode === 'block')
+		return 'block';
+	if (pol.mode === 'section' && pol.section_id)
+		return 'legacy_section:' + String(pol.section_id);
+	return 'default';
+}
+
+function decodeClientPolicyValue(val) {
+	var s = String(val || 'default');
+	if (s.indexOf('outbound:') === 0)
+		return { mode: 'outbound', outbound_ref: s.slice(9) };
+	if (s === 'direct' || s === 'block')
+		return { mode: s, outbound_ref: '' };
+	if (s.indexOf('legacy_section:') === 0)
+		return { mode: 'section', section_id: s.slice(15), outbound_ref: '' };
+	return { mode: 'default', outbound_ref: '' };
+}
+
+function describeClientPolicy(pol, outbounds) {
+	if (!pol || !pol.mode || pol.mode === 'default')
+		return { tagClass: 'muted', label: 'По секциям' };
+	if (pol.mode === 'direct')
+		return { tagClass: 'direct', label: 'Direct (Напрямую)' };
+	if (pol.mode === 'block')
+		return { tagClass: 'block', label: 'Блок (Запретить)' };
+	if (pol.mode === 'outbound') {
+		var ref = String(pol.outbound_ref || '');
+		var matched = null;
+		(Array.isArray(outbounds) ? outbounds : []).forEach(function(ob) {
+			if (matched || !ob) return;
+			var oid = String(ob.id || ob['.name'] || ob.tag || '');
+			if (oid === ref) matched = ob;
+		});
+		var obLabel = matched
+			? (String(matched.name || matched.tag || ref) + (matched.type ? ' (' + matched.type + ')' : ''))
+			: (ref || 'Outbound');
+		return { tagClass: 'balancer', label: obLabel };
+	}
+	if (pol.mode === 'section')
+		return { tagClass: 'warn', label: 'Секция (устар.): ' + (pol.section_id || '—') };
+	return { tagClass: 'muted', label: String(pol.mode) };
 }
 
 return baseclass.extend({
@@ -519,14 +692,27 @@ return baseclass.extend({
 	quickAddDomain: callQuickAddDomainRpc,
 	importBackup: callImportBackupRpc,
 	applyConfig: function(opts) {
-		return runAsyncJob('apply', {}, function() { return callApplyConfigRpc(); }, opts);
+		return runTrackedAction('apply', opts);
 	},
-	restoreNativeInternet: callRestoreNativeInternetRpc,
+	restoreNativeInternet: function(opts) {
+		return runTrackedAction('restore', opts);
+	},
+	restartProxy: function(opts) {
+		return runTrackedAction('restart', opts);
+	},
 	stopConflictingService: callStopConflictingServiceRpc,
 	installEngine: callInstallEngineRpc,
 	getEngineInstallStatus: callGetEngineInstallStatusRpc,
 	startJob: callStartJobRpc,
 	getJobStatus: callGetJobStatusRpc,
+	runTrackedAction: runTrackedAction,
+	getPanelLogs: function(limit, includeEngine) {
+		return callGetPanelLogsRpc(
+			Number(limit) || 200,
+			includeEngine === undefined ? true : !!includeEngine
+		);
+	},
+	clearPanelLogs: callClearPanelLogsRpc,
 	previewGeoTag: function(path, kind, tag, limit) {
 		return previewGeoTag(path, kind, tag, Number(limit) || 200);
 	},
@@ -566,12 +752,19 @@ return baseclass.extend({
 			return callTestDnsServersRpc(proto, list);
 		}, opts);
 	},
-	stopProxy: callStopProxyRpc,
+	stopProxy: function(opts) {
+		return runTrackedAction('stop-proxy', opts);
+	},
 	getSystemInterfaces: callGetSystemInterfacesRpc,
 	exportOutbounds: callExportOutboundsRpc,
 	importOutbounds: function(payload) {
 		var str = (typeof payload === 'string') ? payload : JSON.stringify(payload || {});
 		return callImportOutboundsRpc(str);
 	},
-	uploadGeoFile: uploadGeoFile
+	uploadGeoFile: uploadGeoFile,
+	isBuiltinClientOutbound: isBuiltinClientOutbound,
+	buildClientPolicyChoices: buildClientPolicyChoices,
+	encodeClientPolicyValue: encodeClientPolicyValue,
+	decodeClientPolicyValue: decodeClientPolicyValue,
+	describeClientPolicy: describeClientPolicy
 });

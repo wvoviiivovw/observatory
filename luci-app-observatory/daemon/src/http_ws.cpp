@@ -8,14 +8,11 @@
 #include <cstring>
 #include <deque>
 #include <fcntl.h>
-#include <limits.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
-#include <stdlib.h>
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
 #include <sys/socket.h>
-#include <sys/stat.h>
 
 namespace sm {
 
@@ -100,21 +97,6 @@ std::string make_ws_frame(uint8_t opcode, std::string_view payload) {
 	}
 	frame.append(payload);
 	return frame;
-}
-
-std::string mime_type_for(std::string_view path) {
-	auto ends = [&](std::string_view ext) {
-		return path.size() >= ext.size() && path.substr(path.size() - ext.size()) == ext;
-	};
-	if (ends(".html")) return "text/html; charset=utf-8";
-	if (ends(".css")) return "text/css; charset=utf-8";
-	if (ends(".js")) return "application/javascript; charset=utf-8";
-	if (ends(".json")) return "application/json; charset=utf-8";
-	if (ends(".woff2")) return "font/woff2";
-	if (ends(".svg")) return "image/svg+xml";
-	if (ends(".png")) return "image/png";
-	if (ends(".ico")) return "image/x-icon";
-	return "application/octet-stream";
 }
 
 const char* status_phrase(int code) {
@@ -367,8 +349,8 @@ void queue_shared_bytes(std::deque<std::shared_ptr<const std::string>>& out_chun
 
 } // namespace
 
-HttpWsServer::HttpWsServer(std::string bind_ip, uint16_t port, std::string www_root)
-	: bind_ip_(std::move(bind_ip)), port_(port), www_root_(std::move(www_root)) {}
+HttpWsServer::HttpWsServer(std::string bind_ip, uint16_t port)
+	: bind_ip_(std::move(bind_ip)), port_(port) {}
 
 HttpWsServer::~HttpWsServer() {
 	stop();
@@ -1341,13 +1323,9 @@ bool HttpWsServer::process_http_conn(Conn& c) {
 		}
 
 		HttpResponse resp;
-		if (req.method == "GET") {
-			resp = serve_static(req.path);
-		} else {
-			resp.status = 405;
-			resp.content_type = "text/plain";
-			resp.body = "Method Not Allowed";
-		}
+		resp.status = 404;
+		resp.content_type = "application/json; charset=utf-8";
+		resp.body = R"({"ok":false,"error":"not_found"})";
 		queue_http_response(c, resp, origin, host, is_api, keep_alive);
 		if (!keep_alive) {
 			c.want_close_after_write = true;
@@ -1430,97 +1408,6 @@ bool HttpWsServer::process_ws_conn(Conn& c) {
 		}
 	}
 	return true;
-}
-
-HttpResponse HttpWsServer::serve_static(std::string_view rel_path) const {
-	HttpResponse resp;
-	if (www_root_.empty()) {
-		resp.status = 404;
-		resp.content_type = "text/plain";
-		resp.body = "Not Found";
-		return resp;
-	}
-	std::string target = (rel_path.empty() || rel_path == "/") ? "/index.html" : std::string(rel_path);
-	if (target.find("..") != std::string::npos || target.find('\0') != std::string::npos) {
-		resp.status = 403;
-		resp.content_type = "text/plain";
-		resp.body = "Forbidden";
-		return resp;
-	}
-
-	static constexpr std::string_view kFontsPrefix = "/luci-static/resources/observatory/fonts/";
-	std::string base_dir = www_root_;
-	std::string rel_target = target;
-	if (target.rfind(kFontsPrefix, 0) == 0) {
-		std::string_view fname = std::string_view(target).substr(kFontsPrefix.size());
-		if (fname.find('/') != std::string_view::npos ||
-		    fname.find('\\') != std::string_view::npos ||
-		    fname.find("..") != std::string_view::npos ||
-		    fname.find('\0') != std::string_view::npos) {
-			resp.status = 403;
-			resp.content_type = "text/plain";
-			resp.body = "Forbidden";
-			return resp;
-		}
-		if (fname.empty() || fname == ".") {
-			resp.status = 404;
-			resp.content_type = "text/plain";
-			resp.body = "Not Found";
-			return resp;
-		}
-		char www_real[PATH_MAX] {};
-		if (!::realpath(www_root_.c_str(), www_real)) {
-			resp.status = 404;
-			resp.content_type = "text/plain";
-			resp.body = "Not Found";
-			return resp;
-		}
-		std::string_view www_sv(www_real);
-		size_t slash = www_sv.rfind('/');
-		if (slash == std::string_view::npos) {
-			resp.status = 404;
-			resp.content_type = "text/plain";
-			resp.body = "Not Found";
-			return resp;
-		}
-		std::string parent_dir = (slash == 0) ? std::string() : std::string(www_sv.substr(0, slash));
-		base_dir = parent_dir + "/luci-static/resources/observatory/fonts";
-		rel_target = "/";
-		rel_target.append(fname);
-	}
-
-	std::string full = base_dir;
-	if (full.back() == '/' && rel_target.front() == '/') full.pop_back();
-	full.append(rel_target);
-
-	char root_real[PATH_MAX] {};
-	char file_real[PATH_MAX] {};
-	if (!::realpath(base_dir.c_str(), root_real) || !::realpath(full.c_str(), file_real)) {
-		resp.status = 404;
-		resp.content_type = "text/plain";
-		resp.body = "Not Found";
-		return resp;
-	}
-	size_t rlen = std::strlen(root_real);
-	if (std::strncmp(file_real, root_real, rlen) != 0 ||
-		(file_real[rlen] != '\0' && file_real[rlen] != '/')) {
-		resp.status = 403;
-		resp.content_type = "text/plain";
-		resp.body = "Forbidden";
-		return resp;
-	}
-
-	std::string content;
-	if (!read_file_to_string(file_real, content, 4 * 1024 * 1024)) {
-		resp.status = 404;
-		resp.content_type = "text/plain";
-		resp.body = "Not Found";
-		return resp;
-	}
-	resp.status = 200;
-	resp.content_type = mime_type_for(rel_target);
-	resp.body = std::move(content);
-	return resp;
 }
 
 } // namespace sm

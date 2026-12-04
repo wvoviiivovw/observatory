@@ -600,4 +600,186 @@ function expand_mirror_urls(url, mirror_url, g) {
 	return out;
 }
 
-export { now_ms, find_bin, run_cmd, run_cmd_status, run_cmd_capture, sh_quote, read_trimmed, is_valid_ipv4, is_valid_ipv6, is_valid_ip, is_valid_cidr, is_valid_mac, is_valid_ifname, normalize_domain_token, normalize_domains_list, normalize_ports_spec, content_unchanged, write_if_changed, ensure_dir, free_kb_for_dir, is_file_up_to_date, copy_file_stream_atomic, stage_file_to_ram, persist_file_from_ram, read_memtotal_kb, is_low_ram_effective, url_decode, url_decode_plus, base64_decode, expand_mirror_urls };
+// ---------- panel operation logs & active_op ----------
+
+const PANEL_LOG_PATH = '/tmp/truba_proxy/panel.log';
+const ACTIVE_OP_PATH = '/tmp/truba_proxy/active_op.json';
+const PANEL_LOG_MAX = 400;
+
+function format_log_time(ts) {
+	let lt = null;
+	try { lt = localtime(int(ts || time())); } catch (e) { lt = null; }
+	if (type(lt) == 'object')
+		return sprintf('%02d:%02d:%02d', int(lt.hour || 0), int(lt.min || 0), int(lt.sec || 0));
+	return '' + int(ts || time());
+}
+
+function panel_log(op, stage, level, msg, detail) {
+	ensure_dir('/tmp/truba_proxy');
+	let ts = int(time());
+	let lvl = (level == 'ok' || level == 'warn' || level == 'error') ? level : 'info';
+	let det = (detail == null) ? '' : trim(replace('' + detail, /\x1b?\[[0-9;]+m/g, ''));
+	if (length(det) > 4000)
+		det = substr(det, length(det) - 4000);
+	let entry = {
+		ts: ts,
+		time: format_log_time(ts),
+		level: lvl,
+		op: '' + (op || ''),
+		stage: '' + (stage || ''),
+		msg: '' + (msg || ''),
+		detail: det
+	};
+	let line = sprintf('%J\n', entry);
+	try {
+		let f = fs.open(PANEL_LOG_PATH, 'a');
+		if (f) {
+			f.write(line);
+			f.close();
+		}
+	} catch (e) {}
+	// Ring-cap at PANEL_LOG_MAX lines when file grows beyond threshold
+	let st = null;
+	try { st = fs.stat(PANEL_LOG_PATH); } catch (e) { st = null; }
+	if (st && st.size > 40960) {
+		let raw = null;
+		try { raw = fs.readfile(PANEL_LOG_PATH); } catch (e) { raw = null; }
+		if (raw) {
+			let lines = split(raw, '\n');
+			let non_empty = [];
+			for (let i = 0; i < length(lines); i++) {
+				let l = trim(lines[i]);
+				if (l != '')
+					push(non_empty, l);
+			}
+			if (length(non_empty) > PANEL_LOG_MAX) {
+				let kept = slice(non_empty, length(non_empty) - PANEL_LOG_MAX);
+				let tmp = PANEL_LOG_PATH + '.tmp';
+				try {
+					fs.writefile(tmp, join('\n', kept) + '\n');
+					fs.rename(tmp, PANEL_LOG_PATH);
+				} catch (e) {
+					try { fs.unlink(tmp); } catch (e2) {}
+				}
+			}
+		}
+	}
+	return entry;
+}
+
+function read_panel_logs(limit) {
+	let lim = int(limit || 150);
+	if (lim < 1) lim = 1;
+	if (lim > PANEL_LOG_MAX) lim = PANEL_LOG_MAX;
+	let raw = null;
+	try { raw = fs.readfile(PANEL_LOG_PATH); } catch (e) { raw = null; }
+	if (!raw)
+		return [];
+	let lines = split(raw, '\n');
+	let entries = [];
+	for (let i = 0; i < length(lines); i++) {
+		let l = trim(replace(lines[i], /\x1b?\[[0-9;]+m/g, ''));
+		if (l == '')
+			continue;
+		let j = null;
+		try { j = json(l); } catch (e) { j = null; }
+		if (type(j) == 'object')
+			push(entries, {
+				ts: int(j.ts || 0),
+				time: '' + (j.time || format_log_time(j.ts)),
+				level: '' + (j.level || 'info'),
+				op: '' + (j.op || ''),
+				stage: '' + (j.stage || ''),
+				msg: '' + (j.msg || ''),
+				detail: '' + (j.detail || '')
+			});
+	}
+	if (length(entries) > lim)
+		entries = slice(entries, length(entries) - lim);
+	return entries;
+}
+
+function clear_panel_logs() {
+	try { fs.unlink(PANEL_LOG_PATH); } catch (e) {}
+	return true;
+}
+
+function write_active_op(op, stage, message, progress, pid, started_at) {
+	ensure_dir('/tmp/truba_proxy');
+	let now_t = int(time());
+	let obj = {
+		running: true,
+		op: '' + (op || ''),
+		stage: '' + (stage || ''),
+		message: '' + (message || ''),
+		progress: int(progress || 0),
+		pid: int(pid || 0),
+		started_at: int(started_at || now_t),
+		updated_at: now_t
+	};
+	let tmp = ACTIVE_OP_PATH + '.tmp';
+	try {
+		fs.writefile(tmp, sprintf('%J\n', obj));
+		fs.rename(tmp, ACTIVE_OP_PATH);
+	} catch (e) {
+		try { fs.unlink(tmp); } catch (e2) {}
+	}
+	return obj;
+}
+
+function clear_active_op() {
+	try { fs.unlink(ACTIVE_OP_PATH); } catch (e) {}
+}
+
+function read_active_op() {
+	let raw = null;
+	try { raw = fs.readfile(ACTIVE_OP_PATH); } catch (e) { raw = null; }
+	if (!raw)
+		return { running: false, op: '', stage: '', message: '', started_at: 0 };
+	let j = null;
+	try { j = json(raw); } catch (e) { j = null; }
+	if (type(j) != 'object' || j.running != true)
+		return { running: false, op: '', stage: '', message: '', started_at: 0 };
+	let pid = int(j.pid || 0);
+	let age = int(time()) - int(j.updated_at || j.started_at || 0);
+	if ((pid > 0 && !fs.access('/proc/' + pid, 'r')) || (pid == 0 && age > 30) || age > 300) {
+		clear_active_op();
+		return { running: false, op: '', stage: '', message: '', started_at: 0 };
+	}
+	return {
+		running: true,
+		op: '' + (j.op || ''),
+		stage: '' + (j.stage || ''),
+		message: '' + (j.message || ''),
+		progress: int(j.progress || 0),
+		started_at: int(j.started_at || 0)
+	};
+}
+
+function read_engine_logs(max_lines) {
+	let lim = int(max_lines || 60);
+	if (lim < 1) lim = 1;
+	if (lim > 200) lim = 200;
+	let raw = run_cmd('logread -l 180 2>/dev/null') || '';
+	if (raw == '')
+		return [];
+	let lines = split(raw, '\n');
+	let matched = [];
+	for (let i = 0; i < length(lines); i++) {
+		let l = trim(replace(lines[i], /\x1b?\[[0-9;]+m/g, ''));
+		if (l == '')
+			continue;
+		let lo = lc(l);
+		if (index(lo, 'truba_proxy') >= 0 || index(lo, 'sing-box') >= 0 ||
+			index(lo, 'singtun') >= 0 || index(lo, 'tun-in') >= 0 ||
+			index(lo, 'tproxy-in') >= 0 || index(lo, 'dns-in') >= 0 ||
+			index(lo, 'clash-api') >= 0 || index(lo, 'podkop-engine') >= 0) {
+			push(matched, l);
+		}
+	}
+	if (length(matched) > lim)
+		matched = slice(matched, length(matched) - lim);
+	return matched;
+}
+
+export { now_ms, find_bin, run_cmd, run_cmd_status, run_cmd_capture, sh_quote, read_trimmed, is_valid_ipv4, is_valid_ipv6, is_valid_ip, is_valid_cidr, is_valid_mac, is_valid_ifname, normalize_domain_token, normalize_domains_list, normalize_ports_spec, content_unchanged, write_if_changed, ensure_dir, free_kb_for_dir, is_file_up_to_date, copy_file_stream_atomic, stage_file_to_ram, persist_file_from_ram, read_memtotal_kb, is_low_ram_effective, url_decode, url_decode_plus, base64_decode, expand_mirror_urls, PANEL_LOG_PATH, ACTIVE_OP_PATH, format_log_time, panel_log, read_panel_logs, clear_panel_logs, write_active_op, clear_active_op, read_active_op, read_engine_logs };

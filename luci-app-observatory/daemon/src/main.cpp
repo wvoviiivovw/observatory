@@ -45,7 +45,7 @@ void print_usage(const char* prog) {
                  "Usage: %s [options]\n"
                  "  --bind <ip>       Bind IP (default 0.0.0.0)\n"
                  "  --port <port>     Listen port (default 9095)\n"
-                 "  --www <dir>       Static SPA root (default /www/observatory)\n"
+                 "  --www <dir>       Deprecated/ignored (standalone Lite UI removed)\n"
                  "  --pidfile <path>  Write PID file\n"
                  "  --poll-ms <ms>    Fast collector interval ms (250..10000)\n"
                  "  --no-auth         Disable OpenWrt session auth check\n"
@@ -143,7 +143,6 @@ int main(int argc, char** argv) {
     }
     std::string bind_ip = "0.0.0.0";
     uint16_t port = 9095;
-    std::string www_root = "/www/observatory";
     std::string pidfile;
     int cli_poll_ms = 0;
     bool no_auth = false;
@@ -160,7 +159,7 @@ int main(int argc, char** argv) {
             }
             port = static_cast<uint16_t>(p);
         } else if (arg == "--www" && i + 1 < argc) {
-            www_root = argv[++i];
+            ++i; // deprecated/ignored: standalone static site removed
         } else if (arg == "--pidfile" && i + 1 < argc) {
             pidfile = argv[++i];
         } else if (arg == "--poll-ms" && i + 1 < argc) {
@@ -189,7 +188,7 @@ int main(int argc, char** argv) {
     ::sigaction(SIGINT, &sa, nullptr);
     ::sigaction(SIGTERM, &sa, nullptr);
 
-    sm::HttpWsServer server(bind_ip, port, www_root);
+    sm::HttpWsServer server(bind_ip, port);
     if (!server.start()) {
         std::fprintf(stderr, "observatory_d: failed to bind %s:%u\n", bind_ip.c_str(), port);
         g_sig_wake_fd = -1;
@@ -240,8 +239,8 @@ int main(int argc, char** argv) {
     }
 
     write_pidfile(pidfile);
-    std::fprintf(stderr, "observatory_d listening on %s:%u (www=%s)\n",
-                 bind_ip.c_str(), server.bound_port(), www_root.c_str());
+    std::fprintf(stderr, "observatory_d listening on %s:%u\n",
+                 bind_ip.c_str(), server.bound_port());
 
     if (!g_stop_requested) {
         server.run_loop();

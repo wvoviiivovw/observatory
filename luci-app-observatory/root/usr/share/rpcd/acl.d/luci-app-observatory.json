@@ -37,7 +37,8 @@
 					"testDnsServers",
 					"exportBackup",
 					"getEngineInstallStatus",
-					"getJobStatus"
+					"getJobStatus",
+					"getPanelLogs"
 				],
 				"iwinfo": [
 					"devices",
@@ -110,7 +111,8 @@
 					"stopConflictingService",
 					"generateWarp",
 					"installEngine",
-					"startJob"
+					"startJob",
+					"clearPanelLogs"
 				]
 			}
 		}

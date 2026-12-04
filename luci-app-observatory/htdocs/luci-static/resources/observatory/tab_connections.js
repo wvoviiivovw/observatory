@@ -621,7 +621,7 @@ return baseclass.extend({
 
 			var ctBodyRows = [];
 			if (!shownConns.length) {
-				ctBodyRows.push(E('tr', {}, E('td', { 'colspan': '7', 'style': 'text-align:center;color:var(--obs-text3);padding:22px;' },
+				ctBodyRows.push(E('tr', {}, E('td', { 'colspan': '6', 'style': 'text-align:center;color:var(--obs-text3);padding:22px;' },
 					hiddenNotes.length ? ('По текущим фильтрам пусто (скрыто служебных потоков: ' + hiddenNotes.join(', ') + ').') : 'под фильтр ничего не попало')));
 			} else {
 				shownConns.forEach(function(c) {
@@ -749,45 +749,6 @@ return baseclass.extend({
 							E('div', { 'style': 'white-space:nowrap;' }, '↓ ' + utils.fmtBytes(c.rx_bytes)),
 							E('div', { 'style': 'font-size:var(--obs-text-xs);color:var(--obs-text3);white-space:nowrap;' }, '↑ ' + utils.fmtBytes(c.tx_bytes))
 						]),
-						E('td', {
-							'style': 'white-space:nowrap;',
-							'click': function(ev) { ev.stopPropagation(); }
-						}, E('div', { 'style': 'display:inline-flex;gap:4px;flex-wrap:nowrap;align-items:center;' }, utils.notNull([
-							ctx.renderConfirmBtn({
-								key: 'kill_ct_' + rowKey,
-								label: 'Kill',
-								btnClass: 'obs-chip danger',
-								title: 'Сбросить поток conntrack',
-								warnText: utils.getKillSafetyWarning(c, topo),
-								onConfirm: function() {
-									api.callKillConnection(c.proto, c.src, c.sport, c.dst, c.dport).then(function(res) {
-										ui.addNotification(null, E('p', (res && res.message) || 'Готово'), (res && res.ok) ? 'info' : 'warning');
-										ctx.pollOnce();
-									}).catch(function(err) {
-										ui.addNotification(null, E('p', 'Ошибка: ' + err.message), 'danger');
-									});
-								}
-							}),
-							c.domain ? E('button', {
-								'type': 'button',
-								'class': 'obs-chip',
-								'click': function() { ctx.state.filterDomain = c.domain; ctx.switchTab('dns'); }
-							}, 'DNS') : null,
-							(truba_api.isAvailableCached() && isValidRoutableDomain(c.domain)) ? E('button', {
-								'type': 'button',
-								'class': 'obs-chip',
-								'style': 'padding:2px 6px;font-size:var(--obs-text-2xs);',
-								'title': 'Добавить ' + c.domain + ' в секцию проксирования truba-proxy',
-								'click': function() { runTrubaQuickAdd(c.domain, 'section'); }
-							}, '+ Прокси') : null,
-							(truba_api.isAvailableCached() && isValidRoutableDomain(c.domain)) ? E('button', {
-								'type': 'button',
-								'class': 'obs-chip',
-								'style': 'padding:2px 6px;font-size:var(--obs-text-2xs);',
-								'title': 'Добавить ' + c.domain + ' в исключения (Direct) truba-proxy',
-								'click': function() { runTrubaQuickAdd(c.domain, 'direct'); }
-							}, '+ Direct') : null
-						])))
 					]));
 
 					if (isExp) {
@@ -803,7 +764,7 @@ return baseclass.extend({
 						].filter(Boolean).join(' → ');
 
 						ctBodyRows.push(E('tr', {}, [
-							E('td', { 'colspan': '7', 'style': 'background:var(--obs-bg2);padding:10px 14px;white-space:normal;' }, [
+							E('td', { 'colspan': '6', 'style': 'background:var(--obs-bg2);padding:10px 14px;white-space:normal;' }, [
 								E('div', { 'style': 'display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;' }, [
 									E('div', {}, [
 										E('div', { 'class': 'obs-label', 'style': 'margin-bottom:4px;' }, 'Кортежи Conntrack (Original / Reply)'),
@@ -817,6 +778,21 @@ return baseclass.extend({
 											'Offload: ' + (c.offload ? String(c.offload) : 'Нет') + ' · Mark: ' + (c.mark != null ? String(c.mark) : '—') + ' · TTL: ' + (c.timeout_sec != null ? c.timeout_sec : (c.ttl || 0)) + 's'),
 										E('div', { 'class': 'obs-mono', 'style': 'font-size:var(--obs-text-xs);margin-top:2px;' }, attrChain || 'Нет данных атрибуции'),
 										E('div', { 'style': 'display:flex;gap:5px;flex-wrap:wrap;margin-top:6px;' }, utils.notNull([
+											ctx.renderConfirmBtn({
+												key: 'kill_ct_' + rowKey,
+												label: 'Kill',
+												btnClass: 'obs-chip danger',
+												title: 'Сбросить поток conntrack',
+												warnText: utils.getKillSafetyWarning(c, topo),
+												onConfirm: function() {
+													api.callKillConnection(c.proto, c.src, c.sport, c.dst, c.dport).then(function(res) {
+														ui.addNotification(null, E('p', (res && res.message) || 'Готово'), (res && res.ok) ? 'info' : 'warning');
+														ctx.pollOnce();
+													}).catch(function(err) {
+														ui.addNotification(null, E('p', 'Ошибка: ' + err.message), 'danger');
+													});
+												}
+											}),
 											E('button', {
 												'type': 'button',
 												'class': 'obs-chip',
@@ -885,12 +861,11 @@ return baseclass.extend({
 					E('table', { 'class': 'obs-tbl obs-tbl-fixed', 'id': 'conns-tbl', 'style': 'table-layout:fixed;width:100%;min-width:920px;' }, [
 						E('colgroup', {}, [
 							E('col', { 'style': 'width:7%;' }),
-							E('col', { 'style': 'width:21%;' }),
-							E('col', { 'style': 'width:31%;' }),
-							E('col', { 'style': 'width:13%;' }),
-							E('col', { 'style': 'width:10%;' }),
-							E('col', { 'style': 'width:9%;' }),
-							E('col', { 'style': 'width:9%;' })
+							E('col', { 'style': 'width:22%;' }),
+							E('col', { 'style': 'width:33%;' }),
+							E('col', { 'style': 'width:14%;' }),
+							E('col', { 'style': 'width:12%;' }),
+							E('col', { 'style': 'width:12%;' })
 						]),
 						E('thead', {}, E('tr', {}, [
 							E('th', {}, 'Прот.'),
@@ -898,8 +873,7 @@ return baseclass.extend({
 							sortTh('domain', 'Назначение'),
 							sortTh('ttl', 'Состояние'),
 							sortTh('speed', 'Скорость', 'num'),
-							sortTh('bytes', 'Байты', 'num'),
-							E('th', {}, 'Действия')
+							sortTh('bytes', 'Байты', 'num')
 						])),
 						E('tbody', {}, ctBodyRows)
 					])

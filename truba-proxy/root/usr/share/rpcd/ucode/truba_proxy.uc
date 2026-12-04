@@ -1,7 +1,7 @@
 'use strict';
 
 import * as fs from 'fs';
-import { run_cmd, sh_quote } from 'truba_proxy.common';
+import { run_cmd, sh_quote, read_panel_logs, clear_panel_logs, read_active_op, read_engine_logs } from 'truba_proxy.common';
 import { parse_proxy_uri } from 'truba_proxy.uri_parser';
 import {
 	get_full_config,
@@ -34,8 +34,18 @@ const CLI = '/usr/libexec/truba_proxy.uc';
 const CATALOG_PATH = '/usr/share/truba-proxy/rulesets_catalog.json';
 const JOBS_DIR = '/tmp/truba_proxy/jobs';
 const CONFLICT_ALLOWLIST = ['podkop', 'homeproxy', 'openclash', 'nikki', 'passwall', 'tachyon', 'sing-box'];
-const JOB_OP_ALLOWLIST = ['apply', 'test-dns', 'update-rulesets', 'update-geo', 'update-subs', 'preview'];
+const JOB_OP_ALLOWLIST = ['apply', 'restart', 'stop', 'restore', 'test-dns', 'update-rulesets', 'update-geo', 'update-subs', 'preview'];
+const DNS_PROTO_ALLOWLIST = ['doh', 'h3', 'dot', 'doq', 'udp', 'tcp'];
 let job_seq = 0;
+
+function normalize_dns_proto(p) {
+	let s = lc(trim('' + (p || 'doh')));
+	for (let i = 0; i < length(DNS_PROTO_ALLOWLIST); i++) {
+		if (DNS_PROTO_ALLOWLIST[i] == s)
+			return s;
+	}
+	return 'doh';
+}
 
 function is_allowed_job_op(op) {
 	if (type(op) != 'string')
@@ -269,7 +279,7 @@ const methods = {
 		args: { protocol: '', servers: [] },
 		call: function(req) {
 			let a = req.args || {};
-			let proto = (a.protocol == 'dot' || a.protocol == 'udp') ? a.protocol : 'doh';
+			let proto = normalize_dns_proto(a.protocol);
 			let list = (type(a.servers) == 'array') ? a.servers : [];
 			if (length(list) == 0 || length(list) > 32)
 				return { ok: false, error: 'invalid_servers' };
@@ -283,6 +293,26 @@ const methods = {
 			if (length(parts) < 2)
 				return { ok: false, error: 'invalid_servers' };
 			return run_cli('test-dns ' + join(' ', parts));
+		}
+	},
+
+	getPanelLogs: {
+		args: { limit: 150, include_engine: true },
+		call: function(req) {
+			let a = req.args || {};
+			let lim = int(a.limit || 150);
+			if (lim < 1) lim = 1;
+			if (lim > 400) lim = 400;
+			let inc_eng = (a.include_engine !== false && a.include_engine != 0 && a.include_engine != '0');
+			let entries = read_panel_logs(lim);
+			let engine_logs = inc_eng ? read_engine_logs(80) : [];
+			let active_op = read_active_op();
+			return {
+				ok: true,
+				entries: entries,
+				engine_logs: engine_logs,
+				active_op: active_op
+			};
 		}
 	},
 
@@ -533,6 +563,13 @@ const methods = {
 		}
 	},
 
+	clearPanelLogs: {
+		call: function() {
+			clear_panel_logs();
+			return { ok: true };
+		}
+	},
+
 	getJobStatus: {
 		args: { job_id: '' },
 		call: function(req) {
@@ -550,7 +587,7 @@ const methods = {
 				return { ok: false, error: 'invalid_job_op' };
 			let params = (type(a.params) == 'object') ? a.params : {};
 			if (op == 'test-dns') {
-				let proto = (params.protocol == 'dot' || params.protocol == 'udp') ? params.protocol : 'doh';
+				let proto = normalize_dns_proto(params.protocol);
 				let list = (type(params.servers) == 'array') ? params.servers : [];
 				let clean = [];
 				for (let i = 0; i < length(list) && length(clean) < 32; i++) {
@@ -574,11 +611,11 @@ const methods = {
 			} else {
 				params = {};
 			}
-			// Deduplicate concurrent apply jobs so double-clicks attach cleanly
-			if (op == 'apply') {
-				let cur = find_running_job_for_op('apply');
+			// Deduplicate concurrent lifecycle jobs so double-clicks attach cleanly
+			if (op == 'apply' || op == 'restart' || op == 'stop' || op == 'restore') {
+				let cur = find_running_job_for_op(op);
 				if (cur && cur.job_id)
-					return { ok: true, job_id: cur.job_id, op: 'apply', state: 'running', already_running: true, step: cur.step || '', progress: cur.progress || 0 };
+					return { ok: true, job_id: cur.job_id, op: op, state: 'running', already_running: true, stage: cur.stage || op, step: cur.step || '', message: cur.message || cur.step || '', progress: cur.progress || 0 };
 			}
 			try { fs.mkdir('/tmp/truba_proxy'); } catch (e) {}
 			try { fs.mkdir(JOBS_DIR); } catch (e) {}
@@ -587,6 +624,9 @@ const methods = {
 			let st_path = JOBS_DIR + '/' + job_id + '.json';
 			let args_path = JOBS_DIR + '/' + job_id + '.args.json';
 			let init_step = (op == 'apply') ? 'Запуск сборки и применения...'
+				: (op == 'restart') ? 'Запуск перезапуска прокси...'
+				: (op == 'stop') ? 'Остановка прокси...'
+				: (op == 'restore') ? 'Восстановление прямого интернета...'
 				: (op == 'test-dns') ? 'Запуск параллельной проверки DNS...'
 				: (op == 'update-geo') ? 'Запуск обновления Geo-баз...'
 				: (op == 'update-rulesets') ? 'Запуск обновления списков правил...'
@@ -600,14 +640,16 @@ const methods = {
 					op: op,
 					state: 'running',
 					pid: 0,
+					stage: 'start',
 					step: init_step,
+					message: init_step,
 					progress: 0,
 					started_at: time(),
 					updated_at: time()
 				}));
 			} catch (e) {}
 			system(['sh', '-c', CLI + ' run-job ' + sh_quote(job_id) + ' ' + sh_quote(op) + ' ' + sh_quote(args_path) + ' >/dev/null 2>&1 &']);
-			return { ok: true, job_id: job_id, op: op, state: 'running', step: init_step, progress: 0 };
+			return { ok: true, job_id: job_id, op: op, state: 'running', stage: 'start', step: init_step, message: init_step, progress: 0 };
 		}
 	},
 

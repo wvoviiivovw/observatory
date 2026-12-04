@@ -790,7 +790,7 @@ return baseclass.extend({
 		function buildDrawerClientTrubaSection(ip, mac, hostTitle) {
 			if (!truba_api.isAvailableCached() || !ctx.state.trubaConfig) return null;
 			var cfg = ctx.state.trubaConfig;
-			var sections = Array.isArray(cfg.sections) ? cfg.sections : [];
+			var outbounds = Array.isArray(cfg.outbounds) ? cfg.outbounds : [];
 			var policies = Array.isArray(cfg.client_policies) ? cfg.client_policies : [];
 			var cip = (ip && ip !== '—') ? String(ip).trim().toLowerCase() : '';
 			var cmac = (mac && mac !== '—') ? String(mac).trim().toLowerCase() : '';
@@ -805,40 +805,22 @@ return baseclass.extend({
 				}
 			}
 
-			var curVal = 'default';
-			var curLabel = 'По секциям (default)';
-			if (matchedPol && matchedPol.mode && matchedPol.mode !== 'default') {
-				if (matchedPol.mode === 'section' && matchedPol.section_id) {
-					curVal = 'section:' + matchedPol.section_id;
-					var secName = matchedPol.section_id;
-					sections.forEach(function(s) {
-						if ((s.id || s['.name']) === matchedPol.section_id)
-							secName = s.name || secName;
-					});
-					curLabel = 'Весь трафик → ' + secName;
-				} else if (matchedPol.mode === 'direct') {
-					curVal = 'direct';
-					curLabel = 'Напрямую (Direct)';
-				} else if (matchedPol.mode === 'block') {
-					curVal = 'block';
-					curLabel = 'Блокировать';
-				}
+			var curVal = truba_api.encodeClientPolicyValue(matchedPol);
+			var curDesc = truba_api.describeClientPolicy(matchedPol, outbounds);
+			var curLabel = curDesc.label;
+
+			var choices = truba_api.buildClientPolicyChoices(outbounds);
+			var hasCurChoice = choices.some(function(ch) { return ch.value === curVal; });
+			if (!hasCurChoice && curVal && curVal !== 'default') {
+				choices.push({ value: curVal, label: curLabel });
 			}
 
-			var opts = [
-				E('option', { 'value': 'default', 'selected': curVal === 'default' ? 'selected' : null }, 'По секциям (default)')
-			];
-			sections.forEach(function(s) {
-				var sid = s.id || s['.name'];
-				if (!sid) return;
-				var val = 'section:' + sid;
-				opts.push(E('option', {
-					'value': val,
-					'selected': curVal === val ? 'selected' : null
-				}, 'Весь трафик → ' + (s.name || sid)));
+			var opts = choices.map(function(ch) {
+				return E('option', {
+					'value': ch.value,
+					'selected': curVal === ch.value ? 'selected' : null
+				}, ch.label);
 			});
-			opts.push(E('option', { 'value': 'direct', 'selected': curVal === 'direct' ? 'selected' : null }, 'Напрямую (Direct)'));
-			opts.push(E('option', { 'value': 'block', 'selected': curVal === 'block' ? 'selected' : null }, 'Блокировать'));
 
 			var sel = E('select', {
 				'class': 'obs-inp',
@@ -848,10 +830,11 @@ return baseclass.extend({
 
 			sel.addEventListener('change', function() {
 				var v = sel.value || 'default';
+				var dec = truba_api.decodeClientPolicyValue(v);
 				var targetKey = (ip && ip !== '—') ? ip : mac;
 				if (!targetKey || targetKey === '—') return;
 				var existingId = matchedPol && (matchedPol.id || matchedPol['.name']);
-				if (v === 'default') {
+				if (dec.mode === 'default') {
 					if (!existingId) return;
 					truba_api.deleteClientPolicy(existingId).then(function() {
 						ui.addNotification(null, E('p', 'Политика прокси для ' + (hostTitle || targetKey) + ' сброшена («По секциям»)'), 'info');
@@ -859,17 +842,11 @@ return baseclass.extend({
 					});
 					return;
 				}
-				var mode = v;
-				var secId = '';
-				if (v.indexOf('section:') === 0) {
-					mode = 'section';
-					secId = v.slice(8);
-				}
 				truba_api.saveClientPolicy({
 					id: existingId || undefined,
 					target: targetKey,
-					mode: mode,
-					section_id: secId,
+					mode: dec.mode,
+					outbound_ref: dec.outbound_ref || '',
 					comment: hostTitle || targetKey
 				}).then(function(res) {
 					if (res && res.ok === false) {

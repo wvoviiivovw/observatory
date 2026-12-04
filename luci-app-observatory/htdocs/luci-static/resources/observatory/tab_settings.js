@@ -5,10 +5,14 @@
 'require observatory.utils as utils';
 'require observatory.styles as styles';
 'require observatory.icons as icons';
+'require observatory.dash_widgets as dash_widgets';
 
 return baseclass.extend({
 	create: function(ctx) {
 		var activeCategory = 'all';
+		var widgets = dash_widgets.create(ctx, {
+			onResetPerf: updateSettingsPerfInPlace
+		});
 
 		function obsAlertBox(severity, title, body, actions) {
 			var sevCls = severity === 'error' ? 'crit' : (severity === 'warn' ? 'warn' : 'info');
@@ -205,13 +209,117 @@ return baseclass.extend({
 			setSwitchState(document.getElementById('sm-set-live'), !ctx.state.paused, 'Активны', 'На паузе');
 
 			var pollSel = document.getElementById('sm-set-poll');
-			if (pollSel && document.activeElement !== pollSel) {
-				pollSel.value = String(Number(ctx.state.pollMs) || 2000);
+			var nextPollVal = String(Number(ctx.state.pollMs) || 2000);
+			if (pollSel && document.activeElement !== pollSel &&
+				!(ctx.isFormControlFocused && ctx.isFormControlFocused(pollSel)) &&
+				pollSel.value !== nextPollVal) {
+				pollSel.value = nextPollVal;
 			}
 			var sankeySel = document.getElementById('sm-set-sankey');
-			if (sankeySel && document.activeElement !== sankeySel) {
-				sankeySel.value = (ctx.state.sankeyScale === 'linear') ? 'linear' : 'sqrt';
+			var nextSankeyVal = (ctx.state.sankeyScale === 'linear') ? 'linear' : 'sqrt';
+			if (sankeySel && document.activeElement !== sankeySel &&
+				!(ctx.isFormControlFocused && ctx.isFormControlFocused(sankeySel)) &&
+				sankeySel.value !== nextSankeyVal) {
+				sankeySel.value = nextSankeyVal;
 			}
+		}
+
+		function syncTransportBadgeEl(el) {
+			if (!el) return;
+			var ds = (api && typeof api.getDaemonState === 'function') ? api.getDaemonState() : null;
+			if (!ds) {
+				el.className = 'sm-badge muted sm-mono';
+				el.textContent = 'RPCD / init';
+				el.title = 'Состояние транспорта телеметрии';
+				return;
+			}
+			var trMode = ds.wsOpen ? 'ws' : (ds.mode || 'init');
+			var trErr = ds.wsLastError || ds.lastError || '';
+			if (trMode === 'init') {
+				el.className = 'sm-badge muted sm-mono';
+				el.textContent = 'Инициализация...';
+				el.title = 'Определение активного транспорта';
+			} else if (trMode === 'ws') {
+				el.className = 'sm-badge ok sm-mono';
+				el.textContent = 'WS';
+				el.title = trErr || ('WebSocket (C++ демон :' + ds.port + ')');
+			} else if (trMode === 'http') {
+				el.className = 'sm-badge ok sm-mono';
+				el.textContent = 'HTTP';
+				el.title = trErr || ('HTTP (C++ демон :' + ds.port + ')');
+			} else if (trMode === 'cgi') {
+				el.className = 'sm-badge info sm-mono';
+				el.textContent = 'CGI';
+				el.title = trErr || 'Same-Origin CGI мост';
+			} else {
+				el.className = 'sm-badge warn sm-mono';
+				el.textContent = 'RPCD';
+				el.title = trErr || 'Fallback на ubus rpcd';
+			}
+		}
+
+		function syncProxyBadgeEl(el) {
+			if (!el) return;
+			var snap = ctx.state.snapshot;
+			var r = (snap && snap.router) || ctx.state.routerStatus || null;
+			var csTop = r ? (r.clash_status || (snap && snap.diagnostics && snap.diagnostics.clash_status) || (ctx.state.proxyData && ctx.state.proxyData.status) || null) : null;
+			if (csTop && (csTop.detected || csTop.reachable)) {
+				el.className = (csTop.reachable && csTop.auth_ok !== false)
+					? 'sm-badge ok sm-mono sm-clickable'
+					: (csTop.reachable && csTop.auth_ok === false ? 'sm-badge err sm-mono sm-clickable' : 'sm-badge warn sm-mono sm-clickable');
+				el.textContent = 'Proxy: ' + (csTop.engine || csTop.pkg || 'Clash') + (csTop.reachable ? (csTop.auth_ok === false ? ' (401)' : (csTop.mode ? ' · ' + csTop.mode : ' · OK')) : ' (offline)');
+			} else {
+				el.className = 'sm-badge muted sm-mono sm-clickable';
+				el.textContent = 'Proxy: не обнаружен';
+			}
+			el.title = 'Открыть вкладку Proxy / Туннелирование';
+		}
+
+		function syncPerfBtnEl(btn) {
+			if (!btn) return;
+			var ps = ctx.state.perfStats || {};
+			var fastRpc = utils.calcLatencyStats(ps.fastRpc);
+			var snapRpc = utils.calcLatencyStats(ps.snapRpc);
+			var ds = (api && typeof api.getDaemonState === 'function') ? api.getDaemonState() : null;
+			var wsDetail = (!ds || ds.wsOpen || ds.mode === 'ws') ? '' : widgets.formatWsErrDetail(ds);
+			var modeTag = ds ? (ds.wsOpen ? 'WS' : ((ds.mode || 'rpcd').toUpperCase() + (wsDetail ? ' · WS!' : ''))) : '';
+			btn.setAttribute('aria-pressed', ctx.state.dashPerfOpen ? 'true' : 'false');
+			var tipParts = ['Показать профиль длительности getFastStats, getSnapshot, этапов backend и DOM/графиков (p50 / P95 / max)'];
+			if (ds && ds.lastError) tipParts.push(String(ds.lastError));
+			if (wsDetail && (!ds || wsDetail !== ds.lastError)) tipParts.push('WS: ' + wsDetail);
+			btn.title = tipParts.join(' · ');
+			var perfLabel = (fastRpc.count || snapRpc.count)
+				? ('Профиль' + (modeTag ? (' [' + modeTag + ']') : '') + ': Fast ' + widgets.fmtPerfMs(fastRpc.p50) + ' · Snap ' + widgets.fmtPerfMs(snapRpc.p50))
+				: ('Профиль' + (modeTag ? (' [' + modeTag + ']') : ''));
+			if (btn._smPerfLabel !== perfLabel) {
+				btn._smPerfLabel = perfLabel;
+				btn.innerHTML = '';
+				btn.appendChild(E('span', { 'class': 'obs-inline-icon' }, [icons.svg('zap'), perfLabel]));
+			}
+		}
+
+		function updateSettingsPerfInPlace() {
+			syncPerfBtnEl(document.getElementById('sm-set-perf-btn'));
+			var wrap = document.getElementById('sm-set-perf-panel');
+			if (wrap) {
+				wrap.style.display = ctx.state.dashPerfOpen ? '' : 'none';
+				if (ctx.state.dashPerfOpen) {
+					wrap.innerHTML = '';
+					wrap.appendChild(widgets.buildDashPerfPanel(updateSettingsPerfInPlace));
+				}
+			}
+		}
+
+		function updateSettingsLiveInPlace() {
+			syncTransportBadgeEl(document.getElementById('sm-set-transport-badge'));
+			syncProxyBadgeEl(document.getElementById('sm-set-proxy-badge'));
+			updateSettingsPerfInPlace();
+		}
+
+		function isControlSafeToSync(el) {
+			if (!el || document.activeElement === el || el._smDirty) return false;
+			if (ctx.isFormControlFocused && ctx.isFormControlFocused(el)) return false;
+			return true;
 		}
 
 		function updateSettingsInPlace() {
@@ -226,31 +334,35 @@ return baseclass.extend({
 			}
 			if (r.dns_log_enabled !== undefined) {
 				var dnsEl = document.getElementById('sm-settings-dns-chk');
-				if (dnsEl && document.activeElement !== dnsEl && !dnsEl._smDirty)
+				if (isControlSafeToSync(dnsEl))
 					setSwitchState(dnsEl, !!r.dns_log_enabled, dnsEl._smOnLabel, dnsEl._smOffLabel);
 			}
 			if (r.acct_enabled !== undefined) {
 				var acctEl = document.getElementById('sm-settings-acct-chk');
-				if (acctEl && document.activeElement !== acctEl && !acctEl._smDirty)
+				if (isControlSafeToSync(acctEl))
 					setSwitchState(acctEl, !!r.acct_enabled, acctEl._smOnLabel, acctEl._smOffLabel);
 			}
 			var histPathEl = document.getElementById('sm-settings-history-path');
-			if (histPathEl && document.activeElement !== histPathEl && !histPathEl._smDirty && r.history_path !== undefined) {
-				histPathEl.value = r.history_path || '/tmp/observatory_history.json';
+			if (isControlSafeToSync(histPathEl) && r.history_path !== undefined) {
+				var nextHistPath = r.history_path || '/tmp/observatory_history.json';
+				if (histPathEl.value !== nextHistPath) histPathEl.value = nextHistPath;
 			}
 			var qosSelEl = document.getElementById('sm-settings-qos-engine');
-			if (qosSelEl && document.activeElement !== qosSelEl && !qosSelEl._smDirty && cfg.qos_engine !== undefined) {
-				qosSelEl.value = cfg.qos_engine || 'auto';
+			if (isControlSafeToSync(qosSelEl) && cfg.qos_engine !== undefined) {
+				var nextQos = cfg.qos_engine || 'auto';
+				if (qosSelEl.value !== nextQos) qosSelEl.value = nextQos;
 			}
 			function syncAlertSwitch(id, key) {
 				var el = document.getElementById(id);
-				if (el && document.activeElement !== el && !el._smDirty && cfg[key] !== undefined)
+				if (isControlSafeToSync(el) && cfg[key] !== undefined)
 					setSwitchState(el, !!cfg[key], el._smOnLabel, el._smOffLabel);
 			}
 			function syncAlertVal(id, key) {
 				var el = document.getElementById(id);
-				if (el && document.activeElement !== el && !el._smDirty && cfg[key] !== undefined)
-					el.value = cfg[key] != null ? String(cfg[key]) : '';
+				if (isControlSafeToSync(el) && cfg[key] !== undefined) {
+					var nextVal = cfg[key] != null ? String(cfg[key]) : '';
+					if (el.value !== nextVal) el.value = nextVal;
+				}
 			}
 			syncAlertSwitch('sm-settings-alerts-enabled', 'alerts_enabled');
 			syncAlertSwitch('sm-settings-alert-syslog', 'alert_syslog');
@@ -261,6 +373,7 @@ return baseclass.extend({
 			syncAlertVal('sm-settings-alert-doh', 'alert_doh_threshold');
 			syncAlertVal('sm-settings-alert-ct', 'alert_ct_pct');
 			syncBrowserPrefControls();
+			updateSettingsLiveInPlace();
 		}
 
 		function buildSettingsTab() {
@@ -692,7 +805,7 @@ return baseclass.extend({
 				]),
 				makeSettingRow(
 					'Тема оформления',
-					'Четыре сдержанные универсальные темы (2 тёмные и 2 светлые) с синхронизацией в Lite UI.',
+					'Четыре сдержанные универсальные темы (2 тёмные и 2 светлые).',
 					themeGridEl,
 					{ stacked: true }
 				),
@@ -748,8 +861,40 @@ return baseclass.extend({
 				)
 			]);
 
-			// ==================== Section 2: Опрос и хранение ====================
+			// ==================== Section 2: Мониторинг, транспорт и диагностика ====================
+			var transportBadgeEl = E('span', { 'id': 'sm-set-transport-badge', 'class': 'sm-badge muted sm-mono' }, '');
+			syncTransportBadgeEl(transportBadgeEl);
+
+			var proxyBadgeEl = E('button', {
+				'id': 'sm-set-proxy-badge',
+				'type': 'button',
+				'class': 'sm-badge muted sm-mono sm-clickable',
+				'style': 'border:1px solid transparent;',
+				'click': function() {
+					ctx.switchTab('proxy');
+				}
+			}, '');
+			syncProxyBadgeEl(proxyBadgeEl);
+
+			var perfBtn = E('button', {
+				'id': 'sm-set-perf-btn',
+				'type': 'button',
+				'class': 'obs-chip',
+				'aria-pressed': ctx.state.dashPerfOpen ? 'true' : 'false',
+				'click': function() {
+					ctx.state.dashPerfOpen = !ctx.state.dashPerfOpen;
+					updateSettingsPerfInPlace();
+				}
+			}, '');
+			syncPerfBtnEl(perfBtn);
+
+			var perfPanelWrap = E('div', {
+				'id': 'sm-set-perf-panel',
+				'style': 'padding:12px 14px 0;border-bottom:1px solid var(--obs-line);' + (ctx.state.dashPerfOpen ? '' : 'display:none;')
+			}, ctx.state.dashPerfOpen ? [widgets.buildDashPerfPanel(updateSettingsPerfInPlace)] : []);
+
 			var pollOptions = [
+				{ v: 250, lbl: '0.25 с · турбо' },
 				{ v: 500, lbl: '0.5 с · агрессивно' },
 				{ v: 1000, lbl: '1 с · по умолчанию' },
 				{ v: 2000, lbl: '2 с · умеренно' },
@@ -777,6 +922,7 @@ return baseclass.extend({
 					if (ctx.scheduleNext) ctx.scheduleNext(Date.now());
 					if (ctx.scheduleFastNext) ctx.scheduleFastNext();
 					if (ctx.syncChartAnimLoop) ctx.syncChartAnimLoop();
+					updateSettingsPerfInPlace();
 				}
 			}, pollOptions.map(function(o) {
 				var opt = E('option', { 'value': String(o.v) }, o.lbl);
@@ -846,8 +992,13 @@ return baseclass.extend({
 
 			var secPolling = E('section', { 'class': 'obs-panel obs-set-section', 'data-set-cat': 'polling', 'id': 'obs-set-sec-polling' }, [
 				E('div', { 'class': 'obs-panel-head' }, [
-					E('span', { 'class': 'obs-label' }, 'Опрос и хранение')
+					E('span', { 'class': 'obs-label' }, 'Мониторинг, транспорт и диагностика')
 				]),
+				makeSettingRow(
+					'Транспорт и статус подсистем',
+					'Активный канал доставки телеметрии (WS / HTTP / CGI / RPCD) и состояние прокси-движка (клик открывает вкладку Proxy).',
+					[transportBadgeEl, proxyBadgeEl]
+				),
 				makeSettingRow(
 					'Период опроса телеметрии',
 					[
@@ -862,6 +1013,12 @@ return baseclass.extend({
 					'Приостанавливает фоновые обновления данных во всех вкладках для удобного анализа снимка.',
 					liveSw
 				),
+				makeSettingRow(
+					'Профиль производительности',
+					'Диагностика длительности getFastStats, getSnapshot, этапов backend и отрисовки графиков (p50 / P95 / max).',
+					perfBtn
+				),
+				perfPanelWrap,
 				makeSettingRow(
 					'Локальное хранилище браузера (localStorage)',
 					'Тема, период опроса, тикер, видимость алертов и расположение топологии сохраняются локально в этом браузере и применяются сразу.',
@@ -1287,7 +1444,7 @@ return baseclass.extend({
 			var CATEGORIES = [
 				{ id: 'all', label: 'Все разделы' },
 				{ id: 'ui', label: 'Оформление и интерфейс' },
-				{ id: 'polling', label: 'Опрос и хранение' },
+				{ id: 'polling', label: 'Мониторинг и транспорт' },
 				{ id: 'telemetry', label: 'Телеметрия, DNS и QoS' },
 				{ id: 'proxy_alerts', label: 'Алерты демона' },
 				{ id: 'system', label: 'Система и пакеты' }
@@ -1360,6 +1517,7 @@ return baseclass.extend({
 			buildSettingsDiagBadges: buildSettingsDiagBadges,
 			buildSettingsClashStatusEl: buildSettingsClashStatusEl,
 			updateSettingsInPlace: updateSettingsInPlace,
+			updateSettingsLiveInPlace: updateSettingsLiveInPlace,
 			buildSettingsTab: buildSettingsTab
 		};
 	}

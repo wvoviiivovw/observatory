@@ -28,7 +28,6 @@ return baseclass.extend({
 			},
 			onAddChart: addNewChart,
 			onIfaceSortChanged: refreshDashboardIfacesTable,
-			onResetPerf: updateDashPerfInPlace,
 			triggerOutageTriage: triggerOutageTriage,
 			fetchHistory: fetchHistory,
 			onAlertsUpdated: updateAlertsPanelInPlace
@@ -1252,36 +1251,6 @@ return baseclass.extend({
 			}
 		}
 
-		function updateDashPerfInPlace() {
-			var ps = ctx.state.perfStats || {};
-			var btn = document.getElementById('sm-dash-perf-btn');
-			if (btn) {
-				var fastRpc = utils.calcLatencyStats(ps.fastRpc);
-				var snapRpc = utils.calcLatencyStats(ps.snapRpc);
-				var ds = (api && typeof api.getDaemonState === 'function') ? api.getDaemonState() : null;
-				var wsDetail = (!ds || ds.wsOpen || ds.mode === 'ws') ? '' : widgets.formatWsErrDetail(ds);
-				var modeTag = ds ? (ds.wsOpen ? 'WS' : ((ds.mode || 'rpcd').toUpperCase() + (wsDetail ? ' · WS!' : ''))) : '';
-				btn.setAttribute('aria-pressed', ctx.state.dashPerfOpen ? 'true' : 'false');
-				var tipParts = [];
-				if (ds && ds.lastError) tipParts.push(String(ds.lastError));
-				if (wsDetail && (!ds || wsDetail !== ds.lastError)) tipParts.push('WS: ' + wsDetail);
-				btn.title = tipParts.join(' · ');
-				var perfLabel = (fastRpc.count || snapRpc.count)
-					? ('Профиль' + (modeTag ? (' [' + modeTag + ']') : '') + ': Fast ' + widgets.fmtPerfMs(fastRpc.p50) + ' · Snap ' + widgets.fmtPerfMs(snapRpc.p50))
-					: ('Профиль' + (modeTag ? (' [' + modeTag + ']') : ''));
-				btn.innerHTML = '';
-				btn.appendChild(E('span', { 'class': 'obs-inline-icon' }, [icons.svg('zap'), perfLabel]));
-			}
-			var wrap = document.getElementById('sm-dash-perf-panel');
-			if (wrap) {
-				wrap.style.display = ctx.state.dashPerfOpen ? '' : 'none';
-				if (ctx.state.dashPerfOpen) {
-					wrap.innerHTML = '';
-					wrap.appendChild(widgets.buildDashPerfPanel(updateDashPerfInPlace));
-				}
-			}
-		}
-
 		function updateDashboardFastInPlace() {
 			var snap = ctx.state.snapshot;
 			if (!snap) return;
@@ -1290,7 +1259,6 @@ return baseclass.extend({
 				widgets.patchKpiStripInPlace(kpiWrap, snap);
 			updateDashboardChartsInPlace(snap.interfaces || []);
 			updateDashboardIfacesSummaryAndBody(snap);
-			updateDashPerfInPlace();
 			ctx.syncChartAnimLoop();
 		}
 
@@ -1365,7 +1333,6 @@ return baseclass.extend({
 			} else if (ctx.state.historyData && (Date.now() - ctx.state.lastHistoryFetchMs) > 20000) {
 				fetchHistory(false);
 			}
-			updateDashPerfInPlace();
 			ctx.syncChartAnimLoop();
 		}
 
@@ -1378,9 +1345,9 @@ return baseclass.extend({
 				if (window.localStorage)
 					window.localStorage.setItem('sm_poll_ms_v1', String(pms));
 			} catch (e) {}
-			var dashSel = document.getElementById('sm-dash-poll-sel');
-			if (dashSel && dashSel.value !== String(pms))
-				dashSel.value = String(pms);
+			var setSel = document.getElementById('sm-set-poll');
+			if (setSel && setSel.value !== String(pms))
+				setSel.value = String(pms);
 			ctx.nextFastDueMs = 0;
 			ctx.fastStartedAtMs = 0;
 			if (ctx.fastTimer) { clearTimeout(ctx.fastTimer); ctx.fastTimer = null; }
@@ -1859,63 +1826,10 @@ return baseclass.extend({
 
 			var dashToolbar = E('div', {
 				'id': 'sm-dash-toolbar',
-				'class': 'obs-panel',
-				'style': 'display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:14px;padding:7px 12px;'
+				'style': 'display:flex;justify-content:flex-end;align-items:center;margin-bottom:10px;'
 			}, [
-				E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;' }, [
-					E('label', { 'class': 'obs-label', 'style': 'display:inline-flex;align-items:center;gap:8px;margin:0;' }, [
-					E('span', { 'class': 'obs-inline-icon' }, [icons.svg('refresh'), 'Обновление']),
-					E('select', {
-							'id': 'sm-dash-poll-sel',
-							'class': 'obs-inp',
-							'style': 'padding:3px 8px;font-size:var(--obs-text-xs);min-width:92px;',
-							'title': 'Интервал обновления графиков и телеметрии',
-							'change': function(ev) {
-								applyPollIntervalMs(Number(ev.target.value) || 2000, true);
-							}
-						}, [
-							{ v: 250, lbl: '250 мс' },
-							{ v: 500, lbl: '500 мс' },
-							{ v: 1000, lbl: '1 сек' },
-							{ v: 2000, lbl: '2 сек' },
-							{ v: 3000, lbl: '3 сек' },
-							{ v: 5000, lbl: '5 сек' },
-							{ v: 10000, lbl: '10 сек' }
-						].map(function(o) {
-							var opt = E('option', { 'value': String(o.v) }, o.lbl);
-							if (Number(ctx.state.pollMs) === o.v) opt.selected = true;
-							return opt;
-						}))
-					]),
-					E('button', {
-						'id': 'sm-dash-perf-btn',
-						'type': 'button',
-						'class': 'obs-chip',
-						'aria-pressed': ctx.state.dashPerfOpen ? 'true' : 'false',
-						'title': 'Показать профиль длительности getFastStats, getSnapshot, этапов backend и DOM/графиков (p50 / P95 / max)',
-						'click': function() {
-							ctx.state.dashPerfOpen = !ctx.state.dashPerfOpen;
-							updateDashPerfInPlace();
-						}
-					}, (function() {
-						var ps = ctx.state.perfStats || {};
-						var fSt = utils.calcLatencyStats(ps.fastRpc);
-						var sSt = utils.calcLatencyStats(ps.snapRpc);
-						var ds = (api && typeof api.getDaemonState === 'function') ? api.getDaemonState() : null;
-						var modeTag = ds ? (ds.wsOpen ? 'WS' : (ds.mode || 'rpcd').toUpperCase()) : '';
-						var perfLabel = (fSt.count || sSt.count)
-							? ('Профиль' + (modeTag ? (' [' + modeTag + ']') : '') + ': Fast ' + widgets.fmtPerfMs(fSt.p50) + ' · Snap ' + widgets.fmtPerfMs(sSt.p50))
-							: ('Профиль' + (modeTag ? (' [' + modeTag + ']') : ''));
-						return E('span', { 'class': 'obs-inline-icon' }, [icons.svg('zap'), perfLabel]);
-					})())
-				]),
 				buildEnhancedPresetPopoverControl()
 			]);
-
-			var perfPanelWrap = E('div', {
-				'id': 'sm-dash-perf-panel',
-				'style': ctx.state.dashPerfOpen ? '' : 'display:none;'
-			}, ctx.state.dashPerfOpen ? [widgets.buildDashPerfPanel(updateDashPerfInPlace)] : []);
 
 			var lowerSectionNodes = {
 				charts: extraChartsPanel,
@@ -1926,7 +1840,7 @@ return baseclass.extend({
 				history: historyPanel
 			};
 
-			var rootChildren = [dashToolbar, perfPanelWrap];
+			var rootChildren = [dashToolbar];
 			var lowerGridChildren = [];
 			var lowerGridMounted = false;
 			var overviewInserted = false;

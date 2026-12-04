@@ -796,13 +796,17 @@ function createFirewallTab(ctx) {
 			if (ctx.updateLimitsInPlace) ctx.updateLimitsInPlace();
 			return;
 		}
-		var searchEl = document.getElementById('sm-fw-search');
-		if (searchEl && document.activeElement === searchEl) {
-			refreshFwRowsOnly();
+		if (ctx.hasOpenModal && ctx.hasOpenModal()) {
 			return;
 		}
 		var bodyEl = document.getElementById('sm-fw-body');
 		if (!bodyEl) return;
+		var searchEl = document.getElementById('sm-fw-search');
+		if ((searchEl && document.activeElement === searchEl) ||
+			(ctx.isFormControlFocused && ctx.isFormControlFocused(bodyEl))) {
+			refreshFwRowsOnly();
+			return;
+		}
 		var nodes = renderFwBodyContent();
 		bodyEl.innerHTML = '';
 		nodes.forEach(function(n) { bodyEl.appendChild(n); });

@@ -518,7 +518,7 @@ void test_flow_classification_and_underlay() {
 }
 
 void test_http_and_ws_loopback() {
-    sm::HttpWsServer srv("127.0.0.1", 0, "/tmp");
+    sm::HttpWsServer srv("127.0.0.1", 0);
     sm::CollectorEngine eng(srv);
     eng.set_require_auth(false);
     eng.set_poll_ms(250);
@@ -640,7 +640,7 @@ void test_http_and_ws_loopback() {
 }
 
 void test_auth_and_session_flow() {
-    sm::HttpWsServer srv("127.0.0.1", 0, "/tmp");
+    sm::HttpWsServer srv("127.0.0.1", 0);
     sm::CollectorEngine eng(srv);
     eng.set_require_auth(true);
     eng.set_poll_ms(250);
@@ -834,7 +834,7 @@ void test_auth_and_session_flow() {
 }
 
 void test_ws_subscribe_channels() {
-    sm::HttpWsServer srv("127.0.0.1", 0, "/tmp");
+    sm::HttpWsServer srv("127.0.0.1", 0);
     sm::CollectorEngine eng(srv);
     eng.set_require_auth(false);
     eng.set_poll_ms(250);
@@ -1369,7 +1369,7 @@ void test_v2_http_and_ws_alerts() {
     std::string test_sid = "b1b2c3d4e5f60718293a4b5c6d7e8f91";
     MockUbusPathGuard ubus_guard(test_sid);
 
-    sm::HttpWsServer srv("127.0.0.1", 0, "/tmp");
+    sm::HttpWsServer srv("127.0.0.1", 0);
     sm::CollectorEngine eng(srv);
     std::string hist_tmp = "/tmp/sm_test_v2_hist_" + std::to_string(::getpid()) + ".bin";
     ::unlink(hist_tmp.c_str());
@@ -1748,7 +1748,7 @@ void test_proxy_api_and_ws_channel() {
     std::string test_sid = "c1b2c3d4e5f60718293a4b5c6d7e8f92";
     MockUbusPathGuard ubus_guard(test_sid);
 
-    sm::HttpWsServer srv("127.0.0.1", 0, "/tmp");
+    sm::HttpWsServer srv("127.0.0.1", 0);
     sm::CollectorEngine eng(srv);
     std::string hist_tmp = "/tmp/sm_test_proxy_hist_" + std::to_string(::getpid()) + ".bin";
     ::unlink(hist_tmp.c_str());
@@ -2256,137 +2256,33 @@ void test_five_bug_fixes_regression() {
     std::printf("[PASS] test_five_bug_fixes_regression\n");
 }
 
-void test_static_fonts_serving() {
-    std::string base = "/tmp/sm_fonts_test_" + std::to_string(::getpid());
-    std::string obs_dir = base + "/observatory";
-    std::string luci_dir = base + "/luci-static";
-    std::string res_dir = luci_dir + "/resources";
-    std::string res_obs_dir = res_dir + "/observatory";
-    std::string fonts_dir = res_obs_dir + "/fonts";
-
-    ::mkdir(base.c_str(), 0755);
-    ::mkdir(obs_dir.c_str(), 0755);
-    ::mkdir(luci_dir.c_str(), 0755);
-    ::mkdir(res_dir.c_str(), 0755);
-    ::mkdir(res_obs_dir.c_str(), 0755);
-    ::mkdir(fonts_dir.c_str(), 0755);
-
-    std::string index_file = obs_dir + "/index.html";
-    std::string font_file = fonts_dir + "/InterVariable.woff2";
-    std::string secret_file = base + "/secret.woff2";
-    std::string escape_link = fonts_dir + "/escape.woff2";
-
-    {
-        FILE* f = std::fopen(index_file.c_str(), "wb");
-        assert(f != nullptr);
-        std::fwrite("<html>ok</html>", 1, 15, f);
-        std::fclose(f);
-    }
-    {
-        FILE* f = std::fopen(font_file.c_str(), "wb");
-        assert(f != nullptr);
-        std::fwrite("wOF2dummyfont", 1, 13, f);
-        std::fclose(f);
-    }
-    {
-        FILE* f = std::fopen(secret_file.c_str(), "wb");
-        assert(f != nullptr);
-        std::fwrite("secret", 1, 6, f);
-        std::fclose(f);
-    }
-    ::unlink(escape_link.c_str());
-    assert(::symlink(secret_file.c_str(), escape_link.c_str()) == 0);
-
-    // Test with trailing slash on www_root as well
-    sm::HttpWsServer srv("127.0.0.1", 0, obs_dir + "/");
+void test_no_static_site_serving() {
+    sm::HttpWsServer srv("127.0.0.1", 0);
     assert(srv.start());
     uint16_t port = srv.bound_port();
     assert(port != 0);
     std::thread srv_thread([&]() { srv.run_loop(); });
 
-    // 1) Valid .woff2 served with Content-Type: font/woff2
-    {
-        std::string resp = http_exchange_close(port,
-            "GET /luci-static/resources/observatory/fonts/InterVariable.woff2 HTTP/1.1\r\n"
+    const char* paths[] = {
+        "/",
+        "/index.html",
+        "/app.js",
+        "/app.css",
+        "/luci-static/resources/observatory/fonts/InterVariable.woff2"
+    };
+    for (const char* p : paths) {
+        std::string req = std::string("GET ") + p + " HTTP/1.1\r\n"
             "Host: 127.0.0.1\r\n"
-            "Connection: close\r\n\r\n");
-        assert(resp.find("200 OK") != std::string::npos);
-        assert(resp.find("Content-Type: font/woff2\r\n") != std::string::npos);
-        size_t body_pos = resp.find("\r\n\r\n");
-        assert(body_pos != std::string::npos);
-        assert(resp.substr(body_pos + 4) == "wOF2dummyfont");
-    }
-
-    // 2) Missing font file returns 404
-    {
-        std::string resp = http_exchange_close(port,
-            "GET /luci-static/resources/observatory/fonts/missing.woff2 HTTP/1.1\r\n"
-            "Host: 127.0.0.1\r\n"
-            "Connection: close\r\n\r\n");
+            "Connection: close\r\n\r\n";
+        std::string resp = http_exchange_close(port, req);
         assert(resp.find("404 Not Found") != std::string::npos);
-    }
-
-    // 3) Empty filename / directory request returns 404
-    {
-        std::string resp = http_exchange_close(port,
-            "GET /luci-static/resources/observatory/fonts/ HTTP/1.1\r\n"
-            "Host: 127.0.0.1\r\n"
-            "Connection: close\r\n\r\n");
-        assert(resp.find("404 Not Found") != std::string::npos);
-    }
-
-    // 4) Path traversal / nested path / backslash / symlink escape rejected with 403
-    {
-        std::string r_dotdot = http_exchange_close(port,
-            "GET /luci-static/resources/observatory/fonts/../../secret.woff2 HTTP/1.1\r\n"
-            "Host: 127.0.0.1\r\n"
-            "Connection: close\r\n\r\n");
-        assert(r_dotdot.find("403 Forbidden") != std::string::npos);
-
-        std::string r_sub = http_exchange_close(port,
-            "GET /luci-static/resources/observatory/fonts/sub/InterVariable.woff2 HTTP/1.1\r\n"
-            "Host: 127.0.0.1\r\n"
-            "Connection: close\r\n\r\n");
-        assert(r_sub.find("403 Forbidden") != std::string::npos);
-
-        std::string r_bs = http_exchange_close(port,
-            "GET /luci-static/resources/observatory/fonts/foo\\bar.woff2 HTTP/1.1\r\n"
-            "Host: 127.0.0.1\r\n"
-            "Connection: close\r\n\r\n");
-        assert(r_bs.find("403 Forbidden") != std::string::npos);
-
-        std::string r_sym = http_exchange_close(port,
-            "GET /luci-static/resources/observatory/fonts/escape.woff2 HTTP/1.1\r\n"
-            "Host: 127.0.0.1\r\n"
-            "Connection: close\r\n\r\n");
-        assert(r_sym.find("403 Forbidden") != std::string::npos);
-    }
-
-    // 5) Regular www_root asset still works
-    {
-        std::string resp = http_exchange_close(port,
-            "GET / HTTP/1.1\r\n"
-            "Host: 127.0.0.1\r\n"
-            "Connection: close\r\n\r\n");
-        assert(resp.find("200 OK") != std::string::npos);
-        assert(resp.find("<html>ok</html>") != std::string::npos);
+        assert(resp.find("{\"ok\":false,\"error\":\"not_found\"}") != std::string::npos);
     }
 
     srv.stop();
     srv_thread.join();
 
-    ::unlink(escape_link.c_str());
-    ::unlink(font_file.c_str());
-    ::unlink(index_file.c_str());
-    ::unlink(secret_file.c_str());
-    ::rmdir(fonts_dir.c_str());
-    ::rmdir(res_obs_dir.c_str());
-    ::rmdir(res_dir.c_str());
-    ::rmdir(luci_dir.c_str());
-    ::rmdir(obs_dir.c_str());
-    ::rmdir(base.c_str());
-
-    std::printf("[PASS] test_static_fonts_serving\n");
+    std::printf("[PASS] test_no_static_site_serving\n");
 }
 
 void test_p0_security_and_bugfixes() {
@@ -2463,7 +2359,7 @@ void test_p0_security_and_bugfixes() {
             ::chmod(ro_file.c_str(), 0600);
         }
 
-        sm::HttpWsServer srv("127.0.0.1", 0, "/tmp");
+        sm::HttpWsServer srv("127.0.0.1", 0);
         sm::CollectorEngine eng(srv);
         eng.set_require_auth(true);
         eng.set_poll_ms(250);
@@ -2829,7 +2725,7 @@ void test_proxy_geo_http_and_watchdog() {
         const std::string ro_sid    = "a2b2c3d4e5f60718293a4b5c6d7e8f96";
         MockUbusPathGuard ubus_guard(write_sid, ro_sid);
 
-        sm::HttpWsServer srv("127.0.0.1", 0, "/tmp");
+        sm::HttpWsServer srv("127.0.0.1", 0);
         sm::CollectorEngine eng(srv);
         eng.set_require_auth(true);
         eng.set_poll_ms(250);
@@ -3370,7 +3266,7 @@ void test_wave1_fixes() {
             ::setenv("PATH", np.c_str(), 1);
         }
 
-        sm::HttpWsServer srv("127.0.0.1", 0, "/tmp");
+        sm::HttpWsServer srv("127.0.0.1", 0);
         sm::CollectorEngine eng(srv);
         eng.set_require_auth(true);
         eng.set_poll_ms(250);
@@ -3517,7 +3413,7 @@ int main() {
     test_v2_http_and_ws_alerts();
     test_proxy_api_and_ws_channel();
     test_five_bug_fixes_regression();
-    test_static_fonts_serving();
+    test_no_static_site_serving();
     test_p0_security_and_bugfixes();
     test_proxy_geo();
     test_proxy_geo_http_and_watchdog();

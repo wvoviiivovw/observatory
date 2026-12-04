@@ -142,8 +142,25 @@ function errorText(res, fallback) {
 	return fallback || 'Некорректный ответ RPC';
 }
 
-function notifyError(prefix, err) {
-	ui.addNotification(null, E('p', {}, prefix + ': ' + String((err && err.message) || err || 'неизвестная ошибка')), 'danger');
+function notifyError(prefix, err, helpers) {
+	var msg = String((err && (err.detail || err.message)) || err || 'неизвестная ошибка');
+	if (helpers && typeof helpers.notifyActionError === 'function') {
+		helpers.notifyActionError(prefix, msg);
+		return;
+	}
+	var nodes = [E('p', { 'style': 'margin:0 0 6px;' }, prefix + ': ' + msg)];
+	if (helpers && (typeof helpers.openPanelLogs === 'function' || typeof helpers.switchProxySubTab === 'function')) {
+		nodes.push(E('button', {
+			'type': 'button',
+			'class': 'btn cbi-button',
+			'style': 'margin-top:4px;',
+			'click': function() {
+				if (typeof helpers.openPanelLogs === 'function') helpers.openPanelLogs();
+				else if (typeof helpers.switchProxySubTab === 'function') helpers.switchProxySubTab('logs');
+			}
+		}, 'Открыть логи панели'));
+	}
+	ui.addNotification(null, E('div', {}, nodes), 'danger');
 }
 
 function refreshConfig(helpers) {
@@ -439,7 +456,7 @@ function openGeoCategoryModal(opts) {
 
 	function renderPreviewEmpty(text) {
 		previewEl.innerHTML = '';
-		previewEl.appendChild(E('div', { 'class': 'xui-geo-preview-item xui-tag muted', 'style': 'padding:18px;display:block;text-align:center;' }, text));
+		previewEl.appendChild(E('div', { 'class': 'xui-geo-preview-item', 'style': 'padding:18px;display:block;text-align:center;color:var(--obs-text3);' }, text));
 	}
 
 	function drawPreview(tag, data) {
@@ -461,7 +478,7 @@ function openGeoCategoryModal(opts) {
 			});
 			itemsHost.innerHTML = '';
 			if (!filtered.length) {
-				itemsHost.appendChild(E('div', { 'class': 'xui-geo-preview-item xui-tag muted' }, 'Записи не найдены'));
+				itemsHost.appendChild(E('div', { 'class': 'xui-geo-preview-item', 'style': 'color:var(--obs-text3);' }, 'Записи не найдены'));
 				return;
 			}
 			filtered.forEach(function(item) {
@@ -534,7 +551,7 @@ function openGeoCategoryModal(opts) {
 		var filtered = filteredTags();
 		updateMarkButton(filtered);
 		if (!filtered.length) {
-			listEl.appendChild(E('div', { 'class': 'xui-geo-item xui-tag muted' }, 'Категории не найдены'));
+			listEl.appendChild(E('div', { 'class': 'xui-geo-item', 'style': 'color:var(--obs-text3);justify-content:center;padding:16px;' }, 'Категории не найдены'));
 			return;
 		}
 		filtered.slice(0, visibleLimit).forEach(function(t) {
@@ -812,7 +829,7 @@ function openCustomRulesetModal(ctx, helpers, editItem, opts) {
 				E('div', { 'class': 'xui-form-ctrl' }, [
 					E('div', { 'style': 'width:100%;display:flex;flex-direction:column;gap:5px;' }, [
 						urlIn,
-						E('span', { 'class': 'xui-tag muted' }, t === 'remote_srs' ? 'Бинарный .srs файл rule-set (HTTP/HTTPS)' : 'Текстовый список доменов/IP .lst или .txt (HTTP/HTTPS)')
+						E('span', { 'class': 'xui-form-hint' }, t === 'remote_srs' ? 'Бинарный .srs файл rule-set (HTTP/HTTPS)' : 'Текстовый список доменов/IP .lst или .txt (HTTP/HTTPS)')
 					])
 				])
 			]));
@@ -821,7 +838,7 @@ function openCustomRulesetModal(ctx, helpers, editItem, opts) {
 				E('div', { 'class': 'xui-form-ctrl' }, [
 					E('div', { 'style': 'width:100%;display:flex;flex-direction:column;gap:5px;' }, [
 						mirrorIn,
-						E('span', { 'class': 'xui-tag muted' }, 'Используется автоматически, если основной URL не отвечает')
+						E('span', { 'class': 'xui-form-hint' }, 'Используется автоматически, если основной URL не отвечает')
 					])
 				])
 			]));
@@ -837,7 +854,7 @@ function openCustomRulesetModal(ctx, helpers, editItem, opts) {
 					E('div', { 'style': 'width:100%;display:flex;flex-direction:column;gap:6px;' }, [
 						E('div', { 'class': 'xui-input-group' }, [pathIn, uploadBtn]),
 						fileInput,
-						E('span', { 'class': 'xui-tag muted' }, t === 'local_srs' ? 'Путь к .srs / .json на роутере или загрузка с ПК' : 'Путь к .lst / .txt на роутере или загрузка с ПК')
+						E('span', { 'class': 'xui-form-hint' }, t === 'local_srs' ? 'Путь к .srs / .json на роутере или загрузка с ПК' : 'Путь к .lst / .txt на роутере или загрузка с ПК')
 					])
 				])
 			]));
@@ -1098,7 +1115,7 @@ function openCatalogModal(ctx, helpers, opts) {
 			}
 			itemsHost.innerHTML = '';
 			if (!visible.length) {
-				itemsHost.appendChild(E('div', { 'class': 'xui-geo-preview-item xui-tag muted' },
+				itemsHost.appendChild(E('div', { 'class': 'xui-geo-preview-item', 'style': 'color:var(--obs-text3);' },
 					total === 0 ? 'Список пуст' : 'По фильтру ничего не найдено'));
 				return;
 			}
@@ -1400,10 +1417,10 @@ function openCatalogModal(ctx, helpers, opts) {
 					cb,
 					E('div', { 'style': 'flex:1 1 auto;min-width:0;' }, [
 						E('div', { 'style': 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;' }, [
-							E('strong', { 'style': 'font-size:var(--xui-text-sm);font-weight:600;' }, cs.name || cid),
-							E('code', { 'style': 'font-size:var(--xui-text-xs);font-weight:400;' }, cid)
+							E('strong', { 'style': 'font-size:var(--xui-text-sm);font-weight:600;overflow-wrap:anywhere;' }, cs.name || cid),
+							E('code', { 'style': 'font-size:var(--xui-text-xs);font-weight:400;overflow-wrap:anywhere;' }, cid)
 						]),
-						E('div', { 'class': 'xui-tag muted obs-mono', 'style': 'margin-top:4px;white-space:normal;word-break:break-all;font-size:var(--xui-text-xs);font-weight:400;' }, customRulesetSourceLabel(cs))
+						E('div', { 'class': 'xui-geo-desc obs-mono' }, customRulesetSourceLabel(cs))
 					]),
 					E('div', { 'class': 'xui-cell-inline' }, [
 						E('span', { 'class': 'xui-tag ' + meta.cls, 'style': 'font-size:var(--xui-text-xs);font-weight:500;' }, meta.label),
@@ -1423,7 +1440,7 @@ function openCatalogModal(ctx, helpers, opts) {
 			return [item.id, item.title, item.desc, item.category].join(' ').toLowerCase().indexOf(q) >= 0;
 		});
 		if (!filtered.length) {
-			listHost.appendChild(E('div', { 'class': 'xui-geo-item xui-tag muted' }, items.length ? 'Пресеты не найдены' : 'Каталог загружается…'));
+			listHost.appendChild(E('div', { 'class': 'xui-geo-item', 'style': 'color:var(--obs-text3);justify-content:center;padding:16px;' }, items.length ? 'Пресеты не найдены' : 'Каталог загружается…'));
 			return;
 		}
 		filtered.forEach(function(item) {
@@ -1467,12 +1484,12 @@ function openCatalogModal(ctx, helpers, opts) {
 				cb,
 				E('div', { 'style': 'flex:1 1 auto;min-width:0;' }, utils.notNull([
 					E('div', { 'style': 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;' }, [
-						E('strong', { 'style': 'font-size:var(--xui-text-sm);font-weight:600;' }, item.title || item.id),
-						E('code', { 'style': 'font-size:var(--xui-text-xs);font-weight:400;' }, item.id)
+						E('strong', { 'style': 'font-size:var(--xui-text-sm);font-weight:600;overflow-wrap:anywhere;' }, item.title || item.id),
+						E('code', { 'style': 'font-size:var(--xui-text-xs);font-weight:400;overflow-wrap:anywhere;' }, item.id)
 					]),
-					item.desc ? E('div', { 'class': 'xui-tag muted', 'style': 'margin-top:4px;white-space:normal;font-size:var(--xui-text-xs);font-weight:400;' }, item.desc) : null
+					item.desc ? E('div', { 'class': 'xui-geo-desc' }, item.desc) : null
 				])),
-				E('div', { 'style': 'display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end;align-items:center;' }, [
+				E('div', { 'style': 'display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end;align-items:center;flex-shrink:0;' }, [
 					E('span', { 'class': 'xui-tag proto', 'style': 'font-size:var(--xui-text-xs);font-weight:500;' }, catLabel),
 					E('span', { 'class': 'xui-tag ' + (item.default_action === 'direct' ? 'direct' : (item.default_action === 'reject' ? 'block' : 'balancer')), 'style': 'font-size:var(--xui-text-xs);font-weight:500;' }, item.default_action || 'route'),
 					previewCatBtn
@@ -1614,7 +1631,7 @@ function buildGeofilesCard(ctx, helpers) {
 				}).catch(function(err) {
 					refreshBtn.disabled = false;
 					refreshBtn.replaceChildren(icons.svg('refresh', { size: 15 }));
-					notifyError('Ошибка обновления ' + filename, err);
+					notifyError('Ошибка обновления ' + filename, err, h);
 				});
 			}
 		}, icons.svg(present ? 'refresh' : 'download', { size: 15 }));
@@ -1715,12 +1732,19 @@ function buildGeofilesCard(ctx, helpers) {
 		'click': function() {
 			updateAllBtn.disabled = true;
 			updateAllBtn.replaceChildren(icons.svg('spinner', { class: 'obs-inline-icon obs-icon-spin' }), document.createTextNode('Обновление…'));
-			truba_api.updateGeoAsset('').then(function(res) {
+			truba_api.updateGeoAsset('', {
+				onProgress: function(st) {
+					var msg = st && (st.message || st.step);
+					if (msg && updateAllBtn.isConnected) {
+						updateAllBtn.replaceChildren(icons.svg('spinner', { class: 'obs-inline-icon obs-icon-spin' }), document.createTextNode(' ' + String(msg)));
+					}
+				}
+			}).then(function(res) {
 				if (!res || res.ok === false) throw new Error(errorText(res, 'Не удалось обновить Geo-базы'));
 				ui.addNotification(null, E('p', {}, 'Обновление Geo-баз завершено'), 'info');
 				return refreshConfig(h);
 			}).catch(function(err) {
-				notifyError('Ошибка обновления Geo-баз', err);
+				notifyError('Ошибка обновления Geo-баз', err, h);
 			}).then(function() {
 				if (updateAllBtn.isConnected) {
 					updateAllBtn.disabled = false;
@@ -1867,7 +1891,7 @@ function buildGeoAutoUpdateCard(ctx, helpers) {
 			E('label', { 'class': 'xui-form-label' }, dirtyLabel(label, key)),
 			E('div', { 'class': 'xui-form-ctrl' }, utils.notNull([
 				sw,
-				hint ? E('span', { 'class': 'xui-tag muted', 'style': 'white-space:normal;' }, hint) : null
+				hint ? E('span', { 'class': 'xui-form-hint' }, hint) : null
 			]))
 		]);
 	}
@@ -1966,19 +1990,19 @@ function buildGeoAutoUpdateCard(ctx, helpers) {
 
 	var sourceHost = E('div', { 'class': 'xui-geo-list-card' });
 	if (!customSources.length) {
-		sourceHost.appendChild(E('div', { 'class': 'xui-tag muted', 'style': 'display:block;padding:10px;white-space:normal;' },
+		sourceHost.appendChild(E('div', { 'class': 'xui-form-hint', 'style': 'margin-top:0;padding:10px;' },
 			'Кастомные файлы не добавлены. Штатные базы: geosite.dat, geoip.dat, geosite_RU.dat, geoip_RU.dat. В правилах: ext:geosite_custom.dat:category.'));
 	} else {
 		customSources.forEach(function(a) {
 			sourceHost.appendChild(E('div', { 'class': 'xui-geo-row' }, [
 				E('div', { 'style': 'min-width:0;flex:1 1 auto;' }, [
 					E('div', { 'class': 'xui-toolbar-left', 'style': 'gap:6px;' }, utils.notNull([
-						E('strong', { 'style': 'font-size:var(--xui-text-sm);font-weight:600;' }, a.name || a.filename),
+						E('strong', { 'style': 'font-size:var(--xui-text-sm);font-weight:600;overflow-wrap:anywhere;' }, a.name || a.filename),
 						a.mirror_url && String(a.mirror_url).trim()
 							? E('span', { 'class': 'xui-tag net', 'title': 'Зеркало: ' + a.mirror_url }, '+ зеркало')
 							: null
 					])),
-					E('div', { 'class': 'obs-mono xui-tag muted', 'style': 'word-break:break-all;white-space:normal;margin-top:4px;' }, a.url || '—')
+					E('div', { 'class': 'xui-geo-desc obs-mono' }, a.url || '—')
 				]),
 				E('span', { 'class': 'xui-tag ' + (a.kind === 'geoip' ? 'geo-ip' : 'geo-site') }, a.filename)
 			]));
@@ -1993,14 +2017,18 @@ function buildGeoAutoUpdateCard(ctx, helpers) {
 		'type': 'button', 'class': 'xui-btn ghost sm',
 		'click': function() {
 			resetBtn.disabled = true;
+			resetBtn.replaceChildren(icons.svg('spinner', { class: 'obs-inline-icon obs-icon-spin' }), document.createTextNode(' Восстановление…'));
 			truba_api.resetDefaultGeofiles().then(function(res) {
 				if (!res || res.ok === false) throw new Error(errorText(res, 'Не удалось восстановить источники'));
 				ui.addNotification(null, E('p', {}, 'Штатные источники Geo-баз восстановлены'), 'info');
 				return refreshConfig(h);
 			}).catch(function(err) {
-				notifyError('Ошибка восстановления источников', err);
+				notifyError('Ошибка восстановления источников', err, h);
 			}).then(function() {
-				if (resetBtn.isConnected) resetBtn.disabled = false;
+				if (resetBtn.isConnected) {
+					resetBtn.disabled = false;
+					resetBtn.replaceChildren(document.createTextNode('Штатные источники'));
+				}
 			});
 		}
 	}, 'Штатные источники');
@@ -2010,10 +2038,16 @@ function buildGeoAutoUpdateCard(ctx, helpers) {
 			if (updateNowBtn.disabled) return;
 			updateNowBtn.disabled = true;
 			updateNowBtn.replaceChildren(icons.svg('spinner', { class: 'obs-inline-icon obs-icon-spin' }), document.createTextNode('Обновление…'));
+			var onStep = function(st) {
+				var msg = st && (st.message || st.step);
+				if (msg && updateNowBtn.isConnected) {
+					updateNowBtn.replaceChildren(icons.svg('spinner', { class: 'obs-inline-icon obs-icon-spin' }), document.createTextNode(' ' + String(msg)));
+				}
+			};
 			var rulesetPromise = typeof truba_api.updateRulesets === 'function'
-				? truba_api.updateRulesets('')
+				? truba_api.updateRulesets('', { onProgress: onStep })
 				: Promise.reject(new Error('Метод updateRulesets недоступен'));
-			Promise.all([truba_api.updateGeoAsset(''), rulesetPromise]).then(function(results) {
+			Promise.all([truba_api.updateGeoAsset('', { onProgress: onStep }), rulesetPromise]).then(function(results) {
 				var geoRes = results[0];
 				var rsRes = results[1];
 				if (!geoRes || geoRes.ok === false) throw new Error(errorText(geoRes, 'Не удалось обновить Geo-базы'));
@@ -2021,7 +2055,7 @@ function buildGeoAutoUpdateCard(ctx, helpers) {
 				ui.addNotification(null, E('p', {}, 'Geo-базы и списки правил обновлены'), 'info');
 				return refreshConfig(h);
 			}).catch(function(err) {
-				notifyError('Ошибка обновления баз и списков', err);
+				notifyError('Ошибка обновления баз и списков', err, h);
 			}).then(function() {
 				if (updateNowBtn.isConnected) {
 					updateNowBtn.disabled = false;
@@ -2048,7 +2082,7 @@ function buildGeoAutoUpdateCard(ctx, helpers) {
 				E('div', { 'class': 'xui-form-ctrl' }, [
 					E('div', { 'style': 'width:100%;display:flex;flex-direction:column;gap:5px;' }, [
 						mirrorModeSel,
-						E('span', { 'class': 'xui-tag muted', 'style': 'white-space:normal;' }, 'При таймауте или ошибке GitHub запросы автоматически перенаправляются через выбранное зеркало (jsDelivr / ghfast.top) или собственный mirror-префикс.')
+						E('span', { 'class': 'xui-form-hint' }, 'При таймауте или ошибке GitHub запросы автоматически перенаправляются через выбранное зеркало (jsDelivr / ghfast.top) или собственный mirror-префикс.')
 					])
 				])
 			]),
@@ -2077,7 +2111,7 @@ function buildCustomRulesetsCard(ctx, helpers) {
 	var listCard = E('div', { 'class': 'xui-geo-list-card' });
 
 	if (!list.length) {
-		listCard.appendChild(E('div', { 'class': 'xui-tag muted', 'style': 'display:block;padding:12px;white-space:normal;' },
+		listCard.appendChild(E('div', { 'class': 'xui-form-hint', 'style': 'margin-top:0;padding:12px;' },
 			'Пользовательские списки не добавлены. Можно подключить удалённый или локальный .srs, .lst, .txt или .json файл.'));
 	} else {
 		list.forEach(function(cs) {
@@ -2119,7 +2153,7 @@ function buildCustomRulesetsCard(ctx, helpers) {
 						ui.addNotification(null, E('p', {}, 'Список «' + name + '» обновлён'), 'info');
 						return refreshConfig(h);
 					}).catch(function(err) {
-						notifyError('Ошибка обновления списка «' + name + '»', err);
+						notifyError('Ошибка обновления списка «' + name + '»', err, h);
 					}).then(function() {
 						if (refreshBtn.isConnected) {
 							refreshBtn.disabled = false;
@@ -2145,13 +2179,13 @@ function buildCustomRulesetsCard(ctx, helpers) {
 			listCard.appendChild(E('div', { 'class': 'xui-geo-row' }, [
 				E('div', { 'style': 'min-width:0;flex:1 1 auto;' }, utils.notNull([
 					E('div', { 'class': 'xui-toolbar-left', 'style': 'gap:6px;flex-wrap:wrap;' }, utils.notNull([
-						E('strong', { 'style': 'font-size:var(--xui-text-sm);font-weight:600;' }, name),
+						E('strong', { 'style': 'font-size:var(--xui-text-sm);font-weight:600;overflow-wrap:anywhere;' }, name),
 						E('span', { 'class': 'xui-tag ' + meta.cls }, meta.label),
 						intervalH ? E('span', { 'class': 'xui-tag count' }, 'каждые ' + intervalH + ' ч') : null,
 						hasMirror ? E('span', { 'class': 'xui-tag net', 'title': 'Зеркало: ' + cs.mirror_url }, '+ зеркало') : null
 					])),
-					E('div', { 'class': 'obs-mono xui-tag muted', 'style': 'margin-top:4px;word-break:break-all;white-space:normal;font-size:var(--xui-text-xs);', 'title': source }, source),
-					statusParts.length ? E('div', { 'class': 'xui-tag muted', 'style': 'margin-top:4px;font-size:var(--xui-text-xs);' }, statusParts.join(' · ')) : null
+					E('div', { 'class': 'xui-geo-desc obs-mono', 'title': source }, source),
+					statusParts.length ? E('div', { 'class': 'xui-geo-desc' }, statusParts.join(' · ')) : null
 				])),
 				E('div', { 'class': 'xui-cell-inline' }, utils.notNull([refreshBtn, editBtn, delBtn]))
 			]));

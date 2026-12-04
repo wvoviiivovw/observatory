@@ -200,14 +200,20 @@ const SCHEMAS = {
 		clash_api_secret: { k: 's', max: 128, v: v_plain },
 		dns_mode: F_enum(['fakeip', 'realip']),
 		fakeip_range: { k: 's', v: v_cidr },
+		dns_fakeip_v6: { k: 's', v: v_cidr },
 		dns_hijack: F_bool(),
 		block_doh: F_bool(),
 		block_quic_on_proxy: F_bool(),
 		ipv6_mode: F_enum(['disable', 'prefer_v4', 'dual']),
+		router_traffic_mode: F_enum(['direct', 'sections', 'proxy']),
+		router_traffic_outbound: { k: 's', v: v_ref },
+		router_bypass_lan: F_bool(),
+		router_bypass_ports: { k: 's', max: 256, v: v_plain_ws },
 		remote_dns: { k: 's', v: v_dnsurl },
+		dns_fallback_server: { k: 's', v: v_dnsurl },
 		local_dns: { k: 's', v: v_dnsurl },
 		bootstrap_dns: { k: 's', v: function(x) { return is_valid_ip(x) ? null : 'invalid IP'; } },
-		dns_protocol: F_enum(['doh', 'dot', 'udp']),
+		dns_protocol: F_enum(['doh', 'h3', 'dot', 'doq', 'udp', 'tcp']),
 		dns_servers: F_list({ k: 's', v: v_dnsurl }),
 		dns_list_strategy: F_enum(['probe', 'fallback', 'parallel']),
 		dns_bootstrap_mode: F_enum(['auto', 'custom']),
@@ -218,6 +224,16 @@ const SCHEMAS = {
 		dns_ttl: F_int(0, 86400),
 		dns_ecs: { k: 's', v: v_cidr },
 		dns_ecs_auto: F_bool(),
+		dns_disable_cache: F_bool(),
+		dns_cache_capacity: F_int(0, 65536),
+		dns_independent_cache: F_bool(),
+		dns_reverse_mapping: F_bool(),
+		dns_disable_expire: F_bool(),
+		dns_client_subnet: { k: 's', v: v_cidr },
+		dns_block_https_rr: F_bool(),
+		dns_custom_hosts: F_list({ k: 's', v: v_plain_ws }),
+		dns_force_proxy_domains: F_list({ k: 's', v: null }),
+		dns_force_direct_domains: F_list({ k: 's', v: null }),
 		dns_zone_forwards: F_list({ k: 's', v: v_plain_ws }),
 		exclude_ru_default: F_bool(),
 		geo_storage: F_enum(['tmp', 'flash', 'custom']),
@@ -297,7 +313,8 @@ const SCHEMAS = {
 	},
 	client_policy: {
 		target: { k: 's', v: v_client },
-		mode: F_enum(['default', 'section', 'direct', 'block']),
+		mode: F_enum(['default', 'outbound', 'direct', 'block', 'section', 'proxy']),
+		outbound_ref: { k: 's', v: v_ref },
 		section_id: { k: 's', v: v_ref },
 		comment: F_str(128, null)
 	},
@@ -497,6 +514,16 @@ function get_raw_config() {
 	});
 	if (res.global.local_dns == null)
 		res.global.local_dns = 'auto';
+	if (res.global.router_traffic_mode == null || res.global.router_traffic_mode == '')
+		res.global.router_traffic_mode = 'sections';
+	if (res.global.router_bypass_lan == null || res.global.router_bypass_lan == '')
+		res.global.router_bypass_lan = '1';
+	if (res.global.dns_fakeip_v6 == null || res.global.dns_fakeip_v6 == '')
+		res.global.dns_fakeip_v6 = 'fc00::/18';
+	if (res.global.dns_independent_cache == null || res.global.dns_independent_cache == '')
+		res.global.dns_independent_cache = '1';
+	if (res.global.dns_reverse_mapping == null || res.global.dns_reverse_mapping == '')
+		res.global.dns_reverse_mapping = '1';
 	return res;
 }
 
@@ -1016,6 +1043,17 @@ function save_global(args) {
 		return p;
 	if (p.values.direct_domains != null)
 		p.values.direct_domains = normalize_domains_list(p.values.direct_domains);
+	if (p.values.dns_force_proxy_domains != null)
+		p.values.dns_force_proxy_domains = normalize_domains_list(p.values.dns_force_proxy_domains);
+	if (p.values.dns_force_direct_domains != null)
+		p.values.dns_force_direct_domains = normalize_domains_list(p.values.dns_force_direct_domains);
+	if (p.values.router_bypass_ports != null && p.values.router_bypass_ports != '') {
+		let pe = check_ports_list(p.values.router_bypass_ports, 'router_bypass_ports');
+		if (pe)
+			return { ok: false, error: pe };
+	}
+	if (p.values.router_traffic_outbound != null && p.values.router_traffic_outbound != '' && !ref_exists(all, p.values.router_traffic_outbound))
+		return { ok: false, error: 'router_traffic_outbound: unknown reference' };
 	if (p.values.geo_storage != null)
 		p.values.geo_storage_v2 = '1';
 	if (!all[MAIN_SECTION])
@@ -1311,9 +1349,19 @@ function delete_port_rule(id) {
 }
 
 function save_client_policy(args) {
-	return save_entity('client_policy', args, function(v, all) {
-		if (v.mode == 'section') {
-			if (v.section_id == null || v.section_id == '' || !all[v.section_id] || all[v.section_id]['.type'] != 'section')
+	return save_entity('client_policy', args, function(v, all, id, exists) {
+		if (v.mode == 'proxy')
+			v.mode = 'outbound';
+		let eff_mode = v.mode;
+		if ((eff_mode == null || eff_mode == '') && exists && all[id])
+			eff_mode = all[id].mode;
+		if (eff_mode == 'outbound') {
+			let oref = (v.outbound_ref != null) ? v.outbound_ref : ((exists && all[id]) ? all[id].outbound_ref : '');
+			if (oref == null || oref == '' || !ref_exists(all, oref))
+				return 'outbound_ref: unknown outbound';
+		} else if (eff_mode == 'section') {
+			let sref = (v.section_id != null) ? v.section_id : ((exists && all[id]) ? all[id].section_id : '');
+			if (sref == null || sref == '' || !all[sref] || all[sref]['.type'] != 'section')
 				return 'section_id: unknown section';
 		}
 		return null;
@@ -1481,6 +1529,10 @@ function import_backup(payload) {
 		c.set(PKG, MAIN_SECTION, 'main');
 	if (g.values.direct_domains != null)
 		g.values.direct_domains = normalize_domains_list(g.values.direct_domains);
+	if (g.values.dns_force_proxy_domains != null)
+		g.values.dns_force_proxy_domains = normalize_domains_list(g.values.dns_force_proxy_domains);
+	if (g.values.dns_force_direct_domains != null)
+		g.values.dns_force_direct_domains = normalize_domains_list(g.values.dns_force_direct_domains);
 	apply_values(c, MAIN_SECTION, g.values, SCHEMAS.main);
 	for (let i = 0; i < length(plan); i++) {
 		c.set(PKG, plan[i].id, plan[i].typ);

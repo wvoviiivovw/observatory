@@ -995,12 +995,13 @@ return baseclass.extend({
 		}
 
 		ctx.updateLimitsInPlace = function() {
+			if (ctx.hasOpenModal && ctx.hasOpenModal()) return;
 			var qfb = document.getElementById('sm-limits-qos-fallback-wrap');
-			if (qfb && ctx.lastLimitsRenderQosFallback) {
+			if (qfb && ctx.lastLimitsRenderQosFallback && !(ctx.isFormControlFocused && ctx.isFormControlFocused(qfb))) {
 				L.dom.content(qfb, ctx.lastLimitsRenderQosFallback());
 			}
 			var tb = document.getElementById('sm-limits-tbody');
-			if (tb && ctx.lastLimitsRenderRulesRows) {
+			if (tb && ctx.lastLimitsRenderRulesRows && !(ctx.isFormControlFocused && ctx.isFormControlFocused(tb))) {
 				L.dom.content(tb, ctx.lastLimitsRenderRulesRows());
 			}
 			var hb = document.getElementById('sm-limits-head-badges');
@@ -1008,7 +1009,7 @@ return baseclass.extend({
 				L.dom.content(hb, ctx.lastLimitsRenderHeadBadges());
 			}
 			var eb = document.getElementById('sm-limits-engine-bar');
-			if (eb && ctx.lastLimitsRenderEngineBar) {
+			if (eb && ctx.lastLimitsRenderEngineBar && !(ctx.isFormControlFocused && ctx.isFormControlFocused(eb))) {
 				L.dom.content(eb, ctx.lastLimitsRenderEngineBar());
 			}
 		};
