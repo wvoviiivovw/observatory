@@ -1079,7 +1079,7 @@ function openGeoCategoryModal(opts) {
 					agg.elapsedMs += Number(res.elapsed_ms || 0);
 					if (res.truncated) agg.truncated = true;
 					if (res.timed_out) agg.timedOut = true;
-					toArray(res.tags).forEach(function(t) {
+					(Array.isArray(res.tags) ? res.tags : []).forEach(function(t) {
 						if (!t || !t.tag) return;
 						agg.tags.push({
 							asset: a,
@@ -1093,7 +1093,7 @@ function openGeoCategoryModal(opts) {
 						if (y.count !== x.count) return y.count - x.count;
 						return x.tag.toLowerCase().localeCompare(y.tag.toLowerCase());
 					});
-					toArray(res.items).forEach(function(it) {
+					(Array.isArray(res.items) ? res.items : []).forEach(function(it) {
 						if (!it) return;
 						agg.items.push({
 							asset: a,
