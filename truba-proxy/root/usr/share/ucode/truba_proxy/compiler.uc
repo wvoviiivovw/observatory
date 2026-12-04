@@ -383,6 +383,13 @@ function stage_persistent_assets(cfg) {
 		}
 	}
 
+	// 4. Restore FakeIP cache.db snapshot into RAM on cold boot (if RAM cache.db is absent)
+	let ram_cache_db = RUN_DIR + '/cache.db';
+	let persist_cache_db = '/etc/truba_proxy/cache.db';
+	if (!fs.access(ram_cache_db, 'r') && fs.access(persist_cache_db, 'r')) {
+		stage_file_to_ram(persist_cache_db, ram_cache_db, 2048);
+	}
+
 	return { ok: true, geo_staged: geo_staged, rs_staged: rs_staged, subs_staged: subs_staged, warnings: warnings };
 }
 

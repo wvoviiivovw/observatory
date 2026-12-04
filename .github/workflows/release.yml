@@ -38,6 +38,7 @@ jobs:
       - name: Build .apk for ${{ matrix.arch }}
         run: |
           chmod +x build_packages.sh packaging/docker/build_sdk.sh
+          mkdir -p dist/packages && chmod 0777 dist/packages
           ./build_packages.sh --arch "${{ matrix.arch }}" --tag openwrt-25.12 --out dist/packages
 
       - name: Stage flat release assets (.apk)
@@ -83,6 +84,7 @@ jobs:
       - name: Build .ipk for ${{ matrix.arch }}
         run: |
           chmod +x build_packages.sh packaging/docker/build_sdk.sh
+          mkdir -p dist/packages && chmod 0777 dist/packages
           ./build_packages.sh --arch "${{ matrix.arch }}" --tag openwrt-24.10 --out dist/packages
 
       - name: Stage flat release assets (.ipk)

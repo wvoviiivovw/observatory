@@ -80,9 +80,27 @@ start_service() {
 	fi
 }
 
+save_fakeip_cache() {
+	local src="/tmp/truba_proxy/cache.db"
+	local dst_dir="/etc/truba_proxy"
+	local dst="${dst_dir}/cache.db"
+	[ -s "$src" ] || return 0
+	mkdir -p "$dst_dir" 2>/dev/null || return 0
+	local sz_kb avail_kb
+	sz_kb=$(( ($(wc -c < "$src" 2>/dev/null || echo 0) + 1023) / 1024 ))
+	[ "$sz_kb" -gt 0 ] && [ "$sz_kb" -le 4096 ] || return 0
+	avail_kb="$(df -k "$dst_dir" 2>/dev/null | awk 'NR==2{print $4}')"
+	if [ -n "$avail_kb" ] && [ "$avail_kb" -ge $((sz_kb + 4096)) ] 2>/dev/null; then
+		cp -f "$src" "${dst}.tmp" 2>/dev/null && mv -f "${dst}.tmp" "$dst" 2>/dev/null || rm -f "${dst}.tmp"
+	fi
+}
+
 stop_service() {
-	if [ "${TRUBA_APPLYING:-0}" != "1" ] && [ -x "$ORCH_UC" ]; then
-		ucode "$ORCH_UC" stop-net >/dev/null 2>&1 || true
+	if [ "${TRUBA_APPLYING:-0}" != "1" ]; then
+		save_fakeip_cache
+		if [ -x "$ORCH_UC" ]; then
+			ucode "$ORCH_UC" stop-net >/dev/null 2>&1 || true
+		fi
 	fi
 }
 

@@ -275,7 +275,7 @@ if [ "${DRY_RUN}" -ne 1 ]; then
 		exit 1
 	fi
 	mkdir -p "${OUT_DIR_ABS}" "${OUT_DIR_ABS}/logs"
-	chmod 0755 "${OUT_DIR_ABS}" 2>/dev/null || true
+	chmod 0777 "${OUT_DIR_ABS}" "${OUT_DIR_ABS}/logs" 2>/dev/null || true
 fi
 
 has_existing_daemon_pkg() {

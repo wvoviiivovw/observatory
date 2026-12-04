@@ -912,15 +912,24 @@ function cmd_stage_assets() {
 }
 
 function cmd_compile(args) {
-	if (!acquire_lock(5000)) {
-		panel_log('compile', 'lock', 'error', 'Операция compile отклонена: блокировка занята', '');
-		emit({ ok: false, error: 'lock busy' });
-		return;
-	}
 	let offline_boot = false;
 	for (let i = 0; args && i < length(args); i++) {
 		if (args[i] == '--boot' || args[i] == '--offline')
 			offline_boot = true;
+	}
+	if (!acquire_lock(offline_boot ? 30000 : 10000)) {
+		if (offline_boot && fs.access(RUN_DIR + '/config.json', 'r') && fs.access(RUN_DIR + '/net.json', 'r') && fs.access(RUN_DIR + '/truba_proxy.nft', 'r')) {
+			emit({ ok: true, stage_dir: STAGE_DIR, reused: true, errors: [], warnings: [] });
+			return;
+		}
+		panel_log('compile', 'lock', 'error', 'Операция compile отклонена: блокировка занята', '');
+		emit({ ok: false, error: 'lock busy' });
+		return;
+	}
+	if (offline_boot && fs.access(RUN_DIR + '/config.json', 'r') && fs.access(RUN_DIR + '/net.json', 'r') && fs.access(RUN_DIR + '/truba_proxy.nft', 'r')) {
+		release_lock();
+		emit({ ok: true, stage_dir: STAGE_DIR, reused: true, errors: [], warnings: [] });
+		return;
 	}
 	let built = do_compile(true, false, true, null, offline_boot, 'compile');
 	// On first boot (called by init.d), also populate RUN_DIR artifacts if absent.

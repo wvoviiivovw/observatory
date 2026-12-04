@@ -21,5 +21,8 @@ fi
 
 [ "$MATCH" = "1" ] || exit 0
 
+# Avoid racing init.d/truba_proxy on cold boot before initial runtime config exists
+[ -f /tmp/truba_proxy/config.json ] || exit 0
+
 logger -t truba_proxy "WAN interface up ($INTERFACE/$DEVICE): reloading truba_proxy"
 (/usr/libexec/truba_proxy.uc apply >/dev/null 2>&1 &)
