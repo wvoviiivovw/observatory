@@ -1085,7 +1085,8 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 		E('option', { 'value': 'auto', 'selected': draft.engine === 'auto' ? 'selected' : null }, 'Автовыбор (sing-box-extended / podkop → sing-box)'),
 		E('option', { 'value': 'sing-box-extended', 'selected': draft.engine === 'sing-box-extended' ? 'selected' : null }, engineOptionLabel('sing-box-extended', 'sing-box-extended (XHTTP, REALITY, AmneziaWG)')),
 		E('option', { 'value': 'podkop-engine', 'selected': draft.engine === 'podkop-engine' ? 'selected' : null }, engineOptionLabel('podkop-engine', 'podkop-engine')),
-		E('option', { 'value': 'sing-box', 'selected': draft.engine === 'sing-box' ? 'selected' : null }, engineOptionLabel('sing-box', 'Стоковый sing-box (OpenWrt packages)'))
+		E('option', { 'value': 'sing-box', 'selected': draft.engine === 'sing-box' ? 'selected' : null }, engineOptionLabel('sing-box', 'Стоковый sing-box (OpenWrt packages, полный)')),
+		E('option', { 'value': 'sing-box-tiny', 'selected': draft.engine === 'sing-box-tiny' ? 'selected' : null }, engineOptionLabel('sing-box-tiny', 'Стоковый sing-box-tiny (компактный, для роутеров с малым flash)'))
 	]);
 	var engineStatusPill = E('span', { 'class': 'xui-tag muted', 'role': 'status', 'aria-live': 'polite' });
 	var engineInstallBtn = E('button', {

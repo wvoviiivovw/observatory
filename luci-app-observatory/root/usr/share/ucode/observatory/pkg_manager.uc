@@ -112,13 +112,31 @@ const PKG_CATALOG = [
 	},
 	{
 		pkg: 'sing-box',
-		alt_pkgs: ['podkop-engine', 'sing-box-extended'],
+		alt_pkgs: ['sing-box-tiny', 'podkop-engine', 'podkop-engine-full', 'sing-box-extended'],
 		group: 'proxy_core',
 		title: 'Прокси-ядро sing-box',
 		desc: 'Ядро маршрутизации трафика (TUN/TPROXY, Clash API, Shadowsocks/VLESS/Hysteria/WARP)',
 		one_click_safe: true,
 		check_kind: 'bin',
-		bins: ['/usr/bin/sing-box-extended', '/usr/bin/podkop-engine', '/usr/bin/sing-box', '/usr/sbin/sing-box', '/opt/bin/sing-box', '/opt/sing-box/sing-box']
+		bins: ['/usr/bin/sing-box-extended', '/usr/bin/podkop-engine', '/usr/bin/sing-box', '/usr/sbin/sing-box', '/opt/bin/sing-box', '/opt/sing-box/sing-box'],
+		variants: [
+			{
+				pkg: 'sing-box',
+				label: 'full',
+				title: 'Полная (full)',
+				approx_kb: 40684,
+				need_kb: 49152,
+				note: 'Все протоколы: QUIC, uTLS, gVisor, WireGuard/WARP, Tailscale, ACME'
+			},
+			{
+				pkg: 'sing-box-tiny',
+				label: 'tiny',
+				title: 'Компактная (tiny)',
+				approx_kb: 29112,
+				need_kb: 36864,
+				note: 'Для роутеров с малым flash: TUN/TPROXY, QUIC, uTLS, Clash API; без WireGuard-outbound (WARP), Tailscale и ACME'
+			}
+		]
 	},
 	{
 		pkg: 'kmod-tun',
@@ -385,6 +403,63 @@ function run_cmd_with_status(cmd) {
 	return { rc: rc, out: out };
 }
 
+function flash_space_kb() {
+	let probe = fs.access('/overlay', 'r') ? '/overlay' : '/';
+	let out = run_cmd('df -k ' + sh_quote(probe) + ' 2>/dev/null') || '';
+	let lines = split(trim(out), '\n');
+	if (length(lines) < 2)
+		return { total_kb: 0, free_kb: 0 };
+	let cols = split(trim(lines[length(lines) - 1]), /[ \t]+/);
+	if (length(cols) >= 4 && match(cols[1], /^[0-9]+$/) && match(cols[3], /^[0-9]+$/))
+		return { total_kb: int(cols[1]), free_kb: int(cols[3]) };
+	return { total_kb: 0, free_kb: 0 };
+}
+
+// Picks the recommended install variant for a catalog entry.
+// Variants are ordered default-first, smallest-last: when the default does not
+// fit into the free flash, the first fitting (smaller) variant wins; if nothing
+// fits, the smallest one is still recommended as the only realistic option.
+function pick_recommended_variant(spec, free_kb) {
+	let vs = (type(spec) == 'object' && type(spec.variants) == 'array') ? spec.variants : [];
+	if (length(vs) == 0)
+		return null;
+	if (free_kb > 0 && free_kb < int(vs[0].need_kb || 0)) {
+		for (let i = 1; i < length(vs); i++) {
+			if (free_kb >= int(vs[i].need_kb || 0))
+				return vs[i];
+		}
+		return vs[length(vs) - 1];
+	}
+	return vs[0];
+}
+
+function build_variant_states(spec, installed_db, pm, free_kb) {
+	let out = [];
+	let vs = (type(spec) == 'object' && type(spec.variants) == 'array') ? spec.variants : [];
+	if (length(vs) == 0)
+		return out;
+	let rec = pick_recommended_variant(spec, free_kb);
+	for (let i = 0; i < length(vs); i++) {
+		let v = vs[i];
+		let need = int(v.need_kb || 0);
+		push(out, {
+			pkg: v.pkg,
+			label: v.label || v.pkg,
+			title: v.title || v.pkg,
+			note: v.note || '',
+			approx_kb: int(v.approx_kb || 0),
+			need_kb: need,
+			installed: exists(installed_db, v.pkg) ? true : false,
+			fits: (free_kb > 0 && need > 0) ? (free_kb >= need) : null,
+			recommended: (rec != null && rec.pkg == v.pkg) ? true : false,
+			manual_cmd_opkg: 'opkg update && opkg install ' + v.pkg,
+			manual_cmd_apk: 'apk update && apk add ' + v.pkg,
+			manual_cmd: (pm.type == 'apk') ? ('apk update && apk add ' + v.pkg) : ('opkg update && opkg install ' + v.pkg)
+		});
+	}
+	return out;
+}
+
 function get_system_packages() {
 	let pm = detect_pkg_manager();
 	let kver = read_trimmed('/proc/sys/kernel/osrelease') || '';
@@ -400,6 +475,7 @@ function get_system_packages() {
 	let modprobe_bin = find_bin(['/sbin/modprobe', '/usr/sbin/modprobe', '/bin/modprobe', '/usr/bin/modprobe']);
 	let dnsmasq_chk = check_dnsmasq_nftset();
 	let qos_st = invoke_qos('status') || {};
+	let flash = flash_space_kb();
 
 	let components = [];
 	let groups_map = {};
@@ -501,6 +577,10 @@ function get_system_packages() {
 			manual_cmd_apk: manual_apk
 		};
 
+		let vstates = build_variant_states(spec, installed_db, pm, flash.free_kb);
+		if (length(vstates) > 0)
+			entry.variants = vstates;
+
 		push(components, entry);
 		if (exists(groups_map, spec.group))
 			push(groups_map[spec.group].components, entry);
@@ -518,6 +598,8 @@ function get_system_packages() {
 		pkg_manager: pm.type,
 		pkg_bin: pm.bin,
 		kver: kver,
+		flash_free_kb: flash.free_kb,
+		flash_total_kb: flash.total_kb,
 		qos_ready: qos_ready ? true : false,
 		qos_status: {
 			qos_engine_configured: qos_st.qos_engine_configured || 'auto',
@@ -552,11 +634,34 @@ function install_system_packages(packages_arg, group_arg, update_index) {
 	}
 
 	let target_pkgs = [];
+	let target_base = {};
 	let seen = {};
 	let add_validated = function(pname) {
-		if (!exists(ALLOWLIST_BY_PKG, pname))
+		let base_name = pname;
+		let variant_name = null;
+		let at_pos = index(pname, '@');
+		if (at_pos > 0) {
+			base_name = substr(pname, 0, at_pos);
+			variant_name = substr(pname, at_pos + 1);
+		}
+		let spec = exists(ALLOWLIST_BY_PKG, base_name) ? ALLOWLIST_BY_PKG[base_name] : null;
+		if (!spec && variant_name == null) {
+			// Allow passing a variant package name directly (e.g. 'sing-box-tiny')
+			for (let i = 0; i < length(PKG_CATALOG); i++) {
+				let cvs = (type(PKG_CATALOG[i].variants) == 'array') ? PKG_CATALOG[i].variants : [];
+				for (let j = 0; j < length(cvs); j++) {
+					if (cvs[j].pkg == base_name) {
+						spec = PKG_CATALOG[i];
+						variant_name = base_name;
+						break;
+					}
+				}
+				if (spec)
+					break;
+			}
+		}
+		if (!spec)
 			return { ok: false, error: 'disallowed_package', message: 'Пакет не входит в белый список: ' + pname };
-		let spec = ALLOWLIST_BY_PKG[pname];
 		if (!spec.one_click_safe) {
 			let hint = (pm.type == 'apk') ? spec.manual_cmd_apk : spec.manual_cmd_opkg;
 			return {
@@ -565,9 +670,24 @@ function install_system_packages(packages_arg, group_arg, update_index) {
 				message: 'Пакет ' + spec.pkg + ' требует ручной установки в консоли: ' + hint
 			};
 		}
+		let install_pkg = spec.pkg;
+		if (variant_name != null && variant_name != '') {
+			let cvs = (type(spec.variants) == 'array') ? spec.variants : [];
+			let v_ok = false;
+			for (let j = 0; j < length(cvs); j++) {
+				if (cvs[j].pkg == variant_name) {
+					v_ok = true;
+					break;
+				}
+			}
+			if (!v_ok)
+				return { ok: false, error: 'disallowed_package', message: 'Неизвестный вариант пакета ' + spec.pkg + ': ' + variant_name };
+			install_pkg = variant_name;
+		}
 		if (!exists(seen, spec.pkg)) {
 			seen[spec.pkg] = true;
-			push(target_pkgs, spec.pkg);
+			push(target_pkgs, install_pkg);
+			target_base[install_pkg] = spec.pkg;
 		}
 		return { ok: true };
 	};
@@ -590,8 +710,12 @@ function install_system_packages(packages_arg, group_arg, update_index) {
 		}
 		for (let i = 0; i < length(PKG_CATALOG); i++) {
 			let sp = PKG_CATALOG[i];
-			if (sp.group == grp && sp.one_click_safe)
-				add_validated(sp.pkg);
+			if (sp.group == grp && sp.one_click_safe) {
+				// For multi-variant components (e.g. sing-box) pick the variant
+				// that fits the free flash instead of always the default one.
+				let rec = pick_recommended_variant(sp, flash_space_kb().free_kb);
+				add_validated(rec != null ? (sp.pkg + '@' + rec.pkg) : sp.pkg);
+			}
 		}
 	}
 
@@ -682,7 +806,8 @@ function install_system_packages(packages_arg, group_arg, update_index) {
 	let failed = [];
 	for (let i = 0; i < length(target_pkgs); i++) {
 		let p = target_pkgs[i];
-		let st = exists(by_pkg, p) ? by_pkg[p] : null;
+		let base = exists(target_base, p) ? target_base[p] : p;
+		let st = exists(by_pkg, base) ? by_pkg[base] : null;
 		if (st && (st.installed || st.runtime_ok))
 			push(installed_ok, p);
 		else

@@ -26,7 +26,13 @@ const RT_TABLE_DEFAULT = 105;
 const CONFLICT_SERVICES = ['podkop', 'homeproxy', 'openclash', 'nikki', 'passwall', 'tachyon', 'sing-box'];
 const SINGBOX_BINS = ['/usr/bin/sing-box-extended', '/usr/bin/podkop-engine', '/usr/bin/sing-box', '/usr/sbin/sing-box', '/opt/bin/sing-box', '/opt/sing-box/sing-box'];
 const ENGINE_INSTALL_STATUS_PATH = RUN_DIR + '/engine_install.json';
-const ENGINE_ALLOWLIST = ['sing-box', 'sing-box-extended', 'podkop-engine'];
+const ENGINE_ALLOWLIST = ['sing-box', 'sing-box-tiny', 'sing-box-extended', 'podkop-engine'];
+// Approximate free-flash requirements (KB) for repo engine variants, incl. deps margin.
+// sing-box 1.12 full installs ~39 MiB, sing-box-tiny ~28 MiB (OpenWrt 24.10 aarch64).
+const ENGINE_REPO_VARIANTS = {
+	'sing-box': { pkg: 'sing-box', need_kb: 49152 },
+	'sing-box-tiny': { pkg: 'sing-box-tiny', need_kb: 36864 }
+};
 const STAGE_FILES = ['config.json', 'truba_proxy.nft', 'truba_proxy_dns.conf', 'net.json'];
 
 function self_pid() {
@@ -173,7 +179,8 @@ function detect_engine() {
 	};
 	let is_ext = index(low, 'extended') >= 0 || index(bin, 'extended') >= 0 || is_pkg_installed('sing-box-extended');
 	let is_podkop = index(low, 'podkop') >= 0 || index(bin, 'podkop') >= 0 || is_pkg_installed('podkop-engine') || is_pkg_installed('podkop-engine-full');
-	r.engine_variant = is_ext ? 'sing-box-extended' : (is_podkop ? 'podkop-engine' : 'sing-box');
+	let is_tiny = is_pkg_installed('sing-box-tiny');
+	r.engine_variant = is_ext ? 'sing-box-extended' : (is_podkop ? 'podkop-engine' : (is_tiny ? 'sing-box-tiny' : 'sing-box'));
 	r.features = {
 		with_gvisor: has('with_gvisor'),
 		with_utls: has('with_utls'),
@@ -3242,11 +3249,34 @@ function cmd_install_engine(variant) {
 		emit(err);
 		return;
 	}
-	if (variant != 'sing-box' && arch == '') {
+	if (variant != 'sing-box' && variant != 'sing-box-tiny' && arch == '') {
 		let err = { ok: false, state: 'error', target: variant, error: 'unknown_arch', detail: 'Не удалось определить архитектуру OpenWrt (DISTRIB_ARCH)', finished_at: time() };
 		write_engine_install_status(err);
 		emit(err);
 		return;
+	}
+
+	if (exists(ENGINE_REPO_VARIANTS, variant)) {
+		let need_kb = int(ENGINE_REPO_VARIANTS[variant].need_kb || 0);
+		let free_kb = free_kb_for_dir('/overlay');
+		if (free_kb > 0 && need_kb > 0 && free_kb < need_kb) {
+			let hint = (variant == 'sing-box' && free_kb >= int(ENGINE_REPO_VARIANTS['sing-box-tiny'].need_kb))
+				? ' Выберите компактный вариант sing-box-tiny (экономия ~12 МБ во flash).'
+				: '';
+			let err = {
+				ok: false,
+				state: 'error',
+				target: variant,
+				error: 'insufficient_flash_space',
+				detail: 'Недостаточно места во flash: свободно ~' + int(free_kb / 1024) + ' МБ, для ' + variant + ' нужно ~' + int(need_kb / 1024) + ' МБ.' + hint,
+				free_kb: free_kb,
+				need_kb: need_kb,
+				finished_at: time()
+			};
+			write_engine_install_status(err);
+			emit(err);
+			return;
+		}
 	}
 
 	let ext = (mgr == 'apk') ? 'apk' : 'ipk';
@@ -3294,7 +3324,7 @@ function cmd_install_engine(variant) {
 
 	// Remove any other sing-box variant packages (and scrub stale /etc/apk/world entries) to prevent conflicts
 	let keep_pkg = (variant == 'podkop-engine' && substr(pkg_name, 0, 19) == 'podkop-engine-full_') ? 'podkop-engine-full' : variant;
-	let others = ['sing-box', 'sing-box-extended', 'podkop-engine', 'podkop-engine-full'];
+	let others = ['sing-box', 'sing-box-tiny', 'sing-box-extended', 'podkop-engine', 'podkop-engine-full'];
 	for (let i = 0; i < length(others); i++) {
 		if (others[i] == keep_pkg)
 			continue;
@@ -3306,12 +3336,13 @@ function cmd_install_engine(variant) {
 	}
 
 	let install_cmd = '';
-	if (variant == 'sing-box') {
-		set_step('Обновление индекса и установка sing-box из репозитория OpenWrt...');
+	if (exists(ENGINE_REPO_VARIANTS, variant)) {
+		let repo_pkg = ENGINE_REPO_VARIANTS[variant].pkg;
+		set_step('Обновление индекса и установка ' + repo_pkg + ' из репозитория OpenWrt...');
 		if (mgr == 'apk')
-			install_cmd = 'apk update >/dev/null 2>&1 && apk add --no-interactive --force-reinstall sing-box 2>&1';
+			install_cmd = 'apk update >/dev/null 2>&1 && apk add --no-interactive --force-reinstall ' + sh_quote(repo_pkg) + ' 2>&1';
 		else
-			install_cmd = 'opkg update >/dev/null 2>&1 && opkg install --force-reinstall sing-box 2>&1';
+			install_cmd = 'opkg update >/dev/null 2>&1 && opkg install --force-reinstall ' + sh_quote(repo_pkg) + ' 2>&1';
 	} else {
 		set_step('Установка ' + pkg_name + '...', { release: release_tag, package: pkg_name });
 		if (mgr == 'apk')
@@ -3321,7 +3352,7 @@ function cmd_install_engine(variant) {
 	}
 
 	let install_out = run_cmd(install_cmd) || '';
-	let install_ok = is_pkg_installed(keep_pkg) || (variant == 'podkop-engine' && is_pkg_installed('podkop-engine')) || (variant == 'sing-box' && find_singbox() != null);
+	let install_ok = is_pkg_installed(keep_pkg) || (variant == 'podkop-engine' && is_pkg_installed('podkop-engine')) || (exists(ENGINE_REPO_VARIANTS, variant) && find_singbox() != null);
 	try { fs.unlink(pkg_file); } catch (e) {}
 	if (!install_ok && mgr == 'apk') {
 		// Clean up any orphaned local-apk pin left in /etc/apk/world after a failed extract (e.g. ENOSPC)

@@ -22,6 +22,9 @@ uclient-fetch -qO- https://raw.githubusercontent.com/wvoviiivovw/observatory/mai
 # Установить вместе с ядром sing-box из репозиториев OpenWrt:
 uclient-fetch -qO- https://raw.githubusercontent.com/wvoviiivovw/observatory/main/install.sh | sh -s -- --with-singbox
 
+# То же, но компактная сборка sing-box-tiny (~12 МБ экономии flash для слабых роутеров):
+uclient-fetch -qO- https://raw.githubusercontent.com/wvoviiivovw/observatory/main/install.sh | sh -s -- --singbox-variant tiny
+
 # Установить только Observatory (без прокси-оркестратора truba-proxy):
 uclient-fetch -qO- https://raw.githubusercontent.com/wvoviiivovw/observatory/main/install.sh | sh -s -- --no-truba
 
@@ -110,7 +113,7 @@ opkg remove luci-app-observatory observatory-daemon truba-proxy
 Пакет **`truba-proxy`** интегрирует в Observatory управление роутерным проксированием уровня Forkozz:
 - **Перехват трафика**: одновременная поддержка **TUN (`singtun0`)** и **TPROXY (`:10805`)** с чистой изоляцией в таблице `inet truba_proxy` (битовая маска `0x000000ff`, не пересекается с QoS маской `0x0fff0000`);
 - **Трафик самого роутера (`OUTPUT`)**: настраиваемый режим (`По секциям` / `Direct с защитой FakeIP` / `Через выбранный Outbound`) с анти-петлевой меткой `default_mark = 0x04` — `github.com`, `apk` и обновления списков стабильно работают с самого роутера;
-- **Поддерживаемые движки**: семейство `sing-box` 1.11 / 1.12 / 1.13 / 1.14+ (`sing-box-extended`, `podkop-engine`, стоковый `sing-box`), автоматический фолбэк `tun_stack` без `with_gvisor` и проверка `/dev/net/tun`;
+- **Поддерживаемые движки**: семейство `sing-box` 1.11 / 1.12 / 1.13 / 1.14+ (`sing-box-extended`, `podkop-engine`, стоковые `sing-box` и `sing-box-tiny` для роутеров с малым flash), автоматический фолбэк `tun_stack` без `with_gvisor` и проверка `/dev/net/tun`;
 - **Расширенный Split-DNS (`sing-box`)**: `DoH`, `DoH3 (HTTP/3)`, `DoT`, `DoQ`, `TCP`, `UDP`, резервный сервер, FakeIP IPv4/IPv6 с корректным `query_type: ["A", "AAAA"]`, кэш/LRU, `reverse_mapping`, EDNS0 Client Subnet, блокировка `HTTPS/SVCB` RR, статические `Hosts` и автофильтр IP-списков из `dns.rules`;
 - **Политики клиентов по Outbound'ам**: выбор маршрутизации для конкретного устройства в парадигме `По секциям → любой Outbound → Direct → Блок`;
 - **Журнал операций панели и live-прогресс**: вкладка **«Логи»** с пошаговым журналом компиляции, валидации (`sing-box check`, `nft`, `dnsmasq`), рестартов и очищенными логами ядра `sing-box`;

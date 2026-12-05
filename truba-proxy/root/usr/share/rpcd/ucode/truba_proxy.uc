@@ -733,7 +733,7 @@ const methods = {
 		call: function(req) {
 			let a = req.args || {};
 			let eng = (type(a.engine) == 'string') ? trim(a.engine) : '';
-			if (eng != 'sing-box' && eng != 'sing-box-extended' && eng != 'podkop-engine')
+			if (eng != 'sing-box' && eng != 'sing-box-tiny' && eng != 'sing-box-extended' && eng != 'podkop-engine')
 				return { ok: false, error: 'invalid_engine' };
 			let cur = run_cli('engine-install-status');
 			if (type(cur) == 'object' && cur.state == 'running')

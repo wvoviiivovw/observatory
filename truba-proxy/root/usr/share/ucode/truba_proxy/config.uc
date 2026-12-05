@@ -244,7 +244,7 @@ const SCHEMAS = {
 	main: {
 		mode: F_enum(['external', 'managed']),
 		enabled: F_bool(),
-		engine: F_enum(['auto', 'sing-box-extended', 'podkop-engine', 'sing-box']),
+		engine: F_enum(['auto', 'sing-box-extended', 'podkop-engine', 'sing-box', 'sing-box-tiny']),
 		low_ram_mode: F_enum(['auto', '0', '1']),
 		gomemlimit: { k: 's', max: 16, v: v_gomemlimit },
 		intercept_mode: F_enum(['tun', 'tproxy']),

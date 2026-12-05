@@ -11,6 +11,7 @@ REPO="${OBSERVATORY_REPO:-wvoviiivovw/observatory}"
 VERSION="${OBSERVATORY_VERSION:-latest}"
 WITH_TRUBA="${WITH_TRUBA:-1}"
 WITH_SINGBOX="${WITH_SINGBOX:-0}"
+SINGBOX_VARIANT="${SINGBOX_VARIANT:-full}"
 KEEP_CONFIG="${KEEP_CONFIG:-1}"
 ACTION="install"
 ARCH_OVERRIDE="${OBSERVATORY_ARCH:-}"
@@ -34,6 +35,11 @@ Options:
   --with-truba        Install truba-proxy orchestrator (default)
   --no-truba          Install only Observatory (luci-app-observatory + observatory-daemon)
   --with-singbox      Also install sing-box from OpenWrt feeds if not present
+  --singbox-variant <full|tiny>
+                      sing-box package variant for --with-singbox (default: full).
+                      'tiny' installs sing-box-tiny (~12 MB smaller, for routers
+                      with low flash; no WireGuard-outbound/WARP, Tailscale, ACME).
+                      Implies --with-singbox.
   --keep-config       Preserve existing configs and FakeIP cache.db (default)
   --clean             Wipe previous Observatory / truba-proxy configs before install
   --uninstall         Completely remove Observatory & truba-proxy
@@ -55,6 +61,11 @@ while [ $# -gt 0 ]; do
 			WITH_TRUBA=0 ;;
 		--with-singbox)
 			WITH_SINGBOX=1 ;;
+		--singbox-variant)
+			[ $# -ge 2 ] || { err "--singbox-variant requires a value (full|tiny)"; exit 1; }
+			SINGBOX_VARIANT="$2"; WITH_SINGBOX=1; shift ;;
+		--singbox-variant=*)
+			SINGBOX_VARIANT="${1#*=}"; WITH_SINGBOX=1 ;;
 		--keep-config)
 			KEEP_CONFIG=1 ;;
 		--clean|--purge-config)
@@ -75,6 +86,11 @@ if [ "$(id -u)" -ne 0 ]; then
 	err "Please run as root on the OpenWrt router."
 	exit 1
 fi
+
+case "$SINGBOX_VARIANT" in
+	full|tiny) ;;
+	*) err "Invalid --singbox-variant: $SINGBOX_VARIANT (expected: full or tiny)"; exit 1 ;;
+esac
 
 # Detect HTTP downloader available on BusyBox/OpenWrt
 DL_TOOL=""
@@ -350,11 +366,13 @@ if [ "$KEEP_CONFIG" != "1" ]; then
 fi
 
 log "Installing packages via ${PKG_MGR}..."
+SB_PKG="sing-box"
+[ "$SINGBOX_VARIANT" = "tiny" ] && SB_PKG="sing-box-tiny"
 if [ "$PKG_MGR" = "apk" ]; then
 	apk update >/dev/null 2>&1 || true
 	if [ "$WITH_SINGBOX" = "1" ] && ! command -v sing-box >/dev/null 2>&1 && ! command -v sing-box-extended >/dev/null 2>&1; then
-		log "Installing sing-box from OpenWrt feeds (--with-singbox)..."
-		apk add --no-interactive sing-box >/dev/null 2>&1 || warn "Could not install sing-box from feeds (you can install it later from Proxy -> Настройки)."
+		log "Installing ${SB_PKG} from OpenWrt feeds (--with-singbox, variant: ${SINGBOX_VARIANT})..."
+		apk add --no-interactive "$SB_PKG" >/dev/null 2>&1 || warn "Could not install ${SB_PKG} from feeds (you can install it later from Proxy -> Настройки)."
 	fi
 	if ! apk add --allow-untrusted --force-overwrite --force-reinstall $PKG_LIST; then
 		warn "Online apk add failed; retrying offline (--network=no)..."
@@ -363,8 +381,8 @@ if [ "$PKG_MGR" = "apk" ]; then
 else
 	opkg update >/dev/null 2>&1 || true
 	if [ "$WITH_SINGBOX" = "1" ] && ! command -v sing-box >/dev/null 2>&1 && ! command -v sing-box-extended >/dev/null 2>&1; then
-		log "Installing sing-box from OpenWrt feeds (--with-singbox)..."
-		opkg install sing-box >/dev/null 2>&1 || warn "Could not install sing-box from feeds."
+		log "Installing ${SB_PKG} from OpenWrt feeds (--with-singbox, variant: ${SINGBOX_VARIANT})..."
+		opkg install "$SB_PKG" >/dev/null 2>&1 || warn "Could not install ${SB_PKG} from feeds."
 	fi
 	opkg install --force-reinstall --force-overwrite $PKG_LIST
 fi

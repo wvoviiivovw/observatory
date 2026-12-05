@@ -1217,7 +1217,9 @@ return baseclass.extend({
 			var PKG_GROUP_LABELS = {
 				qos_tc: 'QoS шейпинг (tc HTB / CAKE)',
 				topo_l2: 'Топология и диагностика',
-				dns_full: 'Расширенный DNS'
+				dns_full: 'Расширенный DNS',
+				proxy_core: 'Прокси-оркестратор (truba-proxy / sing-box)',
+				vpn_core: 'VPN-туннели (WireGuard / AmneziaWG / OpenVPN)'
 			};
 
 			function renderPackagesPanelInner() {
@@ -1226,6 +1228,7 @@ return baseclass.extend({
 				var isInstalling = !!ctx.state.sysPackagesInstalling;
 				var pkgMgr = (data && data.pkg_manager) ? String(data.pkg_manager) : '';
 				var kver = (data && data.kver) ? String(data.kver) : '';
+				var flashFreeKb = (data && data.flash_free_kb != null) ? Number(data.flash_free_kb) : 0;
 				var comps = (data && Array.isArray(data.components)) ? data.components : [];
 				var hasMissingQos = comps.some(function(c) {
 					return c.group === 'qos_tc' && c.one_click_safe && !c.runtime_ok;
@@ -1254,6 +1257,10 @@ return baseclass.extend({
 						E('span', { 'class': 'obs-label' }, 'Компоненты и пакеты OpenWrt'),
 						E('span', { 'class': 'obs-pill ' + mgrBadgeTone }, mgrBadgeTxt),
 						kver ? E('span', { 'class': 'obs-pill dim' }, 'kernel ' + kver) : null,
+						flashFreeKb > 0 ? E('span', {
+							'class': 'obs-pill ' + (flashFreeKb < 49152 ? 'warn' : 'dim'),
+							'title': 'Свободное место во flash-памяти (overlay)'
+						}, 'flash: ' + Math.round(flashFreeKb / 1024) + ' МБ') : null,
 						data ? E('span', { 'class': 'obs-pill ' + (qosReady ? 'ok' : 'warn') }, qosReady ? 'tc HTB готов' : 'Нужны пакеты QoS') : null
 					])),
 					E('div', { 'class': 'right' }, utils.notNull([
@@ -1294,18 +1301,46 @@ return baseclass.extend({
 						list.forEach(function(comp) {
 							var ok = !!comp.runtime_ok;
 							var statusBadge = E('span', { 'class': 'obs-pill ' + (ok ? 'ok' : 'warn') }, ok ? 'Установлен' : 'Не установлен');
+							var variantPill = (comp.installed_pkg && comp.installed_pkg !== comp.pkg)
+								? E('div', { 'style': 'margin-top:3px;' }, E('span', { 'class': 'obs-pill dim' }, 'вариант: ' + comp.installed_pkg))
+								: null;
 							var detailEl = comp.runtime_detail ? E('div', { 'class': 'obs-mono', 'style': 'font-size:var(--obs-text-2xs);margin-top:3px;color:var(--obs-text3);' }, String(comp.runtime_detail)) : null;
 
 							var actionEl;
 							if (ok) {
 								actionEl = E('span', { 'style': 'font-family:var(--obs-sans);font-size:var(--obs-text-xs);color:var(--obs-text3);' }, 'Готово');
 							} else if (comp.one_click_safe && pkgMgr !== 'none') {
-								actionEl = E('button', {
-									'type': 'button',
-									'class': 'obs-btn',
-									'disabled': (isLoading || isInstalling) ? 'disabled' : null,
-									'click': function() { runInstallSystemPackages([comp.pkg], ''); }
-								}, isInstalling ? E('span', { 'class': 'obs-inline-icon' }, [icons.svg('spinner', { 'class': 'obs-icon-spin' }), 'Установка...']) : 'Установить');
+								if (Array.isArray(comp.variants) && comp.variants.length > 1) {
+									var variantSel = E('select', {
+										'class': 'obs-inp',
+										'style': 'font-size:var(--obs-text-xs);padding:3px 6px;max-width:260px;'
+									}, comp.variants.map(function(v) {
+										var lbl = (v.title || v.pkg) +
+											(v.approx_kb ? ' · ~' + Math.round(v.approx_kb / 1024) + ' МБ' : '') +
+											(v.recommended ? ' — рекомендуется' : '') +
+											(v.fits === false ? ' — не хватит места' : '');
+										return E('option', { 'value': v.pkg, 'title': v.note || '' }, lbl);
+									}));
+									var recVariant = null;
+									comp.variants.forEach(function(v) { if (v.recommended && !recVariant) recVariant = v; });
+									variantSel.value = recVariant ? recVariant.pkg : comp.variants[0].pkg;
+									actionEl = E('div', { 'style': 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;' }, [
+										variantSel,
+										E('button', {
+											'type': 'button',
+											'class': 'obs-btn',
+											'disabled': (isLoading || isInstalling) ? 'disabled' : null,
+											'click': function() { runInstallSystemPackages([comp.pkg + '@' + variantSel.value], ''); }
+										}, isInstalling ? E('span', { 'class': 'obs-inline-icon' }, [icons.svg('spinner', { 'class': 'obs-icon-spin' }), 'Установка...']) : 'Установить')
+									]);
+								} else {
+									actionEl = E('button', {
+										'type': 'button',
+										'class': 'obs-btn',
+										'disabled': (isLoading || isInstalling) ? 'disabled' : null,
+										'click': function() { runInstallSystemPackages([comp.pkg], ''); }
+									}, isInstalling ? E('span', { 'class': 'obs-inline-icon' }, [icons.svg('spinner', { 'class': 'obs-icon-spin' }), 'Установка...']) : 'Установить');
+								}
 							} else if (!comp.one_click_safe) {
 								var cmd = comp.manual_cmd || (pkgMgr === 'apk' ? comp.manual_cmd_apk : comp.manual_cmd_opkg) || '';
 								actionEl = cmd ? E('div', { 'style': 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;' }, [
@@ -1326,7 +1361,7 @@ return baseclass.extend({
 									E('div', { 'class': 'obs-mono', 'style': 'font-size:var(--obs-text-2xs);color:var(--obs-text3);font-weight:400;' }, comp.pkg || '')
 								]),
 								E('td', { 'style': 'font-family:var(--obs-sans);vertical-align:top;font-size:var(--obs-text-sm);white-space:normal;' }, comp.desc || ''),
-								E('td', { 'style': 'vertical-align:top;' }, utils.notNull([statusBadge, detailEl])),
+								E('td', { 'style': 'vertical-align:top;' }, utils.notNull([statusBadge, variantPill, detailEl])),
 								E('td', { 'style': 'vertical-align:top;' }, actionEl)
 							]));
 						});
