@@ -430,6 +430,6 @@ fi
 LAN_IP="$(uci -q get network.lan.ipaddr 2>/dev/null || echo '192.168.1.1')"
 echo ""
 log "Observatory installed successfully!"
-printf '    LuCI Panel : http://%s/cgi-bin/luci/admin/status/observatory\n' "$LAN_IP"
+printf '    LuCI Panel : http://%s/cgi-bin/luci/admin/observatory\n' "$LAN_IP"
 printf '    Health API : http://%s:9095/api/health\n' "$LAN_IP"
 printf '    Tip        : Hard-refresh LuCI (Ctrl+F5) after upgrade.\n'

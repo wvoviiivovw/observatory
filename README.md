@@ -35,7 +35,7 @@ uclient-fetch -qO- https://raw.githubusercontent.com/wvoviiivovw/observatory/mai
 uclient-fetch -qO- https://raw.githubusercontent.com/wvoviiivovw/observatory/main/install.sh | sh -s -- --uninstall
 ```
 
-После установки откройте в LuCI: **Status → Observatory** (`/cgi-bin/luci/admin/status/observatory`).
+После установки откройте в LuCI: **Observatory** (верхний уровень меню, слева от Status; `/cgi-bin/luci/admin/observatory`).
 
 > **Для мейнтейнеров:** релизные `.apk`/`.ipk` для всех архитектур автоматически собираются и публикуются в GitHub Releases воркфлоу [.github/workflows/release.yml](.github/workflows/release.yml) при пуше тега `v*` (например, `git tag v2.1.0 && git push origin v2.1.0`) или ручном запуске `workflow_dispatch`.
 
@@ -193,7 +193,7 @@ uclient-fetch -qO- 'http://127.0.0.1/cgi-bin/observatory_api?ep=health'
 ubus -v list luci.observatory
 ```
 
-Откройте после установки в LuCI: **Status → Observatory** (`/cgi-bin/luci/admin/status/observatory`). Порт `:9095` используется только как API/WebSocket бэкенд `observatory_d` для LuCI (`/api/*`, `/ws`).
+Откройте после установки в LuCI: **Observatory** (верхний уровень меню, слева от Status; `/cgi-bin/luci/admin/observatory`). Порт `:9095` используется только как API/WebSocket бэкенд `observatory_d` для LuCI (`/api/*`, `/ws`).
 
 ## Локальный предпросмотр интерфейса (без роутера)
 

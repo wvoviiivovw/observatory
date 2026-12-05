@@ -1,7 +1,7 @@
 {
-	"admin/status/observatory": {
+	"admin/observatory": {
 		"title": "Observatory",
-		"order": 15,
+		"order": 5,
 		"action": {
 			"type": "view",
 			"path": "observatory/overview"

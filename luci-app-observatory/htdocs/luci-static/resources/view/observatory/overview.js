@@ -1140,7 +1140,7 @@ function resetLocalPrefs() {
 
 var luciMenuHref = (function() {
 			try {
-				var p = (window.location && window.location.pathname) ? String(window.location.pathname) : '/cgi-bin/luci/admin/status/observatory';
+				var p = (window.location && window.location.pathname) ? String(window.location.pathname) : '/cgi-bin/luci/admin/observatory';
 				var idx = p.indexOf('/admin/');
 				if (idx >= 0) return p.slice(0, idx) + '/admin/status/overview';
 			} catch (e) {}
