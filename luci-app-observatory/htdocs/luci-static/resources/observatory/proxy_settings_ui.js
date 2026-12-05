@@ -1082,9 +1082,14 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 		'data-focus-key': 'proxy-engine',
 		'class': 'xui-select obs-inp obs-set-select'
 	}, [
-		E('option', { 'value': 'auto', 'selected': draft.engine === 'auto' ? 'selected' : null }, 'Автовыбор (sing-box-extended / podkop → sing-box)'),
-		E('option', { 'value': 'sing-box-extended', 'selected': draft.engine === 'sing-box-extended' ? 'selected' : null }, engineOptionLabel('sing-box-extended', 'sing-box-extended (XHTTP, REALITY, AmneziaWG)')),
-		E('option', { 'value': 'podkop-engine', 'selected': draft.engine === 'podkop-engine' ? 'selected' : null }, engineOptionLabel('podkop-engine', 'podkop-engine')),
+		E('option', { 'value': 'auto', 'selected': draft.engine === 'auto' ? 'selected' : null }, 'Автовыбор (extended / lx / podkop → sing-box)'),
+		E('option', { 'value': 'sing-box-extended', 'selected': draft.engine === 'sing-box-extended' ? 'selected' : null }, engineOptionLabel('sing-box-extended', 'sing-box-extended full (XHTTP, REALITY, AWG, MASQUE)')),
+		E('option', { 'value': 'sing-box-extended-lite', 'selected': draft.engine === 'sing-box-extended-lite' ? 'selected' : null }, engineOptionLabel('sing-box-extended-lite', 'extended-lite ELF (~45 МБ flash, XHTTP/AWG)')),
+		E('option', { 'value': 'sing-box-extended-lite-upx', 'selected': draft.engine === 'sing-box-extended-lite-upx' ? 'selected' : null }, engineOptionLabel('sing-box-extended-lite-upx', 'extended-lite UPX (~10 МБ flash; +45 МБ RAM при старте)')),
+		E('option', { 'value': 'sing-box-lx', 'selected': draft.engine === 'sing-box-lx' ? 'selected' : null }, engineOptionLabel('sing-box-lx', 'sing-box-lx full (XHTTP, AWG 3, MASQUE; ~80 МБ)')),
+		E('option', { 'value': 'sing-box-lx-upx', 'selected': draft.engine === 'sing-box-lx-upx' ? 'selected' : null }, engineOptionLabel('sing-box-lx-upx', 'sing-box-lx UPX (~17 МБ; arm64/mipsle; +80 МБ RAM)')),
+		E('option', { 'value': 'podkop-engine-full', 'selected': draft.engine === 'podkop-engine-full' ? 'selected' : null }, engineOptionLabel('podkop-engine-full', 'podkop-engine-full (все outbounds, NaiveProxy где доступен)')),
+		E('option', { 'value': 'podkop-engine-slim', 'selected': draft.engine === 'podkop-engine-slim' ? 'selected' : null }, engineOptionLabel('podkop-engine-slim', 'podkop-engine slim (XHTTP; без VMess/Naive; пакет ~8 МБ)')),
 		E('option', { 'value': 'sing-box', 'selected': draft.engine === 'sing-box' ? 'selected' : null }, engineOptionLabel('sing-box', 'Стоковый sing-box (OpenWrt packages, полный)')),
 		E('option', { 'value': 'sing-box-tiny', 'selected': draft.engine === 'sing-box-tiny' ? 'selected' : null }, engineOptionLabel('sing-box-tiny', 'Стоковый sing-box-tiny (компактный, для роутеров с малым flash)'))
 	]);

@@ -5,6 +5,7 @@ import * as fs from 'fs';
 import * as uci from 'uci';
 import { find_bin, run_cmd, run_cmd_status, run_cmd_capture, sh_quote, read_trimmed, write_if_changed, ensure_dir, free_kb_for_dir, stage_file_to_ram, persist_file_from_ram, read_memtotal_kb, is_low_ram_effective, resolve_effective_gomemlimit, is_valid_ip, is_valid_ipv4, is_valid_ipv6, is_valid_cidr, normalize_ports_spec, normalize_domain_token, normalize_domains_list, now_ms, expand_mirror_urls, http_fetch_detailed, panel_log, read_panel_logs, clear_panel_logs, write_active_op, clear_active_op, read_active_op, read_engine_logs } from 'truba_proxy.common';
 import { parse_proxy_uri, parse_subscription_payload } from 'truba_proxy.uri_parser';
+import { ENGINE_ALLOWLIST, ENGINE_REPO_VARIANTS, ENGINE_RAW_VARIANTS, raw_arch_key, raw_asset_suffix, select_release_asset, select_openwrt_asset } from 'truba_proxy.engines';
 import { get_raw_config, save_outbound, merge_geo_assets, reset_default_geofiles, resolve_persist_geo_dir, resolve_persist_rs_dir, resolve_persist_subs_dir, as_list, sub_meta_path, sub_nodes_path, SUBS_DIR, RAM_GEO_DIR, GEO_PATH_PREFIXES } from 'truba_proxy.config';
 import { gather_ctx, prepare_rulesets, stage_persistent_assets, load_catalog, list_to_ruleset, http_get, is_srs, is_real_srs, write_ruleset_meta, mark_real_ruleset, resolve_ru_direct_ruleset, parse_geo_token, resolve_geo_file_path, detect_ipv6_available, build as compile_build, RUN_DIR, RS_DIR, OBSERVATORY_D, TPROXY_MARK, TUN_MARK, SINGBOX_MARK, TPROXY_TABLE, TUN_TABLE } from 'truba_proxy.compiler';
 
@@ -26,15 +27,9 @@ const RT_TABLE_DEFAULT = 105;
 const CONFLICT_SERVICES = ['podkop', 'homeproxy', 'openclash', 'nikki', 'passwall', 'tachyon', 'sing-box'];
 const SINGBOX_BINS = ['/usr/bin/sing-box-extended', '/usr/bin/podkop-engine', '/usr/bin/sing-box', '/usr/sbin/sing-box', '/opt/bin/sing-box', '/opt/sing-box/sing-box'];
 const ENGINE_INSTALL_STATUS_PATH = RUN_DIR + '/engine_install.json';
-const ENGINE_ALLOWLIST = ['sing-box', 'sing-box-tiny', 'sing-box-extended', 'podkop-engine'];
-// Advisory free-flash thresholds (KB) for repo engine variants, incl. deps margin.
-// sing-box 1.12 full installs ~39 MiB, sing-box-tiny ~28 MiB (OpenWrt 24.10 aarch64).
-// Used only for warnings/recommendations — installs are never blocked on these:
-// UBIFS/JFFS2 compression and df GC reserve make real usage lower and df pessimistic.
-const ENGINE_REPO_VARIANTS = {
-	'sing-box': { pkg: 'sing-box', need_kb: 49152 },
-	'sing-box-tiny': { pkg: 'sing-box-tiny', need_kb: 36864 }
-};
+const ENGINE_RAW_META_PATH = '/etc/truba_proxy/engine_raw.json';
+const ENGINE_VERSION_CACHE_PATH = '/etc/truba_proxy/engine_version.json';
+const ENGINE_BACKUP_PATH = RUN_DIR + '/engine_backup.gz';
 const STAGE_FILES = ['config.json', 'truba_proxy.nft', 'truba_proxy_dns.conf', 'net.json'];
 
 function self_pid() {
@@ -152,7 +147,7 @@ function detect_engine() {
 		return r;
 	r.found = true;
 	r.path = bin;
-	let out = run_cmd(sh_quote(bin) + ' version 2>&1') || '';
+	let out = engine_version_output(bin);
 	let low = lc(out);
 	let vm = match(out, /version[ \t]+v?([0-9]+)\.([0-9]+)\.?([0-9A-Za-z.+-]*)/);
 	if (vm) {
@@ -179,16 +174,30 @@ function detect_engine() {
 		}
 		return false;
 	};
-	let is_ext = index(low, 'extended') >= 0 || index(bin, 'extended') >= 0 || is_pkg_installed('sing-box-extended');
+	let raw_meta = read_valid_raw_meta(bin);
+	let raw_family = (raw_meta && exists(ENGINE_RAW_VARIANTS, raw_meta.variant)) ? ENGINE_RAW_VARIANTS[raw_meta.variant].family : null;
+	let is_lite = index(low, '-lite') >= 0 || raw_family == 'extended-lite';
+	let is_lx = index(low, '-lx.') >= 0 || raw_family == 'lx';
+	let is_ext = index(low, 'extended') >= 0 || index(bin, 'extended') >= 0 || is_pkg_installed('sing-box-extended') || raw_family == 'extended-lite';
 	let is_podkop = index(low, 'podkop') >= 0 || index(bin, 'podkop') >= 0 || is_pkg_installed('podkop-engine') || is_pkg_installed('podkop-engine-full');
 	let is_tiny = is_pkg_installed('sing-box-tiny');
-	r.engine_variant = is_ext ? 'sing-box-extended' : (is_podkop ? 'podkop-engine' : (is_tiny ? 'sing-box-tiny' : 'sing-box'));
+	if (raw_meta) {
+		r.engine_variant = raw_meta.variant;
+	} else if (is_ext) {
+		r.engine_variant = is_lite ? 'sing-box-extended-lite' : 'sing-box-extended';
+	} else if (is_lx) {
+		r.engine_variant = 'sing-box-lx';
+	} else if (is_podkop) {
+		r.engine_variant = is_pkg_installed('podkop-engine-full') ? 'podkop-engine-full' : 'podkop-engine-slim';
+	} else {
+		r.engine_variant = is_tiny ? 'sing-box-tiny' : 'sing-box';
+	}
 	r.features = {
 		with_gvisor: has('with_gvisor'),
 		with_utls: has('with_utls'),
 		with_wireguard: has('with_wireguard'),
-		xhttp: has('xhttp') || is_ext || is_podkop,
-		amnezia: has('amnezia') || has('with_amnezia') || is_ext || is_podkop
+		xhttp: has('xhttp') || has('with_xhttp') || is_ext || is_podkop || is_lx,
+		amnezia: has('amnezia') || has('with_amnezia') || has('with_awg') || is_ext || is_podkop || is_lx
 	};
 	return r;
 }
@@ -3170,8 +3179,8 @@ function http_download_file(url, out_path, timeout_sec) {
 	return run_cmd_status('uclient-fetch -q -T ' + t + ' -O ' + sh_quote(out_path) + ' ' + sh_quote(url) + ' >/dev/null 2>&1') == 0;
 }
 
-function find_github_openwrt_asset(repo, prefix, arch, ext) {
-	let api_url = 'https://api.github.com/repos/' + repo + '/releases/latest';
+function github_releases(repo) {
+	let api_url = 'https://api.github.com/repos/' + repo + '/releases?per_page=10';
 	let tmp = '/tmp/truba_gh_rel.json';
 	try { fs.unlink(tmp); } catch (e) {}
 	if (!http_download_file(api_url, tmp, 30))
@@ -3181,35 +3190,140 @@ function find_github_openwrt_asset(repo, prefix, arch, ext) {
 	try { fs.unlink(tmp); } catch (e) {}
 	let rel = null;
 	try { rel = json(raw || ''); } catch (e) { rel = null; }
-	if (type(rel) != 'object' || type(rel.assets) != 'array')
+	if (type(rel) != 'array')
 		return { ok: false, error: 'github_bad_json', detail: 'Некорректный ответ GitHub API' };
+	return { ok: true, releases: rel };
+}
 
-	let candidates = [arch];
-	if (arch == 'riscv64_riscv64')
-		push(candidates, 'riscv64_generic');
+function find_github_openwrt_asset(repo, prefix, arch, ext) {
+	let gr = github_releases(repo);
+	if (!gr.ok)
+		return gr;
+	return select_openwrt_asset(gr.releases, prefix, arch, ext);
+}
 
-	let suffix_ext = '.' + ext;
-	for (let c = 0; c < length(candidates); c++) {
-		let want_suffix = '_openwrt_' + candidates[c] + suffix_ext;
-		for (let i = 0; i < length(rel.assets); i++) {
-			let a = rel.assets[i];
-			let nm = (type(a) == 'object' && type(a.name) == 'string') ? a.name : '';
-			if (nm == '')
-				continue;
-			if (substr(nm, 0, length(prefix)) == prefix &&
-				length(nm) > length(want_suffix) &&
-				substr(nm, length(nm) - length(want_suffix)) == want_suffix) {
-				return {
-					ok: true,
-					tag: rel.tag_name || '',
-					name: nm,
-					url: a.browser_download_url || '',
-					size: int(a.size || 0)
-				};
-			}
-		}
+function find_github_raw_asset(variant, key) {
+	let spec = ENGINE_RAW_VARIANTS[variant];
+	let gr = github_releases(spec.repo);
+	if (!gr.ok)
+		return gr;
+	return select_release_asset(gr.releases, spec.prefix, raw_asset_suffix(variant, key));
+}
+
+function verify_asset_sha256(path, digest) {
+	if (type(digest) != 'string' || trim(digest) == '')
+		return true;
+	let expected = lc(trim(digest));
+	if (substr(expected, 0, 7) == 'sha256:')
+		expected = substr(expected, 7);
+	if (!match(expected, /^[0-9a-f]{64}$/))
+		return false;
+	let out = trim(run_cmd('sha256sum ' + sh_quote(path) + ' 2>/dev/null') || '');
+	let got = lc(split(out, ' ')[0] || '');
+	return got != '' && got == expected;
+}
+
+function write_engine_json(path, obj) {
+	let tmp = path + '.tmp';
+	try {
+		fs.writefile(tmp, sprintf('%J\n', obj));
+		return fs.rename(tmp, path) == true;
+	} catch (e) {
+		return false;
 	}
-	return { ok: false, error: 'asset_not_found', detail: 'Пакет для архитектуры ' + arch + ' (' + suffix_ext + ') не найден в релизе ' + (rel.tag_name || repo) };
+}
+
+function read_valid_raw_meta(bin) {
+	let meta = read_json_file(ENGINE_RAW_META_PATH);
+	if (type(meta) != 'object' || meta.path != bin)
+		return null;
+	let st = fs.stat(bin);
+	if (!st || int(meta.size || 0) != int(st.size || 0) || int(meta.mtime || 0) != int(st.mtime || 0))
+		return null;
+	return meta;
+}
+
+function engine_version_output(bin) {
+	let st = fs.stat(bin);
+	if (!st)
+		return '';
+	let cached = read_json_file(ENGINE_VERSION_CACHE_PATH);
+	if (type(cached) == 'object' && cached.path == bin &&
+		int(cached.size || 0) == int(st.size || 0) && int(cached.mtime || 0) == int(st.mtime || 0) &&
+		type(cached.output) == 'string' && cached.output != '')
+		return cached.output;
+
+	// UPX binaries unpack into RAM on every exec, so cache the version output
+	// and only run the binary again when its size/mtime changes.
+	let out = run_cmd(sh_quote(bin) + ' version 2>&1') || '';
+	if (trim(out) != '') {
+		ensure_dir('/etc/truba_proxy');
+		write_engine_json(ENGINE_VERSION_CACHE_PATH, {
+			path: bin,
+			size: int(st.size || 0),
+			mtime: int(st.mtime || 0),
+			output: out
+		});
+	}
+	return out;
+}
+
+function backup_engine_binary(bin) {
+	ensure_dir(RUN_DIR);
+	try { fs.unlink(ENGINE_BACKUP_PATH); } catch (e) {}
+	let rc = run_cmd_status('gzip -c ' + sh_quote(bin) + ' > ' + sh_quote(ENGINE_BACKUP_PATH) + ' 2>/dev/null');
+	return rc == 0 && fs.access(ENGINE_BACKUP_PATH, 'r');
+}
+
+function restore_engine_binary(bin) {
+	let rc = run_cmd_status('gzip -dc ' + sh_quote(ENGINE_BACKUP_PATH) + ' > ' + sh_quote(bin) + ' 2>/dev/null');
+	system(['chmod', '0755', bin]);
+	return rc == 0 && fs.access(bin, 'x');
+}
+
+function install_raw_engine(variant, archive, release_tag, package_name) {
+	let spec = ENGINE_RAW_VARIANTS[variant];
+	let staging = spec.bin + '.new.' + self_pid();
+	try { fs.unlink(staging); } catch (e) {}
+	let fail = function(code, detail) {
+		try { fs.unlink(staging); } catch (e) {}
+		return { ok: false, error: code, detail: detail };
+	};
+
+	let rc = run_cmd_status('tar -xOzf ' + sh_quote(archive) + ' > ' + sh_quote(staging) + ' 2>/dev/null');
+	if (rc != 0)
+		return fail('extract_failed', 'Не удалось распаковать ' + package_name);
+	system(['chmod', '0755', staging]);
+	let st = fs.stat(staging);
+	if (!st || int(st.size || 0) < 1048576)
+		return fail('invalid_binary', 'Распакованный файл слишком мал или повреждён: ' + package_name);
+
+	// This single execution both validates the binary and provides the version
+	// output cached below (important for UPX, where every exec costs RAM/time).
+	let vout = run_cmd(sh_quote(staging) + ' version 2>&1') || '';
+	if (index(lc(vout), 'sing-box') < 0)
+		return fail('binary_check_failed', 'Новый бинарь не запускается: ' + trim(vout));
+	if (!fs.rename(staging, spec.bin))
+		return fail('rename_failed', 'Не удалось атомарно заменить ' + spec.bin);
+
+	let nst = fs.stat(spec.bin);
+	ensure_dir('/etc/truba_proxy');
+	write_engine_json(ENGINE_VERSION_CACHE_PATH, {
+		path: spec.bin,
+		size: int(nst.size || 0),
+		mtime: int(nst.mtime || 0),
+		output: vout
+	});
+	write_engine_json(ENGINE_RAW_META_PATH, {
+		variant: variant,
+		path: spec.bin,
+		release: release_tag,
+		package: package_name,
+		size: int(nst.size || 0),
+		mtime: int(nst.mtime || 0),
+		updated_at: time()
+	});
+	return { ok: true };
 }
 
 function cmd_engine_install_status() {
@@ -3257,6 +3371,14 @@ function cmd_install_engine(variant) {
 		emit(err);
 		return;
 	}
+	let raw_spec = exists(ENGINE_RAW_VARIANTS, variant) ? ENGINE_RAW_VARIANTS[variant] : null;
+	let raw_key = raw_spec ? raw_arch_key(variant, arch) : null;
+	if (raw_spec && !raw_key) {
+		let err = { ok: false, state: 'error', target: variant, error: 'unsupported_arch', detail: 'Вариант ' + variant + ' не собран для архитектуры ' + arch + (raw_spec.upx ? ' (UPX у lx доступен только для arm64 и mipsle)' : ''), finished_at: time() };
+		write_engine_install_status(err);
+		emit(err);
+		return;
+	}
 
 	// Advisory flash check — never hard-block: df on UBIFS/JFFS2 is pessimistic
 	// (compression + GC reserve), and replacing an installed engine first frees
@@ -3286,20 +3408,32 @@ function cmd_install_engine(variant) {
 	}
 
 	let ext = (mgr == 'apk') ? 'apk' : 'ipk';
-	let pkg_file = '/tmp/truba_engine_install.' + ext;
+	let pkg_file = raw_spec ? '/tmp/truba_engine_install.tar.gz' : ('/tmp/truba_engine_install.' + ext);
 	let pkg_name = variant;
 	let release_tag = '';
 	try { fs.unlink(pkg_file); } catch (e) {}
 
-	if (variant == 'sing-box-extended' || variant == 'podkop-engine') {
+	let found = null;
+	if (raw_spec) {
+		set_step('Поиск релиза ' + raw_spec.repo + ' (' + raw_key + ')...');
+		found = find_github_raw_asset(variant, raw_key);
+	} else if (variant == 'sing-box-extended' || variant == 'podkop-engine' || variant == 'podkop-engine-slim' || variant == 'podkop-engine-full') {
 		let repo = (variant == 'sing-box-extended') ? 'shtorm-7/sing-box-extended' : 'podkop-net/podkop-engine';
-		set_step('Поиск последнего релиза ' + repo + ' (' + arch + ')...');
-		// For podkop-engine, prefer podkop-engine-full (includes TUN, gVisor, WireGuard); fall back to slim podkop-engine only if full is unavailable.
-		let found = (variant == 'podkop-engine')
-			? find_github_openwrt_asset(repo, 'podkop-engine-full_', arch, ext)
-			: find_github_openwrt_asset(repo, variant + '_', arch, ext);
-		if (variant == 'podkop-engine' && (!found.ok || !found.url))
+		set_step('Поиск последнего подходящего релиза ' + repo + ' (' + arch + ')...');
+		if (variant == 'podkop-engine') {
+			// Legacy target keeps its old meaning: prefer full, fall back to slim.
+			found = find_github_openwrt_asset(repo, 'podkop-engine-full_', arch, ext);
+			if (!found.ok || !found.url)
+				found = find_github_openwrt_asset(repo, 'podkop-engine_', arch, ext);
+		} else if (variant == 'podkop-engine-slim') {
 			found = find_github_openwrt_asset(repo, 'podkop-engine_', arch, ext);
+		} else if (variant == 'podkop-engine-full') {
+			found = find_github_openwrt_asset(repo, 'podkop-engine-full_', arch, ext);
+		} else {
+			found = find_github_openwrt_asset(repo, variant + '_', arch, ext);
+		}
+	}
+	if (found) {
 		if (!found.ok || !found.url) {
 			let err = { ok: false, state: 'error', target: variant, error: found.error || 'asset_not_found', detail: found.detail || 'Пакет не найден', finished_at: time() };
 			write_engine_install_status(err);
@@ -3309,13 +3443,34 @@ function cmd_install_engine(variant) {
 		pkg_name = found.name;
 		release_tag = found.tag || '';
 		set_step('Скачивание ' + pkg_name + '...', { release: release_tag, package: pkg_name });
-		if (!http_download_file(found.url, pkg_file, 180) || !fs.access(pkg_file, 'r')) {
+		if (!http_download_file(found.url, pkg_file, 240) || !fs.access(pkg_file, 'r')) {
 			try { fs.unlink(pkg_file); } catch (e) {}
 			let err = { ok: false, state: 'error', target: variant, error: 'download_failed', detail: 'Не удалось скачать ' + pkg_name, finished_at: time() };
 			write_engine_install_status(err);
 			emit(err);
 			return;
 		}
+		if (!verify_asset_sha256(pkg_file, found.digest)) {
+			try { fs.unlink(pkg_file); } catch (e) {}
+			let err = { ok: false, state: 'error', target: variant, error: 'checksum_mismatch', detail: 'SHA256 не совпал для ' + pkg_name, finished_at: time() };
+			write_engine_install_status(err);
+			emit(err);
+			return;
+		}
+	}
+
+	let previous_bin = find_singbox();
+	let previous_raw_meta = read_json_file(ENGINE_RAW_META_PATH);
+	let have_backup = false;
+	if (raw_spec && previous_bin) {
+		set_step('Резервная копия текущего ядра (gzip)...');
+		if (!backup_engine_binary(previous_bin)) {
+			let err = { ok: false, state: 'error', target: variant, error: 'backup_failed', detail: 'Не удалось сохранить резервную копию ' + previous_bin + ' в /tmp; установка отменена до замены ядра', finished_at: time() };
+			write_engine_install_status(err);
+			emit(err);
+			return;
+		}
+		have_backup = true;
 	}
 
 	let was_running = managed_pid() > 0;
@@ -3329,7 +3484,15 @@ function cmd_install_engine(variant) {
 	sleep_ms(300);
 
 	// Remove any other sing-box variant packages (and scrub stale /etc/apk/world entries) to prevent conflicts
-	let keep_pkg = (variant == 'podkop-engine' && substr(pkg_name, 0, 19) == 'podkop-engine-full_') ? 'podkop-engine-full' : variant;
+	let keep_pkg = variant;
+	if (variant == 'podkop-engine' && substr(pkg_name, 0, 19) == 'podkop-engine-full_')
+		keep_pkg = 'podkop-engine-full';
+	else if (variant == 'podkop-engine-slim')
+		keep_pkg = 'podkop-engine';
+	else if (variant == 'podkop-engine-full')
+		keep_pkg = 'podkop-engine-full';
+	else if (raw_spec)
+		keep_pkg = '';
 	let others = ['sing-box', 'sing-box-tiny', 'sing-box-extended', 'podkop-engine', 'podkop-engine-full'];
 	for (let i = 0; i < length(others); i++) {
 		if (others[i] == keep_pkg)
@@ -3341,26 +3504,46 @@ function cmd_install_engine(variant) {
 		}
 	}
 
-	let install_cmd = '';
-	if (exists(ENGINE_REPO_VARIANTS, variant)) {
-		let repo_pkg = ENGINE_REPO_VARIANTS[variant].pkg;
-		set_step('Обновление индекса и установка ' + repo_pkg + ' из репозитория OpenWrt...');
-		if (mgr == 'apk')
-			install_cmd = 'apk update >/dev/null 2>&1 && apk add --no-interactive --force-reinstall ' + sh_quote(repo_pkg) + ' 2>&1';
-		else
-			install_cmd = 'opkg update >/dev/null 2>&1 && opkg install --force-reinstall ' + sh_quote(repo_pkg) + ' 2>&1';
-	} else {
-		set_step('Установка ' + pkg_name + '...', { release: release_tag, package: pkg_name });
-		if (mgr == 'apk')
-			install_cmd = 'apk add --no-interactive --allow-untrusted --force-reinstall ' + sh_quote(pkg_file) + ' 2>&1';
-		else
-			install_cmd = 'opkg install --force-reinstall ' + sh_quote(pkg_file) + ' 2>&1';
+	// Raw binaries are not tracked by apk/opkg: remove the previous raw binary
+	// only when the new target uses another path; same-path targets are replaced
+	// atomically below (or by the package manager).
+	let target_bin = raw_spec ? raw_spec.bin
+		: (variant == 'sing-box-extended') ? '/usr/bin/sing-box-extended'
+		: (variant == 'podkop-engine' || variant == 'podkop-engine-slim' || variant == 'podkop-engine-full') ? '/usr/bin/podkop-engine'
+		: '/usr/bin/sing-box';
+	if (type(previous_raw_meta) == 'object' && previous_raw_meta.path && previous_raw_meta.path != target_bin) {
+		try { fs.unlink(previous_raw_meta.path); } catch (e) {}
 	}
+	try { fs.unlink(ENGINE_RAW_META_PATH); } catch (e) {}
 
-	let install_out = run_cmd(install_cmd) || '';
-	let install_ok = is_pkg_installed(keep_pkg) || (variant == 'podkop-engine' && is_pkg_installed('podkop-engine')) || (exists(ENGINE_REPO_VARIANTS, variant) && find_singbox() != null);
+	let install_out = '';
+	let install_ok = false;
+	if (raw_spec) {
+		set_step('Потоковая распаковка и проверка ' + pkg_name + '...', { release: release_tag, package: pkg_name });
+		let rr = install_raw_engine(variant, pkg_file, release_tag, pkg_name);
+		install_ok = rr.ok;
+		install_out = rr.detail || '';
+	} else {
+		let install_cmd = '';
+		if (exists(ENGINE_REPO_VARIANTS, variant)) {
+			let repo_pkg = ENGINE_REPO_VARIANTS[variant].pkg;
+			set_step('Обновление индекса и установка ' + repo_pkg + ' из репозитория OpenWrt...');
+			if (mgr == 'apk')
+				install_cmd = 'apk update >/dev/null 2>&1 && apk add --no-interactive --force-reinstall ' + sh_quote(repo_pkg) + ' 2>&1';
+			else
+				install_cmd = 'opkg update >/dev/null 2>&1 && opkg install --force-reinstall ' + sh_quote(repo_pkg) + ' 2>&1';
+		} else {
+			set_step('Установка ' + pkg_name + '...', { release: release_tag, package: pkg_name });
+			if (mgr == 'apk')
+				install_cmd = 'apk add --no-interactive --allow-untrusted --force-reinstall ' + sh_quote(pkg_file) + ' 2>&1';
+			else
+				install_cmd = 'opkg install --force-reinstall ' + sh_quote(pkg_file) + ' 2>&1';
+		}
+		install_out = run_cmd(install_cmd) || '';
+		install_ok = is_pkg_installed(keep_pkg) || (variant == 'podkop-engine' && is_pkg_installed('podkop-engine')) || (exists(ENGINE_REPO_VARIANTS, variant) && find_singbox() != null);
+	}
 	try { fs.unlink(pkg_file); } catch (e) {}
-	if (!install_ok && mgr == 'apk') {
+	if (!install_ok && mgr == 'apk' && keep_pkg != '') {
 		// Clean up any orphaned local-apk pin left in /etc/apk/world after a failed extract (e.g. ENOSPC)
 		run_cmd_status('apk del --no-interactive ' + sh_quote(keep_pkg) + ' >/dev/null 2>&1');
 	}
@@ -3372,6 +3555,29 @@ function cmd_install_engine(variant) {
 	}
 
 	let det = detect_engine();
+	let rollback_note = '';
+	if (raw_spec && have_backup && (!install_ok || !det.found)) {
+		if (raw_spec.bin != previous_bin) {
+			try { fs.unlink(raw_spec.bin); } catch (e) {}
+		}
+		if (restore_engine_binary(previous_bin)) {
+			rollback_note = ' Старое ядро восстановлено из резервной копии.';
+			if (type(previous_raw_meta) == 'object') {
+				let rst = fs.stat(previous_bin);
+				if (rst) {
+					previous_raw_meta.size = int(rst.size || 0);
+					previous_raw_meta.mtime = int(rst.mtime || 0);
+				}
+				write_engine_json(ENGINE_RAW_META_PATH, previous_raw_meta);
+			}
+			else {
+				try { fs.unlink(ENGINE_RAW_META_PATH); } catch (e) {}
+			}
+		} else {
+			rollback_note = ' Не удалось восстановить старое ядро из резервной копии.';
+		}
+		det = detect_engine();
+	}
 	if (!install_ok || !det.found) {
 		if (was_running && det.found && fs.access(INIT_SCRIPT, 'x'))
 			system([INIT_SCRIPT, 'start']);
@@ -3383,6 +3589,7 @@ function cmd_install_engine(variant) {
 				'освободите место (удалите лишние пакеты, переведите гео-базы в RAM) или настройте extroot.' +
 				(tail != '' ? ' [' + tail + ']' : '');
 		}
+		detail += rollback_note;
 		if (flash_free_kb >= 0)
 			detail += ' (flash: свободно ~' + int(flash_free_kb / 1024) + ' МБ' +
 				(freed_kb > 0 ? ', +~' + int(freed_kb / 1024) + ' МБ даёт замена текущего ядра' : '') + ')';

@@ -3,6 +3,7 @@
 import * as fs from 'fs';
 import { run_cmd, sh_quote, read_panel_logs, clear_panel_logs, read_active_op, read_engine_logs } from 'truba_proxy.common';
 import { parse_proxy_uri } from 'truba_proxy.uri_parser';
+import { ENGINE_ALLOWLIST } from 'truba_proxy.engines';
 import {
 	get_full_config,
 	collect_system_interfaces,
@@ -733,7 +734,14 @@ const methods = {
 		call: function(req) {
 			let a = req.args || {};
 			let eng = (type(a.engine) == 'string') ? trim(a.engine) : '';
-			if (eng != 'sing-box' && eng != 'sing-box-tiny' && eng != 'sing-box-extended' && eng != 'podkop-engine')
+			let eng_allowed = false;
+			for (let i = 0; i < length(ENGINE_ALLOWLIST); i++) {
+				if (ENGINE_ALLOWLIST[i] == eng) {
+					eng_allowed = true;
+					break;
+				}
+			}
+			if (!eng_allowed)
 				return { ok: false, error: 'invalid_engine' };
 			let cur = run_cli('engine-install-status');
 			if (type(cur) == 'object' && cur.state == 'running')
