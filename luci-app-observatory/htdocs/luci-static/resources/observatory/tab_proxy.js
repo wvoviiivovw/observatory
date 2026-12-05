@@ -16,6 +16,7 @@ return baseclass.extend({
 	create: function(ctx) {
 		var _logsAutoRefreshAtMs = 0;
 		var _panelLogsTimer = null;
+		var _trubaProbeRetryTimer = null;
 		var _maintMenuOpen = false;
 		var _maintMenuCleanup = null;
 		var _localSelectInteractEl = null;
@@ -640,6 +641,12 @@ return baseclass.extend({
 			fetchTrubaStatus: fetchTrubaStatus,
 			fetchTrubaConfig: fetchTrubaConfig,
 			fetchTrubaCatalog: fetchTrubaCatalog,
+			retryTrubaDetection: function() {
+				return probeTrubaAvailable(true).then(function() {
+					if (ctx.state.activeTab === 'proxy' && getProxySubTab() === 'settings')
+						renderSubTabPanel();
+				});
+			},
 			isClashMonitoringEnabled: isClashMonitoringEnabled,
 			isFormControlFocused: isFormControlFocused,
 			setActionBtnBusy: setActionBtnBusy,
@@ -721,27 +728,39 @@ return baseclass.extend({
 			});
 		}
 
-		function probeTrubaAvailable() {
-			if (ctx.trubaProbeInFlight) return;
+		function probeTrubaAvailable(force) {
+			if (ctx.trubaProbeInFlight) return Promise.resolve(!!ctx.state.trubaAvailable);
 			ctx.trubaProbeInFlight = true;
-			truba_api.detectAvailable(false).then(function(avail) {
+			return truba_api.detectAvailable(!!force).then(function(avail) {
 				ctx.trubaProbeInFlight = false;
-				if (!ctx.root.isConnected) return;
+				if (!ctx.root.isConnected) return !!avail;
 				var changed = (ctx.state.trubaAvailable !== avail);
 				ctx.state.trubaAvailable = !!avail;
 				if (avail) {
+					if (_trubaProbeRetryTimer) {
+						clearTimeout(_trubaProbeRetryTimer);
+						_trubaProbeRetryTimer = null;
+					}
 					ctx.state.trubaStatus = truba_api.getLastStatus();
 					if (!ctx.state.trubaConfig && !ctx.state.trubaConfigLoading)
 						fetchTrubaConfig(false);
 					if (!ctx.state.trubaCatalog && !ctx.state.trubaCatalogLoading)
 						fetchTrubaCatalog(false);
+				} else if (!_trubaProbeRetryTimer && ctx.state.activeTab === 'proxy') {
+					_trubaProbeRetryTimer = setTimeout(function() {
+						_trubaProbeRetryTimer = null;
+						if (ctx.root.isConnected && ctx.state.activeTab === 'proxy' && !ctx.state.trubaAvailable)
+							probeTrubaAvailable(false);
+					}, 10000);
 				}
 				if (changed && ctx.state.activeTab === 'proxy') {
 					rebuildSubTabsBar(ctx.contentEl, true);
 					updateProxyInPlace(ctx.contentEl, ctx.state.proxyData);
 				}
+				return !!avail;
 			}).catch(function() {
 				ctx.trubaProbeInFlight = false;
+				return false;
 			});
 		}
 

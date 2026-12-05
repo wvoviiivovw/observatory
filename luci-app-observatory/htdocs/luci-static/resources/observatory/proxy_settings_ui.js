@@ -781,7 +781,32 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 		'class': 'xui-wrap'
 	});
 	if (!hasTruba) {
-		container.appendChild(E('div', { 'class': 'xui-alert info' }, 'Пакет truba-proxy не установлен на роутере. Установите truba-proxy для управления ядром, перехватом, Geofiles и DNS.'));
+		var detectError = (typeof truba_api.getLastDetectError === 'function') ? truba_api.getLastDetectError() : null;
+		var aclIssue = detectError && String(detectError).indexOf('Access denied') >= 0;
+		var retryBtn = E('button', {
+			'type': 'button',
+			'class': 'xui-btn sm',
+			'click': function() {
+				if (typeof h.retryTrubaDetection !== 'function') return;
+				retryBtn.disabled = true;
+				retryBtn.textContent = 'Проверка...';
+				Promise.resolve(h.retryTrubaDetection()).then(function() {
+					retryBtn.disabled = false;
+					retryBtn.textContent = 'Проверить снова';
+				});
+			}
+		}, 'Проверить снова');
+		container.appendChild(E('div', { 'class': 'xui-alert warn' }, utils.notNull([
+			E('div', {}, 'truba-proxy недоступен: пакет не установлен или RPC ещё не отвечает. Управление ядром, перехватом, Geofiles и DNS станет доступно после успешной проверки.'),
+			E('div', { 'style': 'margin-top:6px;color:var(--obs-text3);' }, aclIssue
+				? 'Сессия LuCI была создана до установки truba-proxy или до регистрации его RPC. Выйдите из LuCI и войдите снова, затем откройте эту страницу.'
+				: 'Если установка только что завершилась, подождите несколько секунд — проверка также повторяется автоматически каждые 10 секунд.'),
+			detectError ? E('div', { 'class': 'obs-mono', 'style': 'margin-top:6px;font-size:var(--obs-text-xs);word-break:break-word;' }, 'RPC: ' + detectError) : null,
+			E('div', { 'style': 'margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;' }, utils.notNull([
+				retryBtn,
+				aclIssue ? E('a', { 'class': 'xui-btn sm', 'href': '/cgi-bin/luci/admin/logout' }, 'Выйти из LuCI') : null
+			]))
+		])));
 		return container;
 	}
 

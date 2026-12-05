@@ -298,6 +298,8 @@ var callClearPanelLogsRpc = rpc.declare({
 var _detectCache = null;
 var _detectPromise = null;
 var _lastStatus = null;
+var _detectFailedAt = 0;
+var _lastDetectError = null;
 
 function getSessionId() {
 	try {
@@ -330,8 +332,11 @@ function getDaemonBaseUrl() {
 }
 
 function detectAvailable(force) {
-	if (!force && _detectCache !== null)
-		return Promise.resolve(_detectCache);
+	if (!force && _detectCache !== null) {
+		// Never cache a transient rpcd/ACL failure for the whole page session.
+		if (_detectCache === true || Date.now() - _detectFailedAt < 5000)
+			return Promise.resolve(_detectCache);
+	}
 	if (!force && _detectPromise)
 		return _detectPromise;
 
@@ -339,14 +344,20 @@ function detectAvailable(force) {
 		_detectPromise = null;
 		if (res && typeof res === 'object' && res.ok === true) {
 			_detectCache = true;
+			_detectFailedAt = 0;
+			_lastDetectError = null;
 			_lastStatus = res;
 			return true;
 		}
 		_detectCache = false;
+		_detectFailedAt = Date.now();
+		_lastDetectError = (res && (res.detail || res.error || res.message)) || 'getStatus вернул ok != true';
 		return false;
-	}).catch(function() {
+	}).catch(function(err) {
 		_detectPromise = null;
 		_detectCache = false;
+		_detectFailedAt = Date.now();
+		_lastDetectError = (err && (err.message || String(err))) || 'RPC request failed';
 		return false;
 	});
 	return _detectPromise;
@@ -704,10 +715,13 @@ return baseclass.extend({
 	detectAvailable: detectAvailable,
 	isAvailableCached: function() { return _detectCache === true; },
 	getLastStatus: function() { return _lastStatus; },
+	getLastDetectError: function() { return _lastDetectError; },
 	getStatus: function() {
 		return callGetStatusRpc().then(function(res) {
 			if (res && typeof res === 'object' && res.ok === true) {
 				_detectCache = true;
+				_detectFailedAt = 0;
+				_lastDetectError = null;
 				_lastStatus = res;
 			}
 			return res;
