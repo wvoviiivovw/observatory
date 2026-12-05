@@ -4,6 +4,14 @@ import * as fs from 'fs';
 
 const B64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
+function read_trimmed(path) {
+	let s = null;
+	try { s = fs.readfile(path); } catch (e) { s = null; }
+	if (s == null)
+		return null;
+	return trim(s);
+}
+
 function now_ms() {
 	let up = read_trimmed('/proc/uptime');
 	if (up) {
@@ -52,14 +60,6 @@ function run_cmd_status(cmd) {
 function sh_quote(s) {
 	s = '' + (s == null ? '' : s);
 	return "'" + replace(s, "'", "'\\''") + "'";
-}
-
-function read_trimmed(path) {
-	let s = null;
-	try { s = fs.readfile(path); } catch (e) { s = null; }
-	if (s == null)
-		return null;
-	return trim(s);
 }
 
 // ---------- validators ----------
