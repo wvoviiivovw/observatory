@@ -27,8 +27,10 @@ const CONFLICT_SERVICES = ['podkop', 'homeproxy', 'openclash', 'nikki', 'passwal
 const SINGBOX_BINS = ['/usr/bin/sing-box-extended', '/usr/bin/podkop-engine', '/usr/bin/sing-box', '/usr/sbin/sing-box', '/opt/bin/sing-box', '/opt/sing-box/sing-box'];
 const ENGINE_INSTALL_STATUS_PATH = RUN_DIR + '/engine_install.json';
 const ENGINE_ALLOWLIST = ['sing-box', 'sing-box-tiny', 'sing-box-extended', 'podkop-engine'];
-// Approximate free-flash requirements (KB) for repo engine variants, incl. deps margin.
+// Advisory free-flash thresholds (KB) for repo engine variants, incl. deps margin.
 // sing-box 1.12 full installs ~39 MiB, sing-box-tiny ~28 MiB (OpenWrt 24.10 aarch64).
+// Used only for warnings/recommendations — installs are never blocked on these:
+// UBIFS/JFFS2 compression and df GC reserve make real usage lower and df pessimistic.
 const ENGINE_REPO_VARIANTS = {
 	'sing-box': { pkg: 'sing-box', need_kb: 49152 },
 	'sing-box-tiny': { pkg: 'sing-box-tiny', need_kb: 36864 }
@@ -3256,26 +3258,30 @@ function cmd_install_engine(variant) {
 		return;
 	}
 
+	// Advisory flash check — never hard-block: df on UBIFS/JFFS2 is pessimistic
+	// (compression + GC reserve), and replacing an installed engine first frees
+	// its own footprint, so the package manager gets the final say.
+	let flash_free_kb = -1;
+	let freed_kb = 0;
+	let flash_need_kb = 0;
 	if (exists(ENGINE_REPO_VARIANTS, variant)) {
-		let need_kb = int(ENGINE_REPO_VARIANTS[variant].need_kb || 0);
-		let free_kb = free_kb_for_dir('/overlay');
-		if (free_kb > 0 && need_kb > 0 && free_kb < need_kb) {
-			let hint = (variant == 'sing-box' && free_kb >= int(ENGINE_REPO_VARIANTS['sing-box-tiny'].need_kb))
-				? ' Выберите компактный вариант sing-box-tiny (экономия ~12 МБ во flash).'
+		flash_need_kb = int(ENGINE_REPO_VARIANTS[variant].need_kb || 0);
+		flash_free_kb = free_kb_for_dir('/overlay');
+		let cur_bin = find_singbox();
+		if (cur_bin) {
+			let bst = fs.stat(cur_bin);
+			if (bst && bst.size > 0)
+				freed_kb = int(bst.size / 1024);
+		}
+		let effective_kb = (flash_free_kb > 0 ? flash_free_kb : 0) + freed_kb;
+		if (flash_free_kb >= 0 && flash_need_kb > 0 && effective_kb < flash_need_kb) {
+			let hint = (variant == 'sing-box' && effective_kb >= int(ENGINE_REPO_VARIANTS['sing-box-tiny'].need_kb))
+				? ' Рекомендуется компактный sing-box-tiny.'
 				: '';
-			let err = {
-				ok: false,
-				state: 'error',
-				target: variant,
-				error: 'insufficient_flash_space',
-				detail: 'Недостаточно места во flash: свободно ~' + int(free_kb / 1024) + ' МБ, для ' + variant + ' нужно ~' + int(need_kb / 1024) + ' МБ.' + hint,
-				free_kb: free_kb,
-				need_kb: need_kb,
-				finished_at: time()
-			};
-			write_engine_install_status(err);
-			emit(err);
-			return;
+			set_step('Мало места во flash: свободно ~' + int(flash_free_kb / 1024) + ' МБ' +
+				(freed_kb > 0 ? ' (+~' + int(freed_kb / 1024) + ' МБ после замены текущего ядра)' : '') +
+				', нужно ~' + int(flash_need_kb / 1024) + ' МБ — пробуем установить...' + hint,
+				{ free_kb: flash_free_kb, freed_kb: freed_kb, need_kb: flash_need_kb });
 		}
 	}
 
@@ -3370,12 +3376,22 @@ function cmd_install_engine(variant) {
 		if (was_running && det.found && fs.access(INIT_SCRIPT, 'x'))
 			system([INIT_SCRIPT, 'start']);
 		let tail = substr(trim(install_out), -320);
+		let detail = tail != '' ? tail : ('Установка ' + variant + ' не удалась');
+		if (match(install_out, /[Nn]o space left|ENOSPC/) != null) {
+			detail = 'Недостаточно места во flash при распаковке пакета. ' +
+				(variant != 'sing-box-tiny' ? 'Попробуйте компактный sing-box-tiny, ' : '') +
+				'освободите место (удалите лишние пакеты, переведите гео-базы в RAM) или настройте extroot.' +
+				(tail != '' ? ' [' + tail + ']' : '');
+		}
+		if (flash_free_kb >= 0)
+			detail += ' (flash: свободно ~' + int(flash_free_kb / 1024) + ' МБ' +
+				(freed_kb > 0 ? ', +~' + int(freed_kb / 1024) + ' МБ даёт замена текущего ядра' : '') + ')';
 		let err = {
 			ok: false,
 			state: 'error',
 			target: variant,
 			error: 'install_failed',
-			detail: tail != '' ? tail : ('Установка ' + variant + ' не удалась'),
+			detail: detail,
 			engine: det,
 			finished_at: time()
 		};

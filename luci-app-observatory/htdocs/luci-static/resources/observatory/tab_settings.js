@@ -1318,7 +1318,7 @@ return baseclass.extend({
 										var lbl = (v.title || v.pkg) +
 											(v.approx_kb ? ' · ~' + Math.round(v.approx_kb / 1024) + ' МБ' : '') +
 											(v.recommended ? ' — рекомендуется' : '') +
-											(v.fits === false ? ' — не хватит места' : '');
+											(v.fits === false ? ' — может не хватить места' : '');
 										return E('option', { 'value': v.pkg, 'title': v.note || '' }, lbl);
 									}));
 									var recVariant = null;
