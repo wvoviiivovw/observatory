@@ -250,6 +250,7 @@ cleanup_observatory_stack() {
 		/usr/share/rpcd/ucode/observatory.uc \
 		/usr/share/ucode/observatory \
 		/usr/libexec/observatory_qos.uc \
+		/usr/libexec/observatory_vpn_worker.uc \
 		/usr/share/luci/menu.d/luci-app-observatory.json \
 		/usr/share/rpcd/acl.d/luci-app-observatory.json \
 		/etc/init.d/truba_proxy \
@@ -265,6 +266,7 @@ cleanup_observatory_stack() {
 		/tmp/observatory_qos* \
 		/tmp/observatory_tc* \
 		/tmp/observatory_dom_* \
+		/tmp/observatory_vpn* \
 		/tmp/dnsmasq*.d/observatory_dns.conf \
 		/tmp/dnsmasq*.d/observatory_block.conf \
 		/etc/dnsmasq.d/observatory_dns.conf \
@@ -296,6 +298,7 @@ cleanup_observatory_stack() {
 		echo "==> Purging configs, history, subscriptions, routes, and geo/ruleset storage (clean 0-state)..."
 		rm -rf \
 			/etc/config/observatory /etc/config/observatory.bak.* /etc/config/observatory.apk-new \
+			/etc/observatory \
 			/etc/config/truba_proxy /etc/config/truba_proxy.bak.* /etc/config/truba_proxy.apk-new \
 			/etc/config/super_monitor /etc/config/super_monitor.bak.* \
 			/tmp/.uci/observatory /tmp/.uci/truba_proxy /tmp/.uci/super_monitor \
@@ -590,6 +593,10 @@ fi
 rm -f /etc/config/observatory.apk-new /etc/config/truba_proxy.apk-new 2>/dev/null || true
 rm -f /tmp/obs_keep_observatory.conf /tmp/obs_keep_truba_proxy.conf /tmp/obs_keep_cache.db 2>/dev/null || true
 
+if [ -f /usr/libexec/observatory_vpn_worker.uc ]; then
+	chmod 755 /usr/libexec/observatory_vpn_worker.uc 2>/dev/null || true
+fi
+
 echo "==> [4/4] Verifying installed packages, syntax, services, and clean config..."
 for pkg in luci-app-observatory observatory-daemon; do
 	if apk info -e "$pkg" >/dev/null 2>&1; then
@@ -613,6 +620,9 @@ if command -v ucode >/dev/null 2>&1; then
 	echo "==> Checking ucode syntax..."
 	ucode -c -o /dev/null /usr/share/rpcd/ucode/observatory.uc </dev/null || { echo "ERROR: ucode syntax check failed for observatory.uc" >&2; exit 1; }
 	ucode -c -o /dev/null /usr/libexec/observatory_qos.uc </dev/null || { echo "ERROR: ucode syntax check failed for observatory_qos.uc" >&2; exit 1; }
+	if [ -f /usr/libexec/observatory_vpn_worker.uc ]; then
+		ucode -c -o /dev/null /usr/libexec/observatory_vpn_worker.uc </dev/null || { echo "ERROR: ucode syntax check failed for observatory_vpn_worker.uc" >&2; exit 1; }
+	fi
 	if [ -f /usr/share/rpcd/ucode/truba_proxy.uc ]; then
 		ucode -c -o /dev/null /usr/share/rpcd/ucode/truba_proxy.uc </dev/null || { echo "ERROR: ucode syntax check failed for truba_proxy.uc" >&2; exit 1; }
 	fi

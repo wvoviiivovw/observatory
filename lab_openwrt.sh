@@ -403,6 +403,7 @@ cmd_sync() {
 		luci-app-observatory/root/usr/share/rpcd/acl.d/luci-app-observatory.json \
 		luci-app-observatory/root/usr/share/ucode/observatory \
 		luci-app-observatory/root/usr/libexec/observatory_qos.uc \
+		luci-app-observatory/root/usr/libexec/observatory_vpn_worker.uc \
 		truba-proxy/root/usr/libexec/truba_proxy.uc \
 		truba-proxy/root/usr/share/ucode/truba_proxy \
 		truba-proxy/root/usr/share/rpcd/ucode/truba_proxy.uc \
@@ -417,15 +418,17 @@ cmd_sync() {
 			cp -f /tmp/_sync/luci-app-observatory/root/usr/share/rpcd/acl.d/luci-app-observatory.json /usr/share/rpcd/acl.d/luci-app-observatory.json
 			cp -rf /tmp/_sync/luci-app-observatory/root/usr/share/ucode/observatory/* /usr/share/ucode/observatory/
 			cp -f /tmp/_sync/luci-app-observatory/root/usr/libexec/observatory_qos.uc /usr/libexec/observatory_qos.uc
+			cp -f /tmp/_sync/luci-app-observatory/root/usr/libexec/observatory_vpn_worker.uc /usr/libexec/observatory_vpn_worker.uc
 			cp -f /tmp/_sync/truba-proxy/root/usr/libexec/truba_proxy.uc /usr/libexec/truba_proxy.uc
 			cp -rf /tmp/_sync/truba-proxy/root/usr/share/ucode/truba_proxy/* /usr/share/ucode/truba_proxy/
 			cp -f /tmp/_sync/truba-proxy/root/usr/share/rpcd/ucode/truba_proxy.uc /usr/share/rpcd/ucode/truba_proxy.uc
 			cp -f /tmp/_sync/truba-proxy/root/usr/share/rpcd/acl.d/truba-proxy.json /usr/share/rpcd/acl.d/truba-proxy.json
 			cp -f /tmp/_sync/truba-proxy/root/etc/hotplug.d/iface/95-truba-proxy /etc/hotplug.d/iface/95-truba-proxy
 			cp -f /tmp/_sync/truba-proxy/root/etc/init.d/truba_proxy /etc/init.d/truba_proxy
-			chmod +x /usr/libexec/observatory_qos.uc /usr/libexec/truba_proxy.uc /etc/init.d/truba_proxy /etc/hotplug.d/iface/95-truba-proxy
+			chmod +x /usr/libexec/observatory_qos.uc /usr/libexec/observatory_vpn_worker.uc /usr/libexec/truba_proxy.uc /etc/init.d/truba_proxy /etc/hotplug.d/iface/95-truba-proxy
 			rm -rf /tmp/_sync /tmp/luci-indexcache* /tmp/luci-modulecache/*
 			/etc/init.d/rpcd restart
+			sleep 1
 		"'
 	echo "✅ Fast sync complete (refresh LuCI with Ctrl+F5)."
 }
@@ -444,6 +447,14 @@ ubus list | grep -E '^luci\.(observatory|truba_proxy)$'
 
 echo "--- 3. luci.observatory getStatus ---"
 ubus call luci.observatory getStatus | ucode -e 'import { stdin } from "fs"; let d = json(stdin.read("all")); print(sprintf("schema=%s hostname=%s conntrack=%s has_nft=%s\n", d.schema_version, d.hostname, d.conntrack_count, d.has_nft));'
+
+echo "--- 3b. luci.observatory VPN & WARP Scout checks ---"
+ucode -c -o /dev/null /usr/share/rpcd/ucode/observatory.uc
+ucode -e 'import * as v from "observatory.vpn";'
+ucode -c -o /dev/null /usr/libexec/observatory_vpn_worker.uc
+ubus call luci.observatory getVpnData | ucode -e 'import { stdin } from "fs"; let d = json(stdin.read("all")); if (!d || !d.ok || type(d.capabilities) != "object" || type(d.interfaces) != "array") exit(1); for (let i = 0; i < length(d.interfaces); i++) { if (exists(d.interfaces[i], "private_key")) exit(2); } print(sprintf("vpn ok=%s ifaces=%d arch=%s warpscout=%s\n", d.ok, length(d.interfaces), d.capabilities.warpscout_arch, d.capabilities.has_warpscout));'
+ubus call luci.observatory warpscoutStatus | ucode -e 'import { stdin } from "fs"; let d = json(stdin.read("all")); if (!d || !d.ok || type(d.account) != "object") exit(1); if (exists(d.account, "private_key") || exists(d.account, "access_token") || exists(d.account, "token")) exit(2); print(sprintf("warpscout ok=%s installed=%s acct=%s\n", d.ok, d.installed, d.account.exists));'
+ubus call luci.observatory vpnParseConf '{"raw":"[Interface]\nPrivateKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\nAddress = 172.16.0.2/32\nJc = 6\nJmin = 10\nJmax = 50\nI1 = <r 2>\nContentPaddingAddition = 16-128\n[Peer]\nPublicKey = BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=\nEndpoint = 162.159.192.1:2408\nAllowedIPs = 0.0.0.0/0\n"}' | ucode -e 'import { stdin } from "fs"; let d = json(stdin.read("all")); if (!d || !d.ok || d.proto != "amneziawg" || !d.is_awg31) exit(1); print(sprintf("parseConf ok=%s proto=%s awg31=%s peers=%d\n", d.ok, d.proto, d.is_awg31, length(d.peers || [])));'
 
 echo "--- 4. luci.truba_proxy getStatus & checkConflicts ---"
 ubus call luci.truba_proxy getStatus | ucode -e 'import { stdin } from "fs"; let d = json(stdin.read("all")); print(sprintf("ok=%s mode=%s engine_found=%s conflicts=%d\n", d.ok, d.mode, d.engine && d.engine.found, length(d.conflicts || [])));'

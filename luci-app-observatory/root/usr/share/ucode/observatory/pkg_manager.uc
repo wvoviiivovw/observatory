@@ -21,6 +21,10 @@ const PKG_GROUPS = [
 	{
 		id: 'proxy_core',
 		title: 'Прокси-оркестратор (truba-proxy / sing-box)'
+	},
+	{
+		id: 'vpn_core',
+		title: 'VPN-туннели (WireGuard / AmneziaWG / OpenVPN)'
 	}
 ];
 
@@ -177,6 +181,56 @@ const PKG_CATALOG = [
 		path: '/usr/libexec/truba_proxy.uc',
 		manual_cmd_opkg: 'opkg update && opkg install truba-proxy',
 		manual_cmd_apk: 'apk update && apk add --allow-untrusted truba-proxy'
+	},
+	{
+		pkg: 'kmod-wireguard',
+		alt_pkgs: [],
+		group: 'vpn_core',
+		title: 'Модуль ядра WireGuard',
+		desc: 'Ядерный драйвер WireGuard для высокопроизводительных VPN-туннелей',
+		one_click_safe: true,
+		check_kind: 'kmod_all',
+		kmods: ['wireguard']
+	},
+	{
+		pkg: 'wireguard-tools',
+		alt_pkgs: [],
+		group: 'vpn_core',
+		title: 'Утилиты WireGuard (wg)',
+		desc: 'CLI-утилита wg для генерации ключей и диагностики туннелей',
+		one_click_safe: true,
+		check_kind: 'bin',
+		bins: ['/usr/bin/wg', '/sbin/wg', '/usr/sbin/wg', '/bin/wg']
+	},
+	{
+		pkg: 'kmod-amneziawg',
+		alt_pkgs: [],
+		group: 'vpn_core',
+		title: 'Модуль ядра AmneziaWG',
+		desc: 'Ядерный драйвер AmneziaWG с обфускацией пакетов против DPI (AWG 1.0–3.1)',
+		one_click_safe: true,
+		check_kind: 'kmod_all',
+		kmods: ['amneziawg']
+	},
+	{
+		pkg: 'amneziawg-tools',
+		alt_pkgs: [],
+		group: 'vpn_core',
+		title: 'Утилиты AmneziaWG (awg)',
+		desc: 'CLI-утилита awg и netifd-протокол amneziawg для OpenWrt',
+		one_click_safe: true,
+		check_kind: 'bin',
+		bins: ['/usr/bin/awg', '/sbin/awg', '/usr/sbin/awg', '/bin/awg']
+	},
+	{
+		pkg: 'openvpn-openssl',
+		alt_pkgs: ['openvpn-mbedtls', 'openvpn-wolfssl'],
+		group: 'vpn_core',
+		title: 'OpenVPN (OpenSSL)',
+		desc: 'Клиент и сервер OpenVPN для классических TCP/UDP VPN-подключений',
+		one_click_safe: true,
+		check_kind: 'bin',
+		bins: ['/usr/sbin/openvpn', '/usr/bin/openvpn', '/sbin/openvpn', '/bin/openvpn']
 	}
 ];
 
@@ -612,7 +666,7 @@ function install_system_packages(packages_arg, group_arg, update_index) {
 
 	let modprobe_bin = find_bin(['/sbin/modprobe', '/usr/sbin/modprobe', '/bin/modprobe', '/usr/bin/modprobe']);
 	if (modprobe_bin) {
-		let mods = ['sch_htb', 'cls_fw', 'sch_fq_codel', 'ifb', 'sch_cake', 'tun', 'nft_tproxy', 'nft_socket'];
+		let mods = ['sch_htb', 'cls_fw', 'sch_fq_codel', 'ifb', 'sch_cake', 'tun', 'nft_tproxy', 'nft_socket', 'wireguard', 'amneziawg'];
 		for (let i = 0; i < length(mods); i++)
 			system([modprobe_bin, '-q', mods[i]]);
 	}

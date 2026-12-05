@@ -2075,6 +2075,121 @@
 				};
 			}
 
+			var mockVpnInterfaces = [
+				{
+					name: 'awg_warp', device: 'awg_warp', proto: 'amneziawg', kind: 'amneziawg', managed_by_obs: true,
+					up: true, disabled: false, uptime: 18420, addresses: ['172.16.0.2/32', '2606:4700:110:8a1::2/128'], mtu: 1280,
+					listen_port: 51821, private_key_set: true, public_key: 'WARP7yPubl1cKeyPreview9mQ4x2w8vK0=',
+					ip4table: '120', ip6table: '120', tunlink: 'wan', firewall_zone: 'obs_vpn', route_mode: 'isolated',
+					rx_bytes: 1849284032, tx_bytes: 293847201, rx_bps: 148000, tx_bps: 42000, latest_handshake_sec: 24,
+					handshake_ok: true, peer_count: 1, active_peers: 1, proxy_outbound_id: 'vpn_awg_warp',
+					awg: { jc: 3, jmin: 10, jmax: 50, s1: 86, s2: 24, s3: 17, s4: 92, h1: 128739, h2: 483920, h3: 918273, h4: 720391, i1: '<b 0x474554>', i2: '', i3: '', i4: '', i5: '', content_padding_addition: '16-128', random_trailers: true },
+					peers: [{ id: 'peer_warp', description: 'Cloudflare WARP · FRA', disabled: false, public_key: 'bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=', preshared_key_set: true, endpoint_host: '162.159.192.7', endpoint_port: 2408, allowed_ips: ['0.0.0.0/0', '::/0'], route_allowed_ips: true, persistent_keepalive: 25, latest_handshake_sec: 24, active: true, transfer_rx: 1849284032, transfer_tx: 293847201 }]
+				},
+				{
+					name: 'warp', device: 'warp', proto: 'amneziawg', kind: 'amneziawg', managed_by_obs: true,
+					up: true, disabled: false, uptime: 252, addresses: ['172.16.0.2/32'], mtu: 1280,
+					listen_port: 51822, private_key_set: true, public_key: 'WARP7yPubl1cKeyPreview9mQ4x2w8vK0=',
+					ip4table: '121', ip6table: '121', tunlink: 'wan', firewall_zone: 'obs_vpn', route_mode: 'isolated',
+					rx_bytes: 44502, tx_bytes: 12398400, rx_bps: 2048, tx_bps: 99000, latest_handshake_sec: 42,
+					handshake_ok: true, peer_count: 1, active_peers: 1, proxy_outbound_id: null,
+					peers: [{ id: 'peer_warp2', description: 'Cloudflare WARP · FRA', disabled: false, public_key: 'bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=', endpoint_host: '8.47.69.68', endpoint_port: 2408, allowed_ips: ['0.0.0.0/0', '::/0'], latest_handshake_sec: 42, active: true, transfer_rx: 44502, transfer_tx: 12398400, persistent_keepalive: 25 }]
+				},
+				{
+					name: 'wg_home', device: 'wg_home', proto: 'wireguard', kind: 'wireguard', managed_by_obs: false,
+					up: true, disabled: false, uptime: 9230, addresses: ['10.8.0.2/24'], mtu: 1420, listen_port: 0,
+					private_key_set: true, public_key: 'HomeRouterPublicKeyPreview3k9s1p8Q=', ip4table: '', ip6table: '', tunlink: 'wan',
+					firewall_zone: 'vpn', route_mode: 'default', rx_bytes: 82934021, tx_bytes: 19384020, rx_bps: 38000, tx_bps: 9000,
+					latest_handshake_sec: 196, handshake_ok: false, peer_count: 2, active_peers: 1, proxy_outbound_id: null,
+					peers: [
+						{ id: 'peer_home', description: 'Домашний сервер', public_key: 'HomeServerPublicKey4pQ9x2m7=', endpoint_host: 'home.example.net', endpoint_port: 51820, allowed_ips: ['0.0.0.0/0'], latest_handshake_sec: 196, active: true, transfer_rx: 81000321, transfer_tx: 18002020, persistent_keepalive: 25 },
+						{ id: 'peer_backup', description: 'Резервный пир', public_key: 'BackupPeerPublicKey7x2m9c=', endpoint_host: 'backup.example.net', endpoint_port: 51820, allowed_ips: ['10.9.0.0/24'], latest_handshake_sec: null, active: false, transfer_rx: 1937700, transfer_tx: 1382000, disabled: false }
+					]
+				},
+				{
+					name: 'ovpn_office', device: 'tun1', proto: 'openvpn', kind: 'openvpn', managed_by_obs: false,
+					up: false, disabled: true, uptime: 0, addresses: ['10.20.30.8/24'], mtu: 1500, private_key_set: false,
+					firewall_zone: 'vpn', route_mode: 'manual', rx_bytes: 0, tx_bytes: 0, rx_bps: 0, tx_bps: 0,
+					latest_handshake_sec: null, handshake_ok: false, peer_count: 0, active_peers: 0, peers: [], proxy_outbound_id: null
+				}
+			];
+			var mockWarpAccount = {
+				exists: true, path: '/etc/observatory/warpscout-account.json', id: '7f4bc910-preview-warp-account',
+				ipv4: '172.16.0.2', ipv6: '2606:4700:110:8a1::2', has_wg: true, has_masque: true, has_outer: true,
+				masque_ipv4: '172.16.0.3', masque_ipv6: '2606:4700:110:8a1::3', outer_ipv4: '172.16.0.4', outer_ipv6: '2606:4700:110:8a1::4', mtime: Math.floor(Date.now() / 1000) - 8400
+			};
+			var mockWarpInstalled = true;
+			var mockVpnJobs = {};
+			var mockVpnJobSeq = 0;
+			var mockScanEndpoints = [
+				{ endpoint: '162.159.192.7:2408', node: 'FRA', node_city: 'Frankfurt', node_country: 'DE', seen_as: '162.159.192.7', ping_ms: 18, tun_ping_ms: 34, loss_pct: 0, speed_mbps: 186.4, measured: true, torn: false },
+				{ endpoint: '162.159.193.12:2408', node: 'AMS', node_city: 'Amsterdam', node_country: 'NL', seen_as: '162.159.193.12', ping_ms: 22, tun_ping_ms: 39, loss_pct: 0, speed_mbps: 164.8, measured: true, torn: false },
+				{ endpoint: '162.159.195.41:2408', node: 'HEL', node_city: 'Helsinki', node_country: 'FI', seen_as: '162.159.195.41', ping_ms: 29, tun_ping_ms: 47, loss_pct: 0.4, speed_mbps: 121.2, measured: true, torn: false },
+				{ endpoint: '188.114.96.18:2408', node: 'DUS', node_city: 'Düsseldorf', node_country: 'DE', seen_as: '188.114.96.18', ping_ms: 21, tun_ping_ms: 42, loss_pct: 1.2, speed_mbps: 92.7, measured: true, torn: false },
+				{ endpoint: '188.114.97.33:2408', node: 'WAW', node_city: 'Warsaw', node_country: 'PL', seen_as: '188.114.97.33', ping_ms: 37, tun_ping_ms: 61, loss_pct: 3.8, speed_mbps: 54.1, measured: true, torn: true },
+				{ endpoint: '162.159.198.9:2408', node: 'ARN', node_city: 'Stockholm', node_country: 'SE', seen_as: '162.159.198.9', ping_ms: 33, tun_ping_ms: 55, loss_pct: 0, speed_mbps: 143.5, measured: true, torn: false }
+			];
+			function mockVpnData() {
+				var ifaces = JSON.parse(JSON.stringify(mockVpnInterfaces));
+				ifaces.forEach(function(i, idx) {
+					if (!i.up) return;
+					i.rx_bytes += 12000 + idx * 8000; i.tx_bytes += 3000 + idx * 1200;
+					i.rx_bps = 30000 + Math.round(Math.random() * 150000); i.tx_bps = 8000 + Math.round(Math.random() * 50000);
+					if (i.latest_handshake_sec != null) i.latest_handshake_sec = 12 + Math.round(Math.random() * 80);
+					i.handshake_ok = i.latest_handshake_sec <= 180;
+					if (i.peers[0]) { i.peers[0].latest_handshake_sec = i.latest_handshake_sec; i.peers[0].transfer_rx = i.rx_bytes; i.peers[0].transfer_tx = i.tx_bytes; }
+				});
+				return {
+					ok: true,
+					capabilities: { has_wg: true, has_wg_kmod: true, has_awg: true, has_awg_kmod: true, has_awg_go: false, has_awg31: true, has_openvpn: true, has_usque: true, has_warpscout: mockWarpInstalled, warpscout_path: '/usr/bin/warpscout', warpscout_storage: 'flash', warpscout_version: '1.4.2', warpscout_arch: 'arm64', warpscout_arch_raw: 'aarch64', warpscout_arch_supported: true, truba_proxy_installed: true, mem_total_kb: 524288, flash_free_kb: 68420, ram_free_kb: 219400 },
+					firewall_zones: [{ name: 'lan' }, { name: 'wan' }, { name: 'vpn' }, { name: 'obs_vpn' }], wan_interfaces: ['wan', 'wan6'], interfaces: ifaces
+				};
+			}
+			function mockWarpStatus() {
+				var active = null;
+				Object.keys(mockVpnJobs).forEach(function(id) { if (mockVpnJobs[id].state === 'running') active = id; });
+				return { ok: true, installed: mockWarpInstalled, path: '/usr/bin/warpscout', storage: 'flash', version: '1.4.2', arch: 'arm64', arch_raw: 'aarch64', arch_supported: true, flash_free_kb: 68420, ram_free_kb: 219400, mem_total_kb: 524288, account: JSON.parse(JSON.stringify(mockWarpAccount)), active_job: active };
+			}
+			function mockVpnJobStatus(job) {
+				job.ticks++;
+				job.updated_at = Math.floor(Date.now() / 1000);
+				if (job.state !== 'running') return;
+				if (job.op === 'warpscout-scan') {
+					job.phase = job.ticks < 5 ? 'ports' : (job.ticks < 17 ? 'tunnels' : 'speed');
+					job.total = mockScanEndpoints.length; job.done = Math.min(job.total, Math.floor(Math.max(0, job.ticks - 3) / 2));
+					job.endpoints = mockScanEndpoints.slice(0, job.done);
+					job.step = job.phase === 'ports' ? 'Порты · проверка UDP' : (job.phase === 'tunnels' ? 'Туннели · handshake и TUN ping' : 'Скорость · измерение лучших узлов');
+					job.log_tail.push('[' + new Date().toLocaleTimeString() + '] ' + job.step + ' · ' + job.done + '/' + job.total);
+					if (job.done >= job.total) {
+						job.state = 'done'; job.progress = 100;
+						var workingEps = mockScanEndpoints.filter(function(e) { return !e.torn; });
+						var tornEps = mockScanEndpoints.filter(function(e) { return !!e.torn; });
+						job.result = { ok: true, proto: (job.params && job.params.proto) || 'awg', total: mockScanEndpoints.length, working_count: workingEps.length, best: workingEps[0] ? workingEps[0].endpoint : null, picks: workingEps.slice(0, 2), working: workingEps, torn: tornEps };
+					}
+				} else {
+					job.total = 100; job.done = Math.min(100, job.ticks * 8); job.progress = job.done;
+					job.phase = job.done < 35 ? 'download' : (job.done < 75 ? 'probe' : 'finish');
+					job.step = job.op === 'warpscout-install' ? 'Скачивание и проверка бинарника' : (job.op === 'warpscout-register' ? 'Регистрация ключей Cloudflare API' : 'Проверка кандидатов');
+					job.log_tail.push(job.step + ' · ' + job.done + '%');
+					if (job.done >= 100) {
+						job.state = 'done';
+						if (job.op === 'warpscout-find-junk') job.result = { ok: true, command: './warpscout scan -proto awg -jc 4 -jmin 12 -jmax 64', jc: 4, jmin: 12, jmax: 64, i1: '', working: 97, total: 100 };
+						else if (job.op === 'warpscout-find-sni') job.result = { ok: true, command: './warpscout scan -proto masque -masque-sni www.apple.com', proto: (job.params && job.params.proto) || 'masque', masque_sni: 'www.apple.com', working: 12, total: 14 };
+						else if (job.op === 'warpscout-probe') job.result = { ok: true, endpoint: (job.params && job.params.endpoint) || '162.159.192.7:2408', exit_ip: '162.159.192.7', country: 'DE', city: 'Frankfurt', asn_org: 'AS13335 Cloudflare', check_url_ms: 38, check_url_status: 204, error: '' };
+						else job.result = { ok: true };
+					}
+				}
+				job.log_tail = job.log_tail.slice(-12);
+			}
+			function mockStartVpnJob(op, params) {
+				var existing = Object.keys(mockVpnJobs).map(function(k) { return mockVpnJobs[k]; }).filter(function(j) { return j.op === op && j.state === 'running'; })[0];
+				if (existing) return { ok: true, job_id: existing.job_id, op: op, state: 'running', already_running: true };
+				var id = 'vpnjob_' + (++mockVpnJobSeq);
+				var job = mockVpnJobs[id] = { ok: true, job_id: id, op: op, params: params || {}, state: 'running', pid: 4100 + mockVpnJobSeq, phase: 'init', done: 0, total: 100, progress: 0, step: 'Подготовка', log_tail: [], endpoints: [], result: null, error: null, started_at: Math.floor(Date.now() / 1000), updated_at: Math.floor(Date.now() / 1000), ticks: 0 };
+				job.timer = setInterval(function() { mockVpnJobStatus(job); if (job.state !== 'running') clearInterval(job.timer); }, 350);
+				return { ok: true, job_id: id, op: op, state: 'running', already_running: false };
+			}
+
 			return {
 				call: function(method, args) {
 					args = args || [];
@@ -2718,6 +2833,87 @@
 							message: 'Пересылка ' + fSrc + ' → ' + fDest + (fEn ? ' разрешена' : ' запрещена') + ' (preview)'
 						});
 					}
+					if (method === 'getVpnData') return Promise.resolve(mockVpnData());
+					if (method === 'warpscoutStatus') return Promise.resolve(mockWarpStatus());
+					if (method === 'vpnGenKeypair') {
+						var keyProto = String(args[0] || 'wireguard');
+						return Promise.resolve({ ok: true, private_key: 'PreviewPrivateKey' + (keyProto === 'amneziawg' ? 'AWG' : 'WG') + '8d2k4p9x=', public_key: 'PreviewPublicKey' + (keyProto === 'amneziawg' ? 'AWG' : 'WG') + '3m7q1z6c=', preshared_key: 'PreviewPresharedKey8v4n2b7x=' });
+					}
+					if (method === 'vpnParseConf') {
+						var rawConf = String(args[0] || '');
+						function confValue(section, key) {
+							var re = new RegExp('\\[' + section + '\\][\\s\\S]*?^\\s*' + key + '\\s*=\\s*([^\\n]+)', 'im');
+							var m = rawConf.match(re); return m ? m[1].trim() : '';
+						}
+						var parsedAwg = {};
+						['Jc', 'Jmin', 'Jmax', 'S1', 'S2', 'S3', 'S4', 'H1', 'H2', 'H3', 'H4', 'I1', 'I2', 'I3', 'I4', 'I5'].forEach(function(k) { var v = confValue('Interface', k); if (v) parsedAwg[k.toLowerCase()] = v; });
+						var ep = confValue('Peer', 'Endpoint').split(':');
+						return Promise.resolve({ ok: true, proto: Object.keys(parsedAwg).length ? 'amneziawg' : 'wireguard', is_awg31: /ContentPaddingAddition/i.test(rawConf), interface: { addresses: confValue('Interface', 'Address').split(/[\s,]+/).filter(Boolean), private_key: confValue('Interface', 'PrivateKey'), mtu: Number(confValue('Interface', 'MTU')) || 1420, listen_port: confValue('Interface', 'ListenPort'), dns: confValue('Interface', 'DNS').split(/[\s,]+/).filter(Boolean), table: confValue('Interface', 'Table'), awg: parsedAwg }, peers: [{ public_key: confValue('Peer', 'PublicKey'), preshared_key: confValue('Peer', 'PresharedKey'), endpoint_host: ep.slice(0, -1).join(':'), endpoint_port: Number(ep[ep.length - 1]) || 51820, allowed_ips: confValue('Peer', 'AllowedIPs').split(/[\s,]+/).filter(Boolean), persistent_keepalive: Number(confValue('Peer', 'PersistentKeepalive')) || 25 }] });
+					}
+					if (method === 'vpnExportConf') {
+						var exportIface = mockVpnInterfaces.filter(function(i) { return i.name === args[0]; })[0];
+						if (!exportIface) return Promise.resolve({ ok: false, error: 'Interface not found' });
+						var exportPeer = exportIface.peers[0] || {};
+						return Promise.resolve({ ok: true, name: exportIface.name, proto: exportIface.proto, conf: '[Interface]\nPrivateKey = <hidden-in-preview>\nAddress = ' + (exportIface.addresses || []).join(', ') + '\nMTU = ' + (exportIface.mtu || 1420) + '\n\n[Peer]\nPublicKey = ' + (exportPeer.public_key || '') + '\nEndpoint = ' + (exportPeer.endpoint_host || '') + ':' + (exportPeer.endpoint_port || '') + '\nAllowedIPs = ' + ((exportPeer.allowed_ips || []).join(', ')) + '\nPersistentKeepalive = ' + (exportPeer.persistent_keepalive || 25) + '\n' });
+					}
+					if (method === 'vpnTestInterface') return Promise.resolve({ ok: true, name: args[0], reachable: true, delay_ms: 28 + Math.round(Math.random() * 30), exit_ip: '162.159.192.7', country: 'DE', city: 'Frankfurt', asn_org: 'AS13335 Cloudflare', error: null });
+					if (method === 'vpnSaveInterface') {
+						var saveIface = args[0] || {};
+						var saveIdx = mockVpnInterfaces.findIndex(function(i) { return i.name === (saveIface.original_name || saveIface.name); });
+						var saved = Object.assign(saveIdx >= 0 ? mockVpnInterfaces[saveIdx] : {}, saveIface, { device: saveIface.device || saveIface.name, kind: 'vpn', up: saveIdx >= 0 ? mockVpnInterfaces[saveIdx].up : true, disabled: false, private_key_set: !!(saveIface.private_key || saveIface.private_key_set), rx_bytes: saveIdx >= 0 ? mockVpnInterfaces[saveIdx].rx_bytes : 0, tx_bytes: saveIdx >= 0 ? mockVpnInterfaces[saveIdx].tx_bytes : 0, rx_bps: 0, tx_bps: 0, handshake_ok: false, peer_count: (saveIface.peers || []).length, active_peers: 0, ip4table: saveIface.route_mode === 'isolated' ? '122' : '' });
+						delete saved.original_name; delete saved.addresses_text;
+						if (saveIdx >= 0) mockVpnInterfaces[saveIdx] = saved; else mockVpnInterfaces.push(saved);
+						return Promise.resolve({ ok: true, name: saved.name, ip4table: saved.ip4table, firewall_zone: saved.firewall_zone, warnings: saved.proto === 'amneziawg' ? [] : [] });
+					}
+					if (method === 'vpnDeleteInterface') {
+						var delName = String(args[0] || ''); mockVpnInterfaces = mockVpnInterfaces.filter(function(i) { return i.name !== delName; });
+						return Promise.resolve({ ok: true, name: delName, removed_rules: args[1] ? 2 : 0 });
+					}
+					if (method === 'vpnControlInterface') {
+						var ctlName = String(args[0] || ''); var ctlAction = String(args[1] || '');
+						var ctlIface = mockVpnInterfaces.filter(function(i) { return i.name === ctlName; })[0];
+						if (!ctlIface) return Promise.resolve({ ok: false, error: 'Interface not found' });
+						if (ctlAction === 'up' || ctlAction === 'restart') ctlIface.up = true;
+						if (ctlAction === 'down') { ctlIface.up = false; ctlIface.handshake_ok = false; }
+						return Promise.resolve({ ok: true, name: ctlName, action: ctlAction, up: ctlIface.up });
+					}
+					if (method === 'vpnStartJob') return Promise.resolve(mockStartVpnJob(String(args[0] || ''), args[1] || {}));
+					if (method === 'vpnGetJobStatus') {
+						var statusJob = mockVpnJobs[String(args[0] || '')];
+						if (!statusJob) return Promise.resolve({ ok: false, error: 'Job not found' });
+						var statusCopy = Object.assign({}, statusJob); delete statusCopy.timer;
+						statusCopy.log_tail = (statusJob.log_tail || []).slice(); statusCopy.endpoints = JSON.parse(JSON.stringify(statusJob.endpoints || []));
+						return Promise.resolve(statusCopy);
+					}
+					if (method === 'vpnCancelJob') {
+						var cancelJob = mockVpnJobs[String(args[0] || '')];
+						if (!cancelJob) return Promise.resolve({ ok: false, error: 'Job not found' });
+						cancelJob.state = 'cancelled'; cancelJob.step = 'Остановлено пользователем'; cancelJob.result = cancelJob.op === 'warpscout-find-junk' ? { ok: true, best: { gen_i1: 'dns', jc: 3, jmin: 10, jmax: 40 } } : { ok: true, cancelled: true };
+						if (cancelJob.timer) clearInterval(cancelJob.timer);
+						return Promise.resolve({ ok: true, job_id: cancelJob.job_id, signaled: true });
+					}
+					if (method === 'warpscoutGenerateConf') {
+						var gen = args[0] || {}; var genFormat = gen.format || 'native';
+						var genContent = ''; var genName = 'warp-' + String(gen.endpoint || 'endpoint').replace(/[^a-zA-Z0-9_.-]/g, '_');
+						if (genFormat === 'native' || genFormat === 'usque') {
+							genContent = gen.proto && gen.proto.indexOf('masque') === 0 ? JSON.stringify({ address: ['172.16.0.2/32'], private_key: 'PreviewWarpPrivateKey=', masque: { sni: gen.masque_sni || 'cloudflare.com', transport: gen.proto } }, null, 2) : '[Interface]\nPrivateKey = PreviewWarpPrivateKey=\nAddress = 172.16.0.2/32\nMTU = ' + (gen.mtu || 1280) + '\nDNS = ' + (gen.no_dns ? '' : (gen.dns || '1.1.1.1')) + (gen.table_off ? '\nTable = off' : '') + '\n\n[Peer]\nPublicKey = bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=\nEndpoint = ' + (gen.endpoint || '162.159.192.7:2408') + '\nAllowedIPs = 0.0.0.0/0, ::/0\nPersistentKeepalive = 25\n';
+							genName += gen.proto && gen.proto.indexOf('masque') === 0 ? '.json' : '.conf';
+						} else if (genFormat === 'mihomo') {
+							genContent = 'proxies:\n  - name: WARP Scout\n    type: wireguard\n    server: ' + String(gen.endpoint || '').replace(/:\d+$/, '') + '\n    port: 2408\n    ip: 172.16.0.2\n    private-key: PreviewWarpPrivateKey=\n    udp: true\n'; genName += '.yaml';
+						} else {
+							genContent = JSON.stringify({ outbounds: [{ type: 'wireguard', tag: 'warp-scout', server: String(gen.endpoint || '').replace(/:\d+$/, ''), server_port: 2408, local_address: ['172.16.0.2/32'], private_key: 'PreviewWarpPrivateKey=', peer_public_key: 'bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=', mtu: Number(gen.mtu) || 1280 }] }, null, 2); genName += '.json';
+						}
+						return Promise.resolve({ ok: true, format: genFormat, filename: genName, content: genContent, run_cmd_hint: 'warpscout probe --config ' + genName, outbound_json: { type: 'wireguard', tag: 'warp-scout', server: String(gen.endpoint || '').replace(/:\d+$/, ''), server_port: 2408 }, secondary_outbound_json: null });
+					}
+					if (method === 'warpscoutCreateInterface') {
+						var createParams = args[0] || {}; var createName = String(createParams.name || 'awg_warp2');
+						var created = { name: createName, device: createName, proto: createParams.proto || 'awg', kind: 'vpn', managed_by_obs: true, up: true, disabled: false, addresses: ['172.16.0.2/32'], mtu: createParams.mtu || 1280, private_key_set: true, ip4table: createParams.route_mode === 'isolated' ? '123' : '', firewall_zone: createParams.firewall_zone || 'obs_vpn', route_mode: createParams.route_mode || 'isolated', rx_bytes: 0, tx_bytes: 0, rx_bps: 0, tx_bps: 0, latest_handshake_sec: 8, handshake_ok: true, peer_count: 1, active_peers: 1, proxy_outbound_id: createParams.add_proxy_outbound ? 'iface_' + createName : '', peers: [{ description: 'WARP Scout', public_key: 'bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=', endpoint_host: String(createParams.endpoint || '').replace(/:\d+$/, ''), endpoint_port: 2408, allowed_ips: ['0.0.0.0/0'], latest_handshake_sec: 8, active: true, transfer_rx: 0, transfer_tx: 0 }] };
+						mockVpnInterfaces = mockVpnInterfaces.filter(function(i) { return i.name !== createName; }); mockVpnInterfaces.push(created);
+						return Promise.resolve({ ok: true, name: createName, outer_name: createParams.outer_name || '', ip4table: created.ip4table, proxy_outbound_id: created.proxy_outbound_id, warnings: [] });
+					}
+					if (method === 'warpscoutDeleteAccount') { mockWarpAccount = { exists: false, path: '/etc/observatory/warpscout-account.json', has_wg: false, has_masque: false, has_outer: false }; return Promise.resolve({ ok: true }); }
+					if (method === 'getSystemPackages') return Promise.resolve({ ok: true, packages: [{ name: 'kmod-wireguard', installed: true }, { name: 'wireguard-tools', installed: true }, { name: 'kmod-amneziawg', installed: true }, { name: 'amneziawg-tools', installed: true }, { name: 'openvpn-openssl', installed: true }] });
+					if (method === 'installSystemPackages') return Promise.resolve({ ok: true, packages: args[0] || [], message: 'Пакеты установлены (preview)' });
 					return Promise.reject(new Error('Unknown RPC method: ' + method));
 				}
 			};
@@ -3849,6 +4045,7 @@
 
 		var LuciModuleCache = {
 			baseclass: Promise.resolve(LuciBaseclassShim),
+			dom: Promise.resolve(window.L.dom),
 			view: Promise.resolve(LuciViewShim),
 			rpc: Promise.resolve(LuciRpcShim),
 			ui: Promise.resolve(LuciUiShim)

@@ -136,6 +136,23 @@ var ICON_NODES = {
 	copy: [
 		['rect', { x: 9, y: 9, width: 13, height: 13, rx: 2, ry: 2 }],
 		['path', { d: 'M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1' }]
+	],
+	stop: [
+		['rect', { x: 5, y: 5, width: 14, height: 14, rx: 2 }]
+	],
+	vpn: [
+		['rect', { x: 3, y: 10, width: 18, height: 11, rx: 2 }],
+		['path', { d: 'M7 10V7a5 5 0 0 1 10 0v3M12 14v3' }]
+	],
+	key: [
+		['circle', { cx: 8, cy: 15, r: 4 }],
+		['path', { d: 'm11 12 9-9m-4 4 3 3m-6 0 3 3' }]
+	],
+	radar: [
+		['circle', { cx: 12, cy: 12, r: 9 }],
+		['circle', { cx: 12, cy: 12, r: 5 }],
+		['circle', { cx: 12, cy: 12, r: 1 }],
+		['path', { d: 'M12 12 19 5M12 3v2M3 12h2' }]
 	]
 };
 

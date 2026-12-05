@@ -22,6 +22,12 @@ endef
 define Package/luci-app-observatory/postinst
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT}" ] && exit 0
+if [ -f /usr/libexec/observatory_vpn_worker.uc ]; then
+	chmod 0755 /usr/libexec/observatory_vpn_worker.uc 2>/dev/null || true
+fi
+if [ -f /usr/libexec/observatory_qos.uc ]; then
+	chmod 0755 /usr/libexec/observatory_qos.uc 2>/dev/null || true
+fi
 if [ -w /proc/sys/net/netfilter/nf_conntrack_acct ]; then
 	echo 1 > /proc/sys/net/netfilter/nf_conntrack_acct 2>/dev/null || true
 fi
@@ -63,6 +69,7 @@ rm -f \
 	/etc/dnsmasq.d/observatory_block.conf \
 	/tmp/luci-indexcache* \
 	/tmp/luci-modulecache/* 2>/dev/null || true
+rm -rf /tmp/observatory_vpn* 2>/dev/null || true
 /etc/init.d/rpcd restart >/dev/null 2>&1 || true
 /etc/init.d/uhttpd restart >/dev/null 2>&1 || true
 /etc/init.d/dnsmasq restart >/dev/null 2>&1 || true

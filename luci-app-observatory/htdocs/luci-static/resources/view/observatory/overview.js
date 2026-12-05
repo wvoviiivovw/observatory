@@ -17,6 +17,7 @@
 'require observatory.tab_firewall as tab_firewall';
 'require observatory.tab_limits as tab_limits';
 'require observatory.tab_proxy as tab_proxy';
+'require observatory.tab_vpn as tab_vpn';
 'require observatory.tab_settings as tab_settings';
 'require observatory.icons as icons';
 
@@ -218,7 +219,7 @@ var smStore = store.createStore({
 			shortcutsModalOpen: false,
 			lastError: initData && initData.error ? initData.error : null,
 			lastUpdatedMs: 0,
-			activeTab: 'dashboard', // dashboard | topology | clients | connections | proxy | dns | firewall | settings
+			activeTab: 'dashboard', // dashboard | topology | clients | connections | proxy | vpn | dns | firewall | settings
 			topoMode: (savedTopoLayout === 'flows' ? 'graph' : 'map'), // map | graph | sankey
 			topoLayout: savedTopoLayout, // hier | radial | flows
 			graphGrouping: 'domain', // domain | ip | service
@@ -375,6 +376,15 @@ var smStore = store.createStore({
 			proxyLogsPaused: false,
 			proxyLogsSearch: '',
 			proxyExpandedConns: {},
+			vpnData: null,
+			vpnLoading: false,
+			vpnError: null,
+			vpnSubTab: 'interfaces',
+			vpnExpandedPeers: {},
+			vpnTestResults: {},
+			vpnBusy: {},
+			warpscoutStatus: null,
+			warpscoutJobs: {},
 			settingsFocusPackages: false,
 			sysPackagesData: null,
 			sysPackagesLoading: false,
@@ -1437,6 +1447,7 @@ var tabsDef = [
 			{ id: 'clients', label: 'Клиенты', badge: tabClientsNumEl },
 			{ id: 'connections', label: 'Соединения', badge: tabConnsNumEl },
 			{ id: 'proxy', label: 'Proxy' },
+			{ id: 'vpn', label: 'VPN' },
 			{ id: 'dns', label: 'DNS' },
 			{ id: 'firewall', label: 'Фаервол и QoS' },
 			{ id: 'settings', label: 'Настройки' }
@@ -1595,7 +1606,7 @@ function buildShortcutKbdGroup(keys) {
 var shortcutRowsDef = [
 			{ keys: ['/'], desc: 'Открыть / сфокусироваться на поиске по всем вкладкам' },
 			{ keys: ['Space'], desc: 'Пауза / продолжение live-обновления данных' },
-			{ keys: ['1', '8'], desc: 'Переключение вкладок (1: Обзор … 8: Настройки)' },
+			{ keys: ['1', '9'], desc: 'Переключение вкладок (1: Обзор … 9: Настройки)' },
 			{ keys: ['r'], desc: 'Принудительное обновление текущей вкладки' },
 			{ keys: ['Esc'], desc: 'Закрыть окно справки, поповер, карточку клиента или поиск' },
 			{ keys: ['?'], desc: 'Показать / скрыть окно горячих клавиш' }
@@ -1739,6 +1750,7 @@ root.appendChild(shortcutBackdropEl);
 		var modLimits = tab_limits.create(ctx);
 		var modFirewall = tab_firewall.create(ctx);
 		var modProxy = tab_proxy.create(ctx);
+		var modVpn = tab_vpn.create(ctx);
 		var modSettings = tab_settings.create(ctx);
 
 		ctx.graphCtrl = modTopology.graphCtrl;
@@ -1763,6 +1775,8 @@ root.appendChild(shortcutBackdropEl);
 		ctx.prefillBlockDomain = modCtxBar.prefillBlockDomain;
 		ctx.fetchHistory = modDashboard.fetchHistory;
 		ctx.fetchProxyData = modProxy.fetchProxyData;
+		ctx.fetchVpnData = modVpn.fetchVpnData;
+		ctx.fetchWarpscoutStatus = modVpn.fetchWarpscoutStatus;
 		ctx.matchesFilters = modCtxBar.matchesFilters;
 		ctx.openEntityDrawer = modDrawer.openEntityDrawer;
 		ctx.persistCharts = persistCharts;
@@ -1822,7 +1836,9 @@ root.appendChild(shortcutBackdropEl);
 		ctx.buildClientsTab = modClients.buildClientsTab;
 		ctx.buildConnectionsTab = modConnections.buildConnectionsTab;
 		ctx.buildProxyTab = modProxy.buildProxyTab;
+		ctx.buildVpnTab = modVpn.buildVpnTab;
 		ctx.updateProxyInPlace = modProxy.updateProxyInPlace;
+		ctx.updateVpnInPlace = modVpn.updateVpnInPlace;
 		ctx.updateProxyLiveInPlace = modProxy.updateProxyLiveInPlace;
 		ctx.drawProxyLiveChartFrame = modProxy.drawProxyLiveChartFrame;
 		ctx.getProxyAnimPhase = getProxyAnimPhase;
@@ -2584,6 +2600,10 @@ function switchTab(tabId) {
 				startProxyLivePoller(true);
 				syncChartAnimLoop();
 			}
+			if (normTab === 'vpn') {
+				ctx.fetchVpnData(true);
+				ctx.fetchWarpscoutStatus(false);
+			}
 			if ((normTab === 'connections' || normTab === 'topology' || normTab === 'clients') && state.snapshot && !lastSnapshotHadSockets && !state.paused)
 				setTimeout(function() { pollOnce(true); }, 10);
 			if (normTab === 'topology' && state.snapshot && !lastSnapshotHadTopology && !state.paused)
@@ -2802,6 +2822,10 @@ function refreshCurrentTabDataOnly(opts) {
 				ctx.fetchProxyData(false);
 				return;
 			}
+			if (state.activeTab === 'vpn') {
+				ctx.fetchVpnData(false);
+				return;
+			}
 			renderTab({ background: true });
 		}
 
@@ -2881,6 +2905,8 @@ function renderTab(opts) {
 				contentEl.appendChild(ctx.buildConnectionsTab());
 			else if (state.activeTab === 'proxy')
 				contentEl.appendChild(ctx.buildProxyTab(state.proxyData));
+			else if (state.activeTab === 'vpn')
+				contentEl.appendChild(ctx.buildVpnTab());
 			else if (state.activeTab === 'dns')
 				contentEl.appendChild(ctx.buildDnsTab());
 			else if (state.activeTab === 'firewall' || state.activeTab === 'limits')
@@ -3880,6 +3906,7 @@ refreshBtn.addEventListener('click', function() {
 			if (state.activeTab === 'limits') fetchLimits();
 			if (state.activeTab === 'dashboard') ctx.fetchHistory(true);
 			if (state.activeTab === 'proxy') ctx.fetchProxyData(true);
+			if (state.activeTab === 'vpn') { ctx.fetchVpnData(true); ctx.fetchWarpscoutStatus(true); }
 			fetchAlertsIfNeeded(true);
 			pollOnce(true, true);
 		});
@@ -3918,9 +3945,10 @@ var shortcutTabByDigit = {
 			'3': 'clients',
 			'4': 'connections',
 			'5': 'proxy',
-			'6': 'dns',
-			'7': 'firewall',
-			'8': 'settings'
+			'6': 'vpn',
+			'7': 'dns',
+			'8': 'firewall',
+			'9': 'settings'
 		};
 
 function onDocKeyDown(ev) {
