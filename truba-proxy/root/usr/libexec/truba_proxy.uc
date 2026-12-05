@@ -140,6 +140,61 @@ function detect_openwrt_arch() {
 	return '';
 }
 
+function read_json_file(path) {
+	let s = null;
+	try { s = fs.readfile(path); } catch (e) { s = null; }
+	if (!s)
+		return null;
+	let j = null;
+	try { j = json(s); } catch (e) { j = null; }
+	return j;
+}
+
+function write_engine_json(path, obj) {
+	let tmp = path + '.tmp';
+	try {
+		fs.writefile(tmp, sprintf('%J\n', obj));
+		return fs.rename(tmp, path) == true;
+	} catch (e) {
+		return false;
+	}
+}
+
+function read_valid_raw_meta(bin) {
+	let meta = read_json_file(ENGINE_RAW_META_PATH);
+	if (type(meta) != 'object' || meta.path != bin)
+		return null;
+	let st = fs.stat(bin);
+	if (!st || int(meta.size || 0) != int(st.size || 0) || int(meta.mtime || 0) != int(st.mtime || 0))
+		return null;
+	return meta;
+}
+
+function engine_version_output(bin) {
+	let st = fs.stat(bin);
+	if (!st)
+		return '';
+	let cached = read_json_file(ENGINE_VERSION_CACHE_PATH);
+	if (type(cached) == 'object' && cached.path == bin &&
+		int(cached.size || 0) == int(st.size || 0) && int(cached.mtime || 0) == int(st.mtime || 0) &&
+		type(cached.output) == 'string' && cached.output != '')
+		return cached.output;
+
+	// UPX binaries unpack into RAM on every exec, so cache the version output
+	// and only run the binary again when its size/mtime changes.
+	let out = run_cmd(sh_quote(bin) + ' version 2>&1') || '';
+	if (trim(out) != '') {
+		ensure_dir('/etc/truba_proxy');
+		write_engine_json(ENGINE_VERSION_CACHE_PATH, {
+			path: bin,
+			size: int(st.size || 0),
+			mtime: int(st.mtime || 0),
+			output: out
+		});
+	}
+	return out;
+}
+
 function detect_engine() {
 	let r = { found: false, path: null, version: null, version_family: null, engine_variant: null, tags: [], features: {} };
 	let bin = find_singbox();
@@ -341,16 +396,6 @@ function copy_file_atomic(src, dst) {
 	if (data == null)
 		return false;
 	return write_if_changed(dst, data) != null;
-}
-
-function read_json_file(path) {
-	let s = null;
-	try { s = fs.readfile(path); } catch (e) { s = null; }
-	if (!s)
-		return null;
-	let j = null;
-	try { j = json(s); } catch (e) { j = null; }
-	return j;
 }
 
 function active_dnsmasq_dirs() {
@@ -3221,51 +3266,6 @@ function verify_asset_sha256(path, digest) {
 	let out = trim(run_cmd('sha256sum ' + sh_quote(path) + ' 2>/dev/null') || '');
 	let got = lc(split(out, ' ')[0] || '');
 	return got != '' && got == expected;
-}
-
-function write_engine_json(path, obj) {
-	let tmp = path + '.tmp';
-	try {
-		fs.writefile(tmp, sprintf('%J\n', obj));
-		return fs.rename(tmp, path) == true;
-	} catch (e) {
-		return false;
-	}
-}
-
-function read_valid_raw_meta(bin) {
-	let meta = read_json_file(ENGINE_RAW_META_PATH);
-	if (type(meta) != 'object' || meta.path != bin)
-		return null;
-	let st = fs.stat(bin);
-	if (!st || int(meta.size || 0) != int(st.size || 0) || int(meta.mtime || 0) != int(st.mtime || 0))
-		return null;
-	return meta;
-}
-
-function engine_version_output(bin) {
-	let st = fs.stat(bin);
-	if (!st)
-		return '';
-	let cached = read_json_file(ENGINE_VERSION_CACHE_PATH);
-	if (type(cached) == 'object' && cached.path == bin &&
-		int(cached.size || 0) == int(st.size || 0) && int(cached.mtime || 0) == int(st.mtime || 0) &&
-		type(cached.output) == 'string' && cached.output != '')
-		return cached.output;
-
-	// UPX binaries unpack into RAM on every exec, so cache the version output
-	// and only run the binary again when its size/mtime changes.
-	let out = run_cmd(sh_quote(bin) + ' version 2>&1') || '';
-	if (trim(out) != '') {
-		ensure_dir('/etc/truba_proxy');
-		write_engine_json(ENGINE_VERSION_CACHE_PATH, {
-			path: bin,
-			size: int(st.size || 0),
-			mtime: int(st.mtime || 0),
-			output: out
-		});
-	}
-	return out;
 }
 
 function backup_engine_binary(bin) {

@@ -457,7 +457,27 @@ ubus call luci.observatory warpscoutStatus | ucode -e 'import { stdin } from "fs
 ubus call luci.observatory vpnParseConf '{"raw":"[Interface]\nPrivateKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\nAddress = 172.16.0.2/32\nJc = 6\nJmin = 10\nJmax = 50\nI1 = <r 2>\nContentPaddingAddition = 16-128\n[Peer]\nPublicKey = BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=\nEndpoint = 162.159.192.1:2408\nAllowedIPs = 0.0.0.0/0\n"}' | ucode -e 'import { stdin } from "fs"; let d = json(stdin.read("all")); if (!d || !d.ok || d.proto != "amneziawg" || !d.is_awg31) exit(1); print(sprintf("parseConf ok=%s proto=%s awg31=%s peers=%d\n", d.ok, d.proto, d.is_awg31, length(d.peers || [])));'
 
 echo "--- 4. luci.truba_proxy getStatus & checkConflicts ---"
-ubus call luci.truba_proxy getStatus | ucode -e 'import { stdin } from "fs"; let d = json(stdin.read("all")); print(sprintf("ok=%s mode=%s engine_found=%s conflicts=%d\n", d.ok, d.mode, d.engine && d.engine.found, length(d.conflicts || [])));'
+TEST_ENGINE_FOUND=0
+for b in /usr/bin/sing-box-extended /usr/bin/podkop-engine /usr/bin/sing-box /usr/sbin/sing-box /opt/bin/sing-box /opt/sing-box/sing-box; do
+	[ -x "$b" ] || continue
+	TEST_ENGINE_FOUND=1
+	break
+done
+TEST_ENGINE_CREATED=0
+if [ "$TEST_ENGINE_FOUND" = "0" ]; then
+	mkdir -p /opt/bin
+	printf '%s\n' '#!/bin/sh' 'if [ "${1:-}" = "version" ]; then printf "%s\n" "sing-box version 1.14.0" "Tags: with_gvisor,with_utls,with_wireguard"; else exit 1; fi' > /opt/bin/sing-box
+	chmod 755 /opt/bin/sing-box
+	TEST_ENGINE_CREATED=1
+fi
+cleanup_test_engine() {
+	[ "$TEST_ENGINE_CREATED" = "1" ] || return 0
+	rm -f /opt/bin/sing-box
+	rmdir /opt/bin 2>/dev/null || true
+}
+trap cleanup_test_engine EXIT
+ucode /usr/libexec/truba_proxy.uc status | ucode -e 'import { stdin } from "fs"; let d = json(stdin.read("all")); if (!d || !d.ok || type(d.engine) != "object" || type(d.conflicts) != "array") exit(1); print(sprintf("cli ok=%s mode=%s engine_found=%s conflicts=%d\n", d.ok, d.mode, d.engine.found, length(d.conflicts)));'
+ubus call luci.truba_proxy getStatus | ucode -e 'import { stdin } from "fs"; let d = json(stdin.read("all")); if (!d || !d.ok || type(d.engine) != "object" || type(d.conflicts) != "array") exit(1); print(sprintf("rpc ok=%s mode=%s engine_found=%s conflicts=%d\n", d.ok, d.mode, d.engine.found, length(d.conflicts)));'
 ubus call luci.truba_proxy checkConflicts
 
 echo "--- 5. observatory_d :9095/api/health ---"

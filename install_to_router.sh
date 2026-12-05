@@ -744,6 +744,16 @@ echo "==> Checking ubus RPC endpoints..."
 ubus -v list luci.observatory </dev/null >/dev/null && echo "    OK: luci.observatory registered" || { echo "ERROR: luci.observatory not registered" >&2; exit 1; }
 if [ "${WITH_TRUBA_PROXY:-1}" = "1" ]; then
 	ubus -v list luci.truba_proxy </dev/null >/dev/null && echo "    OK: luci.truba_proxy registered" || { echo "ERROR: luci.truba_proxy not registered" >&2; exit 1; }
+	TRUBA_STATUS_OUT="$(ubus -t 10 call luci.truba_proxy getStatus </dev/null 2>&1 || true)"
+	case "$TRUBA_STATUS_OUT" in
+		*\"ok\":*true*)
+			echo "    OK: luci.truba_proxy getStatus responded successfully"
+			;;
+		*)
+			echo "ERROR: luci.truba_proxy getStatus failed: ${TRUBA_STATUS_OUT:-empty}" >&2
+			exit 1
+			;;
+	esac
 fi
 
 SNAP_OUT="$(ubus -t 10 call luci.observatory getSnapshot </dev/null 2>&1 || true)"
