@@ -1,7 +1,7 @@
 'use strict';
 
 import * as fs from 'fs';
-import { find_bin, run_cmd, run_cmd_status, sh_quote, read_trimmed, write_if_changed, ensure_dir, stage_file_to_ram, persist_file_from_ram, is_valid_ip, is_valid_ipv4, is_valid_ipv6, is_valid_cidr, is_valid_mac, is_valid_ifname, normalize_ports_spec, normalize_domain_token, normalize_domains_list, expand_mirror_urls } from 'truba_proxy.common';
+import { find_bin, run_cmd, run_cmd_status, sh_quote, read_trimmed, write_if_changed, ensure_dir, stage_file_to_ram, persist_file_from_ram, is_valid_ip, is_valid_ipv4, is_valid_ipv6, is_valid_cidr, is_valid_mac, is_valid_ifname, normalize_ports_spec, normalize_domain_token, normalize_domains_list, expand_mirror_urls, http_fetch_detailed } from 'truba_proxy.common';
 import { parse_proxy_uri } from 'truba_proxy.uri_parser';
 import { as_list, merge_geo_assets, resolve_geo_dir, resolve_persist_geo_dir, resolve_persist_rs_dir, resolve_persist_subs_dir, RAM_GEO_DIR, SUBS_DIR } from 'truba_proxy.config';
 
@@ -507,19 +507,11 @@ function filter_dns_rulesets(tags, ctx) {
 	return out;
 }
 
-function http_get(url, dest) {
-	let tmp = dest + '.dl';
-	let curl = find_bin(['/usr/bin/curl']);
-	let rc = -1;
-	if (curl)
-		rc = run_cmd_status(sh_quote(curl) + ' -fsSL --connect-timeout 6 --max-time 25 --speed-time 10 --speed-limit 512 -A sing-box -o ' + sh_quote(tmp) + ' ' + sh_quote(url) + ' >/dev/null 2>&1');
-	else
-		rc = run_cmd_status('uclient-fetch -q -T 20 -O ' + sh_quote(tmp) + ' ' + sh_quote(url) + ' >/dev/null 2>&1');
-	if (rc != 0) {
-		try { fs.unlink(tmp); } catch (e) {}
-		return false;
-	}
-	return tmp;
+function http_get(url, dest, g, opts) {
+	let o = (type(opts) == 'object') ? opts : {};
+	o.update_proxy = (g && g.geo_update_outbound && g.geo_update_outbound != '' && g.geo_update_outbound != 'direct');
+	let res = http_fetch_detailed(url, dest, o);
+	return res.ok ? res.path : false;
 }
 
 function file_age(path) {
@@ -536,6 +528,27 @@ function is_srs(path) {
 	return h == 'SRS';
 }
 
+function is_real_srs(path, tag) {
+	let st = null;
+	try { st = fs.stat(path); } catch (e) { st = null; }
+	if (!st || st.size <= 32 || !is_srs(path))
+		return false;
+	return !tag || !fs.access(RS_DIR + '/' + tag + '.stub', 'r');
+}
+
+function write_ruleset_meta(tag, meta) {
+	if (!tag)
+		return;
+	write_if_changed(RS_DIR + '/' + tag + '.meta.json', sprintf('%J\n', meta));
+}
+
+function mark_real_ruleset(tag, path, used_url) {
+	let st = null;
+	try { st = fs.stat(path); } catch (e) { st = null; }
+	try { fs.unlink(RS_DIR + '/' + tag + '.stub'); } catch (e) {}
+	write_ruleset_meta(tag, { ok: true, stub: false, url: used_url || '', size: st ? st.size : 0, mtime: time() });
+}
+
 function compile_source_json(ctx, src_json, dest) {
 	let bin = singbox_bin(ctx);
 	if (!bin)
@@ -550,13 +563,16 @@ function compile_source_json(ctx, src_json, dest) {
 }
 
 // Resilient boot: always leave a loadable (possibly empty) rule-set at dest.
-function ensure_empty_ruleset(ctx, tag) {
+function ensure_empty_ruleset(ctx, tag, reason) {
 	let dest = RS_DIR + '/' + tag + '.srs';
 	let src = RS_DIR + '/' + tag + '.json';
+	let stub = RS_DIR + '/' + tag + '.stub';
+	write_if_changed(stub, (reason || 'download_failed') + '\n');
+	write_ruleset_meta(tag, { ok: false, stub: true, error: reason || 'download_failed', mtime: time() });
 	write_if_changed(src, '{"version":3,"rules":[]}\n');
 	if (compile_source_json(ctx, src, dest))
-		return { path: dest, format: 'binary' };
-	return { path: src, format: 'source' };
+		return { path: dest, format: 'binary', stub: true };
+	return { path: src, format: 'source', stub: true };
 }
 
 function list_to_ruleset(text) {
@@ -599,6 +615,20 @@ function list_to_ruleset(text) {
 	return { version: 3, rules: length(keys(r)) ? [r] : [] };
 }
 
+function resolve_ru_direct_ruleset(g, catalog) {
+	let source = (g && g.ru_direct_source) ? g.ru_direct_source : 'auto';
+	let wanted = 'ru_direct';
+	if (source == 'tachyon')
+		wanted = 'tachyon_geosite_ru';
+	else if (source == 'itdoginfo')
+		wanted = 'itdog_russia_outside';
+	else if (source == 'sagernet')
+		wanted = 'sagernet_geosite_ru';
+	if (wanted != 'ru_direct' && catalog && catalog[wanted])
+		return wanted;
+	return 'ru_direct';
+}
+
 function used_ruleset_tags(cfg, ctx) {
 	let tags = {};
 	let g = cfg.global;
@@ -623,8 +653,9 @@ function used_ruleset_tags(cfg, ctx) {
 				tags[gt.rs_tag] = { kind: 'geo_token', file: gt.file, geo_kind: gt.kind, geo_tag: gt.tag, raw: gt.raw };
 		}
 	}
-	if (is_on(g.exclude_ru_default, true) && ctx.catalog.ru_direct)
-		tags[rs_tag_catalog('ru_direct')] = { kind: 'catalog', id: 'ru_direct' };
+	let ru_id = resolve_ru_direct_ruleset(g, ctx.catalog);
+	if (is_on(g.exclude_ru_default, true) && ctx.catalog[ru_id])
+		tags[rs_tag_catalog(ru_id)] = { kind: 'catalog', id: ru_id };
 	return tags;
 }
 
@@ -672,7 +703,7 @@ function prepare_rulesets(cfg, ctx, force, target_id, on_progress, offline_boot)
 			on_progress('Подготовка списков (' + (i + 1) + '/' + total_tags + '): ' + lbl, i, total_tags);
 		}
 		let dest = RS_DIR + '/' + tag + '.srs';
-		let have_srs = (file_age(dest) >= 0 && is_srs(dest));
+		let have_srs = (file_age(dest) >= 0 && is_real_srs(dest, tag));
 		let fresh = (have_srs && file_age(dest) < RS_CACHE_TTL);
 		if (u.kind == 'catalog') {
 			let item = ctx.catalog[u.id];
@@ -680,19 +711,24 @@ function prepare_rulesets(cfg, ctx, force, target_id, on_progress, offline_boot)
 				map[tag] = { path: dest, format: 'binary' };
 				continue;
 			}
-			let urls = expand_mirror_urls(item.url, item.mirror_url, g);
+			let urls = expand_mirror_urls(item.url, item.mirror_url, g, item.alt_urls);
 			let got = false;
+			let used_url = item.url || '';
 			for (let k = 0; k < length(urls) && !got; k++) {
-				let tmp = http_get(urls[k], dest);
+				used_url = urls[k];
+				let tmp = http_get(urls[k], dest, g);
 				if (tmp && is_srs(tmp)) {
 					try { got = fs.rename(tmp, dest) == true; } catch (e) { got = false; }
 				} else if (tmp) {
 					try { fs.unlink(tmp); } catch (e) {}
 				}
 			}
-			if (got)
+			if (got) {
+				mark_real_ruleset(tag, dest, used_url);
 				persist_rs_file(dest, tag + '.srs');
-			if (got || (file_age(dest) >= 0 && is_srs(dest))) {
+				persist_rs_file(RS_DIR + '/' + tag + '.meta.json', tag + '.meta.json');
+			}
+			if (got || (file_age(dest) >= 0 && is_real_srs(dest, tag))) {
 				map[tag] = { path: dest, format: 'binary' };
 				if (!got)
 					push(warnings, 'rule-set ' + u.id + ': download failed, using cached copy');
@@ -713,7 +749,7 @@ function prepare_rulesets(cfg, ctx, force, target_id, on_progress, offline_boot)
 			if (geo_path && fs.access(geo_path, 'r')) {
 				let dat_age = file_age(geo_path);
 				let srs_age = file_age(dest);
-				if (!force && srs_age >= 0 && srs_age <= dat_age && is_srs(dest)) {
+				if (!force && srs_age >= 0 && srs_age <= dat_age && is_real_srs(dest, tag)) {
 					map[tag] = { path: dest, format: 'binary' };
 					continue;
 				}
@@ -723,7 +759,9 @@ function prepare_rulesets(cfg, ctx, force, target_id, on_progress, offline_boot)
 				}
 				if (rc == 0) {
 					if (compile_source_json(ctx, src, dest)) {
+						mark_real_ruleset(tag, dest, '');
 						persist_rs_file(dest, tag + '.srs');
+						persist_rs_file(RS_DIR + '/' + tag + '.meta.json', tag + '.meta.json');
 						map[tag] = { path: dest, format: 'binary' };
 					} else {
 						map[tag] = { path: src, format: 'source' };
@@ -732,8 +770,8 @@ function prepare_rulesets(cfg, ctx, force, target_id, on_progress, offline_boot)
 				}
 			}
 			if (!done) {
-				push(warnings, 'geo rule ' + (u.raw || tag) + ': file "' + u.file + '" missing or tag export failed, using ' + ((file_age(dest) >= 0 && is_srs(dest)) ? 'cached copy' : 'empty rule-set'));
-				if (file_age(dest) >= 0 && is_srs(dest))
+				push(warnings, 'geo rule ' + (u.raw || tag) + ': file "' + u.file + '" missing or tag export failed, using ' + ((file_age(dest) >= 0 && is_real_srs(dest, tag)) ? 'cached copy' : 'empty rule-set'));
+				if (file_age(dest) >= 0 && is_real_srs(dest, tag))
 					map[tag] = { path: dest, format: 'binary' };
 				else
 					map[tag] = ensure_empty_ruleset(ctx, tag);
@@ -771,19 +809,24 @@ function prepare_rulesets(cfg, ctx, force, target_id, on_progress, offline_boot)
 				map[tag] = { path: dest, format: 'binary' };
 				continue;
 			}
-			let urls = expand_mirror_urls(cr.url, cr.mirror_url, g);
+			let urls = expand_mirror_urls(cr.url, cr.mirror_url, g, cr.alt_urls);
 			let ok = false;
+			let used_url = cr.url || '';
 			for (let k = 0; k < length(urls) && !ok; k++) {
-				let tmp = http_get(urls[k], dest);
+				used_url = urls[k];
+				let tmp = http_get(urls[k], dest, g);
 				if (tmp && is_srs(tmp)) {
 					try { ok = fs.rename(tmp, dest) == true; } catch (e) { ok = false; }
 				} else if (tmp) {
 					try { fs.unlink(tmp); } catch (e) {}
 				}
 			}
-			if (ok)
+			if (ok) {
+				mark_real_ruleset(tag, dest, used_url);
 				persist_rs_file(dest, tag + '.srs');
-			if (ok || (file_age(dest) >= 0 && is_srs(dest)))
+				persist_rs_file(RS_DIR + '/' + tag + '.meta.json', tag + '.meta.json');
+			}
+			if (ok || (file_age(dest) >= 0 && is_real_srs(dest, tag)))
 				map[tag] = { path: dest, format: 'binary' };
 			else {
 				push(warnings, 'custom rule-set ' + u.id + ': download failed');
@@ -806,10 +849,10 @@ function prepare_rulesets(cfg, ctx, force, target_id, on_progress, offline_boot)
 				let have_lp = (file_age(lp) >= 0);
 				let stale = !(have_lp && file_age(lp) < cr_ttl);
 				if ((stale && !(offline_boot == true && (have_lp || have_srs))) || force) {
-					let urls = expand_mirror_urls(cr.url, cr.mirror_url, g);
+					let urls = expand_mirror_urls(cr.url, cr.mirror_url, g, cr.alt_urls);
 					let dl_ok = false;
 					for (let k = 0; k < length(urls) && !dl_ok; k++) {
-						let tmp = http_get(urls[k], lp);
+						let tmp = http_get(urls[k], lp, g);
 						if (tmp) {
 							try { dl_ok = (fs.rename(tmp, lp) == true); } catch (e) { dl_ok = false; }
 						}
@@ -829,7 +872,7 @@ function prepare_rulesets(cfg, ctx, force, target_id, on_progress, offline_boot)
 			if (!force && !list_updated && list_path && fs.access(list_path, 'r')) {
 				let src_age = file_age(list_path);
 				let srs_age = file_age(dest);
-				if (src_age >= 0 && srs_age >= 0 && srs_age <= src_age && is_srs(dest)) {
+				if (src_age >= 0 && srs_age >= 0 && srs_age <= src_age && is_real_srs(dest, tag)) {
 					map[tag] = { path: dest, format: 'binary' };
 					continue;
 				}
@@ -850,7 +893,9 @@ function prepare_rulesets(cfg, ctx, force, target_id, on_progress, offline_boot)
 				let src = RS_DIR + '/' + tag + '.json';
 				write_if_changed(src, sprintf('%J\n', list_to_ruleset(text)));
 				if (compile_source_json(ctx, src, dest)) {
+					mark_real_ruleset(tag, dest, cr.url || '');
 					persist_rs_file(dest, tag + '.srs');
+					persist_rs_file(RS_DIR + '/' + tag + '.meta.json', tag + '.meta.json');
 					map[tag] = { path: dest, format: 'binary' };
 				} else {
 					map[tag] = { path: src, format: 'source' };
@@ -878,7 +923,7 @@ function prepare_rulesets(cfg, ctx, force, target_id, on_progress, offline_boot)
 			if (geo_path && fs.access(geo_path, 'r')) {
 				let dat_age = file_age(geo_path);
 				let srs_age = file_age(dest);
-				if (!force && srs_age >= 0 && srs_age <= dat_age && is_srs(dest)) {
+				if (!force && srs_age >= 0 && srs_age <= dat_age && is_real_srs(dest, tag)) {
 					map[tag] = { path: dest, format: 'binary' };
 					continue;
 				}
@@ -892,7 +937,9 @@ function prepare_rulesets(cfg, ctx, force, target_id, on_progress, offline_boot)
 				}
 				if (rc == 0) {
 					if (compile_source_json(ctx, src, dest)) {
+						mark_real_ruleset(tag, dest, '');
 						persist_rs_file(dest, tag + '.srs');
+						persist_rs_file(RS_DIR + '/' + tag + '.meta.json', tag + '.meta.json');
 						map[tag] = { path: dest, format: 'binary' };
 					} else {
 						map[tag] = { path: src, format: 'source' };
@@ -902,7 +949,7 @@ function prepare_rulesets(cfg, ctx, force, target_id, on_progress, offline_boot)
 			}
 			if (!done) {
 				push(warnings, 'custom rule-set ' + u.id + ': geo export failed, using ' + ((file_age(dest) >= 0) ? 'cached copy' : 'empty rule-set'));
-				if (file_age(dest) >= 0 && is_srs(dest))
+				if (file_age(dest) >= 0 && is_real_srs(dest, tag))
 					map[tag] = { path: dest, format: 'binary' };
 				else
 					map[tag] = ensure_empty_ruleset(ctx, tag);
@@ -1674,8 +1721,9 @@ function build_route_rules(cfg, ctx, ob, W, E, rs_used) {
 			push(dns_proxy_sets, sets_proxy[k]);
 	}
 	// 5. default RU direct
-	if (is_on(g.exclude_ru_default, true) && ctx.catalog.ru_direct) {
-		let tag = rs_tag_catalog('ru_direct');
+	let ru_id = resolve_ru_direct_ruleset(g, ctx.catalog);
+	if (is_on(g.exclude_ru_default, true) && ctx.catalog[ru_id]) {
+		let tag = rs_tag_catalog(ru_id);
 		rs_used[tag] = true;
 		push(rules, with_action({ rule_set: [tag] }, direct_act));
 		push(dns_direct_sets, tag);
@@ -2166,6 +2214,33 @@ function build(cfg, ctx) {
 
 	// inbounds
 	let inbounds = [{ type: 'direct', tag: 'dns-in', listen: '127.0.0.1', listen_port: DNS_PORT }];
+	let update_ref = trim('' + (g.geo_update_outbound || ''));
+	let update_tag = '';
+	if (update_ref != '' && update_ref != 'direct') {
+		if (ob.tags[update_ref]) {
+			update_tag = ob.tags[update_ref];
+		} else {
+			for (let i = 0; i < length(cfg.sections); i++) {
+				if (cfg.sections[i].id == update_ref) {
+					let section_ref = cfg.sections[i].balancer_ref || cfg.sections[i].outbound_ref || '';
+					if (ob.tags[section_ref])
+						update_tag = ob.tags[section_ref];
+					break;
+				}
+			}
+		}
+		if (substr(update_ref, 0, 6) == 'iface:' && update_tag == '') {
+			let dev = substr(update_ref, 6);
+			if (is_valid_ifname(dev)) {
+				update_tag = 'internal_update_iface';
+				push(ob.outbounds, { type: 'direct', tag: update_tag, bind_interface: dev });
+			}
+		}
+		if (update_tag != '')
+			push(inbounds, { type: 'mixed', tag: 'internal-update-in', listen: '127.0.0.1', listen_port: 10809 });
+		else
+			push(W, 'geo_update_outbound "' + update_ref + '" not found/disabled; updates will use direct connection fallback');
+	}
 	if (mode == 'tproxy') {
 		push(inbounds, { type: 'tproxy', tag: 'tproxy-in', listen: v6_effective ? '::' : '0.0.0.0', listen_port: int(g.tproxy_port || 10805) });
 	} else {
@@ -2195,6 +2270,8 @@ function build(cfg, ctx) {
 
 	// rules: DNS inbound must reach hijack-dns before everything else
 	let rules = [{ inbound: ['dns-in'], action: 'hijack-dns' }];
+	if (update_tag != '')
+		push(rules, { inbound: ['internal-update-in'], action: 'route', outbound: update_tag });
 	for (let i = 0; i < length(rr.rules); i++)
 		push(rules, rr.rules[i]);
 
@@ -2269,4 +2346,4 @@ function build(cfg, ctx) {
 	};
 }
 
-export { collect_lan, collect_neighbors, collect_resolv, collect_router_ips, detect_ipv6_available, load_catalog, load_sub_nodes, gather_ctx, list_to_ruleset, parse_geo_token, stage_persistent_assets, resolve_geo_file_path, http_get, is_srs, prepare_rulesets, validate_detour_graph, build };
+export { collect_lan, collect_neighbors, collect_resolv, collect_router_ips, detect_ipv6_available, load_catalog, load_sub_nodes, gather_ctx, list_to_ruleset, parse_geo_token, stage_persistent_assets, resolve_geo_file_path, http_get, is_srs, is_real_srs, write_ruleset_meta, mark_real_ruleset, resolve_ru_direct_ruleset, prepare_rulesets, validate_detour_graph, build };

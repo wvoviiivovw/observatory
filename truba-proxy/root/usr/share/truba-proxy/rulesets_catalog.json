@@ -1,5 +1,43 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
+  "sources": [
+    {
+      "id": "runetfreedom",
+      "title": "RunetFreedom",
+      "repo": "runetfreedom/russia-v2ray-rules-dat",
+      "desc": "Автосборка RU-правил и сервисов (release/sing-box)"
+    },
+    {
+      "id": "itdoginfo",
+      "title": "itdoginfo (allow-domains)",
+      "repo": "itdoginfo/allow-domains",
+      "desc": "Лёгкие списки для РФ и популярных сервисов (main/SRS)"
+    },
+    {
+      "id": "refilter",
+      "title": "Re:filter (1andrevich)",
+      "repo": "1andrevich/Re-filter-lists",
+      "desc": "Фильтрованные домены и IP-суммы для обхода блокировок"
+    },
+    {
+      "id": "tachyon",
+      "title": "Tachyon (Dushnilin)",
+      "repo": "Dushnilin/tachyon-lists",
+      "desc": "Большой каталог сервисов, гео-зон и IP-списков"
+    },
+    {
+      "id": "sagernet",
+      "title": "SagerNet Official",
+      "repo": "SagerNet/sing-geosite",
+      "desc": "Официальные наборы rule-set от команды sing-box"
+    },
+    {
+      "id": "metacubex",
+      "title": "MetaCubeX",
+      "repo": "MetaCubeX/meta-rules-dat",
+      "desc": "Наборы .srs из ветки sing проекта MetaCubeX"
+    }
+  ],
   "categories": [
     {
       "id": "base_ru",
@@ -45,8 +83,12 @@
       "desc": "LAN, loopback, multicast и служебные приватные диапазоны",
       "format": "binary",
       "default_action": "direct",
-      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geoip-private.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geoip-private.srs"
+      "url": "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-private.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/SagerNet/sing-geoip@rule-set/geoip-private.srs",
+      "source": "sagernet",
+      "alt_urls": [
+        "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geoip/private.srs"
+      ]
     },
     {
       "id": "ru_direct",
@@ -55,8 +97,14 @@
       "desc": "Зона .ru, .рф и инфраструктура российских сервисов напрямую",
       "format": "binary",
       "default_action": "direct",
-      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-ru.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-ru.srs"
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-ru-available-only-inside.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/sing-box/rule-set-geosite/geosite-ru-available-only-inside.srs",
+      "source": "runetfreedom",
+      "alt_urls": [
+        "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-category-ru.srs",
+        "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ru.srs",
+        "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-ru.srs"
+      ]
     },
     {
       "id": "ru_blocked",
@@ -65,8 +113,13 @@
       "desc": "Список заблокированных сайтов от itdoginfo (allow-domains)",
       "format": "binary",
       "default_action": "route",
-      "url": "https://raw.githubusercontent.com/itdoginfo/allow-domains/release/sing-box-ruleset/allow-domains.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/itdoginfo/allow-domains@release/sing-box-ruleset/allow-domains.srs"
+      "url": "https://raw.githubusercontent.com/itdoginfo/allow-domains/main/SRS/russia_inside.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/itdoginfo/allow-domains@main/SRS/russia_inside.srs",
+      "source": "itdoginfo",
+      "alt_urls": [
+        "https://github.com/itdoginfo/allow-domains/releases/latest/download/russia_inside.srs",
+        "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-ru-blocked.srs"
+      ]
     },
     {
       "id": "refilter",
@@ -75,8 +128,13 @@
       "desc": "Списки доменов и IP проектов цифровой свободы Re:filter",
       "format": "binary",
       "default_action": "route",
-      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-refilter.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-refilter.srs"
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-refilter.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/sing-box/rule-set-geosite/geosite-refilter.srs",
+      "source": "runetfreedom",
+      "alt_urls": [
+        "https://github.com/1andrevich/Re-filter-lists/releases/latest/download/ruleset-domain-refilter_domains.srs",
+        "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-ru-blocked.srs"
+      ]
     },
     {
       "id": "antifilter_ip",
@@ -85,8 +143,13 @@
       "desc": "Актуальные IP-адреса заблокированных подсетей от Antifilter",
       "format": "binary",
       "default_action": "route",
-      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geoip-antifilter.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geoip-antifilter.srs"
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geoip/geoip-ru-blocked.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/sing-box/rule-set-geoip/geoip-ru-blocked.srs",
+      "source": "runetfreedom",
+      "alt_urls": [
+        "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geoip/geoip-ru-blocked-community.srs",
+        "https://github.com/1andrevich/Re-filter-lists/releases/latest/download/ruleset-ip-refilter_ipsum.srs"
+      ]
     },
     {
       "id": "youtube",
@@ -95,8 +158,13 @@
       "desc": "Видеохостинг YouTube и связанные CDN сервисы Googlevideo",
       "format": "binary",
       "default_action": "route",
-      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-youtube.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-youtube.srs"
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-youtube.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/sing-box/rule-set-geosite/geosite-youtube.srs",
+      "source": "runetfreedom",
+      "alt_urls": [
+        "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-youtube.srs",
+        "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/youtube.srs"
+      ]
     },
     {
       "id": "twitch",
@@ -105,8 +173,13 @@
       "desc": "Стриминговая платформа Twitch и видеопотоки",
       "format": "binary",
       "default_action": "route",
-      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-twitch.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-twitch.srs"
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-twitch.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/sing-box/rule-set-geosite/geosite-twitch.srs",
+      "source": "runetfreedom",
+      "alt_urls": [
+        "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-twitch.srs",
+        "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/twitch.srs"
+      ]
     },
     {
       "id": "netflix",
@@ -115,8 +188,13 @@
       "desc": "Фильмы и сериалы Netflix",
       "format": "binary",
       "default_action": "route",
-      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-netflix.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-netflix.srs"
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-netflix.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/sing-box/rule-set-geosite/geosite-netflix.srs",
+      "source": "runetfreedom",
+      "alt_urls": [
+        "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-netflix.srs",
+        "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/netflix.srs"
+      ]
     },
     {
       "id": "tiktok",
@@ -125,8 +203,13 @@
       "desc": "Видеоплатформа TikTok и ByteDance сервисы",
       "format": "binary",
       "default_action": "route",
-      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-tiktok.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-tiktok.srs"
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-tiktok.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/sing-box/rule-set-geosite/geosite-tiktok.srs",
+      "source": "runetfreedom",
+      "alt_urls": [
+        "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-tiktok.srs",
+        "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/tiktok.srs"
+      ]
     },
     {
       "id": "spotify",
@@ -135,8 +218,13 @@
       "desc": "Музыкальный стриминговый сервис Spotify",
       "format": "binary",
       "default_action": "route",
-      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-spotify.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-spotify.srs"
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-spotify.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/sing-box/rule-set-geosite/geosite-spotify.srs",
+      "source": "runetfreedom",
+      "alt_urls": [
+        "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-spotify.srs",
+        "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/spotify.srs"
+      ]
     },
     {
       "id": "soundcloud",
@@ -145,8 +233,13 @@
       "desc": "Музыкальная платформа SoundCloud",
       "format": "binary",
       "default_action": "route",
-      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-soundcloud.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-soundcloud.srs"
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-soundcloud.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/sing-box/rule-set-geosite/geosite-soundcloud.srs",
+      "source": "runetfreedom",
+      "alt_urls": [
+        "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-soundcloud.srs",
+        "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/soundcloud.srs"
+      ]
     },
     {
       "id": "discord",
@@ -158,8 +251,13 @@
       "suggested_ports": [
         "50000-50100"
       ],
-      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-discord.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-discord.srs"
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-discord.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/sing-box/rule-set-geosite/geosite-discord.srs",
+      "source": "runetfreedom",
+      "alt_urls": [
+        "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-discord.srs",
+        "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/discord.srs"
+      ]
     },
     {
       "id": "telegram",
@@ -168,8 +266,13 @@
       "desc": "Мессенджер Telegram, датацентры и медиасерверы",
       "format": "binary",
       "default_action": "route",
-      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-telegram.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-telegram.srs"
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-telegram.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/sing-box/rule-set-geosite/geosite-telegram.srs",
+      "source": "runetfreedom",
+      "alt_urls": [
+        "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-telegram.srs",
+        "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/telegram.srs"
+      ]
     },
     {
       "id": "instagram",
@@ -178,8 +281,13 @@
       "desc": "Социальная сеть Instagram и CDN медиаданных",
       "format": "binary",
       "default_action": "route",
-      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-instagram.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-instagram.srs"
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-instagram.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/sing-box/rule-set-geosite/geosite-instagram.srs",
+      "source": "runetfreedom",
+      "alt_urls": [
+        "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-instagram.srs",
+        "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/instagram.srs"
+      ]
     },
     {
       "id": "facebook_meta",
@@ -188,8 +296,15 @@
       "desc": "Сервисы Meta, Facebook и связанные CDN",
       "format": "binary",
       "default_action": "route",
-      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-facebook.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-facebook.srs"
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-facebook.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/sing-box/rule-set-geosite/geosite-facebook.srs",
+      "source": "runetfreedom",
+      "alt_urls": [
+        "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-meta.srs",
+        "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/meta.srs",
+        "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-facebook.srs",
+        "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/facebook.srs"
+      ]
     },
     {
       "id": "twitter_x",
@@ -198,8 +313,13 @@
       "desc": "Социальная сеть X / Twitter, t.co и медиа-хостинги",
       "format": "binary",
       "default_action": "route",
-      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-twitter.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-twitter.srs"
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-twitter.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/sing-box/rule-set-geosite/geosite-twitter.srs",
+      "source": "runetfreedom",
+      "alt_urls": [
+        "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-twitter.srs",
+        "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/twitter.srs"
+      ]
     },
     {
       "id": "whatsapp",
@@ -208,8 +328,13 @@
       "desc": "Мессенджер WhatsApp, голосовая связь и передача файлов",
       "format": "binary",
       "default_action": "route",
-      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-whatsapp.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-whatsapp.srs"
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-whatsapp.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/sing-box/rule-set-geosite/geosite-whatsapp.srs",
+      "source": "runetfreedom",
+      "alt_urls": [
+        "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-whatsapp.srs",
+        "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/whatsapp.srs"
+      ]
     },
     {
       "id": "signal",
@@ -218,8 +343,13 @@
       "desc": "Защищённый мессенджер Signal",
       "format": "binary",
       "default_action": "route",
-      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-signal.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-signal.srs"
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-signal.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/sing-box/rule-set-geosite/geosite-signal.srs",
+      "source": "runetfreedom",
+      "alt_urls": [
+        "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-signal.srs",
+        "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/signal.srs"
+      ]
     },
     {
       "id": "reddit",
@@ -228,8 +358,13 @@
       "desc": "Платформа обсуждений Reddit и медиа-серверы",
       "format": "binary",
       "default_action": "route",
-      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-reddit.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-reddit.srs"
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-reddit.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/sing-box/rule-set-geosite/geosite-reddit.srs",
+      "source": "runetfreedom",
+      "alt_urls": [
+        "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-reddit.srs",
+        "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/reddit.srs"
+      ]
     },
     {
       "id": "linkedin",
@@ -238,8 +373,13 @@
       "desc": "Профессиональная социальная сеть LinkedIn",
       "format": "binary",
       "default_action": "route",
-      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-linkedin.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-linkedin.srs"
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-linkedin.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/sing-box/rule-set-geosite/geosite-linkedin.srs",
+      "source": "runetfreedom",
+      "alt_urls": [
+        "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-linkedin.srs",
+        "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/linkedin.srs"
+      ]
     },
     {
       "id": "openai",
@@ -248,8 +388,13 @@
       "desc": "ChatGPT, OpenAI API и платформа разработчиков",
       "format": "binary",
       "default_action": "route",
-      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-openai.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-openai.srs"
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-openai.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/sing-box/rule-set-geosite/geosite-openai.srs",
+      "source": "runetfreedom",
+      "alt_urls": [
+        "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-openai.srs",
+        "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/openai.srs"
+      ]
     },
     {
       "id": "anthropic_claude",
@@ -258,8 +403,13 @@
       "desc": "Веб-интерфейс claude.ai и API Anthropic",
       "format": "binary",
       "default_action": "route",
-      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-anthropic.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-anthropic.srs"
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-anthropic.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/sing-box/rule-set-geosite/geosite-anthropic.srs",
+      "source": "runetfreedom",
+      "alt_urls": [
+        "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-anthropic.srs",
+        "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/anthropic.srs"
+      ]
     },
     {
       "id": "gemini_ai",
@@ -268,8 +418,15 @@
       "desc": "Google Gemini, AI Studio и сопутствующие сервисы",
       "format": "binary",
       "default_action": "route",
-      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-google-gemini.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-google-gemini.srs"
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-google-gemini.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/sing-box/rule-set-geosite/geosite-google-gemini.srs",
+      "source": "runetfreedom",
+      "alt_urls": [
+        "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-google-gemini.srs",
+        "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/google-gemini.srs",
+        "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-google.srs",
+        "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/google.srs"
+      ]
     },
     {
       "id": "github_copilot",
@@ -278,8 +435,15 @@
       "desc": "Кодогенерация, дополнение кода и чат GitHub Copilot",
       "format": "binary",
       "default_action": "route",
-      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-github-copilot.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-github-copilot.srs"
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-github-copilot.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/sing-box/rule-set-geosite/geosite-github-copilot.srs",
+      "source": "runetfreedom",
+      "alt_urls": [
+        "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-github-copilot.srs",
+        "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/github-copilot.srs",
+        "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-github.srs",
+        "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/github.srs"
+      ]
     },
     {
       "id": "cursor_ai",
@@ -288,8 +452,13 @@
       "desc": "Редактор кода Cursor AI и сервисы индексации",
       "format": "binary",
       "default_action": "route",
-      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-cursor.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-cursor.srs"
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-cursor.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/sing-box/rule-set-geosite/geosite-cursor.srs",
+      "source": "runetfreedom",
+      "alt_urls": [
+        "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cursor.srs",
+        "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/cursor.srs"
+      ]
     },
     {
       "id": "jetbrains",
@@ -298,8 +467,13 @@
       "desc": "Экосистема IDE JetBrains, AI Assistant и репозитории плагинов",
       "format": "binary",
       "default_action": "route",
-      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-jetbrains.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-jetbrains.srs"
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-jetbrains.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/sing-box/rule-set-geosite/geosite-jetbrains.srs",
+      "source": "runetfreedom",
+      "alt_urls": [
+        "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-jetbrains.srs",
+        "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/jetbrains.srs"
+      ]
     },
     {
       "id": "docker",
@@ -308,8 +482,13 @@
       "desc": "Docker Hub, реестры образов и загрузка контейнеров",
       "format": "binary",
       "default_action": "route",
-      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-docker.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-docker.srs"
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-docker.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/sing-box/rule-set-geosite/geosite-docker.srs",
+      "source": "runetfreedom",
+      "alt_urls": [
+        "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-docker.srs",
+        "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/docker.srs"
+      ]
     },
     {
       "id": "huggingface",
@@ -318,8 +497,13 @@
       "desc": "Репозитории моделей машинного обучения, датасетов и Spaces",
       "format": "binary",
       "default_action": "route",
-      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-huggingface.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-huggingface.srs"
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-huggingface.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/sing-box/rule-set-geosite/geosite-huggingface.srs",
+      "source": "runetfreedom",
+      "alt_urls": [
+        "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-huggingface.srs",
+        "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/huggingface.srs"
+      ]
     },
     {
       "id": "notion",
@@ -328,8 +512,13 @@
       "desc": "Рабочее пространство Notion и Notion AI",
       "format": "binary",
       "default_action": "route",
-      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-notion.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-notion.srs"
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-notion.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/sing-box/rule-set-geosite/geosite-notion.srs",
+      "source": "runetfreedom",
+      "alt_urls": [
+        "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-notion.srs",
+        "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/notion.srs"
+      ]
     },
     {
       "id": "figma",
@@ -338,8 +527,13 @@
       "desc": "Инструмент совместного дизайна Figma и FigJam",
       "format": "binary",
       "default_action": "route",
-      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-figma.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-figma.srs"
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-figma.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/sing-box/rule-set-geosite/geosite-figma.srs",
+      "source": "runetfreedom",
+      "alt_urls": [
+        "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-figma.srs",
+        "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/figma.srs"
+      ]
     },
     {
       "id": "canva",
@@ -348,8 +542,13 @@
       "desc": "Платформа графического дизайна Canva",
       "format": "binary",
       "default_action": "route",
-      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-canva.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-canva.srs"
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-canva.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/sing-box/rule-set-geosite/geosite-canva.srs",
+      "source": "runetfreedom",
+      "alt_urls": [
+        "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-canva.srs",
+        "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/canva.srs"
+      ]
     },
     {
       "id": "steam",
@@ -358,8 +557,13 @@
       "desc": "Магазин игр Steam, сообщество и серверы загрузки",
       "format": "binary",
       "default_action": "route",
-      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-steam.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-steam.srs"
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-steam.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/sing-box/rule-set-geosite/geosite-steam.srs",
+      "source": "runetfreedom",
+      "alt_urls": [
+        "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-steam.srs",
+        "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/steam.srs"
+      ]
     },
     {
       "id": "playstation",
@@ -368,8 +572,13 @@
       "desc": "Сервисы PlayStation Network (PSN) и PS Store",
       "format": "binary",
       "default_action": "route",
-      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-playstation.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-playstation.srs"
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-playstation.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/sing-box/rule-set-geosite/geosite-playstation.srs",
+      "source": "runetfreedom",
+      "alt_urls": [
+        "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-playstation.srs",
+        "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/playstation.srs"
+      ]
     },
     {
       "id": "xbox",
@@ -378,8 +587,13 @@
       "desc": "Игровая сеть Xbox Live и Microsoft Store Gaming",
       "format": "binary",
       "default_action": "route",
-      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-xbox.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-xbox.srs"
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-xbox.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/sing-box/rule-set-geosite/geosite-xbox.srs",
+      "source": "runetfreedom",
+      "alt_urls": [
+        "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-xbox.srs",
+        "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/xbox.srs"
+      ]
     },
     {
       "id": "nintendo",
@@ -388,8 +602,13 @@
       "desc": "Nintendo eShop и онлайн-сервисы Nintendo",
       "format": "binary",
       "default_action": "route",
-      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-nintendo.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-nintendo.srs"
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-nintendo.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/sing-box/rule-set-geosite/geosite-nintendo.srs",
+      "source": "runetfreedom",
+      "alt_urls": [
+        "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-nintendo.srs",
+        "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/nintendo.srs"
+      ]
     },
     {
       "id": "roblox",
@@ -398,8 +617,13 @@
       "desc": "Игровая метаверс платформа Roblox",
       "format": "binary",
       "default_action": "route",
-      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-roblox.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-roblox.srs"
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-roblox.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/sing-box/rule-set-geosite/geosite-roblox.srs",
+      "source": "runetfreedom",
+      "alt_urls": [
+        "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-roblox.srs",
+        "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/roblox.srs"
+      ]
     },
     {
       "id": "epicgames",
@@ -408,8 +632,13 @@
       "desc": "Epic Games Store, Fortnite и сервисы авторизации Epic Online",
       "format": "binary",
       "default_action": "route",
-      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-epicgames.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-epicgames.srs"
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-epicgames.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/sing-box/rule-set-geosite/geosite-epicgames.srs",
+      "source": "runetfreedom",
+      "alt_urls": [
+        "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-epicgames.srs",
+        "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/epicgames.srs"
+      ]
     },
     {
       "id": "battlenet",
@@ -418,8 +647,13 @@
       "desc": "Игры и сервисы Blizzard Battle.net",
       "format": "binary",
       "default_action": "route",
-      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-battlenet.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-battlenet.srs"
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-battlenet.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/sing-box/rule-set-geosite/geosite-battlenet.srs",
+      "source": "runetfreedom",
+      "alt_urls": [
+        "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-battlenet.srs",
+        "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/battlenet.srs"
+      ]
     },
     {
       "id": "riot",
@@ -428,8 +662,13 @@
       "desc": "Riot Games (League of Legends, Valorant, Riot Client)",
       "format": "binary",
       "default_action": "route",
-      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-riot.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-riot.srs"
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-riot.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/sing-box/rule-set-geosite/geosite-riot.srs",
+      "source": "runetfreedom",
+      "alt_urls": [
+        "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-riot.srs",
+        "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/riot.srs"
+      ]
     },
     {
       "id": "supercell",
@@ -438,8 +677,13 @@
       "desc": "Мобильные игры Supercell (Brawl Stars, Clash of Clans)",
       "format": "binary",
       "default_action": "route",
-      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-supercell.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-supercell.srs"
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-supercell.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/sing-box/rule-set-geosite/geosite-supercell.srs",
+      "source": "runetfreedom",
+      "alt_urls": [
+        "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-supercell.srs",
+        "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/supercell.srs"
+      ]
     },
     {
       "id": "ads_block",
@@ -448,8 +692,13 @@
       "desc": "Баннерные сети, рекламные трекеры и телеметрия (category-ads-all)",
       "format": "binary",
       "default_action": "reject",
-      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-category-ads-all.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-category-ads-all.srs"
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-category-ads-all.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/sing-box/rule-set-geosite/geosite-category-ads-all.srs",
+      "source": "runetfreedom",
+      "alt_urls": [
+        "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ads-all.srs",
+        "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-ads-all.srs"
+      ]
     },
     {
       "id": "torrent_direct",
@@ -458,8 +707,466 @@
       "desc": "P2P и BitTorrent трекеры напрямую в обход прокси (category-bittorrent)",
       "format": "binary",
       "default_action": "direct",
-      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/srs/geosite-category-bittorrent.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/srs/geosite-category-bittorrent.srs"
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-category-bittorrent.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/sing-box/rule-set-geosite/geosite-category-bittorrent.srs",
+      "source": "runetfreedom",
+      "alt_urls": [
+        "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-bittorrent.srs",
+        "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-bittorrent.srs"
+      ]
+    },
+    {
+      "id": "ru_blocked_all",
+      "category": "base_ru",
+      "source": "runetfreedom",
+      "title": "RunetFreedom: Все заблокированные в РФ (полный)",
+      "desc": "Расширенный список всех когда-либо заблокированных доменов в РФ (крупный)",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-ru-blocked-all.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/sing-box/rule-set-geosite/geosite-ru-blocked-all.srs",
+      "alt_urls": [
+        "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-ru-blocked.srs"
+      ]
+    },
+    {
+      "id": "rf_geoip_ru_whitelist",
+      "category": "base_ru",
+      "source": "runetfreedom",
+      "title": "RunetFreedom: Российские IP-подсети (Whitelist)",
+      "desc": "Белый список IP-адресов РФ (мобильные операторы и домашний ШПД) напрямую",
+      "format": "binary",
+      "default_action": "direct",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geoip/geoip-ru-whitelist.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/sing-box/rule-set-geoip/geoip-ru-whitelist.srs",
+      "alt_urls": [
+        "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-ru.srs"
+      ]
+    },
+    {
+      "id": "rf_geoip_telegram",
+      "category": "social",
+      "source": "runetfreedom",
+      "title": "Telegram IP-подсети (RunetFreedom)",
+      "desc": "IP-диапазоны датацентров Telegram (дополнение к доменному списку)",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geoip/geoip-telegram.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/sing-box/rule-set-geoip/geoip-telegram.srs",
+      "alt_urls": [
+        "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-telegram.srs",
+        "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geoip/telegram.srs"
+      ]
+    },
+    {
+      "id": "rf_geoip_cloudflare",
+      "category": "ai_dev",
+      "source": "runetfreedom",
+      "title": "Cloudflare IP-подсети (RunetFreedom)",
+      "desc": "CIDR диапазоны Cloudflare CDN",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geoip/geoip-cloudflare.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/sing-box/rule-set-geoip/geoip-cloudflare.srs",
+      "alt_urls": [
+        "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cloudflare.srs",
+        "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geoip/cloudflare.srs"
+      ]
+    },
+    {
+      "id": "rf_win_spy",
+      "category": "filter",
+      "source": "runetfreedom",
+      "title": "Телеметрия Windows (Win-Spy)",
+      "desc": "Домены телеметрии и сбора статистики Microsoft Windows",
+      "format": "binary",
+      "default_action": "reject",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-win-spy.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/sing-box/rule-set-geosite/geosite-win-spy.srs",
+      "alt_urls": [
+        "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-win-spy.srs"
+      ]
+    },
+    {
+      "id": "refilter_domains",
+      "category": "base_ru",
+      "source": "refilter",
+      "title": "Re:filter Domains (1andrevich)",
+      "desc": "Отфильтрованные домены заблокированных ресурсов из репозитория 1andrevich/Re-filter-lists",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://github.com/1andrevich/Re-filter-lists/releases/latest/download/ruleset-domain-refilter_domains.srs",
+      "mirror_url": "https://ghfast.top/https://github.com/1andrevich/Re-filter-lists/releases/latest/download/ruleset-domain-refilter_domains.srs",
+      "alt_urls": [
+        "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-refilter.srs"
+      ]
+    },
+    {
+      "id": "refilter_ip",
+      "category": "base_ru",
+      "source": "refilter",
+      "title": "Re:filter IP Sum (1andrevich)",
+      "desc": "Агрегированные IP-подсети заблокированных ресурсов (1andrevich/Re-filter-lists)",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://github.com/1andrevich/Re-filter-lists/releases/latest/download/ruleset-ip-refilter_ipsum.srs",
+      "mirror_url": "https://ghfast.top/https://github.com/1andrevich/Re-filter-lists/releases/latest/download/ruleset-ip-refilter_ipsum.srs",
+      "alt_urls": [
+        "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geoip/geoip-refilter.srs"
+      ]
+    },
+    {
+      "id": "itdog_russia_outside",
+      "category": "base_ru",
+      "source": "itdoginfo",
+      "title": "itdoginfo: Российские сервисы (Direct)",
+      "desc": "Список российских ресурсов (russia_outside) для прямого подключения",
+      "format": "binary",
+      "default_action": "direct",
+      "url": "https://raw.githubusercontent.com/itdoginfo/allow-domains/main/SRS/russia_outside.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/itdoginfo/allow-domains@main/SRS/russia_outside.srs",
+      "alt_urls": [
+        "https://github.com/itdoginfo/allow-domains/releases/latest/download/russia_outside.srs"
+      ]
+    },
+    {
+      "id": "itdog_youtube",
+      "category": "video",
+      "source": "itdoginfo",
+      "title": "itdoginfo: YouTube",
+      "desc": "Компактный список доменов YouTube от itdoginfo/allow-domains",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/itdoginfo/allow-domains/main/SRS/youtube.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/itdoginfo/allow-domains@main/SRS/youtube.srs"
+    },
+    {
+      "id": "itdog_discord",
+      "category": "social",
+      "source": "itdoginfo",
+      "title": "itdoginfo: Discord",
+      "desc": "Компактный список доменов Discord от itdoginfo/allow-domains",
+      "format": "binary",
+      "default_action": "route",
+      "suggested_ports": [
+        "50000-50100"
+      ],
+      "url": "https://raw.githubusercontent.com/itdoginfo/allow-domains/main/SRS/discord.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/itdoginfo/allow-domains@main/SRS/discord.srs"
+    },
+    {
+      "id": "itdog_telegram",
+      "category": "social",
+      "source": "itdoginfo",
+      "title": "itdoginfo: Telegram",
+      "desc": "Список доменов Telegram от itdoginfo/allow-domains",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/itdoginfo/allow-domains/main/SRS/telegram.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/itdoginfo/allow-domains@main/SRS/telegram.srs"
+    },
+    {
+      "id": "itdog_meta",
+      "category": "social",
+      "source": "itdoginfo",
+      "title": "itdoginfo: Meta (Instagram / Facebook)",
+      "desc": "Единый список сервисов Meta от itdoginfo/allow-domains",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/itdoginfo/allow-domains/main/SRS/meta.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/itdoginfo/allow-domains@main/SRS/meta.srs"
+    },
+    {
+      "id": "itdog_twitter",
+      "category": "social",
+      "source": "itdoginfo",
+      "title": "itdoginfo: Twitter (X)",
+      "desc": "Список X / Twitter от itdoginfo/allow-domains",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/itdoginfo/allow-domains/main/SRS/twitter.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/itdoginfo/allow-domains@main/SRS/twitter.srs"
+    },
+    {
+      "id": "itdog_tiktok",
+      "category": "video",
+      "source": "itdoginfo",
+      "title": "itdoginfo: TikTok",
+      "desc": "Список доменов TikTok от itdoginfo/allow-domains",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/itdoginfo/allow-domains/main/SRS/tiktok.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/itdoginfo/allow-domains@main/SRS/tiktok.srs"
+    },
+    {
+      "id": "itdog_cloudflare",
+      "category": "ai_dev",
+      "source": "itdoginfo",
+      "title": "itdoginfo: Cloudflare",
+      "desc": "Подсети и домены Cloudflare (itdoginfo/allow-domains)",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/itdoginfo/allow-domains/main/SRS/cloudflare.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/itdoginfo/allow-domains@main/SRS/cloudflare.srs"
+    },
+    {
+      "id": "itdog_hodca",
+      "category": "ai_dev",
+      "source": "itdoginfo",
+      "title": "itdoginfo: HODCA (Hetzner / OVH / DO / AWS / Akamai)",
+      "desc": "Сводный список облаков и хостеров HODCA от itdoginfo",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/itdoginfo/allow-domains/main/SRS/hodca.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/itdoginfo/allow-domains@main/SRS/hodca.srs"
+    },
+    {
+      "id": "itdog_geoblock",
+      "category": "base_ru",
+      "source": "itdoginfo",
+      "title": "itdoginfo: GeoBlock (зарубежные ограничения)",
+      "desc": "Сервисы, ограничивающие доступ с российских IP (itdoginfo)",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/itdoginfo/allow-domains/main/SRS/geoblock.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/itdoginfo/allow-domains@main/SRS/geoblock.srs"
+    },
+    {
+      "id": "itdog_news",
+      "category": "base_ru",
+      "source": "itdoginfo",
+      "title": "itdoginfo: Независимые СМИ",
+      "desc": "Новостные издания с ограничениями доступа (itdoginfo)",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/itdoginfo/allow-domains/main/SRS/news.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/itdoginfo/allow-domains@main/SRS/news.srs"
+    },
+    {
+      "id": "itdog_anime",
+      "category": "video",
+      "source": "itdoginfo",
+      "title": "itdoginfo: Аниме-порталы",
+      "desc": "Популярные аниме-ресурсы и плееры (itdoginfo)",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/itdoginfo/allow-domains/main/SRS/anime.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/itdoginfo/allow-domains@main/SRS/anime.srs"
+    },
+    {
+      "id": "sagernet_geosite_ru",
+      "category": "base_ru",
+      "source": "sagernet",
+      "title": "SagerNet: Домены RU (Direct)",
+      "desc": "Официальный набор доменов категории RU от SagerNet/sing-geosite",
+      "format": "binary",
+      "default_action": "direct",
+      "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ru.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/SagerNet/sing-geosite@rule-set/geosite-category-ru.srs"
+    },
+    {
+      "id": "sagernet_geoip_ru",
+      "category": "base_ru",
+      "source": "sagernet",
+      "title": "SagerNet: GeoIP RU (Direct)",
+      "desc": "Официальный набор IP-подсетей РФ от SagerNet/sing-geoip",
+      "format": "binary",
+      "default_action": "direct",
+      "url": "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-ru.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/SagerNet/sing-geoip@rule-set/geoip-ru.srs"
+    },
+    {
+      "id": "sagernet_geosite_youtube",
+      "category": "video",
+      "source": "sagernet",
+      "title": "SagerNet: YouTube",
+      "desc": "Официальный набор доменов YouTube от SagerNet/sing-geosite",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-youtube.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/SagerNet/sing-geosite@rule-set/geosite-youtube.srs"
+    },
+    {
+      "id": "sagernet_geosite_discord",
+      "category": "social",
+      "source": "sagernet",
+      "title": "SagerNet: Discord",
+      "desc": "Официальный набор доменов Discord от SagerNet/sing-geosite",
+      "format": "binary",
+      "default_action": "route",
+      "suggested_ports": [
+        "50000-50100"
+      ],
+      "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-discord.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/SagerNet/sing-geosite@rule-set/geosite-discord.srs"
+    },
+    {
+      "id": "sagernet_geosite_telegram",
+      "category": "social",
+      "source": "sagernet",
+      "title": "SagerNet: Telegram",
+      "desc": "Официальный набор доменов Telegram от SagerNet/sing-geosite",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-telegram.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/SagerNet/sing-geosite@rule-set/geosite-telegram.srs"
+    },
+    {
+      "id": "sagernet_geosite_openai",
+      "category": "ai_dev",
+      "source": "sagernet",
+      "title": "SagerNet: OpenAI / ChatGPT",
+      "desc": "Официальный набор доменов OpenAI от SagerNet/sing-geosite",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-openai.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/SagerNet/sing-geosite@rule-set/geosite-openai.srs"
+    },
+    {
+      "id": "sagernet_geosite_google",
+      "category": "ai_dev",
+      "source": "sagernet",
+      "title": "SagerNet: Google",
+      "desc": "Все сервисы Google из SagerNet/sing-geosite",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-google.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/SagerNet/sing-geosite@rule-set/geosite-google.srs"
+    },
+    {
+      "id": "sagernet_geosite_github",
+      "category": "ai_dev",
+      "source": "sagernet",
+      "title": "SagerNet: GitHub",
+      "desc": "Домены GitHub, raw, gist и CDN из SagerNet/sing-geosite",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-github.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/SagerNet/sing-geosite@rule-set/geosite-github.srs"
+    },
+    {
+      "id": "sagernet_geosite_ads",
+      "category": "filter",
+      "source": "sagernet",
+      "title": "SagerNet: Блокировка рекламы (Ads)",
+      "desc": "Официальный набор рекламных доменов SagerNet/sing-geosite",
+      "format": "binary",
+      "default_action": "reject",
+      "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ads-all.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/SagerNet/sing-geosite@rule-set/geosite-category-ads-all.srs"
+    },
+    {
+      "id": "metacubex_geosite_ru",
+      "category": "base_ru",
+      "source": "metacubex",
+      "title": "MetaCubeX: Домены RU (Direct)",
+      "desc": "Российские домены (category-ru) из MetaCubeX/meta-rules-dat (ветка sing)",
+      "format": "binary",
+      "default_action": "direct",
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-ru.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/category-ru.srs"
+    },
+    {
+      "id": "metacubex_geoip_ru",
+      "category": "base_ru",
+      "source": "metacubex",
+      "title": "MetaCubeX: GeoIP RU (Direct)",
+      "desc": "IP-подсети РФ из MetaCubeX/meta-rules-dat (ветка sing)",
+      "format": "binary",
+      "default_action": "direct",
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geoip/ru.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geoip/ru.srs"
+    },
+    {
+      "id": "metacubex_geosite_youtube",
+      "category": "video",
+      "source": "metacubex",
+      "title": "MetaCubeX: YouTube",
+      "desc": "Домены YouTube из MetaCubeX/meta-rules-dat",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/youtube.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/youtube.srs"
+    },
+    {
+      "id": "metacubex_geosite_openai",
+      "category": "ai_dev",
+      "source": "metacubex",
+      "title": "MetaCubeX: OpenAI",
+      "desc": "Домены OpenAI / ChatGPT из MetaCubeX/meta-rules-dat",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/openai.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/openai.srs"
+    },
+    {
+      "id": "metacubex_geosite_anthropic",
+      "category": "ai_dev",
+      "source": "metacubex",
+      "title": "MetaCubeX: Anthropic / Claude",
+      "desc": "Домены Anthropic из MetaCubeX/meta-rules-dat",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/anthropic.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/anthropic.srs"
+    },
+    {
+      "id": "metacubex_geosite_discord",
+      "category": "social",
+      "source": "metacubex",
+      "title": "MetaCubeX: Discord",
+      "desc": "Домены Discord из MetaCubeX/meta-rules-dat",
+      "format": "binary",
+      "default_action": "route",
+      "suggested_ports": [
+        "50000-50100"
+      ],
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/discord.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/discord.srs"
+    },
+    {
+      "id": "metacubex_geosite_telegram",
+      "category": "social",
+      "source": "metacubex",
+      "title": "MetaCubeX: Telegram",
+      "desc": "Домены Telegram из MetaCubeX/meta-rules-dat",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/telegram.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/telegram.srs"
+    },
+    {
+      "id": "metacubex_geosite_cloudflare",
+      "category": "ai_dev",
+      "source": "metacubex",
+      "title": "MetaCubeX: Cloudflare",
+      "desc": "Домены Cloudflare из MetaCubeX/meta-rules-dat",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/cloudflare.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/cloudflare.srs"
+    },
+    {
+      "id": "metacubex_geosite_steam",
+      "category": "gaming",
+      "source": "metacubex",
+      "title": "MetaCubeX: Steam",
+      "desc": "Домены Steam из MetaCubeX/meta-rules-dat",
+      "format": "binary",
+      "default_action": "route",
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/steam.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/steam.srs"
+    },
+    {
+      "id": "metacubex_geosite_ads",
+      "category": "filter",
+      "source": "metacubex",
+      "title": "MetaCubeX: Блокировка рекламы (Ads)",
+      "desc": "Рекламные сети и трекеры из MetaCubeX/meta-rules-dat",
+      "format": "binary",
+      "default_action": "reject",
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-ads-all.srs",
+      "mirror_url": "https://fastly.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/category-ads-all.srs"
     },
     {
       "id": "tachyon_russia_inside",
@@ -469,7 +1176,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/russia_inside.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/russia_inside.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/russia_inside.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_geoblock",
@@ -479,7 +1187,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/geoblock.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/geoblock.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/geoblock.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_block",
@@ -489,7 +1198,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/block.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/block.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/block.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_ru_blocked",
@@ -499,7 +1209,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/ru_blocked.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/ru_blocked.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/ru_blocked.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_ru_blocked_all",
@@ -509,7 +1220,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/ru_blocked_all.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/ru_blocked_all.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/ru_blocked_all.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_antifilter",
@@ -519,7 +1231,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/antifilter.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/antifilter.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/antifilter.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_refilter",
@@ -529,7 +1242,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/refilter.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/refilter.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/refilter.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_russia_outside",
@@ -539,7 +1253,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/russia_outside.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/russia_outside.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/russia_outside.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_ukraine_inside",
@@ -549,7 +1264,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/ukraine_inside.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/ukraine_inside.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/ukraine_inside.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_belarus_inside",
@@ -559,7 +1275,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/belarus_inside.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/belarus_inside.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/belarus_inside.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_ru_whitelist",
@@ -569,7 +1286,8 @@
       "format": "binary",
       "default_action": "direct",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/ru_whitelist.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/ru_whitelist.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/ru_whitelist.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_ru_domains",
@@ -579,7 +1297,8 @@
       "format": "binary",
       "default_action": "direct",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/ru_domains.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/ru_domains.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/ru_domains.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_ru_only_inside",
@@ -589,7 +1308,8 @@
       "format": "binary",
       "default_action": "direct",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/ru_only_inside.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/ru_only_inside.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/ru_only_inside.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_push",
@@ -599,7 +1319,8 @@
       "format": "binary",
       "default_action": "direct",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/push.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/push.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/push.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_steam_cdn",
@@ -609,7 +1330,8 @@
       "format": "binary",
       "default_action": "direct",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/steam_cdn.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/steam_cdn.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/steam_cdn.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_consoles_cdn",
@@ -619,7 +1341,8 @@
       "format": "binary",
       "default_action": "direct",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/consoles_cdn.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/consoles_cdn.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/consoles_cdn.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_captive_ntp_stun",
@@ -629,7 +1352,8 @@
       "format": "binary",
       "default_action": "direct",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/captive_ntp_stun.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/captive_ntp_stun.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/captive_ntp_stun.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_ai_all",
@@ -639,7 +1363,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/ai_all.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/ai_all.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/ai_all.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_openai",
@@ -649,7 +1374,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/openai.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/openai.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/openai.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_anthropic",
@@ -659,7 +1385,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/anthropic.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/anthropic.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/anthropic.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_google_ai",
@@ -669,7 +1396,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/google_ai.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/google_ai.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/google_ai.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_xai",
@@ -679,7 +1407,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/xai.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/xai.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/xai.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_openrouter",
@@ -689,7 +1418,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/openrouter.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/openrouter.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/openrouter.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_cursor",
@@ -699,7 +1429,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/cursor.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/cursor.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/cursor.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_perplexity",
@@ -709,7 +1440,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/perplexity.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/perplexity.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/perplexity.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_copilot",
@@ -719,7 +1451,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/copilot.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/copilot.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/copilot.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_deepseek",
@@ -729,7 +1462,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/deepseek.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/deepseek.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/deepseek.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_qwen",
@@ -739,7 +1473,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/qwen.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/qwen.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/qwen.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_kimi",
@@ -749,7 +1484,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/kimi.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/kimi.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/kimi.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_midjourney",
@@ -759,7 +1495,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/midjourney.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/midjourney.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/midjourney.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_elevenlabs",
@@ -769,7 +1506,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/elevenlabs.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/elevenlabs.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/elevenlabs.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_huggingface",
@@ -779,7 +1517,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/huggingface.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/huggingface.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/huggingface.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_ai_video",
@@ -789,7 +1528,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/ai_video.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/ai_video.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/ai_video.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_ai_cloud_gpu",
@@ -799,7 +1539,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/ai_cloud_gpu.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/ai_cloud_gpu.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/ai_cloud_gpu.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_youtube",
@@ -809,7 +1550,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/youtube.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/youtube.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/youtube.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_twitch",
@@ -819,7 +1561,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/twitch.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/twitch.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/twitch.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_twitch_ads",
@@ -829,7 +1572,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/twitch_ads.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/twitch_ads.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/twitch_ads.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_kick",
@@ -839,7 +1583,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/kick.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/kick.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/kick.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_spotify",
@@ -849,7 +1594,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/spotify.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/spotify.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/spotify.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_netflix",
@@ -859,7 +1605,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/netflix.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/netflix.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/netflix.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_tiktok",
@@ -869,7 +1616,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/tiktok.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/tiktok.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/tiktok.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_hdrezka",
@@ -879,7 +1627,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/hdrezka.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/hdrezka.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/hdrezka.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_anime",
@@ -889,7 +1638,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/anime.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/anime.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/anime.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_pinterest",
@@ -899,7 +1649,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/pinterest.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/pinterest.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/pinterest.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_soundcloud_music",
@@ -909,7 +1660,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/soundcloud_music.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/soundcloud_music.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/soundcloud_music.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_rutracker_lampa",
@@ -919,7 +1671,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/rutracker_lampa.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/rutracker_lampa.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/rutracker_lampa.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_patreon_creators",
@@ -929,7 +1682,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/patreon_creators.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/patreon_creators.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/patreon_creators.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_youtube_images",
@@ -939,7 +1693,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/youtube_images.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/youtube_images.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/youtube_images.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_tmdb_metadata",
@@ -949,7 +1704,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/tmdb_metadata.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/tmdb_metadata.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/tmdb_metadata.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_streaming_west",
@@ -959,7 +1715,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/streaming_west.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/streaming_west.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/streaming_west.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_books_archives",
@@ -969,7 +1726,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/books_archives.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/books_archives.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/books_archives.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_podcasts_radio",
@@ -979,7 +1737,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/podcasts_radio.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/podcasts_radio.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/podcasts_radio.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_discord",
@@ -992,7 +1751,8 @@
       "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/discord.srs",
       "suggested_ports": [
         "50000-50100"
-      ]
+      ],
+      "source": "tachyon"
     },
     {
       "id": "tachyon_telegram",
@@ -1002,7 +1762,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/telegram.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/telegram.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/telegram.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_meta",
@@ -1012,7 +1773,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/meta.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/meta.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/meta.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_twitter",
@@ -1022,7 +1784,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/twitter.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/twitter.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/twitter.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_whatsapp",
@@ -1032,7 +1795,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/whatsapp.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/whatsapp.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/whatsapp.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_messengers",
@@ -1042,7 +1806,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/messengers.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/messengers.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/messengers.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_reddit",
@@ -1052,7 +1817,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/reddit.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/reddit.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/reddit.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_zoom_teams",
@@ -1062,7 +1828,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/zoom_teams.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/zoom_teams.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/zoom_teams.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_linkedin",
@@ -1072,7 +1839,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/linkedin.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/linkedin.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/linkedin.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_discord_voice",
@@ -1085,7 +1853,8 @@
       "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/discord_voice.srs",
       "suggested_ports": [
         "50000-50100"
-      ]
+      ],
+      "source": "tachyon"
     },
     {
       "id": "tachyon_games_all",
@@ -1095,7 +1864,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/games_all.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/games_all.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/games_all.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_steam",
@@ -1105,7 +1875,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/steam.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/steam.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/steam.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_epicgames",
@@ -1115,7 +1886,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/epicgames.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/epicgames.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/epicgames.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_ubisoft",
@@ -1125,7 +1897,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/ubisoft.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/ubisoft.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/ubisoft.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_warthunder",
@@ -1135,7 +1908,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/warthunder.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/warthunder.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/warthunder.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_blizzard",
@@ -1145,7 +1919,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/blizzard.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/blizzard.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/blizzard.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_callofduty",
@@ -1155,7 +1930,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/callofduty.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/callofduty.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/callofduty.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_riot",
@@ -1165,7 +1941,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/riot.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/riot.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/riot.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_origin",
@@ -1175,7 +1952,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/origin.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/origin.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/origin.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_consoles_all",
@@ -1185,7 +1963,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/consoles_all.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/consoles_all.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/consoles_all.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_xbox",
@@ -1195,7 +1974,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/xbox.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/xbox.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/xbox.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_playstation",
@@ -1205,7 +1985,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/playstation.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/playstation.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/playstation.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_nintendo",
@@ -1215,7 +1996,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/nintendo.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/nintendo.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/nintendo.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_handheld_consoles",
@@ -1225,7 +2007,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/handheld_consoles.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/handheld_consoles.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/handheld_consoles.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_console_homebrew",
@@ -1235,7 +2018,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/console_homebrew.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/console_homebrew.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/console_homebrew.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_gog",
@@ -1245,7 +2029,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/gog.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/gog.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/gog.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_wargaming",
@@ -1255,7 +2040,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/wargaming.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/wargaming.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/wargaming.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_hoyoverse",
@@ -1265,7 +2051,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/hoyoverse.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/hoyoverse.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/hoyoverse.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_minecraft",
@@ -1275,7 +2062,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/minecraft.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/minecraft.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/minecraft.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_rockstar",
@@ -1285,7 +2073,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/rockstar.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/rockstar.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/rockstar.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_pubg",
@@ -1295,7 +2084,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/pubg.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/pubg.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/pubg.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_roblox",
@@ -1305,7 +2095,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/roblox.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/roblox.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/roblox.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_supercell",
@@ -1315,7 +2106,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/supercell.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/supercell.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/supercell.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_escapefromtarkov",
@@ -1325,7 +2117,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/escapefromtarkov.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/escapefromtarkov.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/escapefromtarkov.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_faceit",
@@ -1335,7 +2128,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/faceit.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/faceit.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/faceit.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_game_backends",
@@ -1345,7 +2139,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/game_backends.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/game_backends.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/game_backends.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_cs2_dota2",
@@ -1355,7 +2150,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/cs2_dota2.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/cs2_dota2.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/cs2_dota2.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_survival_coop",
@@ -1365,7 +2161,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/survival_coop.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/survival_coop.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/survival_coop.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_mmorpg",
@@ -1375,7 +2172,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/mmorpg.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/mmorpg.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/mmorpg.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_netease_tencent_games",
@@ -1385,7 +2183,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/netease_tencent_games.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/netease_tencent_games.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/netease_tencent_games.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_japanese_publishers",
@@ -1395,7 +2194,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/japanese_publishers.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/japanese_publishers.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/japanese_publishers.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_fighting_racing",
@@ -1405,7 +2205,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/fighting_racing.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/fighting_racing.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/fighting_racing.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_strategy_sim",
@@ -1415,7 +2216,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/strategy_sim.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/strategy_sim.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/strategy_sim.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_meta_quest",
@@ -1425,7 +2227,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/meta_quest.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/meta_quest.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/meta_quest.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_chess_boardgames",
@@ -1435,7 +2238,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/chess_boardgames.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/chess_boardgames.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/chess_boardgames.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_gaming_mods_stats",
@@ -1445,7 +2249,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/gaming_mods_stats.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/gaming_mods_stats.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/gaming_mods_stats.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_apple",
@@ -1455,7 +2260,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/apple.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/apple.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/apple.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_microsoft",
@@ -1465,7 +2271,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/microsoft.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/microsoft.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/microsoft.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_google_play",
@@ -1475,7 +2282,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/google_play.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/google_play.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/google_play.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_github",
@@ -1485,7 +2293,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/github.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/github.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/github.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_docker",
@@ -1495,7 +2304,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/docker.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/docker.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/docker.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_hodca",
@@ -1505,7 +2315,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/hodca.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/hodca.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/hodca.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_jetbrains",
@@ -1515,7 +2326,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/jetbrains.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/jetbrains.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/jetbrains.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_gitlab_notion",
@@ -1525,7 +2337,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/gitlab_notion.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/gitlab_notion.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/gitlab_notion.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_figma_adobe",
@@ -1535,7 +2348,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/figma_adobe.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/figma_adobe.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/figma_adobe.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_pkg_registries",
@@ -1545,7 +2359,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/pkg_registries.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/pkg_registries.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/pkg_registries.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_paas_db",
@@ -1555,7 +2370,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/paas_db.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/paas_db.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/paas_db.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_google_services",
@@ -1565,7 +2381,8 @@
       "format": "binary",
       "default_action": "direct",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/google_services.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/google_services.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/google_services.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_captcha_auth",
@@ -1575,7 +2392,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/captcha_auth.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/captcha_auth.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/captcha_auth.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_cloud_gaming_remote",
@@ -1585,7 +2403,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/cloud_gaming_remote.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/cloud_gaming_remote.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/cloud_gaming_remote.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_cloud_storage",
@@ -1595,7 +2414,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/cloud_storage.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/cloud_storage.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/cloud_storage.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_gamedev_3d",
@@ -1605,7 +2425,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/gamedev_3d.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/gamedev_3d.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/gamedev_3d.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_security_passwords",
@@ -1615,7 +2436,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/security_passwords.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/security_passwords.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/security_passwords.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_smarthome_iot",
@@ -1625,7 +2447,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/smarthome_iot.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/smarthome_iot.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/smarthome_iot.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_smarttv_apps",
@@ -1635,7 +2458,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/smarttv_apps.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/smarttv_apps.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/smarttv_apps.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_tv_boxes",
@@ -1645,7 +2469,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/tv_boxes.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/tv_boxes.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/tv_boxes.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_smart_cars",
@@ -1655,7 +2480,8 @@
       "format": "binary",
       "default_action": "direct",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/smart_cars.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/smart_cars.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/smart_cars.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_linux_repos",
@@ -1665,7 +2491,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/linux_repos.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/linux_repos.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/linux_repos.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_cloudflare",
@@ -1675,7 +2502,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/cloudflare.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/cloudflare.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/cloudflare.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_cloudfront",
@@ -1685,7 +2513,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/cloudfront.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/cloudfront.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/cloudfront.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_fastly",
@@ -1695,7 +2524,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/fastly.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/fastly.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/fastly.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_hetzner",
@@ -1705,7 +2535,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/hetzner.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/hetzner.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/hetzner.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_ovh",
@@ -1715,7 +2546,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/ovh.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/ovh.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/ovh.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_digitalocean",
@@ -1725,7 +2557,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/digitalocean.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/digitalocean.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/digitalocean.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_speedtest",
@@ -1735,7 +2568,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/speedtest.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/speedtest.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/speedtest.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_doh_dot_dns",
@@ -1745,7 +2579,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/doh_dot_dns.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/doh_dot_dns.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/doh_dot_dns.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_vps_clouds",
@@ -1755,7 +2590,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/vps_clouds.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/vps_clouds.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/vps_clouds.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_crypto",
@@ -1765,7 +2601,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/crypto.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/crypto.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/crypto.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_paypal_fintech",
@@ -1775,7 +2612,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/paypal_fintech.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/paypal_fintech.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/paypal_fintech.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_news",
@@ -1785,7 +2623,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/news.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/news.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/news.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_torrent",
@@ -1795,7 +2634,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/torrent.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/torrent.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/torrent.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_tor",
@@ -1805,7 +2645,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/tor.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/tor.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/tor.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_porn",
@@ -1815,7 +2656,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/porn.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/porn.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/porn.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_travel_booking",
@@ -1825,7 +2667,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/travel_booking.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/travel_booking.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/travel_booking.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_shopping_global",
@@ -1835,7 +2678,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/shopping_global.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/shopping_global.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/shopping_global.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_edtech_learning",
@@ -1845,7 +2689,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/edtech_learning.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/edtech_learning.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/edtech_learning.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_freelance_remote",
@@ -1855,7 +2700,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/freelance_remote.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/freelance_remote.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/freelance_remote.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_sports_fitness",
@@ -1865,7 +2711,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/sports_fitness.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/sports_fitness.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/sports_fitness.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_ads_hagezi_pro",
@@ -1875,7 +2722,8 @@
       "format": "binary",
       "default_action": "reject",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/ads_hagezi_pro.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/ads_hagezi_pro.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/ads_hagezi_pro.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_android_ads_block",
@@ -1885,7 +2733,8 @@
       "format": "binary",
       "default_action": "reject",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/android_ads_block.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/android_ads_block.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/android_ads_block.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_win_spy",
@@ -1895,7 +2744,8 @@
       "format": "binary",
       "default_action": "reject",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/win_spy.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/win_spy.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/win_spy.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_xiaomi_smarttv_ads",
@@ -1905,7 +2755,8 @@
       "format": "binary",
       "default_action": "reject",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/xiaomi_smarttv_ads.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/xiaomi_smarttv_ads.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/xiaomi_smarttv_ads.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_gambling_block",
@@ -1915,7 +2766,8 @@
       "format": "binary",
       "default_action": "reject",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/gambling_block.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/gambling_block.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/gambling_block.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_phishing_malware_block",
@@ -1925,7 +2777,8 @@
       "format": "binary",
       "default_action": "reject",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/phishing_malware_block.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/phishing_malware_block.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/phishing_malware_block.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_telemetry_mobile_block",
@@ -1935,7 +2788,8 @@
       "format": "binary",
       "default_action": "reject",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/telemetry_mobile_block.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/telemetry_mobile_block.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/telemetry_mobile_block.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_et_spamhaus_block",
@@ -1945,7 +2799,8 @@
       "format": "binary",
       "default_action": "reject",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/et_spamhaus_block.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/et_spamhaus_block.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/et_spamhaus_block.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_hagezi_tif_ip_block",
@@ -1955,7 +2810,8 @@
       "format": "binary",
       "default_action": "reject",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/hagezi_tif_ip_block.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/hagezi_tif_ip_block.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/hagezi_tif_ip_block.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_botnet_attackers_ip_block",
@@ -1965,7 +2821,8 @@
       "format": "binary",
       "default_action": "reject",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/botnet_attackers_ip_block.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/botnet_attackers_ip_block.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/botnet_attackers_ip_block.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_google_meet",
@@ -1975,7 +2832,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/google_meet.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/google_meet.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/google_meet.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_geosite_ru",
@@ -1985,7 +2843,8 @@
       "format": "binary",
       "default_action": "direct",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/geosite_ru.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/geosite_ru.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/geosite_ru.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_geoip_ru",
@@ -1995,7 +2854,8 @@
       "format": "binary",
       "default_action": "direct",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/geoip_ru.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/geoip_ru.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/geoip_ru.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_geoip_us",
@@ -2005,7 +2865,8 @@
       "format": "binary",
       "default_action": "route",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/geoip_us.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/geoip_us.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/geoip_us.srs",
+      "source": "tachyon"
     },
     {
       "id": "tachyon_geoip_cn",
@@ -2015,7 +2876,8 @@
       "format": "binary",
       "default_action": "direct",
       "url": "https://raw.githubusercontent.com/Dushnilin/tachyon-lists/main/release/sing-box/geoip_cn.srs",
-      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/geoip_cn.srs"
+      "mirror_url": "https://fastly.jsdelivr.net/gh/Dushnilin/tachyon-lists@main/release/sing-box/geoip_cn.srs",
+      "source": "tachyon"
     }
   ]
 }

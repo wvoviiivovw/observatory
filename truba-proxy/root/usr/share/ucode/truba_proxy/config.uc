@@ -2,7 +2,7 @@
 
 import * as fs from 'fs';
 import * as uci from 'uci';
-import { run_cmd, is_valid_ip, is_valid_ipv4, is_valid_ipv6, is_valid_cidr, is_valid_mac, is_valid_ifname, normalize_domains_list, normalize_ports_spec, now_ms, persist_file_from_ram } from 'truba_proxy.common';
+import { run_cmd, is_valid_ip, is_valid_ipv4, is_valid_ipv6, is_valid_cidr, is_valid_mac, is_valid_ifname, normalize_domains_list, normalize_ports_spec, now_ms, persist_file_from_ram, free_kb_for_dir, read_memtotal_kb } from 'truba_proxy.common';
 import { parse_proxy_uri } from 'truba_proxy.uri_parser';
 
 const PKG = 'truba_proxy';
@@ -21,47 +21,98 @@ const ID_PREFIX = {
 const ENTITY_TYPES = ['subscription', 'outbound', 'section', 'port_rule', 'client_policy', 'custom_ruleset', 'geo_asset'];
 const OUTBOUND_TYPES = ['vless', 'vmess', 'trojan', 'ss', 'hysteria2', 'tuic', 'wireguard', 'amneziawg', 'warp', 'socks', 'http', 'interface', 'selector', 'urltest', 'direct', 'block'];
 const GEO_PATH_PREFIXES = ['/tmp/truba_proxy/', '/etc/truba_proxy/', '/mnt/'];
+const BUILTIN_GEO_PRESETS = {
+	loyalsoldier: {
+		geosite_dat: 'https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat',
+		geoip_dat: 'https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat'
+	},
+	runetfreedom: {
+		geosite_dat: 'https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/geosite.dat',
+		geoip_dat: 'https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/geoip.dat',
+		geosite_ru_dat: 'https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/latest/download/geosite.dat',
+		geoip_ru_dat: 'https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/latest/download/geoip.dat'
+	},
+	metacubex_full: {
+		geosite_dat: 'https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download/geosite.dat',
+		geoip_dat: 'https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download/geoip.dat'
+	},
+	metacubex_lite: {
+		geosite_dat: 'https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download/geosite-lite.dat',
+		geoip_dat: 'https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download/geoip-lite.dat'
+	}
+};
+const GEO_PROVIDERS = ['default', 'loyalsoldier', 'runetfreedom', 'metacubex_full', 'metacubex_lite'];
+
+const BUILTIN_GEO_CATALOG = [
+	{
+		id: 'geosite_dat', name: 'geosite.dat', filename: 'geosite.dat', kind: 'geosite',
+		title: 'Loyalsoldier GeoSite (полный)', desc: '', size_hint: '~4-8 МБ',
+		url: 'https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat'
+	},
+	{
+		id: 'geoip_dat', name: 'geoip.dat', filename: 'geoip.dat', kind: 'geoip',
+		title: 'Loyalsoldier GeoIP (полный)', desc: '', size_hint: '~8-14 МБ',
+		url: 'https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat'
+	},
+	{
+		id: 'geosite_ru_dat', name: 'geosite_RU.dat', filename: 'geosite_RU.dat', kind: 'geosite',
+		title: 'RunetFreedom GeoSite RU', desc: '', size_hint: '~60-90 МБ',
+		url: 'https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/latest/download/geosite.dat'
+	},
+	{
+		id: 'geoip_ru_dat', name: 'geoip_RU.dat', filename: 'geoip_RU.dat', kind: 'geoip',
+		title: 'RunetFreedom GeoIP RU', desc: '', size_hint: '~15-20 МБ',
+		url: 'https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/latest/download/geoip.dat'
+	},
+	{
+		id: 'geosite_metacubex_lite', name: 'geosite-lite.dat', filename: 'geosite-lite.dat', kind: 'geosite',
+		title: 'MetaCubeX GeoSite Lite (компактный)', desc: '', size_hint: '~1-3 МБ',
+		url: 'https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download/geosite-lite.dat'
+	},
+	{
+		id: 'geoip_metacubex_lite', name: 'geoip-lite.dat', filename: 'geoip-lite.dat', kind: 'geoip',
+		title: 'MetaCubeX GeoIP Lite (компактный)', desc: '', size_hint: '~2-5 МБ',
+		url: 'https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download/geoip-lite.dat'
+	},
+	{
+		id: 'geosite_metacubex_full', name: 'geosite_mcx.dat', filename: 'geosite_mcx.dat', kind: 'geosite',
+		title: 'MetaCubeX GeoSite Full', desc: '', size_hint: '~4-6 МБ',
+		url: 'https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download/geosite.dat'
+	},
+	{
+		id: 'geoip_metacubex_full', name: 'geoip_mcx.dat', filename: 'geoip_mcx.dat', kind: 'geoip',
+		title: 'MetaCubeX GeoIP Full', desc: '', size_hint: '~14-18 МБ',
+		url: 'https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download/geoip.dat'
+	},
+	{
+		id: 'geosite_rf_all', name: 'geosite_rf.dat', filename: 'geosite_rf.dat', kind: 'geosite',
+		title: 'RunetFreedom GeoSite Release (raw)', desc: '', size_hint: '~60-90 МБ',
+		url: 'https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/geosite.dat'
+	},
+	{
+		id: 'geoip_rf_all', name: 'geoip_rf.dat', filename: 'geoip_rf.dat', kind: 'geoip',
+		title: 'RunetFreedom GeoIP Release (raw)', desc: '', size_hint: '~15-20 МБ',
+		url: 'https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/geoip.dat'
+	}
+];
+
 // Built-in standard GeoIP/GeoSite databases (strictly excluding IR).
 const BUILTIN_GEOFILES = [
 	{
-		id: 'geosite_dat',
-		name: 'geosite.dat',
-		filename: 'geosite.dat',
-		kind: 'geosite',
-		source_type: 'url',
-		url: 'https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat',
-		update_interval_h: '168',
-		builtin: true
+		id: 'geosite_dat', name: 'geosite.dat', filename: 'geosite.dat', kind: 'geosite', source_type: 'url',
+		url: BUILTIN_GEO_PRESETS.loyalsoldier.geosite_dat, variant: 'loyalsoldier', update_interval_h: '168', builtin: true
 	},
 	{
-		id: 'geoip_dat',
-		name: 'geoip.dat',
-		filename: 'geoip.dat',
-		kind: 'geoip',
-		source_type: 'url',
-		url: 'https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat',
-		update_interval_h: '168',
-		builtin: true
+		id: 'geoip_dat', name: 'geoip.dat', filename: 'geoip.dat', kind: 'geoip', source_type: 'url',
+		url: BUILTIN_GEO_PRESETS.loyalsoldier.geoip_dat, variant: 'loyalsoldier', update_interval_h: '168', builtin: true
 	},
 	{
-		id: 'geosite_ru_dat',
-		name: 'geosite_RU.dat',
-		filename: 'geosite_RU.dat',
-		kind: 'geosite',
-		source_type: 'url',
-		url: 'https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/latest/download/geosite.dat',
-		update_interval_h: '168',
-		builtin: true
+		id: 'geosite_ru_dat', name: 'geosite_RU.dat', filename: 'geosite_RU.dat', kind: 'geosite', source_type: 'url',
+		url: BUILTIN_GEO_PRESETS.runetfreedom.geosite_ru_dat, variant: 'runetfreedom', update_interval_h: '168', builtin: true
 	},
 	{
-		id: 'geoip_ru_dat',
-		name: 'geoip_RU.dat',
-		filename: 'geoip_RU.dat',
-		kind: 'geoip',
-		source_type: 'url',
-		url: 'https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/latest/download/geoip.dat',
-		update_interval_h: '168',
-		builtin: true
+		id: 'geoip_ru_dat', name: 'geoip_RU.dat', filename: 'geoip_RU.dat', kind: 'geoip', source_type: 'url',
+		url: BUILTIN_GEO_PRESETS.runetfreedom.geoip_ru_dat, variant: 'runetfreedom', update_interval_h: '168', builtin: true
 	}
 ];
 
@@ -248,6 +299,11 @@ const SCHEMAS = {
 		geo_storage_v2: F_bool(),
 		geo_custom_dir: { k: 's', v: v_path },
 		geo_update_outbound: { k: 's', v: v_ref },
+		geo_assets_managed: F_bool(),
+		builtin_geo_provider: F_enum(['default', 'loyalsoldier', 'runetfreedom', 'metacubex_full', 'metacubex_lite']),
+		ru_direct_source: F_enum(['auto', 'runetfreedom', 'tachyon', 'itdoginfo', 'sagernet']),
+		catalog_default_source: F_enum(['auto', 'runetfreedom', 'tachyon', 'itdoginfo', 'sagernet', 'metacubex', 'refilter']),
+		catalog_enabled_sources: F_list({ k: 's', v: function(x) { return match(x, /^[a-z0-9_]{1,32}$/) ? null : 'invalid source id'; } }),
 		auto_update_enabled: F_bool(),
 		auto_update_geofiles: F_bool(),
 		auto_update_rulesets: F_bool(),
@@ -345,7 +401,9 @@ const SCHEMAS = {
 		url: { k: 's', max: 2048, v: v_url },
 		mirror_url: { k: 's', max: 2048, v: v_url },
 		local_path: { k: 's', v: v_path },
-		update_interval_h: F_int(1, 8760)
+		update_interval_h: F_int(1, 8760),
+		enabled: F_bool(),
+		variant: F_str(32, /^[a-z0-9_-]*$/)
 	}
 };
 
@@ -532,74 +590,88 @@ function get_raw_config() {
 		res.global.dns_independent_cache = '1';
 	if (res.global.dns_reverse_mapping == null || res.global.dns_reverse_mapping == '')
 		res.global.dns_reverse_mapping = '1';
+	if (res.global.geo_assets_managed == null || res.global.geo_assets_managed == '')
+		res.global.geo_assets_managed = '0';
+	if (res.global.builtin_geo_provider == null || res.global.builtin_geo_provider == '')
+		res.global.builtin_geo_provider = 'default';
+	if (res.global.ru_direct_source == null || res.global.ru_direct_source == '')
+		res.global.ru_direct_source = 'auto';
+	if (res.global.catalog_default_source == null || res.global.catalog_default_source == '')
+		res.global.catalog_default_source = 'auto';
 	return res;
+}
+
+function detect_builtin_geo_variant(id, url) {
+	let names = keys(BUILTIN_GEO_PRESETS);
+	for (let i = 0; i < length(names); i++) {
+		let preset = BUILTIN_GEO_PRESETS[names[i]];
+		if (preset[id] && preset[id] == url)
+			return names[i];
+	}
+	for (let i = 0; i < length(BUILTIN_GEOFILES); i++) {
+		if (BUILTIN_GEOFILES[i].id == id)
+			return BUILTIN_GEOFILES[i].variant || '';
+	}
+	return '';
+}
+
+function find_builtin_geo_asset(asset) {
+	for (let i = 0; i < length(BUILTIN_GEO_CATALOG); i++) {
+		let b = BUILTIN_GEO_CATALOG[i];
+		if (b.id == asset.id || b.filename == asset.filename || (asset.name && b.filename == asset.name))
+			return b;
+	}
+	for (let i = 0; i < length(BUILTIN_GEOFILES); i++) {
+		let b = BUILTIN_GEOFILES[i];
+		if (b.id == asset.id || b.filename == asset.filename || (asset.name && b.filename == asset.name))
+			return b;
+	}
+	return null;
 }
 
 function merge_geo_assets(g, list) {
 	let persist_dir = resolve_persist_geo_dir(g);
 	let geo_dir = persist_dir || RAM_GEO_DIR;
-	let by_id = {};
-	let by_name = {};
-	for (let i = 0; i < length(list); i++) {
-		by_id[list[i].id] = list[i];
-		if (list[i].name)
-			by_name[list[i].name] = list[i];
-	}
+	let defaults_only = g.geo_assets_managed != '1' && length(list) == 0;
+	let source = defaults_only ? BUILTIN_GEOFILES : list;
 	let merged = [];
-	let seen = {};
-	for (let i = 0; i < length(BUILTIN_GEOFILES); i++) {
-		let b = BUILTIN_GEOFILES[i];
-		let ov = by_id[b.id] || by_name[b.filename];
-		let ram_p = RAM_GEO_DIR + '/' + b.filename;
-		let ov_lp = (ov && ov.local_path && ov.local_path != '') ? ov.local_path : '';
-		let is_managed_lp = (ov_lp == '' ||
-			ov_lp == (RAM_GEO_DIR + '/' + b.filename) ||
-			ov_lp == (PERSIST_GEO_DIR + '/' + b.filename) ||
-			(persist_dir && ov_lp == (persist_dir + '/' + b.filename)));
-		let per_p = is_managed_lp ? (persist_dir ? (persist_dir + '/' + b.filename) : '') : ov_lp;
-		let item = {
-			id: ov ? ov.id : b.id,
-			name: (ov && ov.name) ? ov.name : b.name,
-			filename: b.filename,
-			kind: (ov && ov.kind) ? ov.kind : b.kind,
-			source_type: (ov && ov.source_type) ? ov.source_type : b.source_type,
-			url: (ov && ov.url) ? ov.url : b.url,
-			mirror_url: (ov && ov.mirror_url) ? ov.mirror_url : '',
-			local_path: (per_p != '') ? per_p : ram_p,
-			persist_path: per_p,
-			ram_path: ram_p,
-			update_interval_h: (ov && ov.update_interval_h) ? ov.update_interval_h : b.update_interval_h,
-			builtin: true
-		};
-		seen[item.id] = true;
-		if (ov)
-			seen[ov.id] = true;
-		push(merged, item);
-	}
-	for (let i = 0; i < length(list); i++) {
-		let a = list[i];
-		if (seen[a.id])
-			continue;
-		let lp = (a.local_path && a.local_path != '') ? a.local_path : (geo_dir + '/' + a.id + '.dat');
-		let slash = rindex(lp, '/');
-		let fn = slash >= 0 ? substr(lp, slash + 1) : (a.name || (a.id + '.dat'));
+	for (let i = 0; i < length(source); i++) {
+		let a = source[i];
+		let b = find_builtin_geo_asset(a);
+		let lp = (a.local_path && a.local_path != '') ? a.local_path : '';
+		if (b && (lp == (RAM_GEO_DIR + '/' + b.filename) ||
+			lp == (PERSIST_GEO_DIR + '/' + b.filename) ||
+			(persist_dir && lp == (persist_dir + '/' + b.filename))))
+			lp = '';
+		let fn = a.filename || '';
+		if (lp != '') {
+			let slash = rindex(lp, '/');
+			let lp_fn = slash >= 0 ? substr(lp, slash + 1) : lp;
+			if (fn == '')
+				fn = lp_fn;
+		}
+		if (fn == '')
+			fn = (b && b.filename) || a.name || (a.id + '.dat');
+		if (lp == '')
+			lp = geo_dir + '/' + fn;
 		let ram_p = RAM_GEO_DIR + '/' + fn;
 		let per_p = (substr(lp, 0, length(RAM_GEO_DIR) + 1) == (RAM_GEO_DIR + '/'))
 			? (persist_dir ? (persist_dir + '/' + fn) : '')
 			: lp;
 		push(merged, {
 			id: a.id,
-			name: a.name || fn,
+			name: a.name || (b && b.name) || fn,
 			filename: fn,
-			kind: a.kind || 'geosite',
-			source_type: a.source_type || 'upload',
-			url: a.url || '',
+			kind: a.kind || (b && b.kind) || 'geosite',
+			source_type: a.source_type || (b && b.source_type) || 'upload',
+			url: a.url || (b && b.url) || '',
 			mirror_url: a.mirror_url || '',
 			local_path: (per_p != '') ? per_p : ram_p,
 			persist_path: per_p,
 			ram_path: ram_p,
-			update_interval_h: a.update_interval_h || '168',
-			builtin: false
+			update_interval_h: a.update_interval_h || (b && b.update_interval_h) || '168',
+			variant: (a.variant != null) ? a.variant : (b ? detect_builtin_geo_variant(b.id, a.url || b.url || '') : ''),
+			builtin: b != null
 		});
 	}
 	for (let i = 0; i < length(merged); i++) {
@@ -624,8 +696,44 @@ function merge_geo_assets(g, list) {
 		asset.present = st != null;
 		asset.size = st ? st.size : 0;
 		asset.mtime = st ? int(st.mtime || 0) : 0;
+		let raw = source[i];
+		if (raw.enabled != null && raw.enabled != '')
+			asset.enabled = (raw.enabled == '0') ? '0' : '1';
+		else
+			asset.enabled = (defaults_only || asset.builtin) ? (asset.present ? '1' : '0') : '1';
 	}
 	return merged;
+}
+
+function materialize_default_geofiles_except(c, all, g, exclude_id) {
+	if (g.geo_assets_managed == '1')
+		return;
+	let section_ids = keys(all);
+	for (let i = 0; i < length(section_ids); i++) {
+		let sec = all[section_ids[i]];
+		if (sec && sec['.type'] == 'geo_asset')
+			return;
+	}
+	let current = merge_geo_assets(g, []);
+	let current_by_id = {};
+	for (let i = 0; i < length(current); i++)
+		current_by_id[current[i].id] = current[i];
+	let geo_dir = resolve_geo_dir(g);
+	for (let i = 0; i < length(BUILTIN_GEOFILES); i++) {
+		let b = BUILTIN_GEOFILES[i];
+		if (b.id == exclude_id)
+			continue;
+		let cur = current_by_id[b.id];
+		c.set(PKG, b.id, 'geo_asset');
+		c.set(PKG, b.id, 'name', b.name);
+		c.set(PKG, b.id, 'kind', b.kind);
+		c.set(PKG, b.id, 'source_type', 'url');
+		c.set(PKG, b.id, 'url', b.url);
+		c.set(PKG, b.id, 'variant', b.variant);
+		c.set(PKG, b.id, 'enabled', (cur && cur.present) ? '1' : '0');
+		c.set(PKG, b.id, 'local_path', geo_dir + '/' + b.filename);
+		c.set(PKG, b.id, 'update_interval_h', b.update_interval_h);
+	}
 }
 
 function detect_isp_dns_list() {
@@ -844,6 +952,14 @@ function get_full_config() {
 		}
 	}
 	r.geo_assets = merge_geo_assets(r.global, r.geo_assets);
+	r.builtin_geo_catalog = BUILTIN_GEO_CATALOG;
+	let persist_geo_dir = resolve_persist_geo_dir(r.global);
+	r.storage_info = {
+		persist_geo_dir: persist_geo_dir || '',
+		persist_free_kb: persist_geo_dir ? free_kb_for_dir(persist_geo_dir) : -1,
+		ram_free_kb: free_kb_for_dir('/tmp'),
+		mem_total_kb: read_memtotal_kb()
+	};
 	for (let i = 0; i < length(r.custom_rulesets); i++) {
 		let cr = r.custom_rulesets[i];
 		let checks = [];
@@ -952,7 +1068,7 @@ function apply_values(c, id, values, schema) {
 	}
 }
 
-function save_entity(typ, args, extra_check) {
+function save_entity(typ, args, extra_check, before_save) {
 	if (type(args) != 'object')
 		return { ok: false, error: 'invalid arguments' };
 	let c = uci.cursor();
@@ -982,6 +1098,8 @@ function save_entity(typ, args, extra_check) {
 		if (e)
 			return { ok: false, error: e };
 	}
+	if (before_save)
+		before_save(c, all, id, exists, p.values);
 	if (!exists) {
 		c.set(PKG, id, typ);
 		if (p.values.name == null && SCHEMAS[typ].name)
@@ -1228,24 +1346,63 @@ function reorder_sections(order_arr) {
 	return { ok: true, updated: updated };
 }
 
-function reset_default_geofiles() {
+function reset_default_geofiles(provider) {
+	let selected = (provider == null || provider == '') ? 'default' : '' + provider;
+	let valid = (selected == 'disable_all');
+	for (let i = 0; i < length(GEO_PROVIDERS); i++) {
+		if (GEO_PROVIDERS[i] == selected)
+			valid = true;
+	}
+	if (!valid)
+		return { ok: false, error: 'invalid_provider' };
 	let c = uci.cursor();
 	let all = load_all(c);
 	let g = all[MAIN_SECTION] ? out_entity(all[MAIN_SECTION], 'main') : {};
 	let geo_dir = resolve_geo_dir(g);
+	let raw_assets = [];
+	let section_ids = keys(all);
+	for (let i = 0; i < length(section_ids); i++) {
+		let sec = all[section_ids[i]];
+		if (sec && sec['.type'] == 'geo_asset')
+			push(raw_assets, out_entity(sec, 'geo_asset'));
+	}
+	let current = merge_geo_assets(g, raw_assets);
+	let current_by_id = {};
+	for (let i = 0; i < length(current); i++)
+		current_by_id[current[i].id] = current[i];
 	for (let i = 0; i < length(BUILTIN_GEOFILES); i++) {
 		let b = BUILTIN_GEOFILES[i];
+		let url = b.url;
+		let variant = b.variant;
+		if (selected != 'default' && selected != 'disable_all' && BUILTIN_GEO_PRESETS[selected] && BUILTIN_GEO_PRESETS[selected][b.id]) {
+			url = BUILTIN_GEO_PRESETS[selected][b.id];
+			variant = selected;
+		}
+		let enabled = '0';
+		if (selected == 'default')
+			enabled = (current_by_id[b.id] && current_by_id[b.id].present) ? '1' : '0';
+		else if (selected == 'loyalsoldier' || selected == 'metacubex_full' || selected == 'metacubex_lite')
+			enabled = (b.id == 'geosite_dat' || b.id == 'geoip_dat') ? '1' : '0';
+		else if (selected == 'runetfreedom')
+			enabled = (b.id == 'geosite_ru_dat' || b.id == 'geoip_ru_dat') ? '1' : '0';
 		c.set(PKG, b.id, 'geo_asset');
 		c.set(PKG, b.id, 'name', b.name);
 		c.set(PKG, b.id, 'kind', b.kind);
 		c.set(PKG, b.id, 'source_type', 'url');
-		c.set(PKG, b.id, 'url', b.url);
+		c.set(PKG, b.id, 'url', url);
+		c.set(PKG, b.id, 'variant', variant);
+		c.set(PKG, b.id, 'enabled', enabled);
 		c.set(PKG, b.id, 'local_path', geo_dir + '/' + b.filename);
 		c.set(PKG, b.id, 'update_interval_h', b.update_interval_h);
 	}
+	if (!all[MAIN_SECTION])
+		c.set(PKG, MAIN_SECTION, 'main');
+	c.set(PKG, MAIN_SECTION, 'geo_assets_managed', '1');
+	if (selected != 'disable_all')
+		c.set(PKG, MAIN_SECTION, 'builtin_geo_provider', selected);
 	if (!commit(c))
 		return { ok: false, error: 'uci commit failed' };
-	return { ok: true, count: length(BUILTIN_GEOFILES) };
+	return { ok: true, provider: selected, count: length(BUILTIN_GEOFILES) };
 }
 
 function export_outbounds() {
@@ -1407,15 +1564,110 @@ function delete_custom_ruleset(id) {
 }
 
 function save_geo_asset(args) {
-	return save_entity('geo_asset', args, function(v) {
-		if (v.source_type == 'url' && (v.url == null || v.url == ''))
+	return save_entity('geo_asset', args, function(v, all, id) {
+		let cur = all[id];
+		let source_type = (v.source_type != null) ? v.source_type : (cur ? cur.source_type : '');
+		let url = (v.url != null) ? v.url : (cur ? cur.url : '');
+		if (source_type == 'url' && (url == null || url == ''))
 			return 'url: required';
+		if (source_type == 'url' && (args.local_path == null || trim('' + args.local_path) == '')) {
+			let fn = trim('' + (args.filename || args.name || ''));
+			if (fn == '') {
+				let url_path = replace(url, /[?#].*$/, '');
+				let slash = rindex(url_path, '/');
+				fn = slash >= 0 ? substr(url_path, slash + 1) : url_path;
+			} else {
+				let slash = rindex(fn, '/');
+				if (slash >= 0)
+					fn = substr(fn, slash + 1);
+			}
+			if (fn == '')
+				fn = id + '.dat';
+			let g = all[MAIN_SECTION] ? out_entity(all[MAIN_SECTION], 'main') : {};
+			let local_path = resolve_geo_dir(g) + '/' + fn;
+			let path_error = v_path(local_path);
+			if (path_error)
+				return 'local_path: ' + path_error;
+			v.local_path = local_path;
+		}
 		return null;
+	}, function(c, all) {
+		let g = all[MAIN_SECTION] ? out_entity(all[MAIN_SECTION], 'main') : {};
+		materialize_default_geofiles_except(c, all, g, null);
+		if (!all[MAIN_SECTION])
+			c.set(PKG, MAIN_SECTION, 'main');
+		c.set(PKG, MAIN_SECTION, 'geo_assets_managed', '1');
 	});
 }
 
+function geo_file_in_managed_dir(path, persist_dir) {
+	if (type(path) != 'string' || path == '' || index(path, '..') >= 0)
+		return false;
+	let dirs = [PERSIST_GEO_DIR, RAM_GEO_DIR];
+	if (persist_dir && persist_dir != '')
+		push(dirs, persist_dir);
+	for (let i = 0; i < length(dirs); i++) {
+		let prefix = replace(dirs[i], /\/+$/, '') + '/';
+		if (substr(path, 0, length(prefix)) == prefix)
+			return true;
+	}
+	return false;
+}
+
+function remove_geo_asset_files(asset, persist_dir) {
+	let removed = [];
+	let candidates = [asset.persist_path, asset.ram_path, asset.local_path];
+	let seen = {};
+	for (let i = 0; i < length(candidates); i++) {
+		let p = candidates[i];
+		if (!geo_file_in_managed_dir(p, persist_dir) || seen[p])
+			continue;
+		seen[p] = true;
+		let paths = [p, p + '.dl', p + '.hdr'];
+		for (let k = 0; k < length(paths); k++) {
+			try {
+				if (fs.unlink(paths[k]) == true)
+					push(removed, paths[k]);
+			} catch (e) {}
+		}
+	}
+	return removed;
+}
+
+function delete_geo_asset_record(id) {
+	if (type(id) != 'string' || id == '')
+		return { ok: false, error: 'invalid_id' };
+	let cfg = get_raw_config();
+	let g = cfg.global || {};
+	let assets = merge_geo_assets(g, cfg.geo_assets || []);
+	let asset = null;
+	for (let i = 0; i < length(assets); i++) {
+		if (assets[i].id == id || assets[i].filename == id || assets[i].name == id) {
+			asset = assets[i];
+			break;
+		}
+	}
+	if (!asset)
+		return { ok: false, error: 'geo_asset_not_found', id: id };
+	let removed = remove_geo_asset_files(asset, resolve_persist_geo_dir(g));
+	let c = uci.cursor();
+	let all = load_all(c);
+	materialize_default_geofiles_except(c, all, g, asset.id);
+	c.delete(PKG, asset.id);
+	if (!all[MAIN_SECTION])
+		c.set(PKG, MAIN_SECTION, 'main');
+	c.set(PKG, MAIN_SECTION, 'geo_assets_managed', '1');
+	if (!commit(c))
+		return { ok: false, error: 'uci_commit_failed', id: asset.id, removed: removed };
+	return { ok: true, id: asset.id, builtin: asset.builtin == true, enabled: '0', removed: removed };
+}
+
+function delete_geo_asset_file(id) {
+	return delete_geo_asset_record(id);
+}
+
 function delete_geo_asset(id) {
-	return delete_entity('geo_asset', id);
+	return delete_geo_asset_record(id);
 }
 
 function quick_add_domain(domain, target_type, section_id) {
@@ -1557,4 +1809,4 @@ function import_backup(payload) {
 	return { ok: true, imported: length(plan) };
 }
 
-export { as_list, split_free_list, MAIN_SECTION, SUBS_DIR, RAM_GEO_DIR, RAM_RS_DIR, PERSIST_GEO_DIR, PERSIST_RS_DIR, PERSIST_SUBS_DIR, GEO_PATH_PREFIXES, BUILTIN_GEOFILES, resolve_geo_dir, resolve_persist_geo_dir, resolve_persist_rs_dir, resolve_persist_subs_dir, merge_geo_assets, collect_system_interfaces, sub_meta_path, sub_nodes_path, get_raw_config, get_full_config, save_global, save_subscription, delete_subscription, save_outbound, delete_outbound, save_section, delete_section, reorder_sections, save_port_rule, delete_port_rule, save_client_policy, delete_client_policy, save_custom_ruleset, delete_custom_ruleset, save_geo_asset, delete_geo_asset, reset_default_geofiles, quick_add_domain, export_outbounds, import_outbounds, export_backup, import_backup };
+export { as_list, split_free_list, MAIN_SECTION, SUBS_DIR, RAM_GEO_DIR, RAM_RS_DIR, PERSIST_GEO_DIR, PERSIST_RS_DIR, PERSIST_SUBS_DIR, GEO_PATH_PREFIXES, BUILTIN_GEOFILES, BUILTIN_GEO_CATALOG, BUILTIN_GEO_PRESETS, GEO_PROVIDERS, resolve_geo_dir, resolve_persist_geo_dir, resolve_persist_rs_dir, resolve_persist_subs_dir, merge_geo_assets, collect_system_interfaces, sub_meta_path, sub_nodes_path, get_raw_config, get_full_config, save_global, save_subscription, delete_subscription, save_outbound, delete_outbound, save_section, delete_section, reorder_sections, save_port_rule, delete_port_rule, save_client_policy, delete_client_policy, save_custom_ruleset, delete_custom_ruleset, save_geo_asset, delete_geo_asset, delete_geo_asset_file, reset_default_geofiles, quick_add_domain, export_outbounds, import_outbounds, export_backup, import_backup };

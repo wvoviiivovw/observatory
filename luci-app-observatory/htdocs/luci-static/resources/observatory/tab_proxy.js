@@ -830,6 +830,10 @@ return baseclass.extend({
 				if (!ctx.root.isConnected) return;
 				if (res && typeof res === 'object') {
 					ctx.state.trubaCatalog = res;
+					if (res.statuses && typeof res.statuses === 'object')
+						ctx.state.trubaRulesetStatuses = Object.assign({}, ctx.state.trubaRulesetStatuses || {}, res.statuses);
+					if (res.custom_statuses && typeof res.custom_statuses === 'object')
+						ctx.state.trubaCustomRulesetStatuses = Object.assign({}, ctx.state.trubaCustomRulesetStatuses || {}, res.custom_statuses);
 				}
 				if (ctx.state.activeTab === 'proxy') {
 					var curSub = getProxySubTab();

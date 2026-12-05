@@ -222,9 +222,21 @@ var callUpdateGeoAssetRpc = rpc.declare({
 	params: ['id']
 });
 
+var callPurgeGeoAssetFileRpc = rpc.declare({
+	object: 'luci.truba_proxy',
+	method: 'purgeGeoAssetFile',
+	params: ['id']
+});
+
+var callGetRulesetStatusesRpc = rpc.declare({
+	object: 'luci.truba_proxy',
+	method: 'getRulesetStatuses'
+});
+
 var callResetDefaultGeofilesRpc = rpc.declare({
 	object: 'luci.truba_proxy',
-	method: 'resetDefaultGeofiles'
+	method: 'resetDefaultGeofiles',
+	params: ['provider']
 });
 
 var callReorderSectionsRpc = rpc.declare({
@@ -767,15 +779,61 @@ return baseclass.extend({
 			String(query || '')
 		);
 	},
+	getRulesetStatuses: callGetRulesetStatusesRpc,
 	updateGeoAsset: function(id, opts) {
 		var aid = id || '';
 		return runAsyncJob('update-geo', { id: aid }, function() { return callUpdateGeoAssetRpc(aid); }, opts);
+	},
+	purgeGeoAssetFile: function(id) {
+		return callPurgeGeoAssetFileRpc(String(id || ''));
 	},
 	updateRulesets: function(id, opts) {
 		var rid = id || '';
 		return runAsyncJob('update-rulesets', { id: rid }, function() { return callUpdateRulesetsRpc(rid); }, opts);
 	},
-	resetDefaultGeofiles: callResetDefaultGeofilesRpc,
+	updateAll: function(opts, jobOpts) {
+		var flags = opts || {};
+		var params = {
+			geo: (flags.geo === false || flags.geo === '0' || flags.geo === 0) ? '0' : '1',
+			rulesets: (flags.rulesets === false || flags.rulesets === '0' || flags.rulesets === 0) ? '0' : '1',
+			subs: (flags.subs === false || flags.subs === '0' || flags.subs === 0) ? '0' : '1',
+			force: (flags.force === true || flags.force === '1' || flags.force === 1) ? '1' : '0'
+		};
+		return runAsyncJob('update-all', params, function() {
+			var out = { ok: true, results: {} };
+			var chain = Promise.resolve();
+			if (params.geo === '1') {
+				chain = chain.then(function() {
+					return runAsyncJob('update-geo', { id: '' }, function() { return callUpdateGeoAssetRpc(''); }, jobOpts).then(function(r) {
+						out.results.geo = r;
+						if (!r || r.ok === false) out.ok = false;
+					});
+				});
+			}
+			if (params.rulesets === '1') {
+				chain = chain.then(function() {
+					return runAsyncJob('update-rulesets', { id: '' }, function() { return callUpdateRulesetsRpc(''); }, jobOpts).then(function(r) {
+						out.results.rulesets = r;
+						if (!r || r.ok === false) out.ok = false;
+					});
+				});
+			}
+			if (params.subs === '1') {
+				chain = chain.then(function() {
+					return runAsyncJob('update-subs', { id: '' }, function() { return callRefreshSubscriptionRpc(''); }, jobOpts).then(function(r) {
+						out.results.subs = r;
+						if (!r || r.ok === false) out.ok = false;
+					});
+				});
+			}
+			return chain.then(function() { return out; });
+		}, jobOpts);
+	},
+	resetDefaultGeofiles: function(provider) {
+		return (provider != null && provider !== '')
+			? callResetDefaultGeofilesRpc(String(provider))
+			: callResetDefaultGeofilesRpc();
+	},
 	reorderSections: callReorderSectionsRpc,
 	testOutbound: function(id, mode) { return callTestOutboundRpc(id, mode || 'tcp'); },
 	testRoute: function(params) {

@@ -565,7 +565,102 @@ function is_github_url(url) {
 	return match(url, /^https:\/\/(github\.com|raw\.githubusercontent\.com|objects\.githubusercontent\.com)\//) != null;
 }
 
-function expand_mirror_urls(url, mirror_url, g) {
+function http_error_detail(rc, http_code, raw) {
+	let msg = trim(replace(raw || '', /__TRUBA_HTTP_CODE__:[0-9]{3}/g, ''));
+	if (length(msg) > 240)
+		msg = substr(msg, length(msg) - 240);
+	let reason = '';
+	if (http_code >= 400)
+		reason = 'HTTP ' + http_code;
+	else if (rc == 28)
+		reason = 'timeout';
+	else if (rc == 6)
+		reason = 'DNS error';
+	else if (rc == 7)
+		reason = 'connection failed';
+	else if (rc == 35 || rc == 51 || rc == 58 || rc == 60)
+		reason = 'SSL error';
+	else if (rc != 0)
+		reason = 'curl exit ' + rc;
+	if (reason != '' && msg != '')
+		return reason + ': ' + msg;
+	return reason != '' ? reason : (msg != '' ? msg : 'download failed');
+}
+
+function http_fetch_detailed(url, dest, opts) {
+	let o = (type(opts) == 'object') ? opts : {};
+	let tmp = dest + '.dl';
+	let fast = (o.fast == true);
+	let connect_timeout = fast ? 4 : 8;
+	let max_time = fast ? 12 : 30;
+	if (o.deadline_ms != null) {
+		let left = int(o.deadline_ms) - now_ms();
+		if (left <= 0)
+			return { ok: false, path: tmp, http_code: 0, exit_code: 28, error_detail: 'timeout: preview time budget exhausted' };
+		let remaining = int((left + 999) / 1000);
+		if (remaining < max_time)
+			max_time = remaining;
+	}
+	let ua = (type(o.user_agent) == 'string' && o.user_agent != '') ? o.user_agent : 'sing-box';
+	let curl = find_bin(['/usr/bin/curl']);
+	let last = { ok: false, path: tmp, http_code: 0, exit_code: -1, error_detail: 'no HTTP client available' };
+	if (curl) {
+		let attempts = [];
+		if (o.update_proxy == true) {
+			push(attempts, { ipv4: true, proxy: true });
+			push(attempts, { ipv4: false, proxy: true });
+		}
+		push(attempts, { ipv4: true, proxy: false });
+		push(attempts, { ipv4: false, proxy: false });
+		for (let i = 0; i < length(attempts); i++) {
+			if (o.deadline_ms != null && now_ms() >= int(o.deadline_ms)) {
+				last = { ok: false, path: tmp, http_code: 0, exit_code: 28, error_detail: 'timeout: preview time budget exhausted' };
+				break;
+			}
+			let attempt = attempts[i];
+			let attempt_max_time = max_time;
+			if (o.deadline_ms != null) {
+				let left = int(o.deadline_ms) - now_ms();
+				attempt_max_time = int((left + 999) / 1000);
+				if (attempt_max_time < 1)
+					attempt_max_time = 1;
+			}
+			let cmd = sh_quote(curl) + (attempt.ipv4 ? ' -4' : '') +
+				' -fsSL --connect-timeout ' + connect_timeout + ' --max-time ' + attempt_max_time +
+				' --speed-time 10 --speed-limit 512 -A ' + sh_quote(ua) +
+				' -w __TRUBA_HTTP_CODE__:%{http_code}';
+			if (attempt.proxy)
+				cmd += ' -x socks5h://127.0.0.1:10809';
+			if (o.header_path)
+				cmd += ' -D ' + sh_quote(o.header_path);
+			cmd += ' -o ' + sh_quote(tmp) + ' ' + sh_quote(url);
+			let res = run_cmd_capture(cmd + ' 2>&1');
+			let http_code = 0;
+			let hm = match(res.out || '', /__TRUBA_HTTP_CODE__:([0-9]{3})/);
+			if (hm)
+				http_code = int(hm[1]);
+			last = {
+				ok: res.rc == 0,
+				path: tmp,
+				http_code: http_code,
+				exit_code: res.rc,
+				error_detail: res.rc == 0 ? '' : http_error_detail(res.rc, http_code, res.out),
+				used_proxy: attempt.proxy
+			};
+			if (res.rc == 0)
+				return last;
+		}
+		try { fs.unlink(tmp); } catch (e) {}
+		return last;
+	}
+	let res = run_cmd_capture('uclient-fetch -q -T ' + max_time + ' -O ' + sh_quote(tmp) + ' ' + sh_quote(url) + ' 2>&1');
+	last = { ok: res.rc == 0, path: tmp, http_code: 0, exit_code: res.rc, error_detail: res.rc == 0 ? '' : trim(res.out || 'uclient-fetch failed') };
+	if (res.rc != 0)
+		try { fs.unlink(tmp); } catch (e) {}
+	return last;
+}
+
+function expand_mirror_urls(url, mirror_url, g, alt_urls) {
 	let out = [];
 	let seen = {};
 	let add = function(u) {
@@ -581,37 +676,44 @@ function expand_mirror_urls(url, mirror_url, g) {
 	let custom_pfx = (g && g.github_mirror_custom) ? trim(g.github_mirror_custom) : '';
 	if (custom_pfx != '' && substr(custom_pfx, length(custom_pfx) - 1) != '/')
 		custom_pfx += '/';
-	let gh = is_github_url(url);
-	let jsd = gh ? to_jsdelivr_url(url) : null;
-	let ghp1 = gh ? ('https://ghfast.top/' + url) : null;
-	let ghp2 = gh ? ('https://mirror.ghproxy.com/' + url) : null;
-	let cust = (gh && custom_pfx != '') ? (custom_pfx + url) : null;
-
-	if (mode == 'direct') {
-		add(url);
-		add(mirror_url);
-	} else if (mode == 'jsdelivr') {
-		add(jsd);
-		add(mirror_url);
-		add(url);
-		add(ghp1);
-	} else if (mode == 'ghproxy') {
-		add(ghp1);
-		add(ghp2);
-		add(mirror_url);
-		add(jsd);
-		add(url);
-	} else if (mode == 'custom') {
-		add(cust);
-		add(mirror_url);
-		add(url);
-		add(jsd);
-	} else {
-		add(url);
-		add(mirror_url);
-		add(jsd);
-		add(ghp1);
-		add(ghp2);
+	let bases = [url];
+	if (type(alt_urls) == 'array') {
+		for (let i = 0; i < length(alt_urls); i++)
+			push(bases, alt_urls[i]);
+	}
+	for (let bi = 0; bi < length(bases); bi++) {
+		let base = bases[bi];
+		let gh = is_github_url(base);
+		let jsd = gh ? to_jsdelivr_url(base) : null;
+		let ghp1 = gh ? ('https://ghfast.top/' + base) : null;
+		let ghp2 = gh ? ('https://mirror.ghproxy.com/' + base) : null;
+		let cust = (gh && custom_pfx != '') ? (custom_pfx + base) : null;
+		if (mode == 'direct') {
+			add(base);
+			if (bi == 0) add(mirror_url);
+		} else if (mode == 'jsdelivr') {
+			add(jsd);
+			if (bi == 0) add(mirror_url);
+			add(base);
+			add(ghp1);
+		} else if (mode == 'ghproxy') {
+			add(ghp1);
+			add(ghp2);
+			if (bi == 0) add(mirror_url);
+			add(jsd);
+			add(base);
+		} else if (mode == 'custom') {
+			add(cust);
+			if (bi == 0) add(mirror_url);
+			add(base);
+			add(jsd);
+		} else {
+			add(base);
+			if (bi == 0) add(mirror_url);
+			add(jsd);
+			add(ghp1);
+			add(ghp2);
+		}
 	}
 	return out;
 }
@@ -798,4 +900,4 @@ function read_engine_logs(max_lines) {
 	return matched;
 }
 
-export { now_ms, find_bin, run_cmd, run_cmd_status, run_cmd_capture, sh_quote, read_trimmed, is_valid_ipv4, is_valid_ipv6, is_valid_ip, is_valid_cidr, is_valid_mac, is_valid_ifname, normalize_domain_token, normalize_domains_list, normalize_ports_spec, content_unchanged, write_if_changed, ensure_dir, free_kb_for_dir, is_file_up_to_date, copy_file_stream_atomic, stage_file_to_ram, persist_file_from_ram, read_memtotal_kb, is_low_ram_effective, resolve_effective_gomemlimit, url_decode, url_decode_plus, base64_decode, expand_mirror_urls, PANEL_LOG_PATH, ACTIVE_OP_PATH, format_log_time, panel_log, read_panel_logs, clear_panel_logs, write_active_op, clear_active_op, read_active_op, read_engine_logs };
+export { now_ms, find_bin, run_cmd, run_cmd_status, run_cmd_capture, sh_quote, read_trimmed, is_valid_ipv4, is_valid_ipv6, is_valid_ip, is_valid_cidr, is_valid_mac, is_valid_ifname, normalize_domain_token, normalize_domains_list, normalize_ports_spec, content_unchanged, write_if_changed, ensure_dir, free_kb_for_dir, is_file_up_to_date, copy_file_stream_atomic, stage_file_to_ram, persist_file_from_ram, read_memtotal_kb, is_low_ram_effective, resolve_effective_gomemlimit, url_decode, url_decode_plus, base64_decode, http_fetch_detailed, expand_mirror_urls, PANEL_LOG_PATH, ACTIVE_OP_PATH, format_log_time, panel_log, read_panel_logs, clear_panel_logs, write_active_op, clear_active_op, read_active_op, read_engine_logs };

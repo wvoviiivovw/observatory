@@ -22,6 +22,7 @@ import {
 	delete_custom_ruleset,
 	save_geo_asset,
 	delete_geo_asset,
+	delete_geo_asset_file,
 	reset_default_geofiles,
 	quick_add_domain,
 	export_outbounds,
@@ -34,7 +35,7 @@ const CLI = '/usr/libexec/truba_proxy.uc';
 const CATALOG_PATH = '/usr/share/truba-proxy/rulesets_catalog.json';
 const JOBS_DIR = '/tmp/truba_proxy/jobs';
 const CONFLICT_ALLOWLIST = ['podkop', 'homeproxy', 'openclash', 'nikki', 'passwall', 'tachyon', 'sing-box'];
-const JOB_OP_ALLOWLIST = ['apply', 'restart', 'stop', 'restore', 'test-dns', 'update-rulesets', 'update-geo', 'update-subs', 'preview'];
+const JOB_OP_ALLOWLIST = ['apply', 'restart', 'stop', 'restore', 'test-dns', 'update-rulesets', 'update-geo', 'update-subs', 'update-all', 'preview'];
 const DNS_PROTO_ALLOWLIST = ['doh', 'h3', 'dot', 'doq', 'udp', 'tcp'];
 let job_seq = 0;
 
@@ -108,13 +109,20 @@ function find_running_job_for_op(op) {
 }
 
 function run_cli(args_str) {
-	let out = run_cmd(CLI + ' ' + args_str + ' 2>/dev/null');
+	job_seq++;
+	let err_path = '/tmp/.truba_cli_' + time() + '_' + job_seq + '.err';
+	let out = run_cmd(CLI + ' ' + args_str + ' 2>' + sh_quote(err_path));
+	let err_txt = '';
+	try { err_txt = trim(fs.readfile(err_path) || ''); } catch (e) { err_txt = ''; }
+	try { fs.unlink(err_path); } catch (e) {}
+	if (length(err_txt) > 360)
+		err_txt = substr(err_txt, length(err_txt) - 360);
 	if (!out)
-		return { ok: false, error: 'cli_failed' };
+		return { ok: false, error: 'cli_failed', detail: err_txt };
 	let j = null;
 	try { j = json(trim(out)); } catch (e) { j = null; }
 	if (type(j) != 'object')
-		return { ok: false, error: 'cli_bad_output' };
+		return { ok: false, error: 'cli_bad_output', detail: err_txt || substr(trim(out), 0, 240) };
 	return j;
 }
 
@@ -181,16 +189,27 @@ const methods = {
 			let s = null;
 			try { s = fs.readfile(CATALOG_PATH); } catch (e) { s = null; }
 			if (!s)
-				return { ok: false, error: 'catalog_missing', items: [], categories: [] };
+				return { ok: false, error: 'catalog_missing', items: [], categories: [], statuses: {}, custom_statuses: {} };
 			let j = null;
 			try { j = json(s); } catch (e) { j = null; }
+			let st = run_cli('ruleset-statuses');
+			let statuses = (type(st) == 'object' && type(st.statuses) == 'object') ? st.statuses : {};
+			let custom_statuses = (type(st) == 'object' && type(st.custom_statuses) == 'object') ? st.custom_statuses : {};
 			if (type(j) == 'array')
-				return { ok: true, items: j, rulesets: j };
+				return { ok: true, items: j, rulesets: j, statuses: statuses, custom_statuses: custom_statuses };
 			if (type(j) == 'object') {
 				j.ok = true;
+				j.statuses = statuses;
+				j.custom_statuses = custom_statuses;
 				return j;
 			}
-			return { ok: false, error: 'catalog_invalid', items: [], categories: [] };
+			return { ok: false, error: 'catalog_invalid', items: [], categories: [], statuses: {}, custom_statuses: {} };
+		}
+	},
+
+	getRulesetStatuses: {
+		call: function() {
+			return run_cli('ruleset-statuses');
 		}
 	},
 
@@ -245,7 +264,7 @@ const methods = {
 	},
 
 	previewRuleset: {
-		args: { id: '', kind: '', limit: 300, query: '' },
+		args: { id: '', kind: '', limit: 300, query: '', force: false },
 		call: function(req) {
 			let a = req.args || {};
 			let id = (type(a.id) == 'string') ? trim(a.id) : '';
@@ -257,7 +276,8 @@ const methods = {
 			if (length(q) > 128) q = substr(q, 0, 128);
 			if (id == '' || length(id) > 96 || !match(id, /^[A-Za-z0-9_.-]+$/))
 				return { ok: false, error: 'invalid_id' };
-			return run_cli('preview-ruleset ' + sh_quote(id) + ' ' + sh_quote(k) + ' ' + lim + ' ' + sh_quote(q));
+			let force = (a.force == true || a.force == 1 || a.force == '1') ? '1' : '0';
+			return run_cli('preview-ruleset ' + sh_quote(id) + ' ' + sh_quote(k) + ' ' + lim + ' ' + sh_quote(q) + ' ' + force);
 		}
 	},
 
@@ -500,6 +520,17 @@ const methods = {
 		}
 	},
 
+	purgeGeoAssetFile: {
+		args: { id: '' },
+		call: function(req) {
+			let a = req.args || {};
+			let id = (type(a.id) == 'string') ? trim(a.id) : '';
+			if (id == '' || length(id) > 96 || !match(id, /^[A-Za-z0-9_.-]+$/))
+				return { ok: false, error: 'invalid_id' };
+			return delete_geo_asset_file(id);
+		}
+	},
+
 	updateGeoAsset: {
 		args: { id: '' },
 		call: function(req) {
@@ -515,8 +546,10 @@ const methods = {
 	},
 
 	resetDefaultGeofiles: {
-		call: function() {
-			return reset_default_geofiles();
+		args: { provider: '' },
+		call: function(req) {
+			let a = req.args || {};
+			return reset_default_geofiles(a.provider || '');
 		}
 	},
 
@@ -599,10 +632,10 @@ const methods = {
 	},
 
 	startJob: {
-		args: { op: '', params: {} },
+		args: { op: '', action: '', params: {} },
 		call: function(req) {
 			let a = req.args || {};
-			let op = trim('' + (a.op || ''));
+			let op = trim('' + (a.op || a.action || ''));
 			if (!is_allowed_job_op(op))
 				return { ok: false, error: 'invalid_job_op' };
 			let params = (type(a.params) == 'object') ? a.params : {};
@@ -628,6 +661,21 @@ const methods = {
 				if (id != '' && (length(id) > 96 || !match(id, /^[A-Za-z0-9_.-]+$/)))
 					return { ok: false, error: 'invalid_id' };
 				params = { id: id };
+			} else if (op == 'update-all') {
+				let clean = {};
+				let flags = ['geo', 'rulesets', 'subs', 'force'];
+				for (let i = 0; i < length(flags); i++) {
+					let key = flags[i];
+					if (params[key] == null || params[key] == '')
+						continue;
+					if (params[key] == '0' || params[key] == 0 || params[key] == false)
+						clean[key] = '0';
+					else if (params[key] == '1' || params[key] == 1 || params[key] == true)
+						clean[key] = '1';
+					else
+						return { ok: false, error: 'invalid_update_all_flag', field: key };
+				}
+				params = clean;
 			} else {
 				params = {};
 			}
@@ -651,6 +699,7 @@ const methods = {
 				: (op == 'update-geo') ? 'Запуск обновления Geo-баз...'
 				: (op == 'update-rulesets') ? 'Запуск обновления списков правил...'
 				: (op == 'update-subs') ? 'Запуск обновления подписок...'
+				: (op == 'update-all') ? 'Запуск комплексного обновления...'
 				: 'Запуск сборки предпросмотра...';
 			try { fs.writefile(args_path, sprintf('%J\n', params)); } catch (e) {}
 			try {

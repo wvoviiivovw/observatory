@@ -3,10 +3,10 @@
 
 import * as fs from 'fs';
 import * as uci from 'uci';
-import { find_bin, run_cmd, run_cmd_status, run_cmd_capture, sh_quote, read_trimmed, write_if_changed, ensure_dir, free_kb_for_dir, stage_file_to_ram, persist_file_from_ram, read_memtotal_kb, is_low_ram_effective, resolve_effective_gomemlimit, is_valid_ip, is_valid_ipv4, is_valid_ipv6, is_valid_cidr, normalize_ports_spec, normalize_domain_token, normalize_domains_list, now_ms, expand_mirror_urls, panel_log, read_panel_logs, clear_panel_logs, write_active_op, clear_active_op, read_active_op, read_engine_logs } from 'truba_proxy.common';
+import { find_bin, run_cmd, run_cmd_status, run_cmd_capture, sh_quote, read_trimmed, write_if_changed, ensure_dir, free_kb_for_dir, stage_file_to_ram, persist_file_from_ram, read_memtotal_kb, is_low_ram_effective, resolve_effective_gomemlimit, is_valid_ip, is_valid_ipv4, is_valid_ipv6, is_valid_cidr, normalize_ports_spec, normalize_domain_token, normalize_domains_list, now_ms, expand_mirror_urls, http_fetch_detailed, panel_log, read_panel_logs, clear_panel_logs, write_active_op, clear_active_op, read_active_op, read_engine_logs } from 'truba_proxy.common';
 import { parse_proxy_uri, parse_subscription_payload } from 'truba_proxy.uri_parser';
 import { get_raw_config, save_outbound, merge_geo_assets, reset_default_geofiles, resolve_persist_geo_dir, resolve_persist_rs_dir, resolve_persist_subs_dir, as_list, sub_meta_path, sub_nodes_path, SUBS_DIR, RAM_GEO_DIR, GEO_PATH_PREFIXES } from 'truba_proxy.config';
-import { gather_ctx, prepare_rulesets, stage_persistent_assets, load_catalog, list_to_ruleset, http_get, is_srs, parse_geo_token, resolve_geo_file_path, detect_ipv6_available, build as compile_build, RUN_DIR, RS_DIR, OBSERVATORY_D, TPROXY_MARK, TUN_MARK, SINGBOX_MARK, TPROXY_TABLE, TUN_TABLE } from 'truba_proxy.compiler';
+import { gather_ctx, prepare_rulesets, stage_persistent_assets, load_catalog, list_to_ruleset, http_get, is_srs, is_real_srs, write_ruleset_meta, mark_real_ruleset, resolve_ru_direct_ruleset, parse_geo_token, resolve_geo_file_path, detect_ipv6_available, build as compile_build, RUN_DIR, RS_DIR, OBSERVATORY_D, TPROXY_MARK, TUN_MARK, SINGBOX_MARK, TPROXY_TABLE, TUN_TABLE } from 'truba_proxy.compiler';
 
 const LOCK_PATH = '/tmp/truba_proxy.lock';
 const STAGE_DIR = '/tmp/truba_proxy/stage';
@@ -1106,23 +1106,18 @@ function cmd_apply(op_name) {
 
 // ---------- updates & geo ----------
 
-function http_fetch_with_headers(url, body_out, hdr_out, ua, timeout_sec, fast_fail) {
-	let curl = find_bin(['/usr/bin/curl']);
-	let user_agent = (type(ua) == 'string' && ua != '') ? ua : 'sing-box';
-	let t = int(timeout_sec || 60);
-	let retries = fast_fail ? 0 : 1;
-	let ctimeout = fast_fail ? 8 : 12;
-	if (curl) {
-		let common = ' -fsSL --retry ' + retries + ' --retry-delay 1 --connect-timeout ' + ctimeout +
-			' --max-time ' + t + ' --speed-time 15 --speed-limit 512' +
-			' -A ' + sh_quote(user_agent) + ' -D ' + sh_quote(hdr_out) + ' -o ' + sh_quote(body_out) + ' ' + sh_quote(url) + ' >/dev/null 2>&1';
-		let rc = run_cmd_status(sh_quote(curl) + ' -4' + common);
-		if (rc != 0 && !fast_fail)
-			rc = run_cmd_status(sh_quote(curl) + common);
-		return rc == 0;
-	}
-	let rc = run_cmd_status('uclient-fetch -q -T ' + t + ' -O ' + sh_quote(body_out) + ' ' + sh_quote(url) + ' >/dev/null 2>&1');
-	return rc == 0;
+function http_fetch_with_headers(url, body_out, hdr_out, ua, timeout_sec, fast_fail, g) {
+	let res = http_fetch_detailed(url, body_out, {
+		fast: fast_fail == true,
+		user_agent: (type(ua) == 'string' && ua != '') ? ua : 'sing-box',
+		header_path: hdr_out,
+		update_proxy: (g && g.geo_update_outbound && g.geo_update_outbound != '' && g.geo_update_outbound != 'direct')
+	});
+	if (!res.ok)
+		return false;
+	try { return fs.rename(res.path, body_out) == true; } catch (e) {}
+	try { fs.unlink(res.path); } catch (e) {}
+	return false;
 }
 
 function filter_sub_nodes(nodes, inc, exc) {
@@ -1180,7 +1175,7 @@ function do_update_subs(target_id, respect_interval) {
 		let body_tmp = SUBS_DIR + '/' + s.id + '.body.tmp';
 		let hdr_tmp = SUBS_DIR + '/' + s.id + '.hdr.tmp';
 		let ua = (s.format == 'clash') ? 'clash-verge/v1.7.7' : 'sing-box';
-		let fetched = http_fetch_with_headers(s.url, body_tmp, hdr_tmp, ua);
+		let fetched = http_fetch_with_headers(s.url, body_tmp, hdr_tmp, ua, 60, false, cfg.global || {});
 		let r = { id: s.id, ok: false, node_count: 0 };
 		if (!fetched) {
 			r.error = 'download_failed';
@@ -1279,11 +1274,16 @@ function do_update_geo(target_id, respect_interval, on_progress) {
 	let now_ts = time();
 	let tid_lc = target_id ? lc(target_id) : '';
 	let total_assets = length(all_assets);
+	let enabled_assets = 0;
 	ensure_dir(RAM_GEO_DIR);
 	for (let i = 0; i < total_assets; i++) {
 		let a = all_assets[i];
 		if (tid_lc != '' && lc(a.id || '') != tid_lc && lc(a.filename || '') != tid_lc && lc(a.name || '') != tid_lc)
 			continue;
+		if (tid_lc == '' && a.enabled == '0')
+			continue;
+		if (tid_lc == '')
+			enabled_assets++;
 		if (a.source_type != 'url' || !a.url)
 			continue;
 		if (type(on_progress) == 'function')
@@ -1311,27 +1311,34 @@ function do_update_geo(target_id, respect_interval, on_progress) {
 		// Always download into RAM temp file first so flash is never written with partial/corrupt data.
 		let tmp = ram_dest + '.dl';
 		let hdr_tmp = ram_dest + '.hdr';
-		let urls = expand_mirror_urls(a.url, a.mirror_url, cfg.global || {});
+		let urls = expand_mirror_urls(a.url, a.mirror_url, cfg.global || {}, a.alt_urls);
 		let ok = false;
 		let used_url = a.url;
+		let download_detail = '';
 		for (let ui = 0; ui < length(urls) && !ok; ui++) {
 			let cand = urls[ui];
 			let fast_fail = (ui + 1 < length(urls));
-			if (http_fetch_with_headers(cand, tmp, hdr_tmp, null, 90, fast_fail)) {
-				if (validate_dat_file(tmp, a.kind || 'auto')) {
-					ok = true;
-					used_url = cand;
-				} else {
-					try { fs.unlink(tmp); } catch (e) {}
-				}
+			let fetched = http_fetch_detailed(cand, ram_dest, {
+				fast: fast_fail,
+				header_path: hdr_tmp,
+				update_proxy: (cfg.global.geo_update_outbound && cfg.global.geo_update_outbound != '' && cfg.global.geo_update_outbound != 'direct')
+			});
+			if (fetched.ok && validate_dat_file(fetched.path, a.kind || 'auto')) {
+				ok = true;
+				used_url = cand;
+			} else {
+				used_url = cand;
+				download_detail = fetched.error_detail || (fetched.ok ? 'invalid_dat_file' : 'download_failed');
+				try { fs.unlink(tmp); } catch (e) {}
 			}
 		}
 		try { fs.unlink(hdr_tmp); } catch (e) {}
 		let r = { id: a.id, name: a.name, path: primary_dest, ram_path: ram_dest, persist_path: persist_dest, ok: false, persisted: false, ram_staged: false, url: used_url };
 		if (!ok) {
 			r.error = 'download_failed';
+			r.detail = download_detail;
 			try { fs.unlink(tmp); } catch (e) {}
-			panel_log('update-geo', 'download', 'error', 'Не удалось скачать Geo-базу ' + (a.name || a.id), used_url);
+			panel_log('update-geo', 'download', 'error', 'Не удалось скачать Geo-базу ' + (a.name || a.id), used_url + (download_detail != '' ? (' — ' + download_detail) : ''));
 		} else {
 			let st = null;
 			try { st = fs.stat(tmp); } catch (e) { st = null; }
@@ -1353,8 +1360,14 @@ function do_update_geo(target_id, respect_interval, on_progress) {
 					r.mtime = time();
 					any_ok = true;
 					panel_log('update-geo', 'done', 'ok', 'Обновлена Geo-база ' + (a.name || a.id) + ' (' + int(st.size / 1024) + ' КБ)', used_url);
+				} else if (pr.error == 'insufficient_flash_space') {
+					r.error = 'insufficient_flash_space';
+					r.free_kb = pr.free_kb;
+					r.need_kb = pr.need_kb;
+					try { fs.unlink(tmp); } catch (e) {}
+					panel_log('update-geo', 'persist', 'error', 'Недостаточно места для Geo-базы ' + (a.name || a.id), 'insufficient_flash_space; free_kb=' + pr.free_kb + '; need_kb=' + pr.need_kb);
 				} else {
-					// Fallback to RAM copy if persistent storage is full/unwritable
+					// Fallback to RAM copy if persistent storage is unwritable for another reason.
 					let mv = false;
 					try { mv = (fs.rename(tmp, ram_dest) == true); } catch (e) { mv = false; }
 					if (!mv) {
@@ -1387,10 +1400,22 @@ function do_update_geo(target_id, respect_interval, on_progress) {
 				}
 			}
 		}
+		if (r.ok && tid_lc != '' && (a.builtin || a.enabled == '0')) {
+			let uc = uci.cursor();
+			uc.set('truba_proxy', a.id, 'geo_asset');
+			uc.set('truba_proxy', a.id, 'enabled', '1');
+			uc.save('truba_proxy');
+			if (uc.commit('truba_proxy') != false)
+				r.enabled = '1';
+			else
+				r.warning = 'uci_commit_failed';
+		}
 		push(results, r);
 	}
 	if (tid_lc != '' && length(results) == 0)
 		return { ok: false, error: 'geo_asset_not_found', id: target_id, results: [] };
+	if (tid_lc == '' && enabled_assets == 0)
+		return { ok: true, skipped_all: true, results: [], message: 'Нет включённых Geo-баз (.dat)' };
 	return { ok: length(results) == 0 ? true : any_ok, results: results };
 }
 
@@ -1535,6 +1560,212 @@ function cmd_search_geo(path, kind, query, mode, case_s, limit_s) {
 	emit(j);
 }
 
+function ruleset_usage_map(cfg, catalog) {
+	let usage = {};
+	let add = function(tag, label) {
+		if (!usage[tag])
+			usage[tag] = [];
+		for (let i = 0; i < length(usage[tag]); i++) {
+			if (usage[tag][i] == label)
+				return;
+		}
+		push(usage[tag], label);
+	};
+	for (let i = 0; i < length(cfg.sections || []); i++) {
+		let s = cfg.sections[i];
+		if (s.enabled == '0')
+			continue;
+		let label = s.name || s.id;
+		for (let k = 0; k < length(s.rulesets || []); k++)
+			add('rs_' + s.rulesets[k], label);
+		for (let k = 0; k < length(s.custom_rulesets || []); k++)
+			add('cs_' + s.custom_rulesets[k], label);
+	}
+	let ru_id = resolve_ru_direct_ruleset(cfg.global || {}, catalog || {});
+	if ((cfg.global || {}).exclude_ru_default != '0' && catalog && catalog[ru_id])
+		add('rs_' + ru_id, 'exclude_ru_default');
+	return usage;
+}
+
+function active_ruleset_map() {
+	let out = {};
+	let cfg = read_json_file(RUN_DIR + '/config.json');
+	let defs = (type(cfg) == 'object' && type(cfg.route) == 'object' && type(cfg.route.rule_set) == 'array') ? cfg.route.rule_set : [];
+	for (let i = 0; i < length(defs); i++) {
+		if (defs[i] && defs[i].tag)
+			out[defs[i].tag] = true;
+	}
+	return out;
+}
+
+function read_ruleset_meta(tag, persist_rs) {
+	let meta = read_json_file(RS_DIR + '/' + tag + '.meta.json');
+	if (type(meta) != 'object' && persist_rs)
+		meta = read_json_file(persist_rs + '/' + tag + '.meta.json');
+	return type(meta) == 'object' ? meta : {};
+}
+
+function ruleset_status_for(tag, custom, persist_rs, usage, active, running) {
+	let stub = fs.access(RS_DIR + '/' + tag + '.stub', 'r') == true;
+	let ram_srs = RS_DIR + '/' + tag + '.srs';
+	let per_srs = persist_rs ? (persist_rs + '/' + tag + '.srs') : '';
+	let candidates = [];
+	if (custom && custom.type == 'local_srs' && custom.local_path) {
+		push(candidates, custom.local_path);
+	} else {
+		if (per_srs != '') push(candidates, per_srs);
+		push(candidates, ram_srs);
+		if (custom && custom.type == 'local_list' && custom.local_path)
+			push(candidates, custom.local_path);
+		if (custom && custom.type == 'remote_list') {
+			if (persist_rs) push(candidates, persist_rs + '/' + tag + '.list');
+			push(candidates, RS_DIR + '/' + tag + '.list');
+		}
+	}
+	let found = null;
+	let found_path = '';
+	for (let i = 0; i < length(candidates); i++) {
+		let p = candidates[i];
+		let st = null;
+		try { st = fs.stat(p); } catch (e) { st = null; }
+		if (!st || st.size <= 0)
+			continue;
+		if (match(p, /\.srs$/i) && (st.size <= 32 || !is_srs(p)))
+			continue;
+		found = st;
+		found_path = p;
+		break;
+	}
+	let downloaded = found != null && !stub;
+	let storage = 'none';
+	if (found_path != '')
+		storage = (substr(found_path, 0, 5) == '/tmp/') ? 'ram' : 'flash';
+	let meta = read_ruleset_meta(tag, persist_rs);
+	let last_error = meta.error || meta.last_error || '';
+	if (stub && last_error == '')
+		last_error = 'download_failed';
+	return {
+		downloaded: downloaded,
+		storage: storage,
+		size: found ? found.size : 0,
+		mtime: found ? int(found.mtime || 0) : 0,
+		is_stub: stub,
+		active: downloaded && !stub && running == true && active[tag] == true,
+		used_in_sections: usage[tag] || [],
+		last_error: last_error
+	};
+}
+
+function collect_ruleset_statuses() {
+	let cfg = get_raw_config();
+	let catalog = load_catalog();
+	let persist_rs = resolve_persist_rs_dir(cfg.global || {});
+	let usage = ruleset_usage_map(cfg, catalog);
+	let active = active_ruleset_map();
+	let running = managed_pid() > 0;
+	let statuses = {};
+	let custom_statuses = {};
+	let ids = keys(catalog);
+	for (let i = 0; i < length(ids); i++)
+		statuses[ids[i]] = ruleset_status_for('rs_' + ids[i], null, persist_rs, usage, active, running);
+	for (let i = 0; i < length(cfg.custom_rulesets || []); i++) {
+		let cr = cfg.custom_rulesets[i];
+		custom_statuses[cr.id] = ruleset_status_for('cs_' + cr.id, cr, persist_rs, usage, active, running);
+	}
+	return { ok: true, statuses: statuses, custom_statuses: custom_statuses };
+}
+
+function cmd_ruleset_statuses() {
+	emit(collect_ruleset_statuses());
+}
+
+function preview_download(item, tag, dest, g, persist_rs, force, expect_srs) {
+	let stub = fs.access(RS_DIR + '/' + tag + '.stub', 'r') == true;
+	let cached = expect_srs ? is_real_srs(dest, tag) : (fs.access(dest, 'r') && !stub);
+	let persist_dest = persist_rs ? (persist_rs + '/' + tag + (expect_srs ? '.srs' : '.list')) : '';
+	if (!cached && !stub && persist_dest != '' && fs.access(persist_dest, 'r'))
+		stage_file_to_ram(persist_dest, dest, 4096);
+	cached = expect_srs ? is_real_srs(dest, tag) : (fs.access(dest, 'r') && !stub);
+	let meta = read_ruleset_meta(tag, persist_rs);
+	if (cached && force != true)
+		return { ok: true, cached: true, source_url: meta.url || item.url || '' };
+	let urls = expand_mirror_urls(item.url, item.mirror_url, g, item.alt_urls);
+	let tried = [];
+	let used_url = item.url || '';
+	let last_detail = 'no downloadable URL';
+	let deadline = now_ms() + 22000;
+	for (let i = 0; i < length(urls); i++) {
+		used_url = urls[i];
+		let res = http_fetch_detailed(used_url, dest, {
+			fast: true,
+			deadline_ms: deadline,
+			update_proxy: (g.geo_update_outbound && g.geo_update_outbound != '' && g.geo_update_outbound != 'direct')
+		});
+		if (res.ok && (!expect_srs || is_srs(res.path))) {
+			let moved = false;
+			try { moved = fs.rename(res.path, dest) == true; } catch (e) { moved = false; }
+			if (moved) {
+				mark_real_ruleset(tag, dest, used_url);
+				if (persist_dest != '') {
+					persist_file_from_ram(dest, persist_dest, 4096);
+					persist_file_from_ram(RS_DIR + '/' + tag + '.meta.json', persist_rs + '/' + tag + '.meta.json', 4096);
+				}
+				return { ok: true, cached: false, source_url: used_url, tried: tried };
+			}
+			last_detail = 'rename_failed';
+		} else {
+			last_detail = res.error_detail || (res.ok ? 'invalid SRS signature' : 'download_failed');
+		}
+		push(tried, { url: used_url, http_code: res.http_code || 0, exit_code: res.exit_code, error: last_detail });
+		try { fs.unlink(dest + '.dl'); } catch (e) {}
+		if (now_ms() >= deadline)
+			break;
+	}
+	return { ok: false, error: 'download_failed', source_url: used_url, detail: last_detail + '; URL: ' + used_url, tried: tried };
+}
+
+function push_preview_entry(label, val, q_lc, lim, state) {
+	let s = '' + (val == null ? '' : val);
+	if (s == '')
+		return;
+	state.total++;
+	state.counts[label] = (state.counts[label] || 0) + 1;
+	if (q_lc != '' && index(lc(s), q_lc) < 0 && index(label, q_lc) < 0)
+		return;
+	state.matched++;
+	if (length(state.items) < lim)
+		push(state.items, { type: label, value: s });
+	else
+		state.truncated = true;
+}
+
+function unescape_json_str(raw) {
+	if (index(raw, '\\') < 0)
+		return raw;
+	let parsed = null;
+	try { parsed = json('"' + raw + '"'); } catch (e) { parsed = null; }
+	return (type(parsed) == 'string') ? parsed : raw;
+}
+
+function read_quoted_json_str(s, start_idx) {
+	let n = length(s);
+	let i = start_idx + 1;
+	let esc = false;
+	while (i < n) {
+		let ch = substr(s, i, 1);
+		if (esc) {
+			esc = false;
+		} else if (ch == '\\') {
+			esc = true;
+		} else if (ch == '"') {
+			let raw = substr(s, start_idx + 1, i - start_idx - 1);
+			return { ok: true, value: unescape_json_str(raw), next: i + 1 };
+		}
+		i++;
+	}
+	return { ok: false };
+}
+
 function collect_ruleset_entries(rules, q_lc, lim, state) {
 	if (type(rules) != 'array')
 		return;
@@ -1559,27 +1790,120 @@ function collect_ruleset_entries(rules, q_lc, lim, state) {
 			if (val == null)
 				continue;
 			let arr = (type(val) == 'array') ? val : [val];
-			for (let k = 0; k < length(arr); k++) {
-				let s = '' + arr[k];
-				if (s == '')
-					continue;
-				state.total++;
-				state.counts[f.label] = (state.counts[f.label] || 0) + 1;
-				if (q_lc != '' && index(lc(s), q_lc) < 0 && index(f.label, q_lc) < 0)
-					continue;
-				state.matched++;
-				if (length(state.items) < lim)
-					push(state.items, { type: f.label, value: s });
-				else
-					state.truncated = true;
-			}
+			for (let k = 0; k < length(arr); k++)
+				push_preview_entry(f.label, arr[k], q_lc, lim, state);
 		}
 		if (type(r.rules) == 'array')
 			collect_ruleset_entries(r.rules, q_lc, lim, state);
 	}
 }
 
-function cmd_preview_ruleset(id, kind, limit_s, query_s) {
+function collect_ruleset_entries_stream(path, q_lc, lim, state) {
+	let field_map = {
+		domain: 'domain',
+		domain_suffix: 'suffix',
+		domain_keyword: 'keyword',
+		domain_regex: 'regex',
+		ip_cidr: 'ip_cidr',
+		source_ip_cidr: 'src_cidr',
+		port: 'port',
+		port_range: 'port_range',
+		process_name: 'process'
+	};
+	let fin = null;
+	try { fin = fs.open(path, 'r'); } catch (e) { fin = null; }
+	if (!fin)
+		return false;
+	let cur_field = '';
+	let buf = '';
+	let emit_inline_values = function(lbl, txt) {
+		let n = length(txt);
+		let i = 0;
+		while (i < n) {
+			let ch = substr(txt, i, 1);
+			if (ch == '"') {
+				let r = read_quoted_json_str(txt, i);
+				if (!r.ok) break;
+				push_preview_entry(lbl, r.value, q_lc, lim, state);
+				i = r.next;
+				continue;
+			}
+			if (ch >= '0' && ch <= '9') {
+				let m = match(substr(txt, i), /^([0-9]+)/);
+				if (m) {
+					push_preview_entry(lbl, m[1], q_lc, lim, state);
+					i += length(m[1]);
+					continue;
+				}
+			}
+			i++;
+		}
+	};
+	let process_line = function(line) {
+		let t = trim(line);
+		if (t == '')
+			return;
+		if (cur_field != '') {
+			if (substr(t, 0, 1) == ']') {
+				cur_field = '';
+				return;
+			}
+			if (substr(t, 0, 1) == '"') {
+				let r = read_quoted_json_str(t, 0);
+				if (r.ok) {
+					push_preview_entry(cur_field, r.value, q_lc, lim, state);
+					return;
+				}
+			}
+			let mn = match(t, /^([0-9]+)[ \t]*,?[ \t]*$/);
+			if (mn) {
+				push_preview_entry(cur_field, mn[1], q_lc, lim, state);
+				return;
+			}
+			cur_field = '';
+		}
+		let km = match(t, /^"([A-Za-z0-9_]+)"[ \t]*:[ \t]*(.*)$/);
+		if (!km)
+			return;
+		let lbl = field_map[km[1]];
+		if (!lbl)
+			return;
+		let rest = km[2];
+		if (substr(rest, 0, 1) == '[') {
+			let cm = match(rest, /^\[(.*)\][ \t]*,?[ \t]*$/);
+			if (cm)
+				emit_inline_values(lbl, cm[1]);
+			else
+				cur_field = lbl;
+			return;
+		}
+		if (substr(rest, 0, 1) == '"') {
+			let r = read_quoted_json_str(rest, 0);
+			if (r.ok)
+				push_preview_entry(lbl, r.value, q_lc, lim, state);
+			return;
+		}
+		let nv = match(rest, /^([0-9]+)[ \t]*,?[ \t]*$/);
+		if (nv)
+			push_preview_entry(lbl, nv[1], q_lc, lim, state);
+	};
+	while (true) {
+		let chunk = fin.read(65536);
+		if (chunk == null || length(chunk) == 0)
+			break;
+		let lines = split(buf + chunk, '\n');
+		let last = length(lines) - 1;
+		for (let i = 0; i < last; i++)
+			process_line(lines[i]);
+		buf = lines[last];
+	}
+	if (buf != '')
+		process_line(buf);
+	fin.close();
+	return true;
+}
+
+function cmd_preview_ruleset(id, kind, limit_s, query_s, force) {
 	let rid = trim('' + (id || ''));
 	let rk = (kind == 'custom') ? 'custom' : 'catalog';
 	if (rid == '' || length(rid) > 96 || !match(rid, /^[A-Za-z0-9_.-]+$/)) {
@@ -1590,9 +1914,14 @@ function cmd_preview_ruleset(id, kind, limit_s, query_s) {
 	if (lim < 1) lim = 1;
 	if (lim > 1000) lim = 1000;
 	let q_lc = lc(trim('' + (query_s || '')));
+	let force_download = (force == true || force == 1 || force == '1' || force == 'true');
 	let cfg = get_raw_config();
 	let g = cfg.global || {};
+	let catalog = load_catalog();
 	let persist_rs = resolve_persist_rs_dir(g);
+	let tag = ((rk == 'catalog') ? 'rs_' : 'cs_') + rid;
+	let usage = ruleset_usage_map(cfg, catalog);
+	let active = active_ruleset_map();
 	ensure_dir(RS_DIR);
 
 	let title = rid;
@@ -1600,146 +1929,153 @@ function cmd_preview_ruleset(id, kind, limit_s, query_s) {
 	let rs_json = null;
 	let srs_path = null;
 	let source_note = '';
+	let source_url = '';
+	let custom = null;
 
 	if (rk == 'catalog') {
-		let cat = load_catalog();
-		let item = cat[rid];
+		let item = catalog[rid];
 		if (!item) {
-			emit({ ok: false, error: 'preset_not_found', id: rid });
+			emit({ ok: false, error: 'preset_not_found', id: rid, source_url: '' });
 			return;
 		}
 		title = item.title || rid;
 		desc = item.desc || '';
-		let tag = 'rs_' + rid;
-		let ram_srs = RS_DIR + '/' + tag + '.srs';
-		if (persist_rs && !is_srs(ram_srs) && fs.access(persist_rs + '/' + tag + '.srs', 'r'))
-			stage_file_to_ram(persist_rs + '/' + tag + '.srs', ram_srs, 4096);
-		if (!is_srs(ram_srs)) {
-			let urls = expand_mirror_urls(item.url, item.mirror_url, g);
-			let got = false;
-			for (let k = 0; k < length(urls) && !got; k++) {
-				let tmp = http_get(urls[k], ram_srs);
-				if (tmp && is_srs(tmp)) {
-					try { got = (fs.rename(tmp, ram_srs) == true); } catch (e) { got = false; }
-				} else if (tmp) {
-					try { fs.unlink(tmp); } catch (e) {}
-				}
-			}
-			if (!got && !is_srs(ram_srs)) {
-				emit({ ok: false, error: 'download_failed', id: rid, title: title });
-				return;
-			}
-			source_note = 'downloaded';
-		} else {
-			source_note = 'cached';
+		source_url = item.url || '';
+		srs_path = RS_DIR + '/' + tag + '.srs';
+		let dl = preview_download(item, tag, srs_path, g, persist_rs, force_download, true);
+		source_url = dl.source_url || source_url;
+		if (!dl.ok) {
+			emit({ ok: false, error: 'download_failed', detail: dl.detail, source_url: source_url, tried: dl.tried || [], id: rid, title: title });
+			return;
 		}
-		srs_path = ram_srs;
+		source_note = dl.cached ? 'cached' : 'downloaded';
 	} else {
-		let cr = null;
 		for (let i = 0; i < length(cfg.custom_rulesets || []); i++) {
 			if (cfg.custom_rulesets[i].id == rid) {
-				cr = cfg.custom_rulesets[i];
+				custom = cfg.custom_rulesets[i];
 				break;
 			}
 		}
-		if (!cr) {
-			emit({ ok: false, error: 'ruleset_not_found', id: rid });
+		if (!custom) {
+			emit({ ok: false, error: 'ruleset_not_found', id: rid, source_url: '' });
 			return;
 		}
-		title = cr.name || rid;
-		let tag = 'cs_' + rid;
-		if (cr.type == 'local_list' || cr.type == 'remote_list') {
-			let lp = (cr.type == 'local_list') ? (cr.local_path || '') : (RS_DIR + '/' + tag + '.list');
-			if (cr.type == 'remote_list' && persist_rs && !fs.access(lp, 'r') && fs.access(persist_rs + '/' + tag + '.list', 'r'))
-				stage_file_to_ram(persist_rs + '/' + tag + '.list', lp, 4096);
-			if (cr.type == 'remote_list' && !fs.access(lp, 'r') && cr.url) {
-				let urls = expand_mirror_urls(cr.url, cr.mirror_url, g);
-				for (let k = 0; k < length(urls); k++) {
-					let tmp = http_get(urls[k], lp);
-					if (tmp) {
-						let mv = false;
-						try { mv = (fs.rename(tmp, lp) == true); } catch (e) { mv = false; }
-						if (mv) break;
-						try { fs.unlink(tmp); } catch (e) {}
+		title = custom.name || rid;
+		source_url = custom.url || '';
+		if (custom.type == 'local_list' || custom.type == 'remote_list') {
+			let lp = (custom.type == 'local_list') ? (custom.local_path || '') : (RS_DIR + '/' + tag + '.list');
+			if (custom.type == 'remote_list') {
+				let dl = preview_download(custom, tag, lp, g, persist_rs, force_download, false);
+				source_url = dl.source_url || source_url;
+				if (!dl.ok) {
+					let cached_srs = RS_DIR + '/' + tag + '.srs';
+					if (is_real_srs(cached_srs, tag))
+						srs_path = cached_srs;
+					else {
+						emit({ ok: false, error: 'download_failed', detail: dl.detail, source_url: source_url, tried: dl.tried || [], id: rid, title: title });
+						return;
 					}
 				}
 			}
-			let text = null;
-			if (lp != '') {
-				try { text = fs.readfile(lp); } catch (e) { text = null; }
-			}
-			if (text != null) {
-				rs_json = list_to_ruleset(text);
-				source_note = 'list';
-			} else {
-				let ram_srs = RS_DIR + '/' + tag + '.srs';
-				if (persist_rs && !is_srs(ram_srs) && fs.access(persist_rs + '/' + tag + '.srs', 'r'))
-					stage_file_to_ram(persist_rs + '/' + tag + '.srs', ram_srs, 4096);
-				if (is_srs(ram_srs))
-					srs_path = ram_srs;
-				else {
-					emit({ ok: false, error: 'file_not_found', id: rid, title: title });
-					return;
+			if (!srs_path) {
+				let text = null;
+				if (lp != '') {
+					try { text = fs.readfile(lp); } catch (e) { text = null; }
+				}
+				if (text != null) {
+					rs_json = list_to_ruleset(text);
+					source_note = 'list';
+				} else {
+					let cached_srs = RS_DIR + '/' + tag + '.srs';
+					if (is_real_srs(cached_srs, tag))
+						srs_path = cached_srs;
+					else {
+						emit({ ok: false, error: 'file_not_found', detail: 'list file is unavailable', source_url: source_url, id: rid, title: title });
+						return;
+					}
 				}
 			}
-		} else if (cr.type == 'local_srs') {
-			let lp = cr.local_path || '';
+		} else if (custom.type == 'local_srs') {
+			let lp = custom.local_path || '';
 			if (lp == '' || !fs.access(lp, 'r')) {
-				emit({ ok: false, error: 'file_not_found', id: rid, title: title });
+				emit({ ok: false, error: 'file_not_found', detail: 'local file is unavailable', source_url: source_url, id: rid, title: title });
 				return;
 			}
-			if (match(lp, /\.json$/i) || cr.format == 'source')
+			if (match(lp, /\.json$/i) || custom.format == 'source')
 				rs_json = read_json_file(lp);
 			else
 				srs_path = lp;
-		} else {
-			let ram_srs = RS_DIR + '/' + tag + '.srs';
-			if (persist_rs && !is_srs(ram_srs) && fs.access(persist_rs + '/' + tag + '.srs', 'r'))
-				stage_file_to_ram(persist_rs + '/' + tag + '.srs', ram_srs, 4096);
-			if (!is_srs(ram_srs) && cr.type == 'remote_srs' && cr.url) {
-				let urls = expand_mirror_urls(cr.url, cr.mirror_url, g);
-				for (let k = 0; k < length(urls); k++) {
-					let tmp = http_get(urls[k], ram_srs);
-					if (tmp && is_srs(tmp)) {
-						let mv = false;
-						try { mv = (fs.rename(tmp, ram_srs) == true); } catch (e) { mv = false; }
-						if (mv) break;
-					}
-					if (tmp) { try { fs.unlink(tmp); } catch (e) {} }
-				}
-			}
-			if (!is_srs(ram_srs)) {
-				emit({ ok: false, error: 'file_not_found', id: rid, title: title });
+			source_note = 'local';
+		} else if (custom.type == 'remote_srs') {
+			srs_path = RS_DIR + '/' + tag + '.srs';
+			let dl = preview_download(custom, tag, srs_path, g, persist_rs, force_download, true);
+			source_url = dl.source_url || source_url;
+			if (!dl.ok) {
+				emit({ ok: false, error: 'download_failed', detail: dl.detail, source_url: source_url, tried: dl.tried || [], id: rid, title: title });
 				return;
 			}
-			srs_path = ram_srs;
+			source_note = dl.cached ? 'cached' : 'downloaded';
+		} else {
+			let cached_srs = RS_DIR + '/' + tag + '.srs';
+			if (!is_real_srs(cached_srs, tag)) {
+				emit({ ok: false, error: 'file_not_found', detail: 'compiled Geo ruleset is unavailable', source_url: source_url, id: rid, title: title });
+				return;
+			}
+			srs_path = cached_srs;
 		}
 	}
 
+	let st = { total: 0, matched: 0, truncated: false, counts: {}, items: [] };
+	let parsed_stream = false;
 	if (!rs_json && srs_path) {
 		let sb = find_singbox();
 		if (!sb) {
-			emit({ ok: false, error: 'singbox_missing', id: rid, title: title });
+			emit({ ok: false, error: 'singbox_missing', detail: 'sing-box executable not found', source_url: source_url, id: rid, title: title });
+			return;
+		}
+		let tmp_free_kb = free_kb_for_dir(RS_DIR);
+		if (tmp_free_kb >= 0 && tmp_free_kb < 4096) {
+			emit({ ok: false, error: 'decompile_failed', detail: 'Недостаточно памяти в /tmp (' + tmp_free_kb + ' КБ) для распаковки .srs', source_url: source_url, id: rid, title: title });
 			return;
 		}
 		let tmp_json = RS_DIR + '/.preview_' + self_pid() + '_' + time() + '.json';
 		let res = run_cmd_capture(sh_quote(sb) + ' rule-set decompile --output ' + sh_quote(tmp_json) + ' ' + sh_quote(srs_path) + ' 2>&1');
 		if (res.rc != 0 || !fs.access(tmp_json, 'r')) {
 			try { fs.unlink(tmp_json); } catch (e) {}
-			emit({ ok: false, error: 'decompile_failed', detail: trim(res.out || ''), id: rid, title: title });
+			emit({ ok: false, error: 'decompile_failed', detail: trim(res.out || ''), source_url: source_url, id: rid, title: title });
 			return;
 		}
-		rs_json = read_json_file(tmp_json);
-		try { fs.unlink(tmp_json); } catch (e) {}
+		let jst = null;
+		try { jst = fs.stat(tmp_json); } catch (e) { jst = null; }
+		if (jst && jst.size > 262144) {
+			parsed_stream = collect_ruleset_entries_stream(tmp_json, q_lc, lim, st);
+			if (parsed_stream && st.total == 0 && jst.size <= 4194304) {
+				let fallback_json = read_json_file(tmp_json);
+				if (type(fallback_json) == 'object') {
+					rs_json = fallback_json;
+					parsed_stream = false;
+				}
+			}
+			try { fs.unlink(tmp_json); } catch (e) {}
+			if (parsed_stream == false && !rs_json) {
+				emit({ ok: false, error: 'parse_failed', detail: 'failed to stream decompiled ruleset JSON', source_url: source_url, id: rid, title: title });
+				return;
+			}
+		} else {
+			rs_json = read_json_file(tmp_json);
+			try { fs.unlink(tmp_json); } catch (e) {}
+		}
 	}
-
-	if (type(rs_json) != 'object') {
-		emit({ ok: false, error: 'parse_failed', id: rid, title: title });
-		return;
+	if (!parsed_stream) {
+		if (type(rs_json) != 'object') {
+			emit({ ok: false, error: 'parse_failed', detail: 'invalid ruleset JSON', source_url: source_url, id: rid, title: title });
+			return;
+		}
+		collect_ruleset_entries(rs_json.rules || [], q_lc, lim, st);
 	}
-
-	let st = { total: 0, matched: 0, truncated: false, counts: {}, items: [] };
-	collect_ruleset_entries(rs_json.rules || [], q_lc, lim, st);
+	let file_status = ruleset_status_for(tag, custom, persist_rs, usage, active, managed_pid() > 0);
+	if (source_url == '')
+		source_url = read_ruleset_meta(tag, persist_rs).url || '';
 	emit({
 		ok: true,
 		id: rid,
@@ -1753,7 +2089,13 @@ function cmd_preview_ruleset(id, kind, limit_s, query_s) {
 		limit: lim,
 		query: query_s || '',
 		counts: st.counts,
-		items: st.items
+		items: st.items,
+		storage: file_status.storage,
+		size: file_status.size,
+		mtime: file_status.mtime,
+		active_in_config: active[tag] == true,
+		used_in_sections: file_status.used_in_sections,
+		source_url: source_url
 	});
 }
 
@@ -2639,31 +2981,60 @@ function cmd_stop_net(args) {
 	emit({ ok: true, actions: actions });
 }
 
-function cmd_update_all() {
+function update_all_flag(args, key, fallback) {
+	if (type(args) != 'object' || args[key] == null || args[key] == '' || args[key] == 'null')
+		return fallback;
+	return args[key] == '1' || args[key] == 1 || args[key] == true;
+}
+
+function do_update_all(args, on_progress) {
 	let cfg = get_raw_config();
 	let g = cfg.global || {};
-	if (g.auto_update_enabled == '0') {
-		emit({ ok: true, skipped: true, reason: 'auto_update_disabled' });
-		return;
-	}
+	let force = update_all_flag(args, 'force', false);
+	if (g.auto_update_enabled == '0' && !force)
+		return { ok: true, skipped: true, reason: 'auto_update_disabled' };
+	let use_subs = update_all_flag(args, 'subs', g.auto_update_subs != '0');
+	let use_geo = update_all_flag(args, 'geo', g.auto_update_geofiles != '0');
+	let use_rulesets = update_all_flag(args, 'rulesets', g.auto_update_rulesets != '0');
 	let subs_res = null;
 	let geo_res = null;
 	let rs_res = null;
-	if (g.auto_update_subs != '0' && length(cfg.subscriptions) > 0) {
-		try { subs_res = do_update_subs('', true); } catch (e) { subs_res = { ok: false, error: '' + e }; }
+	let ok = true;
+	if (use_subs && length(cfg.subscriptions) > 0) {
+		try { subs_res = do_update_subs('', !force); } catch (e) { subs_res = { ok: false, error: '' + e }; }
+		if (subs_res && subs_res.ok == false) ok = false;
 	}
-	if (g.auto_update_geofiles != '0') {
-		try { geo_res = do_update_geo('', true); } catch (e) { geo_res = { ok: false, error: '' + e }; }
+	if (use_geo) {
+		try { geo_res = do_update_geo('', !force, on_progress); } catch (e) { geo_res = { ok: false, error: '' + e }; }
+		if (geo_res && geo_res.ok == false) ok = false;
 	}
-	if (g.auto_update_rulesets != '0') {
-		let eng = detect_engine();
-		let ctx = gather_ctx(cfg, eng, is_low_ram_effective(g));
-		try { rs_res = prepare_rulesets(cfg, ctx, true, ''); } catch (e) { rs_res = { ok: false, error: '' + e }; }
+	if (use_rulesets) {
+		try { rs_res = do_update_rulesets_impl('', on_progress); } catch (e) { rs_res = { ok: false, error: '' + e }; }
+		if (rs_res && rs_res.ok == false) ok = false;
 	}
-	if (g.mode == 'managed' && g.enabled == '1')
-		cmd_apply('apply');
-	else
-		emit({ ok: true, skipped_apply: true, subscriptions: subs_res, geo: geo_res, rulesets: rs_res ? keys(rs_res.rs || {}) : [] });
+	let result = {
+		ok: ok,
+		force: force,
+		selection: { geo: use_geo, rulesets: use_rulesets, subs: use_subs },
+		subscriptions: subs_res,
+		geo: geo_res,
+		rulesets: rs_res
+	};
+	if (g.mode == 'managed' && g.enabled == '1') {
+		let apply_res = do_apply_impl(on_progress, 'apply');
+		result.apply = apply_res;
+		result.ok = result.ok && apply_res.ok == true;
+	} else {
+		result.skipped_apply = true;
+	}
+	return result;
+}
+
+function cmd_update_all(args) {
+	let params = (type(args) == 'object') ? args : {};
+	if (type(args) == 'array')
+		params = { geo: args[0], rulesets: args[1], subs: args[2], force: args[3] };
+	emit(do_update_all(params, null));
 }
 
 function do_restore_impl(on_progress, op_name) {
@@ -3139,6 +3510,8 @@ function cmd_run_job(job_id, op, args_path) {
 		} else if (op == 'update-subs') {
 			set_step('Обновление подписок...', 25, 'update-subs');
 			res = do_update_subs(params.id || '', false);
+		} else if (op == 'update-all') {
+			res = do_update_all(params, set_step);
 		} else if (op == 'preview') {
 			res = do_preview_impl(set_step);
 		} else {
@@ -3176,6 +3549,7 @@ let argv = (type(ARGV) == 'array') ? ARGV : [];
 let sub = argv[0] || '';
 let rest = slice(argv, 1);
 
+try {
 if (sub == 'status')
 	cmd_status();
 else if (sub == 'conflicts')
@@ -3207,7 +3581,9 @@ else if (sub == 'preview-geo')
 else if (sub == 'search-geo')
 	cmd_search_geo(rest[0] || '', rest[1] || 'auto', rest[2] || '', rest[3] || 'substring', rest[4] || '0', rest[5] || '200');
 else if (sub == 'preview-ruleset')
-	cmd_preview_ruleset(rest[0] || '', rest[1] || 'catalog', rest[2] || '300', rest[3] || '');
+	cmd_preview_ruleset(rest[0] || '', rest[1] || 'catalog', rest[2] || '300', rest[3] || '', rest[4] || '0');
+else if (sub == 'ruleset-statuses')
+	cmd_ruleset_statuses();
 else if (sub == 'test-outbound')
 	cmd_test_outbound(rest[0] || '', rest[1] || 'tcp');
 else if (sub == 'test-route')
@@ -3217,7 +3593,7 @@ else if (sub == 'test-dns')
 else if (sub == 'sync-cron')
 	emit(do_sync_cron(get_raw_config(), null));
 else if (sub == 'update-all')
-	cmd_update_all();
+	cmd_update_all(rest);
 else if (sub == 'gen-warp')
 	cmd_gen_warp();
 else if (sub == 'restore')
@@ -3242,6 +3618,10 @@ else if (sub == 'clear-panel-logs') {
 	clear_panel_logs();
 	emit({ ok: true });
 } else {
-	emit({ ok: false, error: 'usage: truba_proxy.uc status|conflicts|parse-uri|stage-assets|compile|validate|preview|apply|reload|restart|stop|update-subs|update-rulesets|update-geo|inspect-geo|preview-geo|preview-ruleset|sync-cron|update-all|gen-warp|restore|apply-net|stop-net|install-engine|engine-install-status|run-job|job-status|panel-logs|clear-panel-logs' });
+	emit({ ok: false, error: 'usage: truba_proxy.uc status|conflicts|parse-uri|stage-assets|compile|validate|preview|apply|reload|restart|stop|update-subs|update-rulesets|update-geo|inspect-geo|preview-geo|preview-ruleset|ruleset-statuses|sync-cron|update-all|gen-warp|restore|apply-net|stop-net|install-engine|engine-install-status|run-job|job-status|panel-logs|clear-panel-logs' });
+	exit(1);
+}
+} catch (e) {
+	emit({ ok: false, error: 'cli_failed', detail: '' + e });
 	exit(1);
 }

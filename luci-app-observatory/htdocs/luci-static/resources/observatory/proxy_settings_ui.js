@@ -852,6 +852,11 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 			github_mirror_mode: g.github_mirror_mode || 'auto',
 			github_mirror_custom: g.github_mirror_custom || '',
 			geo_update_outbound: g.geo_update_outbound || '',
+			ru_direct_source: g.ru_direct_source || 'auto',
+			catalog_default_source: g.catalog_default_source || 'auto',
+			catalog_enabled_sources: Array.isArray(g.catalog_enabled_sources)
+				? g.catalog_enabled_sources.filter(Boolean)
+				: (g.catalog_enabled_sources ? String(g.catalog_enabled_sources).split(/[\s,]+/).filter(Boolean) : []),
 			watchdog_enabled: g.watchdog_enabled !== '0' ? '1' : '0',
 			log_level: g.log_level || 'warn',
 			router_traffic_mode: (g.router_traffic_mode === 'direct' || g.router_traffic_mode === 'proxy') ? g.router_traffic_mode : 'sections',
@@ -1822,7 +1827,7 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 	if (geoAutoCard && geoAutoCard.querySelector) {
 		var autoHead = geoAutoCard.querySelector('.xui-collapse-head');
 		if (autoHead && !autoHead.hasAttribute('data-card-keys')) {
-			autoHead.setAttribute('data-card-keys', 'auto_update_enabled,auto_update_geofiles,auto_update_rulesets,auto_update_subs,auto_update_cron,github_mirror_mode,github_mirror_custom,geo_update_outbound');
+			autoHead.setAttribute('data-card-keys', 'auto_update_enabled,auto_update_geofiles,auto_update_rulesets,auto_update_subs,auto_update_cron,github_mirror_mode,github_mirror_custom,geo_update_outbound,ru_direct_source,catalog_default_source,catalog_enabled_sources');
 			if (!autoHead.querySelector('.xui-dirty-badge')) {
 				var autoRight = autoHead.querySelector('.xui-toolbar-right') || autoHead;
 				autoRight.insertBefore(E('span', { 'class': 'xui-dirty-badge', 'hidden': 'hidden' }), autoRight.firstChild);
