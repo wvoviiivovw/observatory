@@ -101,7 +101,7 @@ if command -v uci >/dev/null 2>&1 && [ -f /etc/config/truba_proxy ]; then
 	fi
 fi
 rm -f /tmp/luci-indexcache* /tmp/luci-modulecache/* 2>/dev/null || true
-/etc/init.d/rpcd restart >/dev/null 2>&1 || true
+/etc/init.d/rpcd reload >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
 exit 0
 endef
 
@@ -133,7 +133,7 @@ rm -rf /tmp/truba_proxy* \
 	/etc/dnsmasq.d/truba_proxy_dns.conf \
 	/tmp/luci-indexcache* \
 	/tmp/luci-modulecache/* 2>/dev/null || true
-/etc/init.d/rpcd restart >/dev/null 2>&1 || true
+/etc/init.d/rpcd reload >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
 /etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
 exit 0
 endef

@@ -32,7 +32,7 @@ if [ -w /proc/sys/net/netfilter/nf_conntrack_acct ]; then
 	echo 1 > /proc/sys/net/netfilter/nf_conntrack_acct 2>/dev/null || true
 fi
 rm -f /tmp/luci-indexcache* /tmp/luci-modulecache/* 2>/dev/null || true
-/etc/init.d/rpcd restart >/dev/null 2>&1 || true
+/etc/init.d/rpcd reload >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
 /etc/init.d/uhttpd restart >/dev/null 2>&1 || true
 exit 0
 endef
@@ -70,7 +70,7 @@ rm -f \
 	/tmp/luci-indexcache* \
 	/tmp/luci-modulecache/* 2>/dev/null || true
 rm -rf /tmp/observatory_vpn* 2>/dev/null || true
-/etc/init.d/rpcd restart >/dev/null 2>&1 || true
+/etc/init.d/rpcd reload >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
 /etc/init.d/uhttpd restart >/dev/null 2>&1 || true
 /etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
 exit 0

@@ -205,7 +205,7 @@ do_uninstall() {
 	if [ "$KEEP_CONFIG" != "1" ]; then
 		rm -rf /etc/config/observatory /etc/config/truba_proxy /etc/truba_proxy 2>/dev/null || true
 	fi
-	/etc/init.d/rpcd restart >/dev/null 2>&1 || true
+	/etc/init.d/rpcd reload >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
 	/etc/init.d/uhttpd restart >/dev/null 2>&1 || true
 	/etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
 	log "Observatory & truba-proxy uninstalled."
@@ -411,7 +411,16 @@ fi
 rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache/* /www/observatory 2>/dev/null || true
 
 log "Restarting services..."
-/etc/init.d/rpcd restart >/dev/null 2>&1 || true
+/etc/init.d/rpcd reload >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
+# Existing LuCI sessions were created before the new RPC objects/ACL groups
+# existed. Grant them access in place so no manual logout/login is required.
+if command -v ubus >/dev/null 2>&1; then
+	for OBS_SESSION_ID in $(ubus call session list 2>/dev/null | sed -n 's/.*"ubus_rpc_session"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | grep -v '^00000000000000000000000000000000$'); do
+		if ubus -t 2 call session get "{\"ubus_rpc_session\":\"${OBS_SESSION_ID}\"}" 2>/dev/null | grep -q '"username"[[:space:]]*:[[:space:]]*"root"'; then
+			ubus -t 2 call session grant "{\"ubus_rpc_session\":\"${OBS_SESSION_ID}\",\"scope\":\"ubus\",\"objects\":[[\"luci.observatory\",\"*\"],[\"luci.truba_proxy\",\"*\"]]}" >/dev/null 2>&1 || true
+		fi
+	done
+fi
 /etc/init.d/uhttpd restart >/dev/null 2>&1 || true
 if [ -x /etc/init.d/observatory_d ]; then
 	/etc/init.d/observatory_d enable >/dev/null 2>&1 || true
