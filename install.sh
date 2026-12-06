@@ -243,9 +243,13 @@ if [ "$DL_TOOL" != "curl" ] && [ -z "$BASE_URL_OVERRIDE" ]; then
 	detect_dl_tool
 fi
 
-# Resolve release assets via GitHub Releases API (or custom mirror URL)
+# Resolve release assets via direct github.com manifest, web fallback, or REST API
 ASSETS_FILE="$WORK_DIR/assets.txt"
 : > "$ASSETS_FILE"
+LUCI_URL=""
+DAEMON_URL=""
+TRUBA_URL=""
+SUMS_URL=""
 
 if [ -n "$BASE_URL_OVERRIDE" ]; then
 	log "Using custom package base URL: $BASE_URL_OVERRIDE"
@@ -254,33 +258,115 @@ if [ -n "$BASE_URL_OVERRIDE" ]; then
 	TRUBA_URL="${BASE_URL_OVERRIDE%/}/all/truba-proxy-1.0.0-r1.${PKG_EXT}"
 	SUMS_URL="${BASE_URL_OVERRIDE%/}/SHA256SUMS"
 else
+	# Stage 1: direct SHA256SUMS-<ext>.txt manifest on github.com (avoids api.github.com rate limit)
 	if [ "$VERSION" = "latest" ]; then
-		API_URL="https://api.github.com/repos/${REPO}/releases/latest"
+		RELEASE_DL_BASE="https://github.com/${REPO}/releases/latest/download"
 	else
-		API_URL="https://api.github.com/repos/${REPO}/releases/tags/${VERSION}"
+		RELEASE_DL_BASE="https://github.com/${REPO}/releases/download/${VERSION}"
 	fi
-	log "Fetching release metadata from ${API_URL}..."
-	API_JSON="$WORK_DIR/release.json"
-	if ! fetch_file "$API_URL" "$API_JSON"; then
-		err "Failed to fetch GitHub Release metadata from ${API_URL}."
-		err "Ensure the router has internet access and that a GitHub Release exists for ${REPO} (${VERSION})."
-		exit 1
+	MANIFEST_URL="${RELEASE_DL_BASE}/SHA256SUMS-${PKG_EXT}.txt"
+	log "Fetching release manifest from ${MANIFEST_URL}..."
+	if fetch_file "$MANIFEST_URL" "$WORK_DIR/SHA256SUMS.raw" 2>/dev/null && [ -s "$WORK_DIR/SHA256SUMS.raw" ]; then
+		tr -d '\r' < "$WORK_DIR/SHA256SUMS.raw" > "$WORK_DIR/SHA256SUMS"
+		rm -f "$WORK_DIR/SHA256SUMS.raw"
+		awk -v base="$RELEASE_DL_BASE" '
+			length($1) == 64 && $1 ~ /^[0-9a-fA-F]+$/ && $2 != "" {
+				f = $2
+				sub(/^\*/, "", f)
+				sub(/^\.\//, "", f)
+				if (f ~ /^[A-Za-z0-9._+-]+$/) print base "/" f
+			}
+		' "$WORK_DIR/SHA256SUMS" > "$ASSETS_FILE"
+		if [ -s "$ASSETS_FILE" ]; then
+			SUMS_URL="$MANIFEST_URL"
+		else
+			rm -f "$WORK_DIR/SHA256SUMS"
+		fi
+	else
+		rm -f "$WORK_DIR/SHA256SUMS.raw"
 	fi
 
-	# Extract all browser_download_url entries (POSIX awk/sed, no jq required)
-	grep -o '"browser_download_url"[[:space:]]*:[[:space:]]*"[^"]*"' "$API_JSON" \
-		| sed 's/^"browser_download_url"[[:space:]]*:[[:space:]]*"//; s/"$//' > "$ASSETS_FILE"
-
+	# Stage 2: fallback to GitHub web expanded_assets (still avoids api.github.com)
 	if [ ! -s "$ASSETS_FILE" ]; then
-		err "No release assets found in ${API_URL}."
-		err "Publish packages via GitHub Actions (tag v*) or build locally with ./build_packages.sh --arch ${ARCH}."
-		exit 1
+		RESOLVED_TAG=""
+		if [ "$VERSION" != "latest" ]; then
+			RESOLVED_TAG="$VERSION"
+		elif [ "$DL_TOOL" = "curl" ]; then
+			RESOLVED_TAG="$(curl -fsSI --retry 2 --retry-delay 2 --connect-timeout 15 --max-time 30 \
+				"https://github.com/${REPO}/releases/latest" 2>/dev/null \
+				| tr -d '\r' \
+				| awk 'tolower($1) == "location:" && index($2, "/releases/tag/") > 0 { sub(/^.*\/releases\/tag\//, "", $2); sub(/[/?#].*$/, "", $2); if ($2 != "") { print $2; exit } }' || true)"
+		fi
+		if [ -n "$RESOLVED_TAG" ]; then
+			EXPANDED_URL="https://github.com/${REPO}/releases/expanded_assets/${RESOLVED_TAG}"
+			log "Manifest unavailable; fetching release assets from ${EXPANDED_URL}..."
+			if fetch_file "$EXPANDED_URL" "$WORK_DIR/expanded_assets.html" 2>/dev/null && [ -s "$WORK_DIR/expanded_assets.html" ]; then
+				grep -o "/${REPO}/releases/download/[^\"'<>[:space:]]*" "$WORK_DIR/expanded_assets.html" \
+					| sed 's|^|https://github.com|' \
+					| sort -u > "$ASSETS_FILE" || true
+			fi
+		fi
+	fi
+
+	# Stage 3: last-resort fallback to GitHub REST API (supports GITHUB_TOKEN/GH_TOKEN)
+	if [ ! -s "$ASSETS_FILE" ]; then
+		if [ "$VERSION" = "latest" ]; then
+			API_URL="https://api.github.com/repos/${REPO}/releases/latest"
+		else
+			API_URL="https://api.github.com/repos/${REPO}/releases/tags/${VERSION}"
+		fi
+		API_JSON="$WORK_DIR/release.json"
+		GH_AUTH_TOKEN="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
+		API_HTTP_CODE=""
+		log "Falling back to GitHub API metadata from ${API_URL}..."
+		if [ "$DL_TOOL" = "curl" ]; then
+			if [ -n "$GH_AUTH_TOKEN" ]; then
+				API_HTTP_CODE="$(curl -sSL --retry 2 --retry-delay 2 --connect-timeout 15 --max-time 60 \
+					-H "Accept: application/vnd.github+json" \
+					-H "Authorization: Bearer ${GH_AUTH_TOKEN}" \
+					-o "$API_JSON" -w '%{http_code}' "$API_URL" 2>/dev/null || true)"
+			else
+				API_HTTP_CODE="$(curl -sSL --retry 2 --retry-delay 2 --connect-timeout 15 --max-time 60 \
+					-H "Accept: application/vnd.github+json" \
+					-o "$API_JSON" -w '%{http_code}' "$API_URL" 2>/dev/null || true)"
+			fi
+		else
+			if fetch_file "$API_URL" "$API_JSON" 2>/dev/null; then
+				API_HTTP_CODE="200"
+			fi
+		fi
+
+		if [ "$API_HTTP_CODE" = "200" ] && [ -s "$API_JSON" ]; then
+			# Extract all browser_download_url entries (POSIX grep/sed, no jq required)
+			grep -o '"browser_download_url"[[:space:]]*:[[:space:]]*"[^"]*"' "$API_JSON" \
+				| sed 's/^"browser_download_url"[[:space:]]*:[[:space:]]*"//; s/"$//' > "$ASSETS_FILE" || true
+		fi
+
+		if [ ! -s "$ASSETS_FILE" ]; then
+			if [ "$API_HTTP_CODE" = "403" ] || grep -qi 'rate limit' "$API_JSON" 2>/dev/null; then
+				err "GitHub API returned HTTP 403 (API rate limit exceeded for this IP), and direct release manifest/asset lookup on github.com also failed."
+				err "Check router connectivity to github.com or set GITHUB_TOKEN=<token> and retry."
+			elif [ "$API_HTTP_CODE" != "200" ]; then
+				if [ -n "$API_HTTP_CODE" ]; then
+					err "Failed to fetch release metadata from github.com and ${API_URL} (HTTP ${API_HTTP_CODE})."
+				else
+					err "Failed to fetch release metadata from github.com and ${API_URL}."
+				fi
+				err "Ensure the router has internet access and that a GitHub Release exists for ${REPO} (${VERSION})."
+			else
+				err "No release assets found in ${API_URL}."
+				err "Publish packages via GitHub Actions (tag v*) or build locally with ./build_packages.sh --arch ${ARCH}."
+			fi
+			exit 1
+		fi
 	fi
 
 	LUCI_URL="$(grep -E "/luci-app-observatory[^/]*\.${PKG_EXT}$" "$ASSETS_FILE" | head -n 1 || true)"
 	TRUBA_URL="$(grep -E "/truba-proxy[^/]*\.${PKG_EXT}$" "$ASSETS_FILE" | head -n 1 || true)"
 	DAEMON_URL="$(grep -E "/observatory-daemon[^/]*[-_]${ARCH}\.${PKG_EXT}$" "$ASSETS_FILE" | head -n 1 || true)"
-	SUMS_URL="$(grep -E "/SHA256SUMS(-${PKG_EXT})?(\.txt)?$" "$ASSETS_FILE" | head -n 1 || true)"
+	if [ -z "$SUMS_URL" ]; then
+		SUMS_URL="$(grep -E "/SHA256SUMS(-${PKG_EXT})?(\.txt)?$" "$ASSETS_FILE" | head -n 1 || true)"
+	fi
 fi
 
 if [ -z "$LUCI_URL" ]; then
@@ -323,12 +409,18 @@ if [ "$WITH_TRUBA" = "1" ]; then
 fi
 
 # Verify SHA256 checksums if SHA256SUMS asset is published and sha256sum is installed
-if [ -n "$SUMS_URL" ] && command -v sha256sum >/dev/null 2>&1; then
-	if fetch_file "$SUMS_URL" "$WORK_DIR/SHA256SUMS" 2>/dev/null; then
+if command -v sha256sum >/dev/null 2>&1; then
+	if [ ! -s "$WORK_DIR/SHA256SUMS" ] && [ -n "$SUMS_URL" ]; then
+		if fetch_file "$SUMS_URL" "$WORK_DIR/SHA256SUMS.raw" 2>/dev/null && [ -s "$WORK_DIR/SHA256SUMS.raw" ]; then
+			tr -d '\r' < "$WORK_DIR/SHA256SUMS.raw" > "$WORK_DIR/SHA256SUMS"
+		fi
+		rm -f "$WORK_DIR/SHA256SUMS.raw"
+	fi
+	if [ -s "$WORK_DIR/SHA256SUMS" ]; then
 		log "Verifying SHA-256 checksums..."
 		for f in $PKG_LIST; do
 			bn="$(basename "$f")"
-			expected="$(awk -v name="$bn" -v arch="$ARCH" '$2 == name || $2 == (arch "/" name) || $2 == ("all/" name) { print $1; exit }' "$WORK_DIR/SHA256SUMS")"
+			expected="$(awk -v name="$bn" -v arch="$ARCH" '{ f2 = $2; sub(/^\*/, "", f2); sub(/^\.\//, "", f2); if (f2 == name || f2 == (arch "/" name) || f2 == ("all/" name)) { print $1; exit } }' "$WORK_DIR/SHA256SUMS")"
 			if [ -n "$expected" ]; then
 				actual="$(sha256sum "$f" | awk '{print $1}')"
 				if [ "$actual" != "$expected" ]; then
