@@ -6,6 +6,25 @@ var VALID_TOPO_LAYOUTS = ['hier', 'radial', 'flows'];
 var VALID_UI_DENSITIES = ['normal', 'compact', 'dense'];
 var VALID_UI_FONTS = ['inter', 'plex', 'system', 'mono'];
 var VALID_UI_FONT_SIZES = ['sm', 'md', 'lg', 'xl'];
+var VALID_UI_THEMES = ['calm-slate', 'nord-mist', 'light', 'warm-paper', 'openwrt'];
+
+var LEGACY_UI_THEME_MAP = {
+	'nord': 'nord-mist',
+	'emerald': 'nord-mist',
+	'sage-dusk': 'nord-mist',
+	'warm': 'warm-paper',
+	'sand': 'warm-paper',
+	'clean-light': 'light',
+	'daylight': 'light',
+	'dark': 'calm-slate',
+	'radar': 'calm-slate',
+	'slate': 'calm-slate',
+	'amber': 'calm-slate',
+	'crimson': 'calm-slate',
+	'midnight': 'calm-slate',
+	'graphite': 'calm-slate',
+	'terminal': 'calm-slate'
+};
 
 var DEFAULT_STATE = {
 	obsRange: 'live',
@@ -40,6 +59,16 @@ function normalizeUiFontSize(val, fallback) {
 	if (VALID_UI_FONT_SIZES.indexOf(s) >= 0) return s;
 	var fb = String(fallback || DEFAULT_STATE.uiFontSize).trim().toLowerCase();
 	return VALID_UI_FONT_SIZES.indexOf(fb) >= 0 ? fb : DEFAULT_STATE.uiFontSize;
+}
+
+function normalizeUiTheme(val, fallback) {
+	var s = String(val || '').trim().toLowerCase();
+	if (VALID_UI_THEMES.indexOf(s) >= 0) return s;
+	if (LEGACY_UI_THEME_MAP[s]) return LEGACY_UI_THEME_MAP[s];
+	var fb = String(fallback || DEFAULT_STATE.uiTheme).trim().toLowerCase();
+	if (VALID_UI_THEMES.indexOf(fb) >= 0) return fb;
+	if (LEGACY_UI_THEME_MAP[fb]) return LEGACY_UI_THEME_MAP[fb];
+	return DEFAULT_STATE.uiTheme;
 }
 
 function normalizeObsRange(val, fallback) {
@@ -185,10 +214,8 @@ var defaultPersistRegistry = {
 	},
 	uiTheme: {
 		storageKey: 'sm_theme_v1',
-		serialize: function(v) { return String(v || 'calm-slate'); },
-		deserialize: function(raw, fallback) {
-			return raw ? String(raw) : (fallback || 'calm-slate');
-		}
+		serialize: function(v) { return normalizeUiTheme(v, DEFAULT_STATE.uiTheme); },
+		deserialize: function(raw, fallback) { return normalizeUiTheme(raw, fallback); }
 	},
 	uiDensity: {
 		storageKey: 'sm_ui_density_v1',
@@ -479,6 +506,11 @@ function createStore(initialState, customRegistry) {
 	} else {
 		raw.uiFontSize = normalizeUiFontSize(raw.uiFontSize, DEFAULT_STATE.uiFontSize);
 	}
+	if (raw.uiTheme === undefined) {
+		raw.uiTheme = loadPersisted('uiTheme', DEFAULT_STATE.uiTheme);
+	} else {
+		raw.uiTheme = normalizeUiTheme(raw.uiTheme, DEFAULT_STATE.uiTheme);
+	}
 
 	return {
 		state: stateProxy,
@@ -500,6 +532,7 @@ return baseclass.extend({
 	VALID_UI_DENSITIES: VALID_UI_DENSITIES,
 	VALID_UI_FONTS: VALID_UI_FONTS,
 	VALID_UI_FONT_SIZES: VALID_UI_FONT_SIZES,
+	VALID_UI_THEMES: VALID_UI_THEMES,
 	createStore: createStore,
 	persistRegistry: defaultPersistRegistry
 });

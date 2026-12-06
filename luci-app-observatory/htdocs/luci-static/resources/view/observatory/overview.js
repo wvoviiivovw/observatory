@@ -815,11 +815,15 @@ var nativeHeaderMounted = false;
 
 function detectNativeTopHeader() {
 			if (typeof document === 'undefined' || typeof window === 'undefined') return null;
-			var hdr = document.querySelector('body > header');
+			var hdr = document.querySelector('body > header') || document.querySelector('.main > header');
 			if (!hdr || (root && root.contains(hdr))) return null;
 			try {
+				var isFsHidden = !!(document.body && (document.body.classList.contains('obs-fullscreen') || document.body.classList.contains('obs-fs-active')));
 				var cs = window.getComputedStyle ? window.getComputedStyle(hdr) : null;
-				if (cs && cs.display === 'none') return null;
+				if (cs && cs.display === 'none') {
+					if (isFsHidden && hdr.children && hdr.children.length > 0) return hdr;
+					return null;
+				}
 				var rect = hdr.getBoundingClientRect ? hdr.getBoundingClientRect() : null;
 				if (!rect) return null;
 				var minW = Math.min((window.innerWidth || 0) * 0.75, 300);
@@ -1015,7 +1019,9 @@ function setObsFullscreen(enabled) {
 			state.obsFullscreen = on;
 			if (styles.applyFullscreen) styles.applyFullscreen(on, root);
 			syncNativeHeaderMetrics();
+			if (typeof syncHeaderPlacement === 'function') syncHeaderPlacement();
 			if (luciNavHostEl) syncLuciNavigation();
+			if (typeof syncLuciBarNativeAlignment === 'function') syncLuciBarNativeAlignment();
 			smStore.persist('obsFullscreen', on);
 			if (fsToggleBtn) syncFsToggleBtn();
 			redrawActiveCanvasesAfterLayout();
@@ -1250,8 +1256,8 @@ var luciAdminHref = (function() {
 			return '/cgi-bin/luci/admin/';
 		})();
 
-var luciHostEl = E('span', {}, (window.location && window.location.hostname) ? window.location.hostname : 'OpenWrt');
-var luciClockEl = E('span', { 'id': 'obs-luci-clock', 'class': 'obs-mono' }, '--:--:--');
+var luciHostEl = E('span', { 'class': 'obs-luci-host' }, 'OpenWrt');
+var luciClockEl = E('span', { 'id': 'obs-luci-clock', 'class': 'obs-luci-clock obs-mono' }, '--:--:--');
 var luciNavHostEl = null;
 var luciNavObserver = null;
 var luciNavOutsideClick = null;
@@ -1264,12 +1270,12 @@ function setButtonIconLabel(btn, iconName, label) {
 			btn.textContent = '';
 			btn.appendChild(E('span', { 'class': 'obs-inline-icon' }, [
 				icons.svg(iconName, { size: 16 }),
-				E('span', {}, label)
+				E('span', { 'class': 'obs-act-lbl' }, label)
 			]));
 		}
 
 function syncFsToggleBtn() {
-			var label = state.obsFullscreen ? 'Свернуть' : 'Полный экран';
+			var label = state.obsFullscreen ? 'Свернуть' : 'Развернуть';
 			setButtonIconLabel(fsToggleBtn, state.obsFullscreen ? 'menu' : 'fullscreen', label);
 			fsToggleBtn.setAttribute('aria-pressed', state.obsFullscreen ? 'true' : 'false');
 			fsToggleBtn.setAttribute('aria-label', label);
@@ -1293,18 +1299,18 @@ var fsToggleBtn = E('button', {
 				setObsFullscreen(!state.obsFullscreen);
 				if (state.activeTab === 'settings' && ctx.updateSettingsInPlace) ctx.updateSettingsInPlace();
 			}
-		}, savedObsFullscreen ? 'Свернуть' : 'Полный экран');
+		}, savedObsFullscreen ? 'Свернуть' : 'Развернуть');
 
 var searchToggleBtn = E('button', {
 			'type': 'button',
-			'class': 'obs-chip',
+			'class': 'obs-chip obs-chip-secondary',
 			'id': 'obs-search-toggle',
 			'aria-pressed': 'false',
 			'title': 'Глобальный поиск и фильтры (/)',
 			'click': function() { toggleSearchBar(); }
 		}, 'Поиск /');
-var refreshBtn = E('button', { 'type': 'button', 'class': 'obs-chip', 'title': 'Принудительно обновить (r)' }, 'Обновить');
-var pauseBtn = E('button', { 'type': 'button', 'class': 'obs-chip', 'aria-pressed': 'false', 'title': 'Пауза / продолжение (Space)' }, 'Пауза');
+var refreshBtn = E('button', { 'type': 'button', 'class': 'obs-chip obs-chip-secondary', 'title': 'Принудительно обновить (r)' }, 'Обновить');
+var pauseBtn = E('button', { 'type': 'button', 'class': 'obs-chip obs-chip-secondary', 'aria-pressed': 'false', 'title': 'Пауза / продолжение (Space)' }, 'Пауза');
 var helpBtn = E('button', {
 			'type': 'button',
 			'class': 'obs-chip',
@@ -1362,10 +1368,13 @@ var themePopEl = E('div', {
 			'hidden': 'hidden'
 		}, [
 			E('div', { 'class': 'obs-theme-pop-group' }, allShellThemes.map(function(th) {
-				var isLight = th.mode === 'light';
+				var liveTh = (styles.getThemeMeta && th.id === 'openwrt') ? styles.getThemeMeta(th.id) : th;
+				var isAuto = (th.mode === 'auto' || th.id === 'openwrt');
+				var isLight = (liveTh && liveTh.mode === 'light');
+				var modeTxt = isAuto ? 'Авто' : (isLight ? 'Светлая' : 'Тёмная');
 				var label = th.shortName || th.name || th.id;
 				var fullTitle = (th.name || label) + (th.desc ? (' — ' + th.desc) : '');
-				var swEls = (th.swatches || []).slice(0, 4).map(function(col) {
+				var swEls = ((liveTh && liveTh.swatches) || th.swatches || []).slice(0, 4).map(function(col) {
 					return E('i', { 'style': 'background:' + col + ';' });
 				});
 				return E('button', {
@@ -1385,7 +1394,7 @@ var themePopEl = E('div', {
 				}, [
 					E('span', { 'class': 'obs-theme-pop-swatches', 'aria-hidden': 'true' }, swEls),
 					E('span', { 'class': 'obs-theme-pop-name' }, label),
-					E('span', { 'style': 'font-size:var(--obs-text-2xs);color:var(--obs-text3);opacity:0.8;flex:none;', 'aria-hidden': 'true' }, isLight ? 'Светлая' : 'Тёмная'),
+					E('span', { 'style': 'font-size:var(--obs-text-2xs);color:var(--obs-text3);opacity:0.8;flex:none;', 'aria-hidden': 'true' }, modeTxt),
 					E('span', { 'class': 'obs-theme-pop-check', 'aria-hidden': 'true' }, icons.svg('check', { size: 13 }))
 				]);
 			}))
@@ -1403,7 +1412,17 @@ function syncThemeSwitcher() {
 			themeTriggerBtn.title = 'Тема: ' + ((meta && meta.name) || norm);
 			var items = themePopEl.querySelectorAll('[data-theme-id]');
 			for (var i = 0; i < items.length; i++) {
-				items[i].setAttribute('aria-checked', items[i].getAttribute('data-theme-id') === norm ? 'true' : 'false');
+				var tid = items[i].getAttribute('data-theme-id');
+				items[i].setAttribute('aria-checked', tid === norm ? 'true' : 'false');
+				if (tid === 'openwrt' && styles.getThemeMeta) {
+					var owMeta = styles.getThemeMeta('openwrt');
+					var swEls = items[i].querySelectorAll ? items[i].querySelectorAll('.obs-theme-pop-swatches i') : [];
+					if (owMeta && owMeta.swatches && swEls && swEls.length) {
+						for (var si = 0; si < swEls.length && si < owMeta.swatches.length; si++) {
+							swEls[si].style.background = owMeta.swatches[si];
+						}
+					}
+				}
 			}
 		}
 
@@ -1426,7 +1445,7 @@ var shellActionsMenuEl = E('div', {
 var shellActionsEl = E('div', { 'class': 'obs-shell-actions' }, [shellActionsToggleBtn, shellActionsMenuEl]);
 var shellActionsOpen = false;
 var shellActionsCompact = false;
-var shellActionsMedia = window.matchMedia ? window.matchMedia('(max-width: 1100px)') : null;
+var shellActionsMedia = window.matchMedia ? window.matchMedia('(max-width: 960px)') : null;
 
 function syncShellActions() {
 			var compact = !!(shellActionsMedia && shellActionsMedia.matches);
@@ -1559,15 +1578,7 @@ function closeLuciMenus(exceptItem) {
 
 function syncLuciNavigation() {
 			if (!luciNavHostEl || typeof document === 'undefined') return false;
-			if (detectNativeTopHeader()) {
-				if (luciNavObserver) {
-					luciNavObserver.disconnect();
-					luciNavObserver = null;
-				}
-				luciNavHostEl.setAttribute('data-source', 'native-header');
-				return false;
-			}
-			var nativeMenu = document.querySelector('header #topmenu') || document.querySelector('#topmenu');
+			var nativeMenu = document.querySelector('header #topmenu') || document.querySelector('#topmenu') || document.querySelector('body > header ul.nav');
 			if (nativeMenu && !root.contains(nativeMenu) && nativeMenu.children.length) {
 				var clone = prepareLuciMenu(nativeMenu.cloneNode(true));
 				luciNavHostEl.replaceChildren(clone);
@@ -1576,6 +1587,7 @@ function syncLuciNavigation() {
 					luciNavObserver.disconnect();
 					luciNavObserver = null;
 				}
+				if (typeof syncLuciBarNativeAlignment === 'function') syncLuciBarNativeAlignment();
 				return true;
 			}
 			if (!luciNavHostEl.querySelector('ul')) {
@@ -1586,6 +1598,7 @@ function syncLuciNavigation() {
 				luciNavObserver = new MutationObserver(function() { syncLuciNavigation(); });
 				luciNavObserver.observe(nativeMenu, { childList: true, subtree: true });
 			}
+			if (typeof syncLuciBarNativeAlignment === 'function') syncLuciBarNativeAlignment();
 			return false;
 		}
 
@@ -1646,14 +1659,20 @@ document.addEventListener('click', luciNavOutsideClick);
 document.addEventListener('keydown', luciNavEscapeKey);
 syncLuciNavigation();
 
-var luciBarEl = E('div', { 'class': 'obs-luci-bar' }, [
-			E('a', {
+var luciRightEl = E('div', { 'class': 'obs-luci-right pull-right', 'id': 'obs-luci-indicators' }, []);
+var luciHomeEl = E('a', {
 				'class': 'brand obs-luci-home',
 				'href': luciAdminHref + 'status/overview',
 				'title': 'Открыть обзор OpenWrt LuCI'
-			}, [luciHostEl]),
+			}, [
+				E('span', { 'class': 'obs-luci-dot', 'aria-hidden': 'true' }),
+				luciHostEl
+			]);
+var luciBarEl = E('div', { 'class': 'obs-luci-bar' }, [
+			luciClockEl,
+			luciHomeEl,
 			luciNavHostEl,
-			E('div', { 'class': 'obs-luci-right pull-right', 'id': 'obs-luci-indicators' }, [])
+			luciRightEl
 		]);
 
 var observatoryLogoSvgEl = svgEl('svg', { 'class': 'obs-brand-mark', 'viewBox': '0 0 46 46', 'aria-hidden': 'true' }, [
@@ -1741,8 +1760,8 @@ var observatoryLogoSvgEl = svgEl('svg', { 'class': 'obs-brand-mark', 'viewBox': 
 			svgEl('circle', { cx: '40.5', cy: '20.5', r: '1', style: 'fill:var(--obs-text3)' })
 		]);
 
-var headerSubTextEl = E('span', {}, 'luci-app-observatory · v2.0 · ');
-var headerSubEl = E('div', { 'class': 'sub' }, [headerSubTextEl, luciClockEl]);
+var headerSubTextEl = E('span', {}, 'luci-app-observatory · v2.0');
+var headerSubEl = E('div', { 'class': 'sub' }, [headerSubTextEl]);
 
 var hsUptimeEl = E('span', { 'class': 'v up', 'id': 'obs-hs-uptime' }, '—');
 var hsLoadEl = E('span', { 'class': 'v', 'id': 'obs-hs-load' }, '—');
@@ -1762,9 +1781,275 @@ var appHeaderEl = E('div', { 'class': 'obs-app-header', 'id': 'obs-top', 'role':
 				E('div', { 'class': 'obs-hstat' }, [E('span', { 'class': 'obs-label' }, 'нагрузка'), hsLoadEl]),
 				E('div', { 'class': 'obs-hstat' }, [E('span', { 'class': 'obs-label' }, 'wan'), hsWanEl]),
 				E('div', { 'class': 'obs-hstat' }, [E('span', { 'class': 'obs-label' }, 'память'), hsMemEl])
-			]),
-			shellActionsEl
+			])
 		]);
+
+function syncHeaderPlacement() {
+			var targetHost = (state.obsFullscreen !== false) ? luciRightEl : appHeaderEl;
+			if (targetHost && shellActionsEl && shellActionsEl.parentNode !== targetHost) {
+				targetHost.appendChild(shellActionsEl);
+			}
+			if (typeof syncLuciBarNativeAlignment === 'function') {
+				syncLuciBarNativeAlignment();
+				if (typeof requestAnimationFrame === 'function') {
+					requestAnimationFrame(function() { syncLuciBarNativeAlignment(); });
+				}
+			}
+		}
+
+function cleanupNativeHeaderAria(hdr) {
+			if (typeof document !== 'undefined' && document.body && document.body.style) {
+				try { document.body.style.removeProperty('--obs-sb-w'); } catch (e) {}
+			}
+			if (!hdr) return;
+			try {
+				hdr.removeAttribute('aria-hidden');
+				if ('inert' in hdr) hdr.inert = false;
+				else hdr.removeAttribute('inert');
+				if (hdr.style) hdr.style.right = '';
+			} catch (e) {}
+		}
+
+function clearLuciBarNativeAlignment() {
+			if (!luciBarEl) return;
+			if (luciBarEl.classList) {
+				luciBarEl.classList.remove('obs-native-aligned');
+				luciBarEl.classList.remove('obs-compact-actions');
+			}
+			if (luciBarEl.style) {
+				luciBarEl.style.height = '';
+				luciBarEl.style.minHeight = '';
+			}
+			if (luciHomeEl) {
+				if (luciHomeEl.classList) luciHomeEl.classList.remove('obs-home-compact', 'obs-home-dot-only');
+				if (luciHomeEl.style) {
+					luciHomeEl.style.left = '';
+					luciHomeEl.style.fontFamily = '';
+					luciHomeEl.style.fontSize = '';
+					luciHomeEl.style.fontWeight = '';
+					luciHomeEl.style.letterSpacing = '';
+					luciHomeEl.style.lineHeight = '';
+				}
+			}
+			if (luciNavHostEl && luciNavHostEl.style) {
+				luciNavHostEl.style.left = '';
+			}
+			if (luciNavHostEl) {
+				var clearItems = luciNavHostEl.querySelectorAll('.obs-luci-menu > li');
+				for (var ci = 0; ci < clearItems.length; ci++) {
+					var cli = clearItems[ci];
+					cli.style.width = '';
+					cli.style.marginLeft = '';
+					cli.style.flex = '';
+					var cla = directLuciMenuChild(cli, 'A');
+					if (cla && cla.style) {
+						cla.style.width = '';
+						cla.style.boxSizing = '';
+						cla.style.paddingLeft = '';
+						cla.style.paddingRight = '';
+						cla.style.fontFamily = '';
+						cla.style.fontSize = '';
+						cla.style.fontWeight = '';
+						cla.style.letterSpacing = '';
+					}
+				}
+			}
+		}
+
+function normalizeNavLabel(el) {
+			if (!el) return '';
+			return String(el.textContent || '').replace(/[\u25be\u25bc\s]+/g, ' ').trim();
+		}
+
+function syncLuciBarNativeAlignment() {
+			if (typeof document === 'undefined' || typeof window === 'undefined') return;
+			var nativeHdr = detectNativeTopHeader();
+			if (!nativeHdr || !luciBarEl || !luciBarEl.isConnected || state.obsFullscreen === false) {
+				cleanupNativeHeaderAria(nativeHdr);
+				clearLuciBarNativeAlignment();
+				return;
+			}
+			try {
+				nativeHdr.setAttribute('aria-hidden', 'true');
+				if ('inert' in nativeHdr) nativeHdr.inert = true;
+				else nativeHdr.setAttribute('inert', '');
+			} catch (e) {}
+
+			clearLuciBarNativeAlignment();
+			var rootSbW = (root && root.offsetWidth && root.clientWidth) ? Math.max(0, Math.round(root.offsetWidth - root.clientWidth)) : 0;
+			var deRect = (document.documentElement && document.documentElement.getBoundingClientRect) ? document.documentElement.getBoundingClientRect() : null;
+			var deAlreadyHasGutter = !!(deRect && rootSbW > 0 && (window.innerWidth - deRect.width) >= Math.max(1, rootSbW - 1));
+			var osSbW = (!deAlreadyHasGutter && rootSbW > 0) ? rootSbW : 0;
+			if (document.body && document.body.style) {
+				document.body.style.setProperty('--obs-sb-w', osSbW + 'px');
+			}
+
+			var barRect = luciBarEl.getBoundingClientRect();
+			if (!barRect || barRect.width <= 0) return;
+
+			var natBrand = nativeHdr.querySelector('a.brand, .brand');
+			var natNav = nativeHdr.querySelector('#topmenu, ul.nav, .nav');
+			var natLis = [];
+			if (natNav && natNav.children) {
+				for (var ni = 0; ni < natNav.children.length; ni++) {
+					if (natNav.children[ni].tagName === 'LI') natLis.push(natNav.children[ni]);
+				}
+			}
+			if (!natNav || !natLis.length) return;
+
+			var hdrRect = nativeHdr.getBoundingClientRect();
+			var navRect = natNav.getBoundingClientRect();
+			var brandRect = natBrand ? natBrand.getBoundingClientRect() : null;
+			if (!navRect || navRect.width <= 0) return;
+
+			var natBrandCS = natBrand ? window.getComputedStyle(natBrand) : null;
+			var brandVisible = !!(natBrand && brandRect && brandRect.width > 0 && brandRect.height > 0 && natBrandCS && natBrandCS.display !== 'none');
+			var brandPadL = natBrandCS ? (parseFloat(natBrandCS.paddingLeft) || 0) : 0;
+			var brandTextLeft = brandVisible ? (brandRect.left + brandPadL - barRect.left) : null;
+			var navLeft = navRect.left - barRect.left;
+			var navRight = navRect.right - barRect.left;
+
+			var clockRect = luciClockEl ? luciClockEl.getBoundingClientRect() : null;
+			var clockRightLocal = clockRect ? (clockRect.right - barRect.left) : 0;
+			var rightRect = luciRightEl ? luciRightEl.getBoundingClientRect() : null;
+			var rightLeftLocal = rightRect ? (rightRect.left - barRect.left) : barRect.width;
+
+			if (navRight + 14 > rightLeftLocal && luciBarEl.classList) {
+				luciBarEl.classList.add('obs-compact-actions');
+				rightRect = luciRightEl ? luciRightEl.getBoundingClientRect() : null;
+				rightLeftLocal = rightRect ? (rightRect.left - barRect.left) : barRect.width;
+			}
+			if (navRight + 12 > rightLeftLocal) {
+				clearLuciBarNativeAlignment();
+				return;
+			}
+
+			var homeMode = 'hidden';
+			var homeLeftPx = 0;
+			if (brandVisible) {
+				homeLeftPx = brandTextLeft;
+				if ((homeLeftPx - 16) < clockRightLocal + 10 || (brandRect.right - barRect.left) > navLeft + 2) {
+					clearLuciBarNativeAlignment();
+					return;
+				}
+				homeMode = 'native';
+			} else if (luciHomeEl) {
+				if (luciHomeEl.classList) luciHomeEl.classList.add('obs-home-compact');
+				var homeRect = luciHomeEl.getBoundingClientRect();
+				var compactHomeW = (homeRect && homeRect.width > 0) ? homeRect.width : 82;
+				if (navLeft - compactHomeW - 14 >= clockRightLocal + 10) {
+					homeMode = 'compact';
+					homeLeftPx = navLeft - compactHomeW - 14;
+				} else if (navLeft - 22 >= clockRightLocal + 10) {
+					homeMode = 'dot-only';
+					homeLeftPx = navLeft - 20;
+				} else {
+					clearLuciBarNativeAlignment();
+					return;
+				}
+			}
+
+			if (luciBarEl.classList) luciBarEl.classList.add('obs-native-aligned');
+			if (hdrRect && hdrRect.height >= 34 && hdrRect.height <= 64 && luciBarEl.style) {
+				var targetH = Math.round(hdrRect.height) + 'px';
+				luciBarEl.style.height = targetH;
+				luciBarEl.style.minHeight = targetH;
+			}
+
+			if (luciHomeEl && luciHomeEl.style) {
+				if (homeMode === 'native') {
+					if (luciHomeEl.classList) luciHomeEl.classList.remove('obs-home-compact', 'obs-home-dot-only');
+					luciHomeEl.style.left = homeLeftPx.toFixed(1) + 'px';
+					if (natBrandCS) {
+						luciHomeEl.style.fontFamily = natBrandCS.fontFamily;
+						luciHomeEl.style.fontSize = natBrandCS.fontSize;
+						luciHomeEl.style.fontWeight = natBrandCS.fontWeight;
+						luciHomeEl.style.letterSpacing = natBrandCS.letterSpacing;
+						luciHomeEl.style.lineHeight = natBrandCS.lineHeight;
+					}
+				} else if (homeMode === 'compact') {
+					if (luciHomeEl.classList) {
+						luciHomeEl.classList.add('obs-home-compact');
+						luciHomeEl.classList.remove('obs-home-dot-only');
+					}
+					luciHomeEl.style.left = homeLeftPx.toFixed(1) + 'px';
+				} else if (homeMode === 'dot-only') {
+					if (luciHomeEl.classList) luciHomeEl.classList.add('obs-home-compact', 'obs-home-dot-only');
+					luciHomeEl.style.left = homeLeftPx.toFixed(1) + 'px';
+				}
+			}
+
+			if (luciNavHostEl && luciNavHostEl.style) {
+				luciNavHostEl.style.left = navLeft.toFixed(1) + 'px';
+			}
+
+			var ourMenu = luciNavHostEl ? luciNavHostEl.querySelector('.obs-luci-menu') : null;
+			var ourLis = [];
+			if (ourMenu && ourMenu.children) {
+				for (var oi = 0; oi < ourMenu.children.length; oi++) {
+					if (ourMenu.children[oi].tagName === 'LI') ourLis.push(ourMenu.children[oi]);
+				}
+			}
+
+			var prevNatRight = navRect.left;
+			for (var i = 0; i < ourLis.length; i++) {
+				var ourLi = ourLis[i];
+				var ourLink = directLuciMenuChild(ourLi, 'A');
+				var ourLabel = normalizeNavLabel(ourLink);
+				var matchedNatLi = null;
+				if (ourLabel) {
+					for (var j = 0; j < natLis.length; j++) {
+						var nl = directLuciMenuChild(natLis[j], 'A');
+						if (normalizeNavLabel(nl) === ourLabel) {
+							matchedNatLi = natLis[j];
+							break;
+						}
+					}
+				}
+				if (!matchedNatLi && i < natLis.length) matchedNatLi = natLis[i];
+				if (!matchedNatLi) continue;
+
+				var matchedNatLink = directLuciMenuChild(matchedNatLi, 'A');
+				var natLiRect = matchedNatLi.getBoundingClientRect();
+				if (natLiRect && natLiRect.width > 0) {
+					var gapLeft = natLiRect.left - prevNatRight;
+					ourLi.style.width = natLiRect.width.toFixed(1) + 'px';
+					ourLi.style.marginLeft = (Math.abs(gapLeft) > 0.2) ? (gapLeft.toFixed(1) + 'px') : '0px';
+					ourLi.style.flex = '0 0 auto';
+					prevNatRight = natLiRect.right;
+				}
+				if (ourLink && matchedNatLink) {
+					var nlCS = window.getComputedStyle(matchedNatLink);
+					ourLink.style.width = '100%';
+					ourLink.style.boxSizing = 'border-box';
+					ourLink.style.paddingLeft = nlCS.paddingLeft;
+					ourLink.style.paddingRight = nlCS.paddingRight;
+					ourLink.style.fontFamily = nlCS.fontFamily;
+					ourLink.style.fontSize = nlCS.fontSize;
+					ourLink.style.fontWeight = nlCS.fontWeight;
+					ourLink.style.letterSpacing = nlCS.letterSpacing;
+				}
+			}
+		}
+
+syncHeaderPlacement();
+if (typeof document !== 'undefined' && document.fonts && document.fonts.ready) {
+			document.fonts.ready.then(function() {
+				if (root.isConnected) syncLuciBarNativeAlignment();
+			});
+		}
+
+var unsubOpenWrtTheme = (styles.onOpenWrtThemeChange) ? styles.onOpenWrtThemeChange(function() {
+			if (!root.isConnected) {
+				if (unsubOpenWrtTheme) { unsubOpenWrtTheme(); unsubOpenWrtTheme = null; }
+				return;
+			}
+			utils.invalidateThemeCache();
+			syncThemeSwitcher();
+			syncShellFooterTheme();
+			redrawActiveCanvasesAfterLayout();
+			if (state.activeTab === 'settings' && ctx && ctx.updateSettingsInPlace) ctx.updateSettingsInPlace();
+		}) : null;
 
 var errorBanner = E('div', { 'style': 'display:none;margin-bottom:var(--sm-space-3);' });
 
@@ -1894,10 +2179,13 @@ var shellClockTimer = setInterval(function() {
 			if (!root.isConnected) {
 				clearInterval(shellClockTimer);
 				shellClockTimer = null;
-				if (document && document.documentElement) document.documentElement.classList.remove('obs-fs-active', 'obs-anim-off');
-				if (document && document.body) document.body.classList.remove('obs-fs-active', 'obs-anim-off');
+				if (document && document.documentElement) document.documentElement.classList.remove('obs-fs-active', 'obs-fullscreen', 'obs-anim-off');
+				if (document && document.body) document.body.classList.remove('obs-fs-active', 'obs-fullscreen', 'obs-anim-off');
+				if (unsubOpenWrtTheme) { unsubOpenWrtTheme(); unsubOpenWrtTheme = null; }
 				removeShellActionsMediaListener();
 				cleanupNativeHeaderMetrics();
+				cleanupNativeHeaderAria(detectNativeTopHeader());
+				clearLuciBarNativeAlignment();
 				cleanupLuciNavigation();
 				if (fsCleanupObs) { fsCleanupObs.disconnect(); fsCleanupObs = null; }
 				return;
@@ -1913,13 +2201,17 @@ if (typeof MutationObserver !== 'undefined') {
 					nativeHeaderMounted = true;
 					syncNativeHeaderMetrics();
 					syncLuciNavigation();
+					syncLuciBarNativeAlignment();
 					fsCleanupObs = new MutationObserver(function() {
 						if (!root.isConnected) {
-							if (document.documentElement) document.documentElement.classList.remove('obs-fs-active', 'obs-anim-off');
-							if (document.body) document.body.classList.remove('obs-fs-active', 'obs-anim-off');
+							if (document.documentElement) document.documentElement.classList.remove('obs-fs-active', 'obs-fullscreen', 'obs-anim-off');
+							if (document.body) document.body.classList.remove('obs-fs-active', 'obs-fullscreen', 'obs-anim-off');
+							if (unsubOpenWrtTheme) { unsubOpenWrtTheme(); unsubOpenWrtTheme = null; }
 							if (shellClockTimer) { clearInterval(shellClockTimer); shellClockTimer = null; }
 							removeShellActionsMediaListener();
 							cleanupNativeHeaderMetrics();
+							cleanupNativeHeaderAria(detectNativeTopHeader());
+							clearLuciBarNativeAlignment();
 							cleanupLuciNavigation();
 							fsCleanupObs.disconnect();
 							fsCleanupObs = null;
@@ -2958,7 +3250,7 @@ function updateTopbar() {
 			var ds = (api && api.getDaemonState) ? api.getDaemonState() : null;
 
 			if (r) {
-				var hn = r.hostname || (window.location && window.location.hostname) || 'OpenWrt';
+				var hn = r.hostname || 'OpenWrt';
 				luciHostEl.textContent = hn;
 
 				hsUptimeEl.textContent = r.uptime != null ? utils.fmtUptime(r.uptime) : '—';
@@ -2994,7 +3286,7 @@ function updateTopbar() {
 				hsMemEl.textContent = memTotalMb > 0 ? (memUsedMb + ' / ' + memTotalMb + ' МБ') : (memPct + '%');
 				hsMemEl.className = 'v ' + (memPct >= 88 ? 'crit' : (memPct >= 75 ? 'warn' : 'up'));
 
-				headerSubTextEl.textContent = 'luci-app-observatory · v2.0 · ';
+				headerSubTextEl.textContent = 'luci-app-observatory · v2.0';
 			} else {
 				hsUptimeEl.textContent = '—';
 				hsLoadEl.textContent = '—';
@@ -4474,6 +4766,7 @@ function onWindowResize() {
 			}
 			syncNativeHeaderMetrics();
 			if (luciNavHostEl) syncLuciNavigation();
+			syncLuciBarNativeAlignment();
 			syncShellActions();
 			redrawActiveCanvasesAfterLayout();
 		}

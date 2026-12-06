@@ -19,7 +19,7 @@ const ID_PREFIX = {
 	client_policy: 'cp_', custom_ruleset: 'cr_', geo_asset: 'geo_'
 };
 const ENTITY_TYPES = ['subscription', 'outbound', 'section', 'port_rule', 'client_policy', 'custom_ruleset', 'geo_asset'];
-const OUTBOUND_TYPES = ['vless', 'vmess', 'trojan', 'ss', 'hysteria2', 'tuic', 'wireguard', 'amneziawg', 'warp', 'socks', 'http', 'interface', 'selector', 'urltest', 'direct', 'block'];
+const OUTBOUND_TYPES = ['vless', 'vmess', 'trojan', 'ss', 'shadowsocks', 'hysteria', 'hysteria2', 'tuic', 'anytls', 'masque', 'trusttunnel', 'shadowtls', 'ssh', 'tor', 'tailscale', 'naive', 'chain', 'wireguard', 'amneziawg', 'warp', 'socks', 'http', 'interface', 'selector', 'urltest', 'direct', 'block'];
 const GEO_PATH_PREFIXES = ['/tmp/truba_proxy/', '/etc/truba_proxy/', '/mnt/'];
 const BUILTIN_GEO_PRESETS = {
 	loyalsoldier: {
@@ -148,12 +148,13 @@ function resolve_geo_dir(g) {
 	return pdir || RAM_GEO_DIR;
 }
 
-// field spec: k = s|b|i|l, en = enum, re = regexp, max = max length, v = validator(value) -> error string or null
+// field spec: k = s|b|i|l|j, en = enum, re = regexp, max = max length, v = validator(value) -> error string or null
 function F_str(max, re) { return { k: 's', max: max, re: re }; }
 function F_enum(list) { return { k: 's', en: list }; }
 function F_bool() { return { k: 'b' }; }
 function F_int(lo, hi) { return { k: 'i', lo: lo, hi: hi }; }
 function F_list(item) { return { k: 'l', item: item }; }
+function F_json(max) { return { k: 'j', max: max }; }
 
 function v_ref(x) {
 	if (x == '' || x == 'direct' || x == 'block' ||
@@ -331,6 +332,7 @@ const SCHEMAS = {
 		enabled: F_bool(),
 		type: F_enum(OUTBOUND_TYPES),
 		raw_uri: { k: 's', max: 16384, v: null },
+		raw_json: F_json(32768),
 		server: { k: 's', max: 253, v: v_plain },
 		port: F_int(1, 65535),
 		bind_interface: { k: 's', v: function(x) { return is_valid_ifname(x) ? null : 'invalid interface'; } },
@@ -463,6 +465,27 @@ function coerce(name, spec, val) {
 		if ((spec.lo != null && n < spec.lo) || (spec.hi != null && n > spec.hi))
 			return { ok: false, error: name + ': out of range' };
 		return { ok: true, value: '' + n };
+	}
+	if (spec.k == 'j') {
+		if (val == null)
+			return { ok: true, value: '' };
+		let parsed = null;
+		if (type(val) == 'object') {
+			parsed = val;
+		} else if (type(val) == 'string') {
+			let s = trim(val);
+			if (s == '')
+				return { ok: true, value: '' };
+			if (spec.max && length(s) > spec.max)
+				return { ok: false, error: name + ': too long' };
+			try { parsed = json(s); } catch (e) { parsed = null; }
+		}
+		if (type(parsed) != 'object')
+			return { ok: false, error: name + ': invalid JSON object' };
+		let compact = sprintf('%J', parsed);
+		if (spec.max && length(compact) > spec.max)
+			return { ok: false, error: name + ': too long' };
+		return { ok: true, value: compact };
 	}
 	if (spec.k == 'l') {
 		let items = split_free_list(val);
@@ -1261,7 +1284,71 @@ function delete_subscription(id) {
 	return r;
 }
 
+function is_known_outbound_type(t) {
+	if (type(t) != 'string' || t == '')
+		return false;
+	for (let i = 0; i < length(OUTBOUND_TYPES); i++) {
+		if (OUTBOUND_TYPES[i] == t)
+			return true;
+	}
+	return false;
+}
+
+function normalize_outbound_type_name(t, obj) {
+	let lt = lc(trim('' + (t || '')));
+	if (lt == 'shadowsocks')
+		return 'ss';
+	if (lt == 'wireguard' && type(obj) == 'object' && type(obj.amnezia) == 'object')
+		return 'amneziawg';
+	return lt;
+}
+
+function extract_raw_json_fields(obj) {
+	let srv = '';
+	let port = null;
+	if (type(obj.server) == 'string' && trim(obj.server) != '')
+		srv = trim(obj.server);
+	else if (type(obj.peers) == 'array' && length(obj.peers) > 0 && type(obj.peers[0]) == 'object' && type(obj.peers[0].address) == 'string')
+		srv = trim(obj.peers[0].address);
+	let p_raw = obj.server_port != null ? obj.server_port : obj.port;
+	if (p_raw == null && type(obj.peers) == 'array' && length(obj.peers) > 0 && type(obj.peers[0]) == 'object')
+		p_raw = obj.peers[0].port;
+	if (p_raw != null && match(trim('' + p_raw), /^[0-9]{1,5}$/)) {
+		let pn = int(p_raw);
+		if (pn >= 1 && pn <= 65535)
+			port = pn;
+	}
+	let norm_type = normalize_outbound_type_name(obj.type, obj);
+	let name = (type(obj.tag) == 'string' && trim(obj.tag) != '') ? trim(obj.tag) : '';
+	return { type: norm_type, name: name, server: srv, port: port };
+}
+
 function save_outbound(args) {
+	let clear_port = false;
+	if (type(args) == 'object') {
+		args = json(sprintf('%J', args));
+		if (args.port === '' || args.port === 0 || args.port === '0') {
+			clear_port = true;
+			delete args.port;
+		}
+		if (args.raw_json != null && (type(args.raw_json) == 'object' || trim('' + args.raw_json) != '')) {
+			let parsed = (type(args.raw_json) == 'object') ? args.raw_json : null;
+			if (!parsed && type(args.raw_json) == 'string') {
+				try { parsed = json(trim(args.raw_json)); } catch (e) { parsed = null; }
+			}
+			if (type(parsed) == 'object') {
+				let info = extract_raw_json_fields(parsed);
+				if ((args.type == null || args.type == '') && is_known_outbound_type(info.type))
+					args.type = info.type;
+				if ((args.name == null || args.name == '') && info.name != '')
+					args.name = info.name;
+				if ((args.server == null || args.server == '') && info.server != '' && !v_plain(info.server))
+					args.server = info.server;
+				if (args.port == null && !clear_port && info.port != null)
+					args.port = info.port;
+			}
+		}
+	}
 	return save_entity('outbound', args, function(v, all, id) {
 		if (v.type == 'interface') {
 			let dev = (v.bind_interface && v.bind_interface != '') ? v.bind_interface : (v.server || '');
@@ -1271,10 +1358,21 @@ function save_outbound(args) {
 			if (!v.server || v.server == '')
 				v.server = dev;
 		}
+		if (v.raw_json != null && v.raw_json != '') {
+			let j = null;
+			try { j = json(v.raw_json); } catch (e) { j = null; }
+			if (type(j) != 'object' || type(j.type) != 'string' || trim(j.type) == '')
+				return 'raw_json: missing valid "type" field';
+		}
 		if (v.raw_uri != null && v.raw_uri != '') {
 			let r = parse_proxy_uri(v.raw_uri);
 			if (!r.ok)
 				return 'raw_uri: ' + r.error;
+			if (substr(trim(v.raw_uri), 0, 1) == '{' && r.meta && r.meta.raw_json) {
+				if (v.raw_json == null || v.raw_json == '')
+					v.raw_json = r.meta.raw_json;
+				v.raw_uri = '';
+			}
 		}
 		if (v.detour != null && v.detour != '') {
 			if (v.detour == id)
@@ -1289,6 +1387,9 @@ function save_outbound(args) {
 			}
 		}
 		return null;
+	}, function(c, all, id, exists) {
+		if (clear_port && exists)
+			c.delete(PKG, id, 'port');
 	});
 }
 
@@ -1427,6 +1528,8 @@ function import_outbounds(payload) {
 	let items = [];
 	let errors = [];
 	let p = payload;
+	let is_truba_export = false;
+	let non_proxy = { selector: 1, urltest: 1, direct: 1, block: 1, dns: 1 };
 	if (type(p) == 'string') {
 		let trimmed = trim(p);
 		if (trimmed == '')
@@ -1438,8 +1541,20 @@ function import_outbounds(payload) {
 				p = j;
 		}
 	}
-	if (type(p) == 'object' && type(p.outbounds) == 'array') {
+	if (type(p) == 'object' && p.schema == 'truba_proxy_outbounds' && type(p.outbounds) == 'array') {
+		is_truba_export = true;
 		items = p.outbounds;
+	} else if (type(p) == 'object' && (type(p.outbounds) == 'array' || type(p.endpoints) == 'array')) {
+		if (type(p.outbounds) == 'array') {
+			for (let i = 0; i < length(p.outbounds); i++)
+				push(items, p.outbounds[i]);
+		}
+		if (type(p.endpoints) == 'array') {
+			for (let i = 0; i < length(p.endpoints); i++)
+				push(items, p.endpoints[i]);
+		}
+	} else if (type(p) == 'object' && type(p.type) == 'string' && trim(p.type) != '') {
+		items = [p];
 	} else if (type(p) == 'array') {
 		items = p;
 	} else if (type(p) == 'string') {
@@ -1454,14 +1569,16 @@ function import_outbounds(payload) {
 				continue;
 			}
 			let ob = pr.outbound || {};
-			push(items, {
+			let item = {
 				name: pr.name || ob.tag || ('node_' + (i + 1)),
 				enabled: '1',
 				type: pr.type || ob.type || 'vless',
-				raw_uri: line,
-				server: ob.server || '',
-				port: ob.server_port || ''
-			});
+				raw_uri: (pr.raw_json || (pr.meta && pr.meta.raw_json)) ? '' : line,
+				raw_json: pr.raw_json || (pr.meta && pr.meta.raw_json) || '',
+				server: pr.server || ob.server || '',
+				port: pr.server_port || ob.server_port || null
+			};
+			push(items, item);
 		}
 	} else {
 		return { ok: false, error: 'unsupported import payload' };
@@ -1471,18 +1588,43 @@ function import_outbounds(payload) {
 		let it = items[i];
 		if (type(it) != 'object')
 			continue;
-		let obj = {
-			name: it.name || it.tag || ('imported_' + (i + 1)),
-			enabled: it.enabled != null ? it.enabled : '1',
-			type: it.type || 'vless',
-			raw_uri: it.raw_uri || '',
-			server: it.server || '',
-			port: it.port != null && it.port != '' ? it.port : null,
-			bind_interface: it.bind_interface || '',
-			detour: it.detour || '',
-			group_mode: it.group_mode || null,
-			members: it.members || null
-		};
+		let has_truba_fields = is_truba_export || it.raw_uri != null || it.raw_json != null || it.members != null || it.group_mode != null;
+		let obj = null;
+		if (has_truba_fields) {
+			obj = {
+				name: it.name || it.tag || ('imported_' + (i + 1)),
+				enabled: it.enabled != null ? it.enabled : '1',
+				type: normalize_outbound_type_name(it.type || 'vless', it),
+				raw_uri: it.raw_uri || '',
+				raw_json: it.raw_json != null ? it.raw_json : '',
+				server: it.server || '',
+				port: it.port != null && it.port != '' ? it.port : null,
+				bind_interface: it.bind_interface || '',
+				detour: it.detour || '',
+				group_mode: it.group_mode || null,
+				members: it.members || null
+			};
+		} else {
+			let raw_t = lc(trim('' + (it.type || '')));
+			if (raw_t == '' || non_proxy[raw_t])
+				continue;
+			let info = extract_raw_json_fields(it);
+			let norm_t = is_known_outbound_type(info.type) ? info.type : (is_known_outbound_type(raw_t) ? raw_t : '');
+			if (norm_t == '') {
+				push(errors, (it.tag || ('#' + (i + 1))) + ': unsupported outbound type "' + raw_t + '"');
+				continue;
+			}
+			obj = {
+				name: info.name || (info.server != '' ? (info.port ? (info.server + ':' + info.port) : info.server) : ('imported_' + (i + 1))),
+				enabled: '1',
+				type: norm_t,
+				raw_uri: '',
+				raw_json: sprintf('%J', it),
+				server: (info.server != '' && !v_plain(info.server)) ? info.server : '',
+				port: info.port,
+				bind_interface: (type(it.bind_interface) == 'string' && is_valid_ifname(it.bind_interface)) ? it.bind_interface : ''
+			};
+		}
 		let sr = save_outbound(obj);
 		if (sr.ok)
 			imported++;
@@ -1779,6 +1921,12 @@ function import_backup(payload) {
 				let pr = parse_proxy_uri(r.values.raw_uri);
 				if (!pr.ok)
 					return { ok: false, error: 'outbound ' + it.id + ': raw_uri: ' + pr.error };
+			}
+			if (typ == 'outbound' && r.values.raw_json) {
+				let rj = null;
+				try { rj = json(r.values.raw_json); } catch (e) { rj = null; }
+				if (type(rj) != 'object' || type(rj.type) != 'string' || trim(rj.type) == '')
+					return { ok: false, error: 'outbound ' + it.id + ': raw_json: missing valid "type" field' };
 			}
 			push(plan, { typ: typ, id: it.id, values: r.values });
 		}

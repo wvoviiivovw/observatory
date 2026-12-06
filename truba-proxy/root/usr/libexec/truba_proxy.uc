@@ -2201,6 +2201,199 @@ function test_iface_dev(id, tag, dev, m) {
 	emit({ ok: true, id: id, tag: tag || dev, mode: m, delay_ms: 0, reachable: false, interface_up: true, error: 'timeout' });
 }
 
+function extract_host_port_token(raw) {
+	if (type(raw) != 'string')
+		return { host: '', port: 0 };
+	let s = trim(raw);
+	if (s == '')
+		return { host: '', port: 0 };
+	let def_port = 0;
+	let sm = match(s, /^([A-Za-z][A-Za-z0-9+.-]*):\/\/(.*)$/);
+	if (sm) {
+		let sch = lc(sm[1]);
+		if (sch == 'https' || sch == 'h3' || sch == 'quic' || sch == 'tls' ||
+			sch == 'masque' || sch == 'anytls' || sch == 'trusttunnel')
+			def_port = 443;
+		else if (sch == 'http')
+			def_port = 80;
+		s = sm[2];
+		let cut = length(s);
+		for (let i = 0; i < length(s); i++) {
+			let ch = substr(s, i, 1);
+			if (ch == '/' || ch == '?' || ch == '#') {
+				cut = i;
+				break;
+			}
+		}
+		s = substr(s, 0, cut);
+		let at = rindex(s, '@');
+		if (at >= 0)
+			s = substr(s, at + 1);
+	}
+	if (s == '' || index(s, '/') >= 0)
+		return { host: '', port: 0 };
+	if (substr(s, 0, 1) == '[') {
+		let rb = index(s, ']');
+		if (rb <= 1)
+			return { host: '', port: 0 };
+		let host = substr(s, 1, rb - 1);
+		let port = def_port;
+		if (substr(s, rb + 1, 1) == ':') {
+			let ps = substr(s, rb + 2);
+			if (match(ps, /^[0-9]{1,5}$/)) {
+				let p = int(ps);
+				if (p >= 1 && p <= 65535)
+					port = p;
+			}
+		}
+		return { host: host, port: port };
+	}
+	let c1 = index(s, ':');
+	let c2 = rindex(s, ':');
+	if (c1 >= 0 && c1 != c2)
+		return { host: s, port: def_port };
+	if (c1 > 0) {
+		let host = substr(s, 0, c1);
+		let ps = substr(s, c1 + 1);
+		let port = def_port;
+		if (match(ps, /^[0-9]{1,5}$/)) {
+			let p = int(ps);
+			if (p >= 1 && p <= 65535)
+				port = p;
+		}
+		return { host: host, port: port };
+	}
+	return { host: s, port: def_port };
+}
+
+function extract_raw_json_endpoint(raw_json) {
+	let res = { server: '', port: 0, type: '' };
+	let obj = null;
+	if (type(raw_json) == 'object') {
+		obj = raw_json;
+	} else if (type(raw_json) == 'string' && trim(raw_json) != '') {
+		try { obj = json(trim(raw_json)); } catch (e) { obj = null; }
+	}
+	if (type(obj) != 'object')
+		return res;
+
+	let take_obj = function(o, allow_address) {
+		if (type(o) != 'object')
+			return;
+		if (res.type == '' && type(o.type) == 'string' && trim(o.type) != '')
+			res.type = lc(trim(o.type));
+		if (res.server == '') {
+			let srv = '';
+			if (type(o.server) == 'string' && trim(o.server) != '')
+				srv = o.server;
+			else if (type(o.host) == 'string' && trim(o.host) != '')
+				srv = o.host;
+			else if (allow_address && type(o.address) == 'string' && trim(o.address) != '' && index(o.address, '/') < 0)
+				srv = o.address;
+			if (srv != '') {
+				let hp = extract_host_port_token(srv);
+				if (hp.host != '') {
+					res.server = hp.host;
+					if (res.port <= 0 && hp.port > 0)
+						res.port = hp.port;
+				}
+			}
+		}
+		if (res.port <= 0) {
+			let p = int(o.server_port || o.port || 0);
+			if (p > 0 && p <= 65535)
+				res.port = p;
+		}
+		if ((res.server == '' || res.port <= 0) && o.endpoint != null) {
+			if (type(o.endpoint) == 'string') {
+				let hp = extract_host_port_token(o.endpoint);
+				if (res.server == '' && hp.host != '')
+					res.server = hp.host;
+				if (res.port <= 0 && hp.port > 0)
+					res.port = hp.port;
+			} else if (type(o.endpoint) == 'object') {
+				let ep = o.endpoint;
+				let esrv = '';
+				if (type(ep.server) == 'string' && trim(ep.server) != '')
+					esrv = ep.server;
+				else if (type(ep.host) == 'string' && trim(ep.host) != '')
+					esrv = ep.host;
+				else if (type(ep.address) == 'string' && trim(ep.address) != '' && index(ep.address, '/') < 0)
+					esrv = ep.address;
+				if (esrv != '') {
+					let hp = extract_host_port_token(esrv);
+					if (res.server == '' && hp.host != '')
+						res.server = hp.host;
+					if (res.port <= 0 && hp.port > 0)
+						res.port = hp.port;
+				}
+				if (res.port <= 0) {
+					let ep_p = int(ep.server_port || ep.port || 0);
+					if (ep_p > 0 && ep_p <= 65535)
+						res.port = ep_p;
+				}
+			}
+		}
+		if ((res.server == '' || res.port <= 0) && type(o.uri) == 'string' && trim(o.uri) != '') {
+			let pr = parse_proxy_uri(o.uri);
+			if (pr && pr.ok && type(pr.outbound) == 'object') {
+				if (res.server == '' && pr.outbound.server)
+					res.server = '' + pr.outbound.server;
+				if (res.port <= 0 && pr.outbound.server_port)
+					res.port = int(pr.outbound.server_port);
+				if (res.type == '' && pr.outbound.type)
+					res.type = lc('' + pr.outbound.type);
+			}
+			if (res.server == '' || res.port <= 0) {
+				let hp = extract_host_port_token(o.uri);
+				if (res.server == '' && hp.host != '')
+					res.server = hp.host;
+				if (res.port <= 0 && hp.port > 0)
+					res.port = hp.port;
+			}
+		}
+		if ((res.server == '' || res.port <= 0) && type(o.url) == 'string' && trim(o.url) != '') {
+			let hp = extract_host_port_token(o.url);
+			if (res.server == '' && hp.host != '')
+				res.server = hp.host;
+			if (res.port <= 0 && hp.port > 0)
+				res.port = hp.port;
+		}
+	};
+
+	take_obj(obj, type(obj.peers) != 'array');
+
+	if ((res.server == '' || res.port <= 0) && type(obj.peers) == 'array') {
+		for (let i = 0; i < length(obj.peers) && (res.server == '' || res.port <= 0); i++) {
+			if (type(obj.peers[i]) == 'object')
+				take_obj(obj.peers[i], true);
+		}
+	}
+	if ((res.server == '' || res.port <= 0) && type(obj.endpoints) == 'array') {
+		for (let i = 0; i < length(obj.endpoints) && (res.server == '' || res.port <= 0); i++) {
+			let ep = obj.endpoints[i];
+			if (type(ep) == 'string') {
+				let hp = extract_host_port_token(ep);
+				if (res.server == '' && hp.host != '')
+					res.server = hp.host;
+				if (res.port <= 0 && hp.port > 0)
+					res.port = hp.port;
+			} else if (type(ep) == 'object') {
+				take_obj(ep, type(ep.peers) != 'array');
+				if ((res.server == '' || res.port <= 0) && type(ep.peers) == 'array') {
+					for (let k = 0; k < length(ep.peers) && (res.server == '' || res.port <= 0); k++)
+						take_obj(ep.peers[k], true);
+				}
+			}
+		}
+	}
+	if ((res.server == '' || res.port <= 0) && type(obj.outbounds) == 'array') {
+		for (let i = 0; i < length(obj.outbounds) && (res.server == '' || res.port <= 0); i++)
+			take_obj(obj.outbounds[i], type(obj.outbounds[i]) == 'object' && type(obj.outbounds[i].peers) != 'array');
+	}
+	return res;
+}
+
 function cmd_test_outbound(id, mode) {
 	let m = (mode == 'http' || mode == 'real') ? mode : 'tcp';
 	if (!id || id == '') {
@@ -2233,6 +2426,15 @@ function cmd_test_outbound(id, mode) {
 			ob_type = sn.type || '';
 			server = sn.server || '';
 			port = int(sn.server_port || sn.port || 0);
+			if (server == '' || port <= 0) {
+				let rj = extract_raw_json_endpoint((sn.raw_json != null && sn.raw_json != '') ? sn.raw_json : sn);
+				if (server == '' && rj.server != '')
+					server = rj.server;
+				if (port <= 0 && rj.port > 0)
+					port = rj.port;
+				if ((ob_type == '' || ob_type == 'raw_json' || ob_type == 'raw') && rj.type != '')
+					ob_type = rj.type;
+			}
 		}
 	} else {
 		for (let i = 0; i < length(cfg.outbounds); i++) {
@@ -2249,15 +2451,35 @@ function cmd_test_outbound(id, mode) {
 		}
 		server = ob ? (ob.server || '') : '';
 		port = ob && ob.port ? int(ob.port) : 0;
+		if (ob && ob.raw_json != null && ob.raw_json != '' && (server == '' || port <= 0)) {
+			let rj = extract_raw_json_endpoint(ob.raw_json);
+			if (server == '' && rj.server != '')
+				server = rj.server;
+			if (port <= 0 && rj.port > 0)
+				port = rj.port;
+			if ((ob_type == '' || ob_type == 'raw_json' || ob_type == 'raw') && rj.type != '')
+				ob_type = rj.type;
+		}
 		if (ob && ob.raw_uri && ob.raw_uri != '' && (server == '' || port <= 0)) {
-			let pr = parse_proxy_uri(ob.raw_uri);
-			if (pr.ok && type(pr.outbound) == 'object') {
-				if (server == '' && pr.outbound.server)
-					server = '' + pr.outbound.server;
-				if (port <= 0 && pr.outbound.server_port)
-					port = int(pr.outbound.server_port);
-				if (ob_type == '' && pr.outbound.type)
-					ob_type = '' + pr.outbound.type;
+			let raw_u = trim('' + ob.raw_uri);
+			if (substr(raw_u, 0, 1) == '{') {
+				let rj = extract_raw_json_endpoint(raw_u);
+				if (server == '' && rj.server != '')
+					server = rj.server;
+				if (port <= 0 && rj.port > 0)
+					port = rj.port;
+				if ((ob_type == '' || ob_type == 'raw_json' || ob_type == 'raw') && rj.type != '')
+					ob_type = rj.type;
+			} else {
+				let pr = parse_proxy_uri(raw_u);
+				if (pr.ok && type(pr.outbound) == 'object') {
+					if (server == '' && pr.outbound.server)
+						server = '' + pr.outbound.server;
+					if (port <= 0 && pr.outbound.server_port)
+						port = int(pr.outbound.server_port);
+					if (ob_type == '' && pr.outbound.type)
+						ob_type = '' + pr.outbound.type;
+				}
 			}
 		}
 	}
@@ -2283,7 +2505,7 @@ function cmd_test_outbound(id, mode) {
 		return;
 	}
 	// UDP-native protocols: use ICMP ping RTT when Clash API is offline
-	if (ob_type == 'wireguard' || ob_type == 'amneziawg' || ob_type == 'warp' || ob_type == 'hysteria2' || ob_type == 'tuic') {
+	if (ob_type == 'wireguard' || ob_type == 'amneziawg' || ob_type == 'warp' || ob_type == 'hysteria2' || ob_type == 'tuic' || ob_type == 'masque') {
 		let pout = run_cmd('ping -c 1 -W 2 ' + sh_quote(server) + ' 2>/dev/null') || '';
 		let pm = match(pout, /time=([0-9]+(?:\.[0-9]+)?)/);
 		if (pm) {
@@ -3210,34 +3432,245 @@ function read_engine_install_status() {
 	return st;
 }
 
+function read_github_mirror_cfg() {
+	let g = { github_mirror_mode: 'auto', github_mirror_custom: '' };
+	try {
+		let c = uci.cursor();
+		let sec = (c.get('truba_proxy', 'settings') != null) ? 'settings' : 'global';
+		let mode = c.get('truba_proxy', sec, 'github_mirror_mode');
+		let cust = c.get('truba_proxy', sec, 'github_mirror_custom');
+		if (type(mode) == 'string' && mode != '')
+			g.github_mirror_mode = mode;
+		if (type(cust) == 'string' && cust != '')
+			g.github_mirror_custom = cust;
+	} catch (e) {}
+	return g;
+}
+
+function http_fetch_single_url(url, out_path, timeout_sec, extra_headers, retries) {
+	let t = int(timeout_sec || 120);
+	if (t < 3) t = 3;
+	let ct = (t < 15) ? t : 15;
+	let rnum = int(retries || 0);
+	try { fs.unlink(out_path); } catch (e) {}
+	let curl = find_bin(['/usr/bin/curl', '/bin/curl', '/opt/bin/curl']);
+	if (curl) {
+		let hdrs = '';
+		if (type(extra_headers) == 'array') {
+			for (let i = 0; i < length(extra_headers); i++) {
+				if (type(extra_headers[i]) == 'string' && extra_headers[i] != '')
+					hdrs += ' -H ' + sh_quote(extra_headers[i]);
+			}
+		}
+		let retry_args = (rnum > 0) ? (' --retry ' + rnum + ' --retry-delay 1') : '';
+		let common = ' -fsSL' + retry_args + ' --connect-timeout ' + ct + ' --max-time ' + t +
+			' -A ' + sh_quote('truba-proxy/1.0') + hdrs + ' -o ' + sh_quote(out_path) + ' ' + sh_quote(url) + ' 2>&1';
+		let res = run_cmd_capture(sh_quote(curl) + ' -4' + common);
+		if (res.rc != 0) {
+			try { fs.unlink(out_path); } catch (e) {}
+			res = run_cmd_capture(sh_quote(curl) + common);
+		}
+		if (res.rc == 0) {
+			let st = null;
+			try { st = fs.stat(out_path); } catch (e) { st = null; }
+			if (st && int(st.size || 0) > 0)
+				return { ok: true, rc: 0, detail: '' };
+		}
+		try { fs.unlink(out_path); } catch (e) {}
+		return { ok: false, rc: res.rc, detail: trim(res.out || '') };
+	}
+	let ufetch = find_bin(['/bin/uclient-fetch', '/usr/bin/uclient-fetch']);
+	if (!ufetch)
+		return { ok: false, rc: -1, detail: 'no HTTP client available' };
+	let res = run_cmd_capture(sh_quote(ufetch) + ' -q -T ' + t + ' -O ' + sh_quote(out_path) + ' ' + sh_quote(url) + ' 2>&1');
+	if (res.rc == 0) {
+		let st = null;
+		try { st = fs.stat(out_path); } catch (e) { st = null; }
+		if (st && int(st.size || 0) > 0)
+			return { ok: true, rc: 0, detail: '' };
+	}
+	try { fs.unlink(out_path); } catch (e) {}
+	return { ok: false, rc: res.rc, detail: trim(res.out || '') };
+}
+
 function http_download_file(url, out_path, timeout_sec) {
 	let t = int(timeout_sec || 120);
-	let curl = find_bin(['/usr/bin/curl']);
-	if (curl) {
-		let common = ' -fsSL --retry 2 --retry-delay 1 --retry-all-errors --connect-timeout 15 --max-time ' + t +
-			' -A ' + sh_quote('truba-proxy/1.0') + ' -o ' + sh_quote(out_path) + ' ' + sh_quote(url) + ' >/dev/null 2>&1';
-		let rc = run_cmd_status(sh_quote(curl) + ' -4' + common);
-		if (rc != 0)
-			rc = run_cmd_status(sh_quote(curl) + common);
-		return rc == 0;
+	let candidates = [url];
+	if (type(url) == 'string' && match(url, /^https:\/\/(github\.com|objects\.githubusercontent\.com|raw\.githubusercontent\.com)\//)) {
+		let expanded = expand_mirror_urls(url, null, read_github_mirror_cfg(), null);
+		if (type(expanded) == 'array' && length(expanded) > 0)
+			candidates = expanded;
 	}
-	return run_cmd_status('uclient-fetch -q -T ' + t + ' -O ' + sh_quote(out_path) + ' ' + sh_quote(url) + ' >/dev/null 2>&1') == 0;
+	let last_err = '';
+	for (let i = 0; i < length(candidates); i++) {
+		let cand = candidates[i];
+		let res = http_fetch_single_url(cand, out_path, t, null, (i == 0) ? 2 : 1);
+		if (res.ok)
+			return true;
+		last_err = res.detail || ('exit ' + res.rc);
+		if (i == 0 && length(candidates) > 1)
+			panel_log('install-engine', 'download', 'warn', 'Основная загрузка не удалась, пробуем зеркало...', cand + ' -> ' + last_err);
+	}
+	if (last_err != '')
+		panel_log('install-engine', 'download', 'error', 'Не удалось скачать файл', url + ' (' + last_err + ')');
+	return false;
+}
+
+function extract_github_release_tags(html, repo, max_tags) {
+	let tags = [];
+	let seen = {};
+	if (type(html) != 'string' || html == '' || type(repo) != 'string' || repo == '')
+		return tags;
+	let lim = int(max_tags || 8);
+	let want_repo_lc = lc('/' + repo);
+	let want_len = length(want_repo_lc);
+	let parts = split(html, '/releases/tag/');
+	for (let i = 1; i < length(parts) && length(tags) < lim; i++) {
+		let prev = parts[i - 1];
+		if (length(prev) < want_len || lc(substr(prev, length(prev) - want_len)) != want_repo_lc)
+			continue;
+		let m = match(parts[i], /^([^"'?#<\s&>\/]+)/);
+		if (!m || !m[1])
+			continue;
+		let tag = trim(m[1]);
+		if (tag != '' && !exists(seen, tag)) {
+			seen[tag] = true;
+			push(tags, tag);
+		}
+	}
+	return tags;
+}
+
+function extract_github_release_assets(html, repo, tag) {
+	let assets = [];
+	let seen = {};
+	if (type(html) != 'string' || html == '' || type(repo) != 'string' || type(tag) != 'string' || tag == '')
+		return assets;
+	let want_repo_lc = lc('/' + repo);
+	let repo_len = length(want_repo_lc);
+	let tag_pfx_lc = lc(tag + '/');
+	let tag_len = length(tag_pfx_lc);
+	let parts = split(html, '/releases/download/');
+	for (let i = 1; i < length(parts); i++) {
+		let prev = parts[i - 1];
+		if (length(prev) < repo_len || lc(substr(prev, length(prev) - repo_len)) != want_repo_lc)
+			continue;
+		let seg = parts[i];
+		if (length(seg) <= tag_len || lc(substr(seg, 0, tag_len)) != tag_pfx_lc)
+			continue;
+		let rest = substr(seg, tag_len);
+		let m = match(rest, /^([^"'?#<\s&>\/]+)/);
+		if (!m || !m[1])
+			continue;
+		let fname = trim(m[1]);
+		if (fname != '' && !exists(seen, fname)) {
+			seen[fname] = true;
+			push(assets, {
+				name: fname,
+				browser_download_url: 'https://github.com/' + repo + '/releases/download/' + tag + '/' + fname
+			});
+		}
+	}
+	return assets;
+}
+
+function fetch_github_latest_redirect_tag(repo) {
+	let curl = find_bin(['/usr/bin/curl', '/bin/curl', '/opt/bin/curl']);
+	if (!curl)
+		return '';
+	let latest_url = 'https://github.com/' + repo + '/releases/latest';
+	let attempts = [
+		sh_quote(curl) + ' -4 -fsSLI --connect-timeout 8 --max-time 12 -o /dev/null -w ' + sh_quote('%{url_effective}') + ' -A ' + sh_quote('truba-proxy/1.0') + ' ' + sh_quote(latest_url) + ' 2>/dev/null',
+		sh_quote(curl) + ' -fsSLI --connect-timeout 8 --max-time 12 -o /dev/null -w ' + sh_quote('%{url_effective}') + ' -A ' + sh_quote('truba-proxy/1.0') + ' ' + sh_quote(latest_url) + ' 2>/dev/null',
+		sh_quote(curl) + ' -4 -fsSL --connect-timeout 8 --max-time 12 -o /dev/null -w ' + sh_quote('%{url_effective}') + ' -A ' + sh_quote('truba-proxy/1.0') + ' ' + sh_quote(latest_url) + ' 2>/dev/null'
+	];
+	for (let i = 0; i < length(attempts); i++) {
+		let eff = trim(run_cmd(attempts[i]) || '');
+		if (eff == '')
+			continue;
+		let found = extract_github_release_tags(eff, repo, 1);
+		if (length(found) > 0)
+			return found[0];
+	}
+	return '';
 }
 
 function github_releases(repo) {
+	if (type(repo) != 'string' || !match(repo, /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/))
+		return { ok: false, error: 'github_bad_repo', detail: 'Некорректное имя репозитория GitHub' };
+
+	let pid = self_pid();
 	let api_url = 'https://api.github.com/repos/' + repo + '/releases?per_page=10';
-	let tmp = '/tmp/truba_gh_rel.json';
-	try { fs.unlink(tmp); } catch (e) {}
-	if (!http_download_file(api_url, tmp, 30))
+	let api_tmp = '/tmp/truba_gh_rel_' + pid + '.json';
+	let api_note = '';
+	let api_res = http_fetch_single_url(api_url, api_tmp, 8, ['Accept: application/vnd.github+json'], 0);
+	if (api_res.ok) {
+		let raw = null;
+		try { raw = fs.readfile(api_tmp); } catch (e) { raw = null; }
+		try { fs.unlink(api_tmp); } catch (e) {}
+		let rel = null;
+		try { rel = json(raw || ''); } catch (e) { rel = null; }
+		if (type(rel) == 'array' && length(rel) > 0)
+			return { ok: true, releases: rel };
+		if (type(rel) == 'object' && type(rel.message) == 'string' && rel.message != '')
+			api_note = rel.message;
+		else
+			api_note = 'empty_or_non_array';
+	} else {
+		try { fs.unlink(api_tmp); } catch (e) {}
+		api_note = api_res.detail || ('exit ' + api_res.rc);
+	}
+
+	panel_log('install-engine', 'github-fallback', 'info', 'GitHub API недоступен или ограничен, переходим на HTML-страницу релизов ' + repo, api_note);
+
+	let rel_html_tmp = '/tmp/truba_gh_html_' + pid + '.html';
+	let rel_html = '';
+	let rel_url = 'https://github.com/' + repo + '/releases';
+	if (http_download_file(rel_url, rel_html_tmp, 15)) {
+		try { rel_html = fs.readfile(rel_html_tmp) || ''; } catch (e) { rel_html = ''; }
+	}
+	try { fs.unlink(rel_html_tmp); } catch (e) {}
+
+	let tags = extract_github_release_tags(rel_html, repo, 8);
+	if (length(tags) == 0) {
+		let latest_tag = fetch_github_latest_redirect_tag(repo);
+		if (latest_tag != '')
+			push(tags, latest_tag);
+	}
+	if (length(tags) == 0)
 		return { ok: false, error: 'github_api_failed', detail: 'Не удалось получить список релизов ' + repo };
-	let raw = null;
-	try { raw = fs.readfile(tmp); } catch (e) { raw = null; }
-	try { fs.unlink(tmp); } catch (e) {}
-	let rel = null;
-	try { rel = json(raw || ''); } catch (e) { rel = null; }
-	if (type(rel) != 'array')
-		return { ok: false, error: 'github_bad_json', detail: 'Некорректный ответ GitHub API' };
-	return { ok: true, releases: rel };
+
+	let scraped = [];
+	let stable_with_assets = 0;
+	let exp_tmp = '/tmp/truba_gh_exp_' + pid + '.html';
+	for (let i = 0; i < length(tags) && i < 8; i++) {
+		let tag = tags[i];
+		let tlc = lc(tag);
+		let is_pre = (index(tlc, 'alpha') >= 0 || index(tlc, 'beta') >= 0 || index(tlc, 'rc') >= 0);
+		let exp_url = 'https://github.com/' + repo + '/releases/expanded_assets/' + tag;
+		let exp_html = '';
+		if (http_download_file(exp_url, exp_tmp, 12)) {
+			try { exp_html = fs.readfile(exp_tmp) || ''; } catch (e) { exp_html = ''; }
+		}
+		try { fs.unlink(exp_tmp); } catch (e) {}
+		let assets = extract_github_release_assets(exp_html, repo, tag);
+		if (length(assets) == 0 && rel_html != '')
+			assets = extract_github_release_assets(rel_html, repo, tag);
+		push(scraped, {
+			tag_name: tag,
+			prerelease: is_pre,
+			draft: false,
+			assets: assets
+		});
+		if (!is_pre && length(assets) > 0) {
+			stable_with_assets++;
+			if (stable_with_assets >= 6)
+				break;
+		}
+	}
+	if (length(scraped) == 0)
+		return { ok: false, error: 'github_api_failed', detail: 'Не удалось получить список релизов ' + repo };
+	return { ok: true, releases: scraped };
 }
 
 function find_github_openwrt_asset(repo, prefix, arch, ext) {
@@ -3255,14 +3688,83 @@ function find_github_raw_asset(variant, key) {
 	return select_release_asset(gr.releases, spec.prefix, raw_asset_suffix(variant, key));
 }
 
-function verify_asset_sha256(path, digest) {
-	if (type(digest) != 'string' || trim(digest) == '')
+function parse_checksum_file_for_asset(content, asset_name, checksum_file_name) {
+	if (type(content) != 'string' || trim(content) == '')
+		return '';
+	let target_lc = lc(trim('' + (asset_name || '')));
+	let csum_lc = lc(trim('' + (checksum_file_name || '')));
+	let is_per_asset = (target_lc != '' && (csum_lc == (target_lc + '.sha256') || csum_lc == (target_lc + '.sha256sum')));
+	let lines = split(content, '\n');
+	let single_hash = '';
+	let hash_count = 0;
+
+	for (let i = 0; i < length(lines); i++) {
+		let line = trim(lines[i]);
+		if (line == '' || substr(line, 0, 1) == '#')
+			continue;
+		// Standard sha256sum format: "<64hex>  <filename>" or "<64hex> *<filename>" or bare "<64hex>"
+		let m = match(line, /^([0-9a-fA-F]{64})(?:[ \t]+\*?(.+))?$/);
+		if (m) {
+			let h = lc(m[1]);
+			let fn = trim(m[2] || '');
+			hash_count++;
+			if (hash_count == 1)
+				single_hash = h;
+			if (fn != '' && target_lc != '') {
+				let sl = rindex(fn, '/');
+				let base = (sl >= 0) ? substr(fn, sl + 1) : fn;
+				if (lc(base) == target_lc)
+					return h;
+			}
+			continue;
+		}
+		// BSD style: "SHA256 (<filename>) = <64hex>"
+		let bm = match(line, /^SHA256[ \t]*\(([^)]+)\)[ \t]*=[ \t]*([0-9a-fA-F]{64})$/i);
+		if (bm) {
+			let fn = trim(bm[1]);
+			let h = lc(bm[2]);
+			let sl = rindex(fn, '/');
+			let base = (sl >= 0) ? substr(fn, sl + 1) : fn;
+			if (target_lc != '' && lc(base) == target_lc)
+				return h;
+		}
+	}
+	if (is_per_asset && hash_count == 1 && single_hash != '')
+		return single_hash;
+	return '';
+}
+
+function verify_asset_sha256(path, digest, asset_name, checksum_assets) {
+	let expected = '';
+	if (type(digest) == 'string' && trim(digest) != '') {
+		expected = lc(trim(digest));
+		if (substr(expected, 0, 7) == 'sha256:')
+			expected = substr(expected, 7);
+		if (!match(expected, /^[0-9a-f]{64}$/))
+			return false;
+	} else if (type(checksum_assets) == 'array' && length(checksum_assets) > 0) {
+		let ctmp = '/tmp/truba_asset_csum_' + self_pid() + '.txt';
+		for (let i = 0; i < length(checksum_assets); i++) {
+			let ca = checksum_assets[i];
+			if (type(ca) != 'object' || type(ca.url) != 'string' || ca.url == '')
+				continue;
+			let ok_dl = http_download_file(ca.url, ctmp, 15);
+			let content = '';
+			if (ok_dl) {
+				try { content = fs.readfile(ctmp) || ''; } catch (e) { content = ''; }
+			}
+			try { fs.unlink(ctmp); } catch (e) {}
+			if (content == '')
+				continue;
+			let parsed = parse_checksum_file_for_asset(content, asset_name || '', ca.name || '');
+			if (parsed != '') {
+				expected = parsed;
+				break;
+			}
+		}
+	}
+	if (expected == '')
 		return true;
-	let expected = lc(trim(digest));
-	if (substr(expected, 0, 7) == 'sha256:')
-		expected = substr(expected, 7);
-	if (!match(expected, /^[0-9a-f]{64}$/))
-		return false;
 	let out = trim(run_cmd('sha256sum ' + sh_quote(path) + ' 2>/dev/null') || '');
 	let got = lc(split(out, ' ')[0] || '');
 	return got != '' && got == expected;
@@ -3281,6 +3783,36 @@ function restore_engine_binary(bin) {
 	return rc == 0 && fs.access(bin, 'x');
 }
 
+function find_tar_binary_member(archive) {
+	let listing = run_cmd('tar -tzf ' + sh_quote(archive) + ' 2>/dev/null') || '';
+	if (listing == '')
+		return '';
+	let lines = split(listing, '\n');
+	let files = [];
+	let preferred = '';
+	for (let i = 0; i < length(lines); i++) {
+		let entry = trim(lines[i]);
+		if (entry == '' || substr(entry, length(entry) - 1) == '/')
+			continue;
+		let sl = rindex(entry, '/');
+		let base = (sl >= 0) ? substr(entry, sl + 1) : entry;
+		let blc = lc(base);
+		if (blc == '' || blc == 'license' || blc == 'licence' ||
+			substr(blc, 0, 6) == 'readme' || match(blc, /\.(md|txt|json|sha256|sha256sum|sig|asc)$/))
+			continue;
+		push(files, entry);
+		if (blc == 'sing-box' || blc == 'sing-box-extended')
+			return entry;
+		if (preferred == '' && substr(blc, 0, 8) == 'sing-box')
+			preferred = entry;
+	}
+	if (preferred != '')
+		return preferred;
+	if (length(files) == 1)
+		return files[0];
+	return '';
+}
+
 function install_raw_engine(variant, archive, release_tag, package_name) {
 	let spec = ENGINE_RAW_VARIANTS[variant];
 	let staging = spec.bin + '.new.' + self_pid();
@@ -3290,7 +3822,11 @@ function install_raw_engine(variant, archive, release_tag, package_name) {
 		return { ok: false, error: code, detail: detail };
 	};
 
-	let rc = run_cmd_status('tar -xOzf ' + sh_quote(archive) + ' > ' + sh_quote(staging) + ' 2>/dev/null');
+	let member = find_tar_binary_member(archive);
+	let extract_cmd = (member != '')
+		? ('tar -xOzf ' + sh_quote(archive) + ' ' + sh_quote(member) + ' > ' + sh_quote(staging) + ' 2>/dev/null')
+		: ('tar -xOzf ' + sh_quote(archive) + ' > ' + sh_quote(staging) + ' 2>/dev/null');
+	let rc = run_cmd_status(extract_cmd);
 	if (rc != 0)
 		return fail('extract_failed', 'Не удалось распаковать ' + package_name);
 	system(['chmod', '0755', staging]);
@@ -3450,7 +3986,7 @@ function cmd_install_engine(variant) {
 			emit(err);
 			return;
 		}
-		if (!verify_asset_sha256(pkg_file, found.digest)) {
+		if (!verify_asset_sha256(pkg_file, found.digest, found.name, found.checksum_assets)) {
 			try { fs.unlink(pkg_file); } catch (e) {}
 			let err = { ok: false, state: 'error', target: variant, error: 'checksum_mismatch', detail: 'SHA256 не совпал для ' + pkg_name, finished_at: time() };
 			write_engine_install_status(err);

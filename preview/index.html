@@ -3253,6 +3253,32 @@
 					members: []
 				},
 				{
+					id: 'node_masque',
+					name: 'Cloudflare MASQUE (H3)',
+					enabled: '1',
+					type: 'masque',
+					server: '162.159.198.1',
+					port: '443',
+					raw_uri: '',
+					raw_json: JSON.stringify({
+						type: 'masque',
+						tag: 'Cloudflare MASQUE (H3)',
+						profile: 'cloudflare',
+						vhttp: 'h3',
+						server: '162.159.198.1',
+						server_port: 443,
+						uri: 'https://cloudflareaccess.com',
+						private_key: '<ECDSA_P256_PRIVATE_KEY_BASE64>',
+						public_key: '<SERVER_PUBLIC_KEY_BASE64>',
+						ip: '172.16.0.2',
+						ipv6: '2606:4700:110::2',
+						mtu: 1280
+					}),
+					detour: '',
+					group_mode: 'urltest',
+					members: []
+				},
+				{
 					id: 'grp_auto',
 					name: 'Auto · минимальная задержка',
 					enabled: '1',
@@ -3552,11 +3578,11 @@
 						engine: {
 							found: true,
 							path: '/usr/bin/sing-box',
-							version: '1.14.3-extended-2.7.3-lite',
+							version: '1.14.3-lx-1.0.0',
 							version_family: '1.12+',
-							engine_variant: globalCfg.engine === 'sing-box' ? 'sing-box' : 'sing-box-extended',
+							engine_variant: (globalCfg.engine && globalCfg.engine !== 'auto') ? globalCfg.engine : 'sing-box-lx',
 							tags: ['with_quic', 'with_wireguard', 'with_utls', 'with_clash_api'],
-							features: { with_gvisor: false, with_utls: true, with_wireguard: true, xhttp: true, amnezia: true }
+							features: { with_gvisor: false, with_utls: true, with_wireguard: true, xhttp: true, amnezia: true, masque: true, trusttunnel: true, anytls: true }
 						},
 						pid: isEnabled ? 14205 : 0,
 						low_ram_mode: globalCfg.low_ram_mode || 'auto',
@@ -3622,6 +3648,15 @@
 								}
 							],
 							outbounds: outbounds.map(function(o) {
+								if (o.raw_json) {
+									try {
+										var parsed = JSON.parse(o.raw_json);
+										if (parsed && typeof parsed === 'object') {
+											if (!parsed.tag) parsed.tag = o.id || o.name;
+											return parsed;
+										}
+									} catch (_) {}
+								}
 								return { type: o.type, tag: o.id || o.name, server: o.server, server_port: parseInt(o.port, 10) || 443 };
 							}).concat([{ type: 'direct', tag: 'direct' }, { type: 'block', tag: 'block' }]),
 							route: {
@@ -3655,32 +3690,123 @@
 				},
 				parseUri: function(args) {
 					var raw = String(args[0] || '').trim();
-					var proto = 'vless';
-					if (raw.indexOf('://') !== -1) proto = raw.split('://')[0].toLowerCase();
+					if (!raw) return { ok: false, error: 'Пустая строка URI' };
+					if (raw.charAt(0) === '{') {
+						try {
+							var jo = JSON.parse(raw);
+							if (jo && typeof jo === 'object' && !Array.isArray(jo) && jo.type) {
+								return {
+									ok: true,
+									type: String(jo.type).toLowerCase(),
+									name: String(jo.tag || jo.type),
+									outbound: jo,
+									meta: { network: (jo.transport && jo.transport.type) || 'tcp', security: (jo.tls && jo.tls.enabled) ? 'tls' : 'none' }
+								};
+							}
+						} catch (e) {
+							return { ok: false, error: 'Некорректный JSON: ' + e.message };
+						}
+					}
+					if (/\[Interface\]/i.test(raw) && /\[Peer\]/i.test(raw)) {
+						var pkMatch = raw.match(/PrivateKey\s*=\s*([^\r\n]+)/i);
+						var addrMatch = raw.match(/Address\s*=\s*([^\r\n]+)/i);
+						var pubMatch = raw.match(/PublicKey\s*=\s*([^\r\n]+)/i);
+						var epMatch = raw.match(/Endpoint\s*=\s*([^\r\n:]+):(\d+)/i);
+						var isAwg = /\b(Jc|Jmin|Jmax|S1|S2|H1|H2|H3|H4)\s*=/i.test(raw);
+						var wgOut = {
+							type: 'wireguard',
+							tag: isAwg ? 'AWG Peer' : 'WireGuard Peer',
+							address: addrMatch ? addrMatch[1].split(',').map(function(s) { return s.trim(); }) : ['10.8.0.2/32'],
+							private_key: pkMatch ? pkMatch[1].trim() : '<WG_PRIVATE_KEY>',
+							peers: [{
+								address: epMatch ? epMatch[1].trim() : 'wg.example.com',
+								port: epMatch ? parseInt(epMatch[2], 10) : 51820,
+								public_key: pubMatch ? pubMatch[1].trim() : '<PEER_PUBLIC_KEY>',
+								allowed_ips: ['0.0.0.0/0', '::/0']
+							}]
+						};
+						return { ok: true, type: 'wireguard', name: wgOut.tag, outbound: wgOut, meta: { network: 'udp', security: isAwg ? 'amneziawg' : 'wireguard' } };
+					}
+					var schemeMatch = raw.match(/^([a-zA-Z0-9+.-]+):\/\//);
+					if (!schemeMatch) return { ok: false, error: 'Неизвестный формат ссылки' };
+					var proto = schemeMatch[1].toLowerCase();
+					if (proto === 'hy2') proto = 'hysteria2';
+					if (proto === 'hy' || proto === 'hy1') proto = 'hysteria';
+					if (proto === 'ss') proto = 'shadowsocks';
 					var name = 'Preview Node ' + (outbounds.length + 1);
-					if (raw.indexOf('#') !== -1) {
-						try { name = decodeURIComponent(raw.split('#')[1]); } catch (_) { name = raw.split('#')[1]; }
+					var mainPart = raw.slice(schemeMatch[0].length);
+					var hashIdx = mainPart.indexOf('#');
+					if (hashIdx !== -1) {
+						try { name = decodeURIComponent(mainPart.slice(hashIdx + 1)); } catch (_) { name = mainPart.slice(hashIdx + 1); }
+						mainPart = mainPart.slice(0, hashIdx);
+					}
+					var qIdx = mainPart.indexOf('?');
+					var queryStr = qIdx !== -1 ? mainPart.slice(qIdx + 1) : '';
+					var authHost = qIdx !== -1 ? mainPart.slice(0, qIdx) : mainPart;
+					var qParams = {};
+					queryStr.split('&').forEach(function(pair) {
+						if (!pair) return;
+						var eq = pair.indexOf('=');
+						var k = eq >= 0 ? pair.slice(0, eq) : pair;
+						var v = eq >= 0 ? pair.slice(eq + 1) : '';
+						try { qParams[k.toLowerCase()] = decodeURIComponent(v); } catch (_) { qParams[k.toLowerCase()] = v; }
+					});
+					var userInfo = '';
+					var hostPort = authHost.replace(/\/.*$/, '');
+					var atIdx = hostPort.lastIndexOf('@');
+					if (atIdx !== -1) {
+						userInfo = hostPort.slice(0, atIdx);
+						hostPort = hostPort.slice(atIdx + 1);
+					}
+					var srv = 'proxy.example.com';
+					var prt = 443;
+					var hpMatch = hostPort.match(/^\[([^\]]+)\](?::(\d+))?$/) || hostPort.match(/^([^:]+)(?::(\d+))?$/);
+					if (hpMatch && hpMatch[1]) {
+						srv = hpMatch[1];
+						if (hpMatch[2]) prt = parseInt(hpMatch[2], 10) || 443;
+					}
+					var sni = qParams.sni || qParams.peer || srv;
+					var sec = qParams.security || (proto === 'hysteria2' || proto === 'hysteria' || proto === 'tuic' || proto === 'anytls' || proto === 'trojan' ? 'tls' : 'none');
+					var netType = qParams.type || 'tcp';
+					var outObj = {
+						type: proto,
+						tag: name,
+						server: srv,
+						server_port: prt
+					};
+					if (proto === 'vless' || proto === 'tuic' || proto === 'vmess') outObj.uuid = userInfo || '00000000-0000-0000-0000-000000000000';
+					if (proto === 'anytls' || proto === 'trojan' || proto === 'hysteria2') outObj.password = userInfo || 'password';
+					if (proto === 'hysteria') {
+						outObj.auth_str = qParams.auth || userInfo || 'auth';
+						outObj.up_mbps = parseInt(qParams.upmbps, 10) || 50;
+						outObj.down_mbps = parseInt(qParams.downmbps, 10) || 200;
+					}
+					if (proto === 'anytls') {
+						outObj.idle_session_check_interval = '30s';
+						outObj.idle_session_timeout = '30s';
+					}
+					if (netType && netType !== 'tcp') {
+						outObj.transport = { type: netType, path: qParams.path || '/' };
+					}
+					if (sec !== 'none') {
+						outObj.tls = { enabled: true, server_name: sni };
+						if (qParams.insecure === '1' || qParams.allowinsecure === '1') outObj.tls.insecure = true;
+						if (sec === 'reality') {
+							outObj.tls.utls = { enabled: true, fingerprint: qParams.fp || 'chrome' };
+							outObj.tls.reality = { enabled: true, public_key: qParams.pbk || '<PUBLIC_KEY>', short_id: qParams.sid || '' };
+						} else if (proto === 'anytls' || proto === 'vless') {
+							outObj.tls.utls = { enabled: true, fingerprint: qParams.fp || 'chrome' };
+						}
 					}
 					return {
 						ok: true,
 						type: proto,
 						name: name,
-						outbound: {
-							id: 'node_' + Date.now().toString(36),
-							name: name,
-							enabled: '1',
-							type: proto,
-							server: 'proxy.example.com',
-							port: '443',
-							raw_uri: raw,
-							detour: '',
-							group_mode: 'urltest',
-							members: []
-						},
+						outbound: outObj,
 						meta: {
-							network: 'tcp',
-							security: 'reality',
-							sni: 'gateway.icloud.com'
+							network: netType,
+							security: sec,
+							sni: sni
 						}
 					};
 				},
@@ -3796,7 +3922,7 @@
 						return { ok: false, id: id, mode: mode, error: 'Outbound не найден' };
 					return {
 						ok: true, id: id, mode: mode, reachable: true,
-						delay_ms: id === 'node_hy2' ? 24 : (id === 'grp_auto' ? 29 : 34),
+						delay_ms: id === 'node_hy2' ? 24 : (id === 'node_masque' ? 31 : (id === 'grp_auto' ? 29 : 34)),
 						target: 'https://www.gstatic.com/generate_204', message: 'Соединение успешно (preview)'
 					};
 				},
@@ -3999,8 +4125,30 @@
 					};
 				},
 				saveOutbound: function(args) {
-					var o = args[0] || {};
+					var o = Object.assign({}, args[0] || {});
 					var id = o.id || ('node_' + Date.now().toString(36));
+					if (o.raw_json) {
+						var parsedJson = null;
+						try {
+							parsedJson = typeof o.raw_json === 'string' ? JSON.parse(o.raw_json) : o.raw_json;
+						} catch (e) {
+							return { ok: false, error: 'Некорректный JSON в raw_json: ' + e.message };
+						}
+						if (!parsedJson || typeof parsedJson !== 'object' || Array.isArray(parsedJson))
+							return { ok: false, error: 'raw_json должен быть JSON-объектом' };
+						if (!o.type && parsedJson.type) o.type = String(parsedJson.type).toLowerCase();
+						if (!o.name && parsedJson.tag) o.name = String(parsedJson.tag);
+						if (!o.server) {
+							o.server = String(parsedJson.server || parsedJson.address ||
+								(Array.isArray(parsedJson.peers) && parsedJson.peers[0] && (parsedJson.peers[0].address || parsedJson.peers[0].server)) || '');
+						}
+						if (!o.port) {
+							var p = parsedJson.server_port || parsedJson.port ||
+								(Array.isArray(parsedJson.peers) && parsedJson.peers[0] && parsedJson.peers[0].port) || '';
+							if (p) o.port = String(p);
+						}
+						o.raw_json = JSON.stringify(parsedJson);
+					}
 					var idx = -1;
 					for (var i = 0; i < outbounds.length; i++) {
 						if (outbounds[i].id === id) { idx = i; break; }

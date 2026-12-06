@@ -535,6 +535,276 @@ function parse_wg_conf(raw) {
 	return done(amnezia ? 'amneziawg' : 'wireguard', ob.tag, ob, { kind: 'endpoint', endpoint: ob_ep });
 }
 
+const NON_PROXY_TYPES = { selector: 1, urltest: 1, direct: 1, block: 1, dns: 1 };
+
+function parse_anytls(u) {
+	if (u.userinfo == '' || u.port == null)
+		return fail('anytls: missing password or port');
+	let q = u.query;
+	let ob = {
+		type: 'anytls',
+		tag: default_name(u.fragment, u.host, u.port),
+		server: u.host,
+		server_port: u.port,
+		password: url_decode_plus(u.userinfo)
+	};
+	let chk = qget(q, 'idle_session_check_interval', qget(q, 'idle-session-check-interval', null));
+	if (chk != null)
+		ob.idle_session_check_interval = chk;
+	let ito = qget(q, 'idle_session_timeout', qget(q, 'idle-session-timeout', null));
+	if (ito != null)
+		ob.idle_session_timeout = ito;
+	let mis = qget(q, 'min_idle_session', qget(q, 'min-idle-session', null));
+	if (mis != null && match(mis, /^[0-9]+$/))
+		ob.min_idle_session = int(mis);
+	let sec = lc(qget(q, 'security', 'tls'));
+	if (sec != 'none')
+		ob.tls = build_tls(q, u.host, sec == 'reality' ? 'reality' : 'tls');
+	return done('anytls', ob.tag, ob, { security: sec });
+}
+
+function parse_hysteria(u) {
+	if (u.port == null)
+		return fail('hysteria: missing port');
+	let q = u.query;
+	let ob = {
+		type: 'hysteria',
+		tag: default_name(u.fragment, u.host, u.port),
+		server: u.host,
+		server_port: u.port
+	};
+	let auth = qget(q, 'auth', qget(q, 'auth_str', u.userinfo != '' ? url_decode_plus(u.userinfo) : null));
+	if (auth != null)
+		ob.auth_str = auth;
+	let up = qget(q, 'upmbps', qget(q, 'up_mbps', qget(q, 'up', null)));
+	let down = qget(q, 'downmbps', qget(q, 'down_mbps', qget(q, 'down', null)));
+	let up_n = (up != null) ? int(up) : 0;
+	let down_n = (down != null) ? int(down) : 0;
+	ob.up_mbps = up_n > 0 ? up_n : 10;
+	ob.down_mbps = down_n > 0 ? down_n : 50;
+	let obfs_param = qget(q, 'obfsparam', qget(q, 'obfs_param', qget(q, 'obfs-password', null)));
+	let obfs_raw = qget(q, 'obfs', null);
+	if (obfs_param != null)
+		ob.obfs = obfs_param;
+	else if (obfs_raw != null && lc(obfs_raw) != 'none' && lc(obfs_raw) != 'xplus')
+		ob.obfs = obfs_raw;
+	let rwc = qget(q, 'recv_window_conn', null);
+	if (rwc != null && int(rwc) > 0)
+		ob.recv_window_conn = int(rwc);
+	let rw = qget(q, 'recv_window', null);
+	if (rw != null && int(rw) > 0)
+		ob.recv_window = int(rw);
+	if (is_true(qget(q, 'disable_mtu_discovery', '0')))
+		ob.disable_mtu_discovery = true;
+	ob.tls = build_tls(q, u.host, 'tls');
+	if (!ob.tls.alpn)
+		ob.tls.alpn = ['h3'];
+	return done('hysteria', ob.tag, ob, {});
+}
+
+function parse_ssh(u) {
+	let port = (u.port != null) ? u.port : 22;
+	let q = u.query;
+	let ob = {
+		type: 'ssh',
+		tag: default_name(u.fragment, u.host, port),
+		server: u.host,
+		server_port: port
+	};
+	if (u.userinfo != '') {
+		let c = index(u.userinfo, ':');
+		if (c >= 0) {
+			ob.user = url_decode_plus(substr(u.userinfo, 0, c));
+			ob.password = url_decode_plus(substr(u.userinfo, c + 1));
+		} else {
+			ob.user = url_decode_plus(u.userinfo);
+		}
+	}
+	if (!ob.user) {
+		let qu = qget(q, 'user', qget(q, 'username', null));
+		if (qu != null)
+			ob.user = qu;
+	}
+	if (!ob.password) {
+		let qp = qget(q, 'password', qget(q, 'pass', null));
+		if (qp != null)
+			ob.password = qp;
+	}
+	let pk = qget(q, 'private_key', null);
+	if (pk != null)
+		ob.private_key = pk;
+	let pkp = qget(q, 'private_key_path', null);
+	if (pkp != null)
+		ob.private_key_path = pkp;
+	let pkpp = qget(q, 'private_key_passphrase', qget(q, 'passphrase', null));
+	if (pkpp != null)
+		ob.private_key_passphrase = pkpp;
+	let hk = csv(qget(q, 'host_key', ''));
+	if (length(hk))
+		ob.host_key = hk;
+	let hka = csv(qget(q, 'host_key_algorithms', ''));
+	if (length(hka))
+		ob.host_key_algorithms = hka;
+	let cv = qget(q, 'client_version', null);
+	if (cv != null)
+		ob.client_version = cv;
+	return done('ssh', ob.tag, ob, {});
+}
+
+function parse_trusttunnel(u) {
+	let port = (u.port != null) ? u.port : 443;
+	let q = u.query;
+	let ob = {
+		type: 'trusttunnel',
+		tag: default_name(u.fragment, u.host, port),
+		server: u.host,
+		server_port: port
+	};
+	if (u.userinfo != '') {
+		let c = index(u.userinfo, ':');
+		if (c >= 0) {
+			ob.username = url_decode_plus(substr(u.userinfo, 0, c));
+			ob.password = url_decode_plus(substr(u.userinfo, c + 1));
+		} else {
+			ob.username = url_decode_plus(u.userinfo);
+		}
+	}
+	if (!ob.username) {
+		let qu = qget(q, 'username', qget(q, 'user', null));
+		if (qu != null)
+			ob.username = qu;
+	}
+	if (!ob.password) {
+		let qp = qget(q, 'password', qget(q, 'pass', null));
+		if (qp != null)
+			ob.password = qp;
+	}
+	if (is_true(qget(q, 'quic', '0')) || lc(qget(q, 'transport', qget(q, 'protocol', ''))) == 'quic')
+		ob.quic = true;
+	let cc = qget(q, 'quic_congestion_control', qget(q, 'congestion_control', null));
+	if (cc != null)
+		ob.quic_congestion_control = cc;
+	if (q['health_check'] != null && q['health_check'] != '')
+		ob.health_check = is_true(q['health_check']);
+	let sec = lc(qget(q, 'security', 'tls'));
+	if (sec != 'none')
+		ob.tls = build_tls(q, u.host, sec == 'reality' ? 'reality' : 'tls');
+	return done('trusttunnel', ob.tag, ob, { security: sec, quic: ob.quic == true });
+}
+
+// ---------- raw sing-box JSON ----------
+
+function normalize_raw_type(obj) {
+	let lt = lc(trim('' + (obj.type || '')));
+	if (lt == 'shadowsocks')
+		return 'ss';
+	if (lt == 'wireguard' && type(obj.amnezia) == 'object')
+		return 'amneziawg';
+	return lt;
+}
+
+function extract_json_convenience(obj) {
+	let raw_type = lc(trim('' + (obj.type || '')));
+	let norm_type = normalize_raw_type(obj);
+	let srv = '';
+	let port = null;
+	if (type(obj.server) == 'string' && trim(obj.server) != '')
+		srv = trim(obj.server);
+	else if (type(obj.peers) == 'array' && length(obj.peers) > 0 && type(obj.peers[0]) == 'object' && type(obj.peers[0].address) == 'string')
+		srv = trim(obj.peers[0].address);
+	let p_raw = obj.server_port != null ? obj.server_port : obj.port;
+	if (p_raw == null && type(obj.peers) == 'array' && length(obj.peers) > 0 && type(obj.peers[0]) == 'object')
+		p_raw = obj.peers[0].port;
+	if (p_raw != null && match(trim('' + p_raw), /^[0-9]{1,5}$/)) {
+		let pn = int(p_raw);
+		if (pn >= 1 && pn <= 65535)
+			port = pn;
+	}
+	let name = (type(obj.tag) == 'string' && trim(obj.tag) != '') ? trim(obj.tag) : '';
+	if (name == '') {
+		if (srv != '' && port != null)
+			name = srv + ':' + port;
+		else if (srv != '')
+			name = srv;
+		else
+			name = norm_type || raw_type || 'custom';
+	}
+	let is_ep = (raw_type == 'tailscale') || (raw_type == 'wireguard' && type(obj.peers) == 'array');
+	let compact = sprintf('%J', obj);
+	return {
+		type: norm_type,
+		raw_type: raw_type,
+		name: name,
+		server: srv,
+		server_port: port,
+		is_endpoint: is_ep,
+		raw_json: compact
+	};
+}
+
+function build_raw_json_result(obj, extra_meta) {
+	let info = extract_json_convenience(obj);
+	let meta = {
+		is_raw_json: true,
+		raw_json: info.raw_json,
+		kind: info.is_endpoint ? 'endpoint' : 'outbound'
+	};
+	if (info.is_endpoint)
+		meta.endpoint = obj;
+	if (type(extra_meta) == 'object') {
+		let ks = keys(extra_meta);
+		for (let i = 0; i < length(ks); i++)
+			meta[ks[i]] = extra_meta[ks[i]];
+	}
+	let res = done(info.type, info.name, obj, meta);
+	res.raw_json = info.raw_json;
+	res.server = info.server;
+	res.server_port = info.server_port;
+	return res;
+}
+
+function parse_raw_json(raw) {
+	let j = null;
+	try { j = json(raw); } catch (e) { j = null; }
+	if (type(j) != 'object')
+		return fail('json: invalid JSON object');
+	if (type(j.outbounds) == 'array' || type(j.endpoints) == 'array') {
+		let collected = [];
+		let items = [];
+		let add_list = function(list, force_ep) {
+			if (type(list) != 'array')
+				return;
+			for (let i = 0; i < length(list); i++) {
+				let o = list[i];
+				if (type(o) != 'object' || type(o.type) != 'string' || trim(o.type) == '')
+					continue;
+				let lt = lc(trim(o.type));
+				if (NON_PROXY_TYPES[lt])
+					continue;
+				let info = extract_json_convenience(o);
+				push(collected, o);
+				push(items, {
+					type: info.type,
+					name: info.name,
+					server: info.server,
+					server_port: info.server_port,
+					raw_json: info.raw_json,
+					outbound: o,
+					kind: (force_ep || info.is_endpoint) ? 'endpoint' : 'outbound'
+				});
+			}
+		};
+		add_list(j.outbounds, false);
+		add_list(j.endpoints, true);
+		if (!length(collected))
+			return fail('json: no proxy outbounds or endpoints found');
+		return build_raw_json_result(collected[0], { source: 'singbox-config', count: length(collected), items: items });
+	}
+	if (type(j.type) == 'string' && trim(j.type) != '')
+		return build_raw_json_result(j, { source: 'singbox-object' });
+	return fail('json: object must contain "type", "outbounds", or "endpoints"');
+}
+
 // ---------- public API ----------
 
 function parse_proxy_uri(raw) {
@@ -543,6 +813,8 @@ function parse_proxy_uri(raw) {
 	raw = trim(raw);
 	if (raw == '')
 		return fail('empty input');
+	if (substr(raw, 0, 1) == '{')
+		return parse_raw_json(raw);
 	if (index(raw, '[Interface]') >= 0 || index(raw, '[interface]') >= 0)
 		return parse_wg_conf(raw);
 	let p = index(raw, '://');
@@ -559,6 +831,10 @@ function parse_proxy_uri(raw) {
 	if (scheme == 'vless') return parse_vless(u);
 	if (scheme == 'trojan') return parse_trojan(u);
 	if (scheme == 'hysteria2' || scheme == 'hy2') return parse_hy2(u);
+	if (scheme == 'hysteria' || scheme == 'hy') return parse_hysteria(u);
+	if (scheme == 'anytls') return parse_anytls(u);
+	if (scheme == 'ssh') return parse_ssh(u);
+	if (scheme == 'trusttunnel') return parse_trusttunnel(u);
 	if (scheme == 'tuic') return parse_tuic(u);
 	if (scheme == 'socks' || scheme == 'socks5' || scheme == 'socks4' || scheme == 'http' || scheme == 'https')
 		return parse_socks_http(u);
@@ -584,8 +860,6 @@ function parse_userinfo_header(headers_str) {
 	return info;
 }
 
-const NON_PROXY_TYPES = { selector: 1, urltest: 1, direct: 1, block: 1, dns: 1 };
-
 function parse_uri_lines(text, outbounds, errors) {
 	let lines = split(replace(text, '\r', ''), '\n');
 	let n = 0;
@@ -606,18 +880,37 @@ function parse_uri_lines(text, outbounds, errors) {
 function parse_singbox_json_body(body, res) {
 	let j = null;
 	try { j = json(body); } catch (e) { j = null; }
-	let list = null;
-	if (type(j) == 'object' && type(j.outbounds) == 'array')
-		list = j.outbounds;
-	else if (type(j) == 'array')
-		list = j;
-	if (list == null)
+	let lists = [];
+	if (type(j) == 'object' && (type(j.outbounds) == 'array' || type(j.endpoints) == 'array')) {
+		if (type(j.outbounds) == 'array')
+			push(lists, j.outbounds);
+		if (type(j.endpoints) == 'array')
+			push(lists, j.endpoints);
+	} else if (type(j) == 'array') {
+		push(lists, j);
+	} else if (type(j) == 'object' && type(j.type) == 'string' && trim(j.type) != '' && !NON_PROXY_TYPES[lc(trim(j.type))]) {
+		push(lists, [j]);
+	}
+	if (!length(lists))
 		return false;
 	res.format = 'singbox-json';
-	for (let i = 0; i < length(list); i++) {
-		let o = list[i];
-		if (type(o) == 'object' && o.type && !NON_PROXY_TYPES[o.type] && o.tag)
-			push(res.outbounds, o);
+	for (let li = 0; li < length(lists); li++) {
+		let list = lists[li];
+		for (let i = 0; i < length(list); i++) {
+			let o = list[i];
+			if (type(o) != 'object' || type(o.type) != 'string' || trim(o.type) == '')
+				continue;
+			if (NON_PROXY_TYPES[lc(trim(o.type))])
+				continue;
+			if (!o.tag || trim('' + o.tag) == '') {
+				let info = extract_json_convenience(o);
+				let clone = json(sprintf('%J', o));
+				clone.tag = info.name;
+				push(res.outbounds, clone);
+			} else {
+				push(res.outbounds, o);
+			}
+		}
 	}
 	res.ok = length(res.outbounds) > 0;
 	if (!res.ok)

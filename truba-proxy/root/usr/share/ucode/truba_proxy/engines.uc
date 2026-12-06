@@ -110,30 +110,65 @@ function raw_asset_suffix(variant, key) {
 	return '-linux-' + key + (spec.upx ? '.upx' : '') + '.tar.gz';
 }
 
+function find_release_checksum_assets(rel, asset_name) {
+	let out = [];
+	if (type(rel) != 'object' || type(rel.assets) != 'array' || type(asset_name) != 'string' || asset_name == '')
+		return out;
+	let exact_1 = lc(asset_name + '.sha256');
+	let exact_2 = lc(asset_name + '.sha256sum');
+	let exact = [];
+	let sums = [];
+	for (let i = 0; i < length(rel.assets); i++) {
+		let a = rel.assets[i];
+		if (type(a) != 'object' || type(a.name) != 'string' || a.name == '' ||
+			type(a.browser_download_url) != 'string' || a.browser_download_url == '')
+			continue;
+		let nm = lc(a.name);
+		if (nm == exact_1 || nm == exact_2) {
+			push(exact, { name: a.name, url: a.browser_download_url });
+		} else if (nm == 'sha256sums' || nm == 'sha256sums.txt' || nm == 'checksums.txt' ||
+			nm == 'sha256.txt' || nm == 'sha256sum' || nm == 'sha256sum.txt') {
+			push(sums, { name: a.name, url: a.browser_download_url });
+		}
+	}
+	for (let i = 0; i < length(exact); i++)
+		push(out, exact[i]);
+	for (let i = 0; i < length(sums); i++)
+		push(out, sums[i]);
+	return out;
+}
+
 function asset_record(rel, asset) {
+	let nm = (type(asset) == 'object' && type(asset.name) == 'string') ? asset.name : '';
 	return {
 		ok: true,
-		tag: rel.tag_name || '',
-		name: asset.name || '',
-		url: asset.browser_download_url || '',
-		size: int(asset.size || 0),
-		digest: asset.digest || ''
+		tag: (type(rel) == 'object' && type(rel.tag_name) == 'string') ? rel.tag_name : '',
+		name: nm,
+		url: (type(asset) == 'object' && type(asset.browser_download_url) == 'string') ? asset.browser_download_url : '',
+		size: (type(asset) == 'object' && asset.size != null) ? int(asset.size) : 0,
+		digest: (type(asset) == 'object' && type(asset.digest) == 'string') ? asset.digest : '',
+		checksum_assets: find_release_checksum_assets(rel, nm)
 	};
 }
 
 function select_release_asset(releases, prefix, suffix) {
 	if (type(releases) != 'array')
 		return { ok: false, error: 'github_bad_json', detail: 'Некорректный ответ GitHub API' };
+	let plen = length(prefix);
+	let slen = length(suffix);
 	for (let r = 0; r < length(releases); r++) {
 		let rel = releases[r];
 		if (type(rel) != 'object' || rel.draft == true || rel.prerelease == true || type(rel.assets) != 'array')
 			continue;
 		for (let i = 0; i < length(rel.assets); i++) {
 			let a = rel.assets[i];
-			let nm = (type(a) == 'object' && type(a.name) == 'string') ? a.name : '';
-			if (nm == '')
+			if (type(a) != 'object' || type(a.name) != 'string' ||
+				type(a.browser_download_url) != 'string' || a.browser_download_url == '')
 				continue;
-			if (substr(nm, 0, length(prefix)) == prefix && substr(nm, length(nm) - length(suffix)) == suffix)
+			let nm = a.name;
+			if (length(nm) < plen + slen)
+				continue;
+			if (substr(nm, 0, plen) == prefix && substr(nm, length(nm) - slen) == suffix)
 				return asset_record(rel, a);
 		}
 	}
@@ -146,6 +181,7 @@ function select_openwrt_asset(releases, prefix, arch, ext) {
 	let candidates = [arch];
 	if (arch == 'riscv64_riscv64')
 		push(candidates, 'riscv64_generic');
+	let plen = length(prefix);
 
 	for (let r = 0; r < length(releases); r++) {
 		let rel = releases[r];
@@ -153,12 +189,16 @@ function select_openwrt_asset(releases, prefix, arch, ext) {
 			continue;
 		for (let c = 0; c < length(candidates); c++) {
 			let want_suffix = '_openwrt_' + candidates[c] + '.' + ext;
+			let slen = length(want_suffix);
 			for (let i = 0; i < length(rel.assets); i++) {
 				let a = rel.assets[i];
-				let nm = (type(a) == 'object' && type(a.name) == 'string') ? a.name : '';
-				if (nm == '' || length(nm) <= length(want_suffix))
+				if (type(a) != 'object' || type(a.name) != 'string' ||
+					type(a.browser_download_url) != 'string' || a.browser_download_url == '')
 					continue;
-				if (substr(nm, 0, length(prefix)) == prefix && substr(nm, length(nm) - length(want_suffix)) == want_suffix)
+				let nm = a.name;
+				if (length(nm) < plen + slen)
+					continue;
+				if (substr(nm, 0, plen) == prefix && substr(nm, length(nm) - slen) == want_suffix)
 					return asset_record(rel, a);
 			}
 		}

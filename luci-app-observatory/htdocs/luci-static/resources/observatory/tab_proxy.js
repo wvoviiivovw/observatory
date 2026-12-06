@@ -1668,17 +1668,41 @@ return baseclass.extend({
 			return raw;
 		}
 
+		function parseOutboundRawJson(o) {
+			if (!o || !o.raw_json) return null;
+			if (typeof o.raw_json === 'object' && !Array.isArray(o.raw_json)) return o.raw_json;
+			var s = String(o.raw_json).trim();
+			if (!s) return null;
+			try {
+				var parsed = JSON.parse(s);
+				return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : null;
+			} catch (_) {
+				return null;
+			}
+		}
+
 		function protoDisplayMeta(rawType) {
 			var t = String(rawType || '').toLowerCase();
 			if (t === 'direct') return { label: 'DIRECT', cls: 'direct' };
-			if (t === 'block' || t === 'reject') return { label: 'BLOCK', cls: 'block' };
+			if (t === 'block' || t === 'blackhole' || t === 'reject') return { label: 'BLOCK', cls: 'block' };
 			if (t === 'vless') return { label: 'VLESS', cls: 'net' };
 			if (t === 'vmess') return { label: 'VMESS', cls: 'net' };
 			if (t === 'trojan') return { label: 'TROJAN', cls: 'net' };
 			if (t === 'shadowsocks' || t === 'ss') return { label: 'SS', cls: 'net' };
 			if (t === 'hysteria2' || t === 'hy2') return { label: 'HY2', cls: 'net' };
+			if (t === 'hysteria' || t === 'hy1' || t === 'hy') return { label: 'HY1', cls: 'net' };
 			if (t === 'tuic') return { label: 'TUIC', cls: 'net' };
+			if (t === 'masque') return { label: 'MASQUE', cls: 'net' };
+			if (t === 'trusttunnel') return { label: 'TRUSTTUNNEL', cls: 'net' };
+			if (t === 'anytls') return { label: 'ANYTLS', cls: 'net' };
+			if (t === 'shadowtls') return { label: 'SHADOWTLS', cls: 'net' };
 			if (t === 'wireguard' || t === 'wg') return { label: 'WG', cls: 'net' };
+			if (t === 'amneziawg' || t === 'awg') return { label: 'AWG', cls: 'net' };
+			if (t === 'ssh') return { label: 'SSH', cls: 'transport' };
+			if (t === 'tor') return { label: 'TOR', cls: 'tls' };
+			if (t === 'tailscale') return { label: 'TAILSCALE', cls: 'net' };
+			if (t === 'naive') return { label: 'NAIVE', cls: 'net' };
+			if (t === 'chain') return { label: 'CHAIN', cls: 'balancer' };
 			if (t === 'socks' || t === 'socks5') return { label: 'SOCKS', cls: 'transport' };
 			if (t === 'http') return { label: 'HTTP', cls: 'transport' };
 			if (t === 'interface') return { label: 'IFACE', cls: 'transport' };
@@ -1692,16 +1716,16 @@ return baseclass.extend({
 			var tag = String(rawTag || '').trim();
 			var lc = tag.toLowerCase();
 			if (!tag) {
-				return { tag: '', name: '—', proto: '', protoCls: 'muted', sub: '', isDirect: false, isBlock: false, isGlobal: false, isGroup: false, configFound: false };
+				return { tag: '', name: '—', proto: '', protoCls: 'muted', sub: '', isDirect: false, isBlock: false, isGlobal: false, isGroup: false, hasRawJson: false, configFound: false };
 			}
 			if (lc === 'direct') {
-				return { tag: tag, name: 'Direct (напрямую)', shortName: 'Direct', proto: 'DIRECT', protoCls: 'direct', sub: 'Прямой выход через WAN', isDirect: true, isBlock: false, isGlobal: false, isGroup: false, configFound: true };
+				return { tag: tag, name: 'Direct (напрямую)', shortName: 'Direct', proto: 'DIRECT', protoCls: 'direct', sub: 'Прямой выход через WAN', isDirect: true, isBlock: false, isGlobal: false, isGroup: false, hasRawJson: false, configFound: true };
 			}
 			if (lc === 'block' || lc === 'reject') {
-				return { tag: tag, name: 'Block (блокировка)', shortName: 'Block', proto: 'BLOCK', protoCls: 'block', sub: 'Сброс трафика', isDirect: false, isBlock: true, isGlobal: false, isGroup: false, configFound: true };
+				return { tag: tag, name: 'Block (блокировка)', shortName: 'Block', proto: 'BLOCK', protoCls: 'block', sub: 'Сброс трафика', isDirect: false, isBlock: true, isGlobal: false, isGroup: false, hasRawJson: false, configFound: true };
 			}
 			if (lc === 'global') {
-				return { tag: tag, name: 'GLOBAL', shortName: 'GLOBAL', proto: 'GROUP', protoCls: 'muted', sub: 'Системная группа sing-box', isDirect: false, isBlock: false, isGlobal: true, isGroup: true, configFound: true };
+				return { tag: tag, name: 'GLOBAL', shortName: 'GLOBAL', proto: 'GROUP', protoCls: 'muted', sub: 'Системная группа sing-box', isDirect: false, isBlock: false, isGlobal: true, isGroup: true, hasRawJson: false, configFound: true };
 			}
 			var cfg = ctx.state.trubaConfig || {};
 			var outbounds = Array.isArray(cfg.outbounds) ? cfg.outbounds : [];
@@ -1710,21 +1734,33 @@ return baseclass.extend({
 				if (!o) continue;
 				var oid = String(o.id || o['.name'] || '');
 				if (oid === tag || (o.name && String(o.name) === tag)) {
-					var pm = protoDisplayMeta(o.type);
+					var jsonObj = parseOutboundRawJson(o);
+					var effType = String(o.type || (jsonObj && jsonObj.type) || '').toLowerCase();
+					var pm = protoDisplayMeta(effType);
 					var subTxt = '';
-					if (o.type === 'interface') {
+					var srv = o.server || (jsonObj && (jsonObj.server || jsonObj.address || (Array.isArray(jsonObj.peers) && jsonObj.peers[0] && (jsonObj.peers[0].address || jsonObj.peers[0].server)))) || '';
+					var prt = o.port || o.server_port || (jsonObj && (jsonObj.server_port || jsonObj.port || (Array.isArray(jsonObj.peers) && jsonObj.peers[0] && jsonObj.peers[0].port))) || '';
+					if (effType === 'interface') {
 						subTxt = 'Интерфейс: ' + (o.bind_interface || o.server || '—');
-					} else if (o.server) {
-						subTxt = o.server + (o.port ? (':' + o.port) : '');
-					} else if (o.type === 'selector' || o.type === 'urltest') {
+					} else if (srv) {
+						subTxt = srv + (prt ? (':' + prt) : '');
+					} else if (effType === 'selector' || effType === 'urltest') {
 						var mc = Array.isArray(o.members) ? o.members.length : 0;
 						subTxt = 'Группа · ' + mc + ' узл.';
 					} else if (o.bind_interface) {
 						subTxt = 'Интерфейс: ' + o.bind_interface;
+					} else if (jsonObj && jsonObj.uri) {
+						subTxt = String(jsonObj.uri);
+					} else if (jsonObj && jsonObj.hostname) {
+						subTxt = 'Tailscale: ' + jsonObj.hostname;
+					} else if (effType === 'tor') {
+						subTxt = 'Tor local proxy';
+					} else if (jsonObj) {
+						subTxt = 'JSON (sing-box)';
 					} else {
 						subTxt = 'ID: ' + oid;
 					}
-					var hName = String(o.name || '').trim() || oid;
+					var hName = String(o.name || o.tag || (jsonObj && jsonObj.tag) || '').trim() || oid;
 					return {
 						tag: tag,
 						name: hName,
@@ -1732,11 +1768,12 @@ return baseclass.extend({
 						proto: pm.label,
 						protoCls: pm.cls,
 						sub: subTxt,
-						isDirect: o.type === 'direct',
-						isBlock: o.type === 'block',
+						isDirect: effType === 'direct',
+						isBlock: effType === 'block' || effType === 'blackhole',
 						isGlobal: false,
-						isGroup: o.type === 'selector' || o.type === 'urltest',
-						groupMode: (o.type === 'selector' || o.type === 'urltest') ? o.type : '',
+						isGroup: effType === 'selector' || effType === 'urltest',
+						groupMode: (effType === 'selector' || effType === 'urltest') ? effType : '',
+						hasRawJson: !!(jsonObj || (o.raw_json && String(o.raw_json).trim())),
 						enabled: o.enabled !== '0' && o.enabled !== false,
 						configFound: true
 					};
@@ -2807,7 +2844,10 @@ return baseclass.extend({
 							E('span', { 'class': dotCls, 'aria-hidden': 'true' }),
 							E('span', { 'class': 'xui-dash-node-name' }, n.meta.name)
 						]),
-						E('span', { 'class': 'xui-tag ' + n.meta.protoCls }, n.meta.proto)
+						E('div', { 'class': 'xui-dash-tags' }, utils.notNull([
+							n.meta.hasRawJson ? E('span', { 'class': 'xui-tag attr', 'title': 'Настроено через JSON (sing-box)' }, 'JSON') : null,
+							E('span', { 'class': 'xui-tag ' + n.meta.protoCls }, n.meta.proto)
+						]))
 					]),
 					E('div', { 'class': 'xui-dash-node-sub', 'title': n.meta.sub }, n.meta.sub),
 					E('div', { 'class': 'xui-dash-node-foot' }, [
@@ -2901,7 +2941,36 @@ return baseclass.extend({
 				]);
 			});
 
+			var needSpecial = [];
+			cfgOutbounds.forEach(function(o) {
+				if (!o || o.enabled === '0' || o.enabled === false || o.enabled === 0) return;
+				var jo = parseOutboundRawJson(o);
+				var pt = String(o.type || (jo && jo.type) || '').toLowerCase();
+				var isAwg = pt === 'amneziawg' || (pt === 'wireguard' && jo && (jo.jc != null || jo.jmin != null || jo.s1 != null || jo.h1 != null));
+				if (pt === 'masque' && needSpecial.indexOf('masque') < 0) needSpecial.push('masque');
+				if (pt === 'trusttunnel' && needSpecial.indexOf('trusttunnel') < 0) needSpecial.push('trusttunnel');
+				if (isAwg && needSpecial.indexOf('AWG') < 0) needSpecial.push('AWG');
+			});
+			var engineHintEl = null;
+			if (needSpecial.length) {
+				var tStat = ctx.state.trubaStatus || truba_api.getLastStatus() || {};
+				var eng = (tStat.engine && typeof tStat.engine === 'object') ? tStat.engine : {};
+				var engVar = String(eng.engine_variant || '').toLowerCase();
+				var feats = (eng.features && typeof eng.features === 'object') ? eng.features : {};
+				var isLx = engVar.indexOf('sing-box-lx') >= 0;
+				var isExt = engVar.indexOf('sing-box-extended') >= 0;
+				var missingLx = (needSpecial.indexOf('trusttunnel') >= 0 && !isLx && !feats.trusttunnel) ||
+					((needSpecial.indexOf('masque') >= 0 || needSpecial.indexOf('AWG') >= 0) && !isLx && !isExt && !feats.masque && !feats.amnezia);
+				if (eng.found && missingLx) {
+					engineHintEl = E('div', { 'class': 'xui-alert warn', 'style': 'margin-bottom:10px;justify-content:space-between;flex-wrap:wrap;gap:8px;' }, [
+						E('span', {}, 'Узлы (' + needSpecial.join(' / ') + ') требуют движок sing-box-lx (поддерживает masque / trusttunnel / AWG). Текущий движок: ' + (eng.engine_variant || 'sing-box') + '.'),
+						E('button', { 'type': 'button', 'class': 'xui-btn sm', 'click': openProxyCore }, 'Настройки ядра')
+					]);
+				}
+			}
+
 			var bodyChildren = [];
+			if (engineHintEl) bodyChildren.push(engineHintEl);
 			if (nodeCards.length) {
 				bodyChildren.push(E('div', { 'class': 'xui-dash-nodes-grid' }, nodeCards));
 			} else {

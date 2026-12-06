@@ -1316,6 +1316,9 @@ function createVpnTab(ctx) {
 			'type': 'search',
 			'class': 'obs-inp obs-vpn-search',
 			'placeholder': 'Имя, IP, endpoint, пир…',
+			'aria-label': 'Поиск VPN-интерфейсов',
+			'autocomplete': 'off',
+			'spellcheck': 'false',
 			'value': state.vpnSearch || ''
 		});
 		searchInput.addEventListener('input', function() {

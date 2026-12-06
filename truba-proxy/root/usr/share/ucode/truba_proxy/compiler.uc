@@ -981,6 +981,14 @@ function feat(ctx, name) {
 	return !!(ctx.engine && ctx.engine.features && ctx.engine.features[name]);
 }
 
+function is_lx_engine(ctx) {
+	if (!ctx || !ctx.engine)
+		return false;
+	let v = lc('' + (ctx.engine.engine_variant || ''));
+	let ver = lc('' + (ctx.engine.version || ''));
+	return index(v, 'sing-box-lx') >= 0 || index(v, '-lx') >= 0 || index(ver, '-lx') >= 0;
+}
+
 // Make a node outbound valid for the detected engine. Returns null to drop it (with warning).
 function adapt_node(ob, ctx, W) {
 	if (type(ob) != 'object' || !ob.type)
@@ -992,6 +1000,9 @@ function adapt_node(ob, ctx, W) {
 	if (ob.amnezia && !feat(ctx, 'amnezia')) {
 		push(W, 'node ' + ob.tag + ': AmneziaWG requires sing-box-extended/podkop-engine, skipped');
 		return null;
+	}
+	if ((ob.type == 'masque' || ob.type == 'trusttunnel') && ctx.engine && ctx.engine.found && !is_lx_engine(ctx)) {
+		push(W, 'node ' + ob.tag + ': protocol "' + ob.type + '" requires sing-box-lx (detected ' + (ctx.engine.engine_variant || 'sing-box') + ') — config generated, but engine may reject it');
 	}
 	if (ob.tls && ob.tls.utls && ob.tls.utls.enabled && ctx.engine && ctx.engine.found && ctx.engine.features && ctx.engine.features.with_utls == false && !feat(ctx, 'xhttp')) {
 		push(W, 'node ' + ob.tag + ': engine built without uTLS, fingerprint ignored');
@@ -1041,7 +1052,26 @@ function build_outbounds(cfg, ctx, W, E) {
 			continue;
 		let ob = null;
 		let ep = null;
-		if (o.type == 'direct') {
+		let is_raw_ep = false;
+		if (o.raw_json != null && trim('' + o.raw_json) != '') {
+			let parsed = null;
+			try { parsed = json(o.raw_json); } catch (e) { parsed = null; }
+			if (type(parsed) != 'object' || type(parsed.type) != 'string' || trim(parsed.type) == '') {
+				push(W, 'outbound ' + o.id + ': invalid raw_json (must be JSON object with "type"), skipped');
+				dropped[o.id] = true;
+				continue;
+			}
+			ob = json(sprintf('%J', parsed));
+			ob.tag = o.id;
+			if (o.bind_interface && is_valid_ifname(o.bind_interface))
+				ob.bind_interface = o.bind_interface;
+			if (!v12 && ob.domain_resolver != null) {
+				push(W, 'outbound ' + o.id + ': domain_resolver ignored on sing-box 1.11');
+				delete ob.domain_resolver;
+			}
+			if (v12 && ((ob.type == 'wireguard' && type(ob.peers) == 'array') || ob.type == 'tailscale'))
+				is_raw_ep = true;
+		} else if (o.type == 'direct') {
 			ob = { type: 'direct', tag: o.id };
 			if (o.bind_interface && is_valid_ifname(o.bind_interface))
 				ob.bind_interface = o.bind_interface;
@@ -1060,16 +1090,28 @@ function build_outbounds(cfg, ctx, W, E) {
 				dropped[o.id] = true;
 				continue;
 			}
-			ob = r.outbound;
+			ob = json(sprintf('%J', r.outbound));
 			ob.tag = o.id;
-			if (r.meta && r.meta.kind == 'endpoint')
-				ep = r.meta.endpoint;
+			if (o.bind_interface && is_valid_ifname(o.bind_interface))
+				ob.bind_interface = o.bind_interface;
+			if (!v12 && ob.domain_resolver != null)
+				delete ob.domain_resolver;
+			if (r.meta && r.meta.kind == 'endpoint' && type(r.meta.endpoint) == 'object')
+				ep = json(sprintf('%J', r.meta.endpoint));
+			else if (v12 && ((ob.type == 'wireguard' && type(ob.peers) == 'array') || ob.type == 'tailscale'))
+				is_raw_ep = true;
 		} else if ((o.type == 'socks' || o.type == 'http') && o.server && o.port) {
 			ob = { type: o.type, tag: o.id, server: o.server, server_port: int(o.port) };
 			if (o.type == 'socks')
 				ob.version = '5';
+			if (o.bind_interface && is_valid_ifname(o.bind_interface))
+				ob.bind_interface = o.bind_interface;
+		} else if (o.type == 'tor') {
+			ob = { type: 'tor', tag: o.id };
+			if (o.bind_interface && is_valid_ifname(o.bind_interface))
+				ob.bind_interface = o.bind_interface;
 		} else {
-			push(W, 'outbound ' + o.id + ': nothing to compile (raw_uri empty), skipped');
+			push(W, 'outbound ' + o.id + ': nothing to compile (raw_uri/raw_json empty), skipped');
 			dropped[o.id] = true;
 			continue;
 		}
@@ -1078,15 +1120,21 @@ function build_outbounds(cfg, ctx, W, E) {
 			dropped[o.id] = true;
 			continue;
 		}
+		if (is_raw_ep)
+			ep = ob;
 		let dtag = ref_tag(o.detour);
 		if (o.detour && o.detour != 'direct' && !dtag && !res.blocks[o.detour])
 			push(E, 'outbound ' + o.id + ': detour ' + o.detour + ' does not exist or is disabled');
 		if (dtag) {
 			ob.detour = dtag;
 			add_dep(o.id, dtag);
+		} else if (type(ob.detour) == 'string' && ob.detour != '' && ob.detour != 'direct' && tags[ob.detour]) {
+			add_dep(o.id, ob.detour);
 		}
 		if (ep && v12) {
 			ep.tag = o.id;
+			if (o.bind_interface && is_valid_ifname(o.bind_interface))
+				ep.bind_interface = o.bind_interface;
 			if (dtag)
 				ep.detour = dtag;
 			push(res.endpoints, ep);
@@ -1153,7 +1201,9 @@ function build_outbounds(cfg, ctx, W, E) {
 				n.detour = dtag;
 				add_dep(ntag, dtag);
 			}
-			if (n.type == 'wireguard' && v12 && n.peers) {
+			if (!v12 && n.domain_resolver != null)
+				delete n.domain_resolver;
+			if (v12 && ((n.type == 'wireguard' && type(n.peers) == 'array') || n.type == 'tailscale')) {
 				push(res.endpoints, n);
 			} else
 				push(res.outbounds, n);
@@ -1761,7 +1811,54 @@ function split_family(list) {
 	return { v4: v4, v6: v6 };
 }
 
-function build_nft(cfg, ctx, mode, W, v6_effective, fakeip, fakeip_v4, fakeip_v6) {
+function collect_vpn_output_ifaces(cfg, ob, valid_src, tun_iface, wan_iface) {
+	let skip = { lo: true };
+	if (tun_iface && tun_iface != '')
+		skip[tun_iface] = true;
+	if (wan_iface && wan_iface != '' && wan_iface != 'auto')
+		skip[wan_iface] = true;
+	for (let i = 0; i < length(valid_src || []); i++)
+		skip[valid_src[i]] = true;
+	let raw = [];
+	let consider = function(dev) {
+		if (type(dev) != 'string')
+			return;
+		dev = trim(dev);
+		if (dev == '' || skip[dev] || !is_valid_ifname(dev))
+			return;
+		let ldev = lc(dev);
+		if (match(ldev, /^(wg|awg|ovpn|tailscale|zt|tun|tap)/))
+			return;
+		if (match(ldev, /^(wan|wwan|eth|lan|br-|ppp|wlan|phy|ap|ra|rmnet|usb|lte)/))
+			return;
+		push(raw, dev);
+	};
+	if (type(ob) == 'object') {
+		let lists = [ob.outbounds || [], ob.endpoints || []];
+		for (let li = 0; li < length(lists); li++) {
+			let list = lists[li];
+			for (let i = 0; i < length(list); i++) {
+				let item = list[i];
+				if (type(item) != 'object')
+					continue;
+				consider(item.bind_interface);
+				consider(item.interface_name);
+			}
+		}
+	}
+	let cobs = (cfg && cfg.outbounds) ? cfg.outbounds : [];
+	for (let i = 0; i < length(cobs); i++) {
+		let o = cobs[i];
+		if (!o || !is_on(o.enabled, true))
+			continue;
+		consider(o.bind_interface);
+		if (o.type == 'interface')
+			consider(o.server);
+	}
+	return sort(uniq(raw));
+}
+
+function build_nft(cfg, ctx, mode, W, v6_effective, fakeip, fakeip_v4, fakeip_v6, ob) {
 	let g = cfg.global;
 	let port = int(g.tproxy_port || 10805);
 	let v6 = (v6_effective != null) ? (v6_effective == true) : ((g.ipv6_mode || 'prefer_v4') != 'disable' && ctx.ipv6_available != false);
@@ -1774,6 +1871,8 @@ function build_nft(cfg, ctx, mode, W, v6_effective, fakeip, fakeip_v4, fakeip_v6
 	if (!length(valid_src))
 		valid_src = ctx.lan.ifnames;
 	valid_src = uniq(valid_src);
+	let tun_iface = (g.tun_iface && is_valid_ifname(g.tun_iface)) ? g.tun_iface : 'singtun0';
+	let vpn_out_ifaces = collect_vpn_output_ifaces(cfg, ob, valid_src, tun_iface, g.wan_iface || '');
 	let ifs = [];
 	for (let i = 0; i < length(valid_src); i++)
 		push(ifs, '"' + valid_src[i] + '"');
@@ -1921,6 +2020,16 @@ function build_nft(cfg, ctx, mode, W, v6_effective, fakeip, fakeip_v4, fakeip_v6
 	s += '\t\ttype route hook output priority mangle; policy accept;\n';
 	s += '\t\toifname "lo" return\n';
 	s += '\t\tmeta mark & ' + MARK_MASK + ' != 0 return\n';
+	s += '\t\toifname { "wg*", "awg*", "ovpn*", "tailscale*", "zt*" } return\n';
+	s += '\t\toifname != "' + tun_iface + '" oifname { "tun*", "tap*" } return\n';
+	if (length(vpn_out_ifaces) == 1) {
+		s += '\t\toifname "' + vpn_out_ifaces[0] + '" return\n';
+	} else if (length(vpn_out_ifaces) > 1) {
+		let vifs = [];
+		for (let i = 0; i < length(vpn_out_ifaces); i++)
+			push(vifs, '"' + vpn_out_ifaces[i] + '"');
+		s += '\t\toifname { ' + join(', ', vifs) + ' } return\n';
+	}
 	s += '\t\tfib daddr type { local, broadcast, multicast } return\n';
 	s += '\t\tmeta l4proto { tcp, udp } th dport { 53, 67, 68, 123 } return\n';
 	s += '\t\tmeta l4proto { tcp, udp } th sport { 22, 53, 67, 68, 80, 443, 9090, 9095 } return\n';
@@ -2311,7 +2420,7 @@ function build(cfg, ctx) {
 	if (length(ob.endpoints))
 		conf.endpoints = ob.endpoints;
 
-	let nft = build_nft(cfg, ctx, mode, W, v6_effective, fakeip, fakeip_v4, fakeip_v6);
+	let nft = build_nft(cfg, ctx, mode, W, v6_effective, fakeip, fakeip_v4, fakeip_v6, ob);
 
 	let dns_ttl = int(g.dns_ttl || 60);
 	let dns_conf = '# truba_proxy split-dns (generated, RAM only)\n' +

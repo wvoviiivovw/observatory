@@ -368,33 +368,102 @@ function uriQueryValue(raw, key) {
 	try { return decodeURIComponent(match[1]); } catch (_) { return match[1]; }
 }
 
+function parseRawJsonObj(ob) {
+	if (!ob || !ob.raw_json) return null;
+	if (typeof ob.raw_json === 'object' && !Array.isArray(ob.raw_json)) return ob.raw_json;
+	var s = String(ob.raw_json).trim();
+	if (!s) return null;
+	try {
+		var parsed = JSON.parse(s);
+		return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : null;
+	} catch (_) {
+		return null;
+	}
+}
+
+function formatRawJsonText(raw) {
+	if (raw == null || raw === '') return '';
+	if (typeof raw === 'object' && !Array.isArray(raw)) {
+		try { return JSON.stringify(raw, null, 2); } catch (_) { return ''; }
+	}
+	var s = String(raw).trim();
+	if (!s) return '';
+	try {
+		return JSON.stringify(JSON.parse(s), null, 2);
+	} catch (_) {
+		return s;
+	}
+}
+
+function protocolBadgeMeta(rawType) {
+	var t = String(rawType || '').toLowerCase();
+	if (t === 'direct') return { label: 'Direct', cls: 'direct' };
+	if (t === 'block' || t === 'blackhole' || t === 'reject') return { label: 'Block', cls: 'block' };
+	if (t === 'vless') return { label: 'VLESS', cls: 'proto' };
+	if (t === 'vmess') return { label: 'VMess', cls: 'proto' };
+	if (t === 'trojan') return { label: 'Trojan', cls: 'proto' };
+	if (t === 'shadowsocks' || t === 'ss') return { label: 'Shadowsocks', cls: 'proto' };
+	if (t === 'hysteria2' || t === 'hy2') return { label: 'Hysteria2', cls: 'proto' };
+	if (t === 'hysteria' || t === 'hy1' || t === 'hy') return { label: 'Hysteria', cls: 'proto' };
+	if (t === 'tuic') return { label: 'TUIC', cls: 'proto' };
+	if (t === 'masque') return { label: 'MASQUE', cls: 'proto' };
+	if (t === 'anytls') return { label: 'AnyTLS', cls: 'proto' };
+	if (t === 'trusttunnel') return { label: 'TrustTunnel', cls: 'proto' };
+	if (t === 'shadowtls') return { label: 'ShadowTLS', cls: 'proto' };
+	if (t === 'wireguard' || t === 'wg') return { label: 'WireGuard', cls: 'proto' };
+	if (t === 'amneziawg' || t === 'awg') return { label: 'AmneziaWG', cls: 'proto' };
+	if (t === 'ssh') return { label: 'SSH', cls: 'proto' };
+	if (t === 'socks' || t === 'socks5') return { label: 'SOCKS5', cls: 'transport' };
+	if (t === 'http') return { label: 'HTTP', cls: 'transport' };
+	if (t === 'tor') return { label: 'Tor', cls: 'tls' };
+	if (t === 'tailscale') return { label: 'Tailscale', cls: 'proto' };
+	if (t === 'naive') return { label: 'NaiveProxy', cls: 'proto' };
+	if (t === 'chain') return { label: 'Chain', cls: 'balancer' };
+	if (t === 'interface') return { label: 'Interface', cls: 'proto' };
+	if (t === 'selector') return { label: 'Selector', cls: 'balancer' };
+	if (t === 'urltest') return { label: 'URLTest', cls: 'balancer' };
+	return { label: t ? t.toUpperCase() : 'Node', cls: 'proto' };
+}
+
 function outboundProtocol(ob) {
-	var type = String(ob.type || '').toLowerCase();
-	if (!type && ob.raw_uri) type = String(ob.raw_uri).split(':')[0].toLowerCase();
+	var type = String((ob && ob.type) || '').toLowerCase();
+	if (!type && ob && ob.raw_json) {
+		var jo = parseRawJsonObj(ob);
+		if (jo && jo.type) type = String(jo.type).toLowerCase();
+	}
+	if (!type && ob && ob.raw_uri) type = String(ob.raw_uri).split(':')[0].toLowerCase();
 	return type || 'node';
 }
 
 function outboundTags(ob, opts) {
 	opts = opts || {};
 	var type = outboundProtocol(ob);
+	var jsonObj = parseRawJsonObj(ob);
 	var tags = [];
 	if (isBuiltinKind(ob, 'direct')) {
 		tags.push({ text: 'direct', cls: 'direct' }, { text: 'freedom', cls: 'muted' });
 	} else if (isBuiltinKind(ob, 'block')) {
 		tags.push({ text: 'blocked', cls: 'block' }, { text: 'blackhole', cls: 'muted' });
 	} else if (type === 'urltest' || type === 'selector') {
-		tags.push({ text: type, cls: 'balancer' });
+		tags.push({ text: protocolBadgeMeta(type).label, cls: 'balancer' });
 	} else if (type === 'interface') {
 		tags.push({ text: 'interface', cls: 'proto' });
 		var devName = ob.bind_interface || ob.server || '';
 		if (devName) tags.push({ text: String(devName), cls: 'net' });
 	} else {
-		tags.push({ text: type, cls: 'proto' });
-		var transport = String((ob.transport && ob.transport.type) || ob.transport || uriQueryValue(ob.raw_uri, 'type') || '').toLowerCase();
+		var pm = protocolBadgeMeta(type);
+		tags.push({ text: pm.label, cls: pm.cls });
+		if (ob && ob.raw_json) tags.push({ text: 'JSON', cls: 'attr' });
+		if (type === 'wireguard' && jsonObj && (jsonObj.jc != null || jsonObj.jmin != null || jsonObj.s1 != null || jsonObj.h1 != null))
+			tags.push({ text: 'AWG', cls: 'net' });
+		if (type === 'masque' && jsonObj && jsonObj.vhttp)
+			tags.push({ text: String(jsonObj.vhttp).toLowerCase(), cls: 'transport' });
+		var transport = String((ob.transport && ob.transport.type) || (jsonObj && jsonObj.transport && jsonObj.transport.type) || ob.transport || uriQueryValue(ob.raw_uri, 'type') || '').toLowerCase();
 		if (transport && (opts.showTcp || transport !== 'tcp')) tags.push({ text: transport, cls: 'transport' });
 		else if (opts.showTcp && !transport && (type === 'vless' || type === 'vmess' || type === 'trojan' || type === 'ss' || type === 'shadowsocks'))
 			tags.push({ text: 'tcp', cls: 'transport' });
-		var security = String(ob.security || (ob.tls && ob.tls.enabled ? (ob.tls.reality && ob.tls.reality.enabled ? 'reality' : 'tls') : '') || uriQueryValue(ob.raw_uri, 'security') || '').toLowerCase();
+		var tlsObj = ob.tls || (jsonObj && jsonObj.tls) || null;
+		var security = String(ob.security || (tlsObj && tlsObj.enabled ? (tlsObj.reality && tlsObj.reality.enabled ? 'reality' : 'tls') : '') || uriQueryValue(ob.raw_uri, 'security') || '').toLowerCase();
 		if (security && security !== 'none') tags.push({ text: security, cls: 'tls' });
 	}
 	var subName = ob.subscription_name || ob.subscription || ob.subscription_id || ob.sub_id;
@@ -410,9 +479,16 @@ function outboundAddress(ob) {
 		return toArray(ob.members).length + ' участников';
 	if (proto === 'interface')
 		return 'dev: ' + (ob.bind_interface || ob.server || '—');
-	var server = ob.server || (ob.peers && ob.peers[0] && ob.peers[0].address) || '';
-	var port = ob.port || ob.server_port || (ob.peers && ob.peers[0] && ob.peers[0].port) || '';
-	return server ? String(server) + (port ? ':' + port : '') : '—';
+	var jsonObj = parseRawJsonObj(ob);
+	var server = ob.server || (ob.peers && ob.peers[0] && ob.peers[0].address) ||
+		(jsonObj && (jsonObj.server || jsonObj.address || (Array.isArray(jsonObj.peers) && jsonObj.peers[0] && (jsonObj.peers[0].address || jsonObj.peers[0].server)))) || '';
+	var port = ob.port || ob.server_port || (ob.peers && ob.peers[0] && ob.peers[0].port) ||
+		(jsonObj && (jsonObj.server_port || jsonObj.port || (Array.isArray(jsonObj.peers) && jsonObj.peers[0] && jsonObj.peers[0].port))) || '';
+	if (server) return String(server) + (port ? ':' + port : '');
+	if (proto === 'tailscale' && jsonObj && jsonObj.hostname) return 'ts:' + jsonObj.hostname;
+	if (proto === 'tor') return 'tor local';
+	if (proto === 'masque' && jsonObj && jsonObj.uri) return String(jsonObj.uri);
+	return '—';
 }
 
 function countryFlag(code) {
@@ -541,30 +617,642 @@ function openBuiltinInfo(ob) {
 	});
 }
 
+var SINGBOX_TEMPLATES = [
+	{
+		id: 'masque_cf',
+		label: 'MASQUE · Cloudflare WARP',
+		json: {
+			type: 'masque',
+			tag: 'warp-masque',
+			profile: 'cloudflare',
+			vhttp: 'h3',
+			server: '162.159.198.1',
+			server_port: 443,
+			uri: 'https://cloudflareaccess.com',
+			private_key: '<ECDSA_P256_PRIVATE_KEY_BASE64>',
+			public_key: '<SERVER_PUBLIC_KEY_BASE64>',
+			ip: '172.16.0.2',
+			ipv6: '2606:4700:110::2',
+			mtu: 1280
+		}
+	},
+	{
+		id: 'masque_std',
+		label: 'MASQUE · Standard (RFC 9484)',
+		json: {
+			type: 'masque',
+			tag: 'masque-std',
+			profile: 'standard',
+			vhttp: 'auto',
+			server: 'masque.example.com',
+			server_port: 443,
+			uri: 'https://masque.example.com/.well-known/masque/udp/{target_host}/{target_port}/',
+			tls: {
+				enabled: true,
+				server_name: 'masque.example.com',
+				alpn: ['h3', 'h2']
+			}
+		}
+	},
+	{
+		id: 'anytls',
+		label: 'AnyTLS',
+		json: {
+			type: 'anytls',
+			tag: 'anytls-node',
+			server: 'anytls.example.com',
+			server_port: 443,
+			password: 'change-me-password',
+			idle_session_check_interval: '30s',
+			idle_session_timeout: '30s',
+			min_idle_session: 0,
+			tls: {
+				enabled: true,
+				server_name: 'anytls.example.com',
+				utls: { enabled: true, fingerprint: 'chrome' }
+			}
+		}
+	},
+	{
+		id: 'trusttunnel',
+		label: 'TrustTunnel',
+		json: {
+			type: 'trusttunnel',
+			tag: 'trusttunnel-node',
+			server: 'tt.example.com',
+			server_port: 443,
+			username: 'user',
+			password: 'change-me-password',
+			tls: {
+				enabled: true,
+				server_name: 'tt.example.com',
+				utls: { enabled: true, fingerprint: 'chrome' }
+			}
+		}
+	},
+	{
+		id: 'vless_xhttp',
+		label: 'VLESS + XHTTP',
+		json: {
+			type: 'vless',
+			tag: 'vless-xhttp',
+			server: 'vless.example.com',
+			server_port: 443,
+			uuid: '00000000-0000-0000-0000-000000000000',
+			flow: '',
+			transport: {
+				type: 'xhttp',
+				path: '/xhttp',
+				mode: 'auto'
+			},
+			tls: {
+				enabled: true,
+				server_name: 'www.google.com',
+				utls: { enabled: true, fingerprint: 'chrome' },
+				reality: {
+					enabled: true,
+					public_key: '<REALITY_PUBLIC_KEY>',
+					short_id: '<SHORT_ID>'
+				}
+			}
+		}
+	},
+	{
+		id: 'hysteria2',
+		label: 'Hysteria2',
+		json: {
+			type: 'hysteria2',
+			tag: 'hy2-node',
+			server: 'hy2.example.com',
+			server_port: 443,
+			up_mbps: 50,
+			down_mbps: 200,
+			password: 'change-me-password',
+			tls: {
+				enabled: true,
+				server_name: 'hy2.example.com',
+				alpn: ['h3']
+			}
+		}
+	},
+	{
+		id: 'hysteria',
+		label: 'Hysteria (v1)',
+		json: {
+			type: 'hysteria',
+			tag: 'hy1-node',
+			server: 'hy1.example.com',
+			server_port: 443,
+			up_mbps: 50,
+			down_mbps: 200,
+			auth_str: 'change-me-auth',
+			protocol: 'udp',
+			tls: {
+				enabled: true,
+				server_name: 'hy1.example.com',
+				alpn: ['hysteria']
+			}
+		}
+	},
+	{
+		id: 'tuic',
+		label: 'TUIC',
+		json: {
+			type: 'tuic',
+			tag: 'tuic-node',
+			server: 'tuic.example.com',
+			server_port: 443,
+			uuid: '00000000-0000-0000-0000-000000000000',
+			password: 'change-me-password',
+			congestion_control: 'bbr',
+			udp_relay_mode: 'native',
+			tls: {
+				enabled: true,
+				server_name: 'tuic.example.com',
+				alpn: ['h3']
+			}
+		}
+	},
+	{
+		id: 'shadowtls',
+		label: 'ShadowTLS',
+		json: {
+			type: 'shadowtls',
+			tag: 'shadowtls-node',
+			server: 'stls.example.com',
+			server_port: 443,
+			version: 3,
+			password: 'change-me-password',
+			tls: {
+				enabled: true,
+				server_name: 'gateway.icloud.com',
+				utls: { enabled: true, fingerprint: 'chrome' }
+			}
+		}
+	},
+	{
+		id: 'amneziawg',
+		label: 'AmneziaWG / WireGuard',
+		json: {
+			type: 'wireguard',
+			tag: 'awg-node',
+			address: ['10.8.0.2/32'],
+			private_key: '<WG_PRIVATE_KEY>',
+			peers: [
+				{
+					address: 'wg.example.com',
+					port: 51820,
+					public_key: '<PEER_PUBLIC_KEY>',
+					allowed_ips: ['0.0.0.0/0', '::/0'],
+					persistent_keepalive_interval: 25
+				}
+			],
+			mtu: 1280,
+			jc: 4,
+			jmin: 40,
+			jmax: 70,
+			s1: 0,
+			s2: 0,
+			h1: 1,
+			h2: 2,
+			h3: 3,
+			h4: 4
+		}
+	},
+	{
+		id: 'ssh',
+		label: 'SSH',
+		json: {
+			type: 'ssh',
+			tag: 'ssh-node',
+			server: 'ssh.example.com',
+			server_port: 22,
+			user: 'root',
+			password: 'change-me-password'
+		}
+	},
+	{
+		id: 'tailscale',
+		label: 'Tailscale (endpoint)',
+		json: {
+			type: 'tailscale',
+			tag: 'tailscale-ep',
+			state_directory: '/var/lib/sing-box/tailscale',
+			auth_key: 'tskey-auth-...',
+			hostname: 'openwrt-router',
+			accept_routes: true
+		}
+	},
+	{
+		id: 'tor',
+		label: 'Tor',
+		json: {
+			type: 'tor',
+			tag: 'tor-node',
+			executable_path: '/usr/bin/tor',
+			data_directory: '/tmp/truba_proxy/tor',
+			options: {
+				ClientOnly: '1'
+			}
+		}
+	},
+	{
+		id: 'socks',
+		label: 'SOCKS5 / HTTP',
+		json: {
+			type: 'socks',
+			tag: 'socks-node',
+			server: 'proxy.example.com',
+			server_port: 1080,
+			version: '5',
+			username: '',
+			password: ''
+		}
+	}
+];
+
+var MANUAL_PROTOCOLS = [
+	{ value: 'vless', label: 'VLESS' },
+	{ value: 'vmess', label: 'VMess' },
+	{ value: 'trojan', label: 'Trojan' },
+	{ value: 'shadowsocks', label: 'Shadowsocks' },
+	{ value: 'hysteria2', label: 'Hysteria2' },
+	{ value: 'hysteria', label: 'Hysteria (v1)' },
+	{ value: 'tuic', label: 'TUIC' },
+	{ value: 'masque', label: 'MASQUE' },
+	{ value: 'anytls', label: 'AnyTLS' },
+	{ value: 'trusttunnel', label: 'TrustTunnel' },
+	{ value: 'shadowtls', label: 'ShadowTLS' },
+	{ value: 'wireguard', label: 'WireGuard / AmneziaWG' },
+	{ value: 'ssh', label: 'SSH' },
+	{ value: 'socks', label: 'SOCKS5' },
+	{ value: 'http', label: 'HTTP' },
+	{ value: 'tor', label: 'Tor' },
+	{ value: 'tailscale', label: 'Tailscale' },
+	{ value: 'naive', label: 'NaiveProxy' }
+];
+
+var EXTENDED_MANUAL_PROTOCOLS = {
+	masque: true, anytls: true, trusttunnel: true, hysteria: true,
+	shadowtls: true, ssh: true, wireguard: true, tor: true, tailscale: true, naive: true
+};
+
+function hasAwgParams(obj) {
+	if (!obj || typeof obj !== 'object') return false;
+	return obj.jc != null || obj.jmin != null || obj.jmax != null ||
+		obj.s1 != null || obj.s2 != null || obj.h1 != null || obj.h2 != null || obj.h3 != null || obj.h4 != null;
+}
+
+function buildEngineCompatAlert(ctx, proto, obj) {
+	var p = String(proto || '').toLowerCase();
+	var isAwg = p === 'amneziawg' || (p === 'wireguard' && hasAwgParams(obj));
+	var isMasque = p === 'masque';
+	var isTrustTunnel = p === 'trusttunnel';
+	var isXhttp = p === 'vless' && obj && obj.transport && String(obj.transport.type || '').toLowerCase() === 'xhttp';
+	if (!isMasque && !isTrustTunnel && !isAwg && !isXhttp) return null;
+
+	var st = (ctx && ctx.state && ctx.state.trubaStatus) || {};
+	var eng = (st.engine && typeof st.engine === 'object') ? st.engine : {};
+	var variant = String(eng.engine_variant || '').toLowerCase();
+	var features = (eng.features && typeof eng.features === 'object') ? eng.features : {};
+	var isLx = variant.indexOf('sing-box-lx') >= 0;
+	var isExt = variant.indexOf('sing-box-extended') >= 0;
+
+	var msg = '';
+	var warn = false;
+	if (isTrustTunnel) {
+		if (eng.found && !isLx && !features.trusttunnel) {
+			warn = true;
+			msg = 'TrustTunnel требует движок sing-box-lx (текущий: ' + (eng.engine_variant || 'sing-box') + '). Переключите движок в Настройках ядра.';
+		} else {
+			msg = 'Примечание: протокол TrustTunnel поддерживается ядром sing-box-lx.';
+		}
+	} else if (isMasque || isAwg) {
+		var featOk = (isMasque && features.masque) || (isAwg && features.amnezia);
+		if (eng.found && !isLx && !isExt && !featOk) {
+			warn = true;
+			msg = 'Протоколы MASQUE / AmneziaWG требуют sing-box-lx или sing-box-extended (текущий: ' + (eng.engine_variant || 'sing-box') + ').';
+		} else {
+			msg = 'Совместимость: sing-box-lx и sing-box-extended поддерживают MASQUE, AmneziaWG и XHTTP.';
+		}
+	} else if (isXhttp) {
+		if (eng.found && !isLx && !isExt && variant.indexOf('podkop-engine') < 0 && !features.xhttp) {
+			warn = true;
+			msg = 'Транспорт XHTTP требует sing-box-lx, sing-box-extended или podkop-engine.';
+		} else {
+			msg = 'Совместимость: транспорт XHTTP поддерживается sing-box-lx и sing-box-extended.';
+		}
+	}
+	return msg ? E('div', { 'class': 'xui-alert ' + (warn ? 'warn' : 'info') }, msg) : null;
+}
+
+function initManualDraft(ob, jsonObj) {
+	var j = jsonObj || {};
+	var tls = (j.tls && typeof j.tls === 'object') ? j.tls : {};
+	var reality = (tls.reality && typeof tls.reality === 'object') ? tls.reality : {};
+	var utls = (tls.utls && typeof tls.utls === 'object') ? tls.utls : {};
+	var tr = (j.transport && typeof j.transport === 'object') ? j.transport : {};
+	var peer0 = (Array.isArray(j.peers) && j.peers[0]) ? j.peers[0] : {};
+	var obfs = (j.obfs && typeof j.obfs === 'object') ? j.obfs : {};
+	var rawType = String((ob && ob.type) || j.type || 'vless').toLowerCase();
+	var normType = rawType === 'ss' ? 'shadowsocks' : (rawType === 'amneziawg' ? 'wireguard' : rawType);
+	var sec = reality.enabled ? 'reality' : (tls.enabled === false ? 'none' : 'tls');
+	var addrArr = Array.isArray(j.address) ? j.address : (typeof j.address === 'string' ? [j.address] : []);
+	return {
+		type: normType,
+		uuid: j.uuid || '',
+		flow: j.flow || '',
+		password: j.password || '',
+		username: j.username || j.user || '',
+		method: j.method || '2022-blake3-aes-128-gcm',
+		sni: tls.server_name || '',
+		insecure: !!tls.insecure,
+		utls_fp: utls.fingerprint || 'chrome',
+		security: sec,
+		reality_pbk: reality.public_key || '',
+		reality_sid: reality.short_id || '',
+		transport_type: tr.type || 'tcp',
+		transport_path: tr.path || tr.service_name || '',
+		transport_host: (Array.isArray(tr.host) ? tr.host[0] : tr.host) || '',
+		tls_enabled: tls.enabled !== false,
+		up_mbps: j.up_mbps != null ? String(j.up_mbps) : '50',
+		down_mbps: j.down_mbps != null ? String(j.down_mbps) : '200',
+		auth_str: j.auth_str || '',
+		hy1_proto: j.protocol || 'udp',
+		obfs_type: obfs.type || '',
+		obfs_password: obfs.password || '',
+		congestion_control: j.congestion_control || 'bbr',
+		udp_relay_mode: j.udp_relay_mode || 'native',
+		stls_version: j.version != null ? String(j.version) : '3',
+		socks_version: j.version != null ? String(j.version) : '5',
+		// MASQUE
+		masque_profile: j.profile || 'cloudflare',
+		masque_vhttp: j.vhttp || (j.profile === 'standard' ? 'auto' : 'h3'),
+		masque_uri: j.uri || (j.profile === 'standard' ? 'https://masque.example.com/.well-known/masque/udp/{target_host}/{target_port}/' : 'https://cloudflareaccess.com'),
+		masque_private_key: j.private_key || '',
+		masque_public_key: j.public_key || '',
+		masque_ip: j.ip || '172.16.0.2',
+		masque_ipv6: j.ipv6 || '2606:4700:110::2',
+		masque_mtu: j.mtu != null ? String(j.mtu) : '1280',
+		// AnyTLS
+		idle_check: j.idle_session_check_interval || '30s',
+		idle_timeout: j.idle_session_timeout || '30s',
+		// WireGuard / AWG
+		wg_address: addrArr.join(', ') || '10.8.0.2/32',
+		wg_private_key: j.private_key || '',
+		wg_public_key: peer0.public_key || '',
+		wg_preshared_key: peer0.pre_shared_key || '',
+		wg_mtu: j.mtu != null ? String(j.mtu) : '1280',
+		wg_awg: rawType === 'amneziawg' || hasAwgParams(j),
+		wg_jc: j.jc != null ? String(j.jc) : '4',
+		wg_jmin: j.jmin != null ? String(j.jmin) : '40',
+		wg_jmax: j.jmax != null ? String(j.jmax) : '70',
+		wg_s1: j.s1 != null ? String(j.s1) : '0',
+		wg_s2: j.s2 != null ? String(j.s2) : '0',
+		wg_h1: j.h1 != null ? String(j.h1) : '1',
+		wg_h2: j.h2 != null ? String(j.h2) : '2',
+		wg_h3: j.h3 != null ? String(j.h3) : '3',
+		wg_h4: j.h4 != null ? String(j.h4) : '4',
+		// SSH
+		ssh_private_key: j.private_key || '',
+		// Tor
+		tor_exec: j.executable_path || '/usr/bin/tor',
+		tor_data: j.data_directory || '/tmp/truba_proxy/tor',
+		// Tailscale
+		ts_state_dir: j.state_directory || '/var/lib/sing-box/tailscale',
+		ts_auth_key: j.auth_key || '',
+		ts_hostname: j.hostname || 'openwrt-router',
+		ts_accept_routes: j.accept_routes !== false
+	};
+}
+
+function manualDraftHasExtendedData(draft) {
+	var t = String(draft.type || '').toLowerCase();
+	if (EXTENDED_MANUAL_PROTOCOLS[t]) return true;
+	var m = draft.manual || {};
+	if (draft.raw_json) return true;
+	return !!(m.uuid || m.password || m.sni || m.reality_pbk || m.username ||
+		(m.transport_type && m.transport_type !== 'tcp') || m.obfs_type || m.insecure);
+}
+
+function buildManualSingboxJson(draft) {
+	var m = draft.manual || {};
+	var t = String(draft.type || 'vless').toLowerCase();
+	var tag = String(draft.name || '').trim() || t;
+	var server = String(draft.server || '').trim();
+	var port = Number(draft.port) || 443;
+	var out = { type: t, tag: tag };
+
+	if (t !== 'tor' && t !== 'tailscale' && t !== 'wireguard') {
+		out.server = server;
+		out.server_port = port;
+	}
+	if (draft.detour) out.detour = draft.detour;
+	if (draft.bind_interface) out.bind_interface = draft.bind_interface;
+
+	function makeTls(forceEnabled, defaultAlpn) {
+		var tls = { enabled: forceEnabled ? true : !!m.tls_enabled };
+		if (!tls.enabled) return null;
+		if (m.sni) tls.server_name = String(m.sni).trim();
+		else if (server) tls.server_name = server;
+		if (m.insecure) tls.insecure = true;
+		if (defaultAlpn) tls.alpn = defaultAlpn;
+		if (m.utls_fp && t !== 'hysteria2' && t !== 'hysteria' && t !== 'tuic' && t !== 'masque')
+			tls.utls = { enabled: true, fingerprint: String(m.utls_fp).trim() };
+		return tls;
+	}
+
+	if (t === 'vless') {
+		out.uuid = String(m.uuid || '').trim();
+		if (m.flow) out.flow = String(m.flow).trim();
+		if (m.transport_type && m.transport_type !== 'tcp') {
+			var tr = { type: m.transport_type };
+			if (m.transport_type === 'grpc') tr.service_name = String(m.transport_path || 'grpc').trim();
+			else tr.path = String(m.transport_path || '/').trim();
+			if (m.transport_host) tr.host = m.transport_type === 'ws' ? { Host: String(m.transport_host).trim() } : String(m.transport_host).trim();
+			out.transport = tr;
+		}
+		if (m.security === 'reality') {
+			var rTls = makeTls(true);
+			rTls.reality = {
+				enabled: true,
+				public_key: String(m.reality_pbk || '').trim(),
+				short_id: String(m.reality_sid || '').trim()
+			};
+			out.tls = rTls;
+		} else if (m.security === 'tls') {
+			out.tls = makeTls(true);
+		}
+	} else if (t === 'vmess') {
+		out.uuid = String(m.uuid || '').trim();
+		out.security = 'auto';
+		if (m.transport_type && m.transport_type !== 'tcp') {
+			out.transport = { type: m.transport_type, path: String(m.transport_path || '/').trim() };
+		}
+		var vmTls = makeTls(false);
+		if (vmTls) out.tls = vmTls;
+	} else if (t === 'trojan') {
+		out.password = String(m.password || '').trim();
+		if (m.transport_type && m.transport_type !== 'tcp') {
+			out.transport = { type: m.transport_type, path: String(m.transport_path || '/').trim() };
+		}
+		out.tls = makeTls(true);
+	} else if (t === 'shadowsocks') {
+		out.method = String(m.method || '2022-blake3-aes-128-gcm').trim();
+		out.password = String(m.password || '').trim();
+	} else if (t === 'hysteria2') {
+		out.password = String(m.password || '').trim();
+		if (Number(m.up_mbps) > 0) out.up_mbps = Number(m.up_mbps);
+		if (Number(m.down_mbps) > 0) out.down_mbps = Number(m.down_mbps);
+		if (m.obfs_type === 'salamander' && m.obfs_password)
+			out.obfs = { type: 'salamander', password: String(m.obfs_password).trim() };
+		out.tls = makeTls(true, ['h3']);
+	} else if (t === 'hysteria') {
+		out.auth_str = String(m.auth_str || m.password || '').trim();
+		out.protocol = m.hy1_proto || 'udp';
+		if (Number(m.up_mbps) > 0) out.up_mbps = Number(m.up_mbps);
+		if (Number(m.down_mbps) > 0) out.down_mbps = Number(m.down_mbps);
+		out.tls = makeTls(true, ['hysteria']);
+	} else if (t === 'tuic') {
+		out.uuid = String(m.uuid || '').trim();
+		out.password = String(m.password || '').trim();
+		out.congestion_control = m.congestion_control || 'bbr';
+		out.udp_relay_mode = m.udp_relay_mode || 'native';
+		out.tls = makeTls(true, ['h3']);
+	} else if (t === 'masque') {
+		out.profile = m.masque_profile || 'cloudflare';
+		out.vhttp = m.masque_vhttp || (out.profile === 'standard' ? 'auto' : 'h3');
+		if (m.masque_uri) out.uri = String(m.masque_uri).trim();
+		if (out.profile === 'cloudflare') {
+			if (m.masque_private_key) out.private_key = String(m.masque_private_key).trim();
+			if (m.masque_public_key) out.public_key = String(m.masque_public_key).trim();
+			if (m.masque_ip) out.ip = String(m.masque_ip).trim();
+			if (m.masque_ipv6) out.ipv6 = String(m.masque_ipv6).trim();
+			if (Number(m.masque_mtu) > 0) out.mtu = Number(m.masque_mtu);
+		} else {
+			out.tls = makeTls(true, ['h3', 'h2']);
+		}
+	} else if (t === 'anytls') {
+		out.password = String(m.password || '').trim();
+		out.idle_session_check_interval = String(m.idle_check || '30s').trim();
+		out.idle_session_timeout = String(m.idle_timeout || '30s').trim();
+		out.tls = makeTls(true);
+	} else if (t === 'trusttunnel') {
+		out.username = String(m.username || '').trim();
+		out.password = String(m.password || '').trim();
+		out.tls = makeTls(true);
+	} else if (t === 'shadowtls') {
+		out.version = Number(m.stls_version) || 3;
+		out.password = String(m.password || '').trim();
+		out.tls = makeTls(true);
+	} else if (t === 'wireguard') {
+		out.address = toArray(m.wg_address || '10.8.0.2/32');
+		out.private_key = String(m.wg_private_key || '').trim();
+		out.peers = [{
+			address: server,
+			port: Number(draft.port) || 51820,
+			public_key: String(m.wg_public_key || '').trim(),
+			allowed_ips: ['0.0.0.0/0', '::/0'],
+			persistent_keepalive_interval: 25
+		}];
+		if (m.wg_preshared_key) out.peers[0].pre_shared_key = String(m.wg_preshared_key).trim();
+		if (Number(m.wg_mtu) > 0) out.mtu = Number(m.wg_mtu);
+		if (m.wg_awg) {
+			out.jc = Number(m.wg_jc) || 0;
+			out.jmin = Number(m.wg_jmin) || 0;
+			out.jmax = Number(m.wg_jmax) || 0;
+			out.s1 = Number(m.wg_s1) || 0;
+			out.s2 = Number(m.wg_s2) || 0;
+			out.h1 = Number(m.wg_h1) || 0;
+			out.h2 = Number(m.wg_h2) || 0;
+			out.h3 = Number(m.wg_h3) || 0;
+			out.h4 = Number(m.wg_h4) || 0;
+		}
+	} else if (t === 'ssh') {
+		out.user = String(m.username || 'root').trim();
+		if (m.password) out.password = String(m.password);
+		if (m.ssh_private_key) out.private_key = String(m.ssh_private_key).trim();
+	} else if (t === 'socks') {
+		out.version = String(m.socks_version || '5');
+		if (m.username) out.username = String(m.username).trim();
+		if (m.password) out.password = String(m.password);
+	} else if (t === 'http') {
+		if (m.username) out.username = String(m.username).trim();
+		if (m.password) out.password = String(m.password);
+		var httpTls = makeTls(false);
+		if (httpTls) out.tls = httpTls;
+	} else if (t === 'tor') {
+		out.executable_path = String(m.tor_exec || '/usr/bin/tor').trim();
+		out.data_directory = String(m.tor_data || '/tmp/truba_proxy/tor').trim();
+		out.options = { ClientOnly: '1' };
+	} else if (t === 'tailscale') {
+		out.state_directory = String(m.ts_state_dir || '/var/lib/sing-box/tailscale').trim();
+		if (m.ts_auth_key) out.auth_key = String(m.ts_auth_key).trim();
+		if (m.ts_hostname) out.hostname = String(m.ts_hostname).trim();
+		out.accept_routes = !!m.ts_accept_routes;
+	} else if (t === 'naive') {
+		out.username = String(m.username || '').trim();
+		out.password = String(m.password || '').trim();
+		out.tls = makeTls(true);
+	}
+	return out;
+}
+
+function buildBindInterfaceSelect(cfg, draft, onChange) {
+	var list = Array.isArray(cfg && cfg.system_interfaces) ? cfg.system_interfaces : [];
+	var opts = [{ value: '', label: 'Не привязывать (по умолчанию)' }];
+	var seen = { '': true };
+	list.forEach(function(ifc) {
+		if (!ifc || !ifc.device || seen[ifc.device]) return;
+		seen[ifc.device] = true;
+		opts.push({ value: ifc.device, label: ifc.device + (ifc.type ? (' · ' + ifc.type) : '') });
+	});
+	var cur = String(draft.bind_interface || '').trim();
+	if (cur && !seen[cur]) opts.push({ value: cur, label: cur + ' (текущий)' });
+	var sel = E('select', { 'class': 'obs-inp' }, opts.map(function(item) {
+		return E('option', { 'value': item.value, 'selected': cur === item.value ? 'selected' : null }, item.label);
+	}));
+	sel.addEventListener('change', function() {
+		draft.bind_interface = sel.value;
+		if (typeof onChange === 'function') onChange(sel.value);
+	});
+	return sel;
+}
+
 function openOutboundEditor(ctx, helpers, editOb) {
 	var cfg = ctx.state.trubaConfig || {};
 	var editing = !!editOb;
 	var ob = editOb || {};
+	var jsonObj = parseRawJsonObj(ob);
+	var hasRawJson = !!(ob.raw_json && String(ob.raw_json).trim());
+	var initProto = outboundProtocol(ob);
+	var initServer = ob.server || (jsonObj && (jsonObj.server || jsonObj.address || (Array.isArray(jsonObj.peers) && jsonObj.peers[0] && (jsonObj.peers[0].address || jsonObj.peers[0].server)))) || '';
+	var initPort = ob.port || ob.server_port || (jsonObj && (jsonObj.server_port || jsonObj.port || (Array.isArray(jsonObj.peers) && jsonObj.peers[0] && jsonObj.peers[0].port))) || '';
 	var draft = {
 		id: outboundId(ob),
-		name: ob.name || ob.tag || '',
+		name: ob.name || ob.tag || (jsonObj && jsonObj.tag) || '',
 		enabled: ob.enabled !== '0' && ob.enabled !== false && ob.enabled !== 0,
-		type: outboundProtocol(ob),
+		type: initProto,
 		raw_uri: ob.raw_uri || '',
-		server: ob.server || '',
-		port: ob.port || ob.server_port || '',
-		bind_interface: ob.bind_interface || (outboundProtocol(ob) === 'interface' ? (ob.server || '') : ''),
-		detour: ob.detour || '',
+		raw_json: hasRawJson ? formatRawJsonText(ob.raw_json) : '',
+		server: initServer,
+		port: initPort,
+		bind_interface: ob.bind_interface || (jsonObj && jsonObj.bind_interface) || (initProto === 'interface' ? (ob.server || '') : ''),
+		detour: ob.detour || (jsonObj && jsonObj.detour) || '',
 		group_mode: ob.group_mode === 'selector' || ob.type === 'selector' ? 'selector' : 'urltest',
-		members: toArray(ob.members)
+		members: toArray(ob.members),
+		manual: initManualDraft(ob, jsonObj)
 	};
 	var mode = draft.type === 'interface'
 		? 'interface'
 		: (draft.type === 'urltest' || draft.type === 'selector'
 			? 'group'
-			: (draft.raw_uri ? 'uri' : (editing && draft.server ? 'manual' : 'uri')));
+			: (hasRawJson
+				? 'json'
+				: (draft.raw_uri ? 'uri' : (editing && (draft.server || draft.type === 'tor' || draft.type === 'tailscale') ? 'manual' : 'uri'))));
 	var parseTimer = null;
 	var parseSeq = 0;
+	var lastParsedUriOutbound = null;
 	var saving = false;
 	var saveBtn = E('button', { 'type': 'button', 'class': 'xui-btn primary' }, editing ? 'Сохранить' : 'Добавить');
 	var modal = openModal({
@@ -603,15 +1291,66 @@ function openOutboundEditor(ctx, helpers, editOb) {
 		});
 	}
 
+	function switchToJsonWithObj(obj) {
+		if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return;
+		var copy = Object.assign({}, obj);
+		if (String(draft.name || '').trim()) copy.tag = String(draft.name).trim();
+		else if (copy.tag) draft.name = String(copy.tag);
+		if (draft.detour) copy.detour = draft.detour;
+		if (draft.bind_interface) copy.bind_interface = draft.bind_interface;
+		draft.raw_json = JSON.stringify(copy, null, 2);
+		mode = 'json';
+		renderBody();
+	}
+
 	function renderUriMode(host) {
 		var raw = E('textarea', {
 			'class': 'obs-inp obs-px-textarea obs-mono',
 			'rows': '4',
-			'placeholder': 'vless://, vmess://, trojan://, ss://, hysteria2://, tuic://, socks://, http:// или WireGuard / AmneziaWG конфиг'
+			'placeholder': 'vless://, vmess://, trojan://, ss://, hysteria2://, hysteria://, tuic://, anytls://, socks://, http://, WireGuard / AmneziaWG конфиг или JSON {...}'
 		}, draft.raw_uri);
 		var previewHost = E('div', {});
+		var toJsonBtn = E('button', {
+			'type': 'button',
+			'class': 'xui-btn',
+			'title': 'Конвертировать ссылку в редактируемый sing-box JSON',
+			'click': function() {
+				var value = String(draft.raw_uri || '').trim();
+				if (!value) {
+					draft.raw_json = JSON.stringify(SINGBOX_TEMPLATES[0].json, null, 2);
+					mode = 'json';
+					renderBody();
+					return;
+				}
+				if (value.charAt(0) === '{') {
+					try {
+						var directObj = JSON.parse(value);
+						if (directObj && typeof directObj === 'object' && !Array.isArray(directObj)) {
+							switchToJsonWithObj(directObj);
+							return;
+						}
+					} catch (_) {}
+				}
+				if (lastParsedUriOutbound) {
+					switchToJsonWithObj(lastParsedUriOutbound);
+					return;
+				}
+				toJsonBtn.disabled = true;
+				truba_api.parseUri(value).then(function(res) {
+					toJsonBtn.disabled = false;
+					if (!res || res.ok !== true || !res.outbound) throw new Error((res && res.error) || 'Не удалось разобрать ссылку');
+					if (!draft.name && res.name) draft.name = res.name;
+					switchToJsonWithObj(res.outbound);
+				}).catch(function(err) {
+					toJsonBtn.disabled = false;
+					ui.addNotification(null, E('p', 'Ошибка конвертации в JSON: ' + (err ? err.message : '')), 'warning');
+				});
+			}
+		}, 'Открыть в JSON-редакторе');
+
 		raw.addEventListener('input', function() {
 			draft.raw_uri = raw.value;
+			lastParsedUriOutbound = null;
 			if (parseTimer) clearTimeout(parseTimer);
 			parseTimer = setTimeout(parsePreview, 350);
 		});
@@ -620,9 +1359,23 @@ function openOutboundEditor(ctx, helpers, editOb) {
 			var value = String(draft.raw_uri || '').trim();
 			var seq = ++parseSeq;
 			if (!value) {
+				lastParsedUriOutbound = null;
 				previewHost.innerHTML = '';
 				previewHost.appendChild(E('div', { 'class': 'xui-alert info' }, 'Вставьте ссылку для автоматического разбора и предпросмотра.'));
 				return;
+			}
+			if (value.charAt(0) === '{') {
+				try {
+					var rawObj = JSON.parse(value);
+					if (rawObj && typeof rawObj === 'object' && !Array.isArray(rawObj)) {
+						lastParsedUriOutbound = rawObj;
+						previewHost.innerHTML = '';
+						previewHost.appendChild(E('div', { 'class': 'xui-alert info' }, [
+							E('span', {}, 'Обнаружен JSON-объект sing-box — нажмите «Открыть в JSON-редакторе» для редактирования и сохранения.')
+						]));
+						return;
+					}
+				} catch (_) {}
 			}
 			previewHost.innerHTML = '';
 			previewHost.appendChild(E('div', { 'class': 'xui-alert info' }, 'Разбор ссылки…'));
@@ -630,18 +1383,21 @@ function openOutboundEditor(ctx, helpers, editOb) {
 				if (seq !== parseSeq) return;
 				previewHost.innerHTML = '';
 				if (!res || res.ok !== true) {
+					lastParsedUriOutbound = null;
 					previewHost.appendChild(E('div', { 'class': 'xui-alert err' }, (res && res.error) || 'Не удалось разобрать ссылку'));
 					return;
 				}
 				var parsed = res.outbound || {};
+				lastParsedUriOutbound = parsed;
 				draft.type = res.type || parsed.type || draft.type;
 				draft.server = parsed.server || (parsed.peers && parsed.peers[0] && parsed.peers[0].address) || '';
 				draft.port = parsed.server_port || parsed.port || (parsed.peers && parsed.peers[0] && parsed.peers[0].port) || '';
 				if (!draft.name && res.name) draft.name = res.name;
+				var pm = protocolBadgeMeta(draft.type);
 				previewHost.appendChild(E('div', { 'class': 'xui-card' }, [
 					E('div', { 'class': 'xui-card-head' }, [
 						E('strong', {}, res.name || parsed.tag || draft.name || 'Предпросмотр'),
-						E('span', { 'class': 'xui-tag proto' }, String(draft.type || 'node'))
+						E('span', { 'class': 'xui-tag ' + pm.cls }, pm.label)
 					]),
 					E('div', { 'class': 'xui-card-body' }, [
 						E('div', { 'class': 'xui-node-meta', 'style': 'margin-bottom:10px;' }, outboundTags({
@@ -655,6 +1411,7 @@ function openOutboundEditor(ctx, helpers, editOb) {
 				]));
 			}).catch(function(err) {
 				if (seq !== parseSeq) return;
+				lastParsedUriOutbound = null;
 				previewHost.innerHTML = '';
 				previewHost.appendChild(E('div', { 'class': 'xui-alert err' }, err ? err.message : 'Ошибка parseUri'));
 			});
@@ -667,33 +1424,418 @@ function openOutboundEditor(ctx, helpers, editOb) {
 			formRow('Название', nameIn),
 			formRow('Detour', buildDetourSelect(cfg, draft, draft.id), 'Необязательная цепочка через другой исходящий.'),
 			formRow('Состояние', makeSwitchBtn({ checked: draft.enabled, onChange: function(next) { draft.enabled = next; } })),
+			formRow('Действия', E('div', { 'class': 'xui-toolbar-left' }, [toJsonBtn])),
 			previewHost
 		]));
-		if (draft.raw_uri) parsePreview(); else parsePreview();
+		parsePreview();
+	}
+
+	function renderJsonMode(host) {
+		var tplSel = E('select', { 'class': 'xui-select obs-inp' }, SINGBOX_TEMPLATES.map(function(tpl) {
+			return E('option', { 'value': tpl.id }, tpl.label);
+		}));
+		var nameIn = E('input', { 'type': 'text', 'class': 'xui-input obs-inp', 'value': draft.name, 'placeholder': 'Опционально — синхронизируется с tag' });
+		var jsonArea = E('textarea', {
+			'class': 'obs-inp obs-px-textarea obs-mono',
+			'rows': '13',
+			'spellcheck': 'false',
+			'placeholder': '{\n  "type": "masque",\n  "tag": "warp-masque",\n  ...\n}'
+		}, draft.raw_json);
+		var statusHost = E('div', {});
+		var compatHost = E('div', {});
+
+		function syncStatusAndCompat() {
+			var txt = String(jsonArea.value || '').trim();
+			draft.raw_json = jsonArea.value;
+			statusHost.innerHTML = '';
+			compatHost.innerHTML = '';
+			if (!txt) {
+				statusHost.appendChild(E('div', { 'class': 'xui-alert info' }, 'Вставьте объект sing-box JSON или выберите готовый шаблон выше.'));
+				return;
+			}
+			try {
+				var parsed = JSON.parse(txt);
+				if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+					statusHost.appendChild(E('div', { 'class': 'xui-alert err' }, 'Ожидается JSON-объект {...}, а не массив или примитив.'));
+					return;
+				}
+				var pType = String(parsed.type || '').trim().toLowerCase();
+				if (!pType) {
+					statusHost.appendChild(E('div', { 'class': 'xui-alert warn' }, 'JSON валиден, но отсутствует обязательное поле "type".'));
+					return;
+				}
+				var pm = protocolBadgeMeta(pType);
+				var srv = parsed.server || parsed.address || (Array.isArray(parsed.peers) && parsed.peers[0] && (parsed.peers[0].address || parsed.peers[0].server)) || '';
+				var prt = parsed.server_port || parsed.port || (Array.isArray(parsed.peers) && parsed.peers[0] && parsed.peers[0].port) || '';
+				var epText = srv ? (String(srv) + (prt ? ':' + prt : '')) : (parsed.uri || parsed.hostname || (pType === 'tor' ? 'tor local' : 'без адреса'));
+				statusHost.appendChild(E('div', { 'class': 'xui-alert info', 'style': 'justify-content:space-between;flex-wrap:wrap;gap:8px;' }, [
+					E('div', { 'style': 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' }, [
+						E('span', { 'class': 'xui-tag ' + pm.cls }, pm.label),
+						E('span', { 'class': 'obs-mono' }, epText),
+						parsed.tag ? E('span', { 'class': 'xui-tag muted' }, 'tag: ' + String(parsed.tag)) : null
+					].filter(Boolean)),
+					E('span', { 'class': 'xui-tag direct' }, 'JSON валиден')
+				]));
+				var compatEl = buildEngineCompatAlert(ctx, pType, parsed);
+				if (compatEl) compatHost.appendChild(compatEl);
+			} catch (err) {
+				statusHost.appendChild(E('div', { 'class': 'xui-alert err' }, 'Ошибка JSON: ' + (err ? err.message : 'синтаксическая ошибка')));
+			}
+		}
+
+		var applyTplBtn = E('button', {
+			'type': 'button',
+			'class': 'xui-btn',
+			'click': function() {
+				var tpl = SINGBOX_TEMPLATES.filter(function(item) { return item.id === tplSel.value; })[0];
+				if (!tpl) return;
+				var copy = JSON.parse(JSON.stringify(tpl.json));
+				if (String(draft.name || '').trim()) copy.tag = String(draft.name).trim();
+				else {
+					draft.name = copy.tag || tpl.label;
+					nameIn.value = draft.name;
+				}
+				if (draft.detour) copy.detour = draft.detour;
+				if (draft.bind_interface) copy.bind_interface = draft.bind_interface;
+				jsonArea.value = JSON.stringify(copy, null, 2);
+				syncStatusAndCompat();
+			}
+		}, 'Применить шаблон');
+
+		var formatBtn = E('button', {
+			'type': 'button',
+			'class': 'xui-btn ghost',
+			'click': function() {
+				try {
+					var parsed = JSON.parse(String(jsonArea.value || '').trim());
+					if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+						throw new Error('Ожидается JSON-объект {...}');
+					jsonArea.value = JSON.stringify(parsed, null, 2);
+					syncStatusAndCompat();
+				} catch (err) {
+					ui.addNotification(null, E('p', 'Невозможно отформатировать: ' + (err ? err.message : '')), 'warning');
+				}
+			}
+		}, 'Форматировать');
+
+		nameIn.addEventListener('input', function() {
+			draft.name = nameIn.value;
+			try {
+				var parsed = JSON.parse(String(jsonArea.value || '').trim());
+				if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+					if (String(nameIn.value || '').trim()) parsed.tag = String(nameIn.value).trim();
+					else delete parsed.tag;
+					jsonArea.value = JSON.stringify(parsed, null, 2);
+					syncStatusAndCompat();
+				}
+			} catch (_) {}
+		});
+
+		jsonArea.addEventListener('input', function() {
+			try {
+				var parsed = JSON.parse(String(jsonArea.value || '').trim());
+				if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+					if (parsed.tag && !String(nameIn.value || '').trim()) {
+						draft.name = String(parsed.tag);
+						nameIn.value = draft.name;
+					}
+				}
+			} catch (_) {}
+			syncStatusAndCompat();
+		});
+
+		var detourSel = buildDetourSelect(cfg, draft, draft.id);
+		detourSel.addEventListener('change', function() {
+			try {
+				var parsed = JSON.parse(String(jsonArea.value || '').trim());
+				if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+					if (draft.detour) parsed.detour = draft.detour;
+					else delete parsed.detour;
+					jsonArea.value = JSON.stringify(parsed, null, 2);
+					syncStatusAndCompat();
+				}
+			} catch (_) {}
+		});
+
+		var bindIfSel = buildBindInterfaceSelect(cfg, draft, function(val) {
+			try {
+				var parsed = JSON.parse(String(jsonArea.value || '').trim());
+				if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+					if (val) parsed.bind_interface = val;
+					else delete parsed.bind_interface;
+					jsonArea.value = JSON.stringify(parsed, null, 2);
+					syncStatusAndCompat();
+				}
+			} catch (_) {}
+		});
+
+		host.appendChild(E('div', { 'class': 'xui-form' }, [
+			formRow('Шаблон', E('div', { 'class': 'xui-toolbar-left', 'style': 'width:100%;flex-wrap:wrap;gap:8px;' }, [
+				E('div', { 'style': 'flex:1 1 220px;min-width:0;' }, tplSel),
+				applyTplBtn,
+				formatBtn
+			]), '14 готовых шаблонов sing-box (MASQUE, AnyTLS, TrustTunnel, XHTTP, AWG и др.).'),
+			formRow('JSON (sing-box)', jsonArea),
+			statusHost,
+			compatHost,
+			formRow('Название', nameIn, 'Если заполнено — задаёт имя узла и синхронизируется с tag.'),
+			formRow('Detour', detourSel, 'Необязательная цепочка через другой исходящий.'),
+			formRow('Bind Interface', bindIfSel, 'Необязательная привязка исходящих соединений к интерфейсу.'),
+			formRow('Состояние', makeSwitchBtn({ checked: draft.enabled, onChange: function(next) { draft.enabled = next; } }))
+		]));
+		syncStatusAndCompat();
 	}
 
 	function renderManualMode(host) {
 		var nameIn = E('input', { 'type': 'text', 'class': 'xui-input obs-inp', 'value': draft.name, 'placeholder': 'Например: Frankfurt 01' });
 		nameIn.addEventListener('input', function() { draft.name = nameIn.value; });
-		var types = ['vless', 'vmess', 'trojan', 'ss', 'hysteria2', 'tuic', 'wireguard', 'amneziawg', 'socks', 'http'];
-		if (types.indexOf(draft.type) < 0) draft.type = 'vless';
-		var typeSel = E('select', { 'class': 'xui-select obs-inp' }, types.map(function(type) {
-			return E('option', { 'value': type, 'selected': draft.type === type ? 'selected' : null }, type);
+		var normType = draft.type === 'ss' ? 'shadowsocks' : (draft.type === 'amneziawg' ? 'wireguard' : draft.type);
+		if (!MANUAL_PROTOCOLS.some(function(p) { return p.value === normType; })) normType = 'vless';
+		draft.type = normType;
+		draft.manual.type = normType;
+
+		var typeSel = E('select', { 'class': 'xui-select obs-inp' }, MANUAL_PROTOCOLS.map(function(p) {
+			return E('option', { 'value': p.value, 'selected': draft.type === p.value ? 'selected' : null }, p.label);
 		}));
-		typeSel.addEventListener('change', function() { draft.type = typeSel.value; });
 		var serverIn = E('input', { 'type': 'text', 'class': 'xui-input obs-inp obs-mono', 'value': draft.server, 'placeholder': 'server.example.com' });
 		serverIn.addEventListener('input', function() { draft.server = serverIn.value; });
 		var portIn = E('input', { 'type': 'number', 'class': 'xui-input obs-inp obs-mono', 'min': '1', 'max': '65535', 'value': draft.port, 'placeholder': '443' });
 		portIn.addEventListener('input', function() { draft.port = portIn.value; });
+		var serverRow = formRow('Сервер', serverIn);
+		var portRow = formRow('Порт', portIn);
+		var protoHost = E('div', {});
+		var compatHost = E('div', {});
+
+		function mInput(key, placeholder, opts) {
+			opts = opts || {};
+			var val = draft.manual[key] != null ? String(draft.manual[key]) : '';
+			var el = E('input', {
+				'type': opts.type || 'text',
+				'class': 'xui-input obs-inp' + (opts.mono !== false ? ' obs-mono' : ''),
+				'value': val,
+				'placeholder': placeholder || ''
+			});
+			el.addEventListener('input', function() { draft.manual[key] = el.value; });
+			return el;
+		}
+
+		function mSelect(key, items, onAfter) {
+			var cur = String(draft.manual[key] != null ? draft.manual[key] : '');
+			var el = E('select', { 'class': 'xui-select obs-inp' }, items.map(function(it) {
+				var v = Array.isArray(it) ? it[0] : it;
+				var l = Array.isArray(it) ? it[1] : it;
+				return E('option', { 'value': v, 'selected': cur === v ? 'selected' : null }, l);
+			}));
+			el.addEventListener('change', function() {
+				draft.manual[key] = el.value;
+				if (typeof onAfter === 'function') onAfter(el.value);
+			});
+			return el;
+		}
+
+		function renderProtoFields() {
+			var t = draft.type;
+			var needEndpoint = (t !== 'tor' && t !== 'tailscale');
+			serverRow.style.display = needEndpoint ? '' : 'none';
+			portRow.style.display = needEndpoint ? '' : 'none';
+			if (t === 'wireguard' && (!draft.port || draft.port === '443')) {
+				portIn.placeholder = '51820';
+			} else if (t === 'ssh' && (!draft.port || draft.port === '443')) {
+				portIn.placeholder = '22';
+			} else if (t === 'socks' && (!draft.port || draft.port === '443')) {
+				portIn.placeholder = '1080';
+			} else {
+				portIn.placeholder = '443';
+			}
+
+			protoHost.innerHTML = '';
+			compatHost.innerHTML = '';
+			var rows = [];
+			var m = draft.manual;
+
+			if (t === 'vless') {
+				rows.push(formRow('UUID', mInput('uuid', '00000000-0000-0000-0000-000000000000')));
+				rows.push(formRow('Flow', mInput('flow', 'xtls-rprx-vision (опционально)')));
+				rows.push(formRow('Транспорт', mSelect('transport_type', [['tcp', 'TCP'], ['ws', 'WebSocket (ws)'], ['grpc', 'gRPC'], ['xhttp', 'XHTTP']], renderProtoFields)));
+				if (m.transport_type && m.transport_type !== 'tcp') {
+					rows.push(formRow(m.transport_type === 'grpc' ? 'Service Name' : 'Path', mInput('transport_path', m.transport_type === 'grpc' ? 'grpc' : '/xhttp')));
+					rows.push(formRow('Host (опц.)', mInput('transport_host', 'cdn.example.com')));
+				}
+				rows.push(formRow('Безопасность', mSelect('security', [['tls', 'TLS'], ['reality', 'REALITY'], ['none', 'Без TLS']], renderProtoFields)));
+				if (m.security === 'tls' || m.security === 'reality') {
+					rows.push(formRow('SNI', mInput('sni', 'www.google.com')));
+					rows.push(formRow('uTLS Fingerprint', mInput('utls_fp', 'chrome')));
+				}
+				if (m.security === 'reality') {
+					rows.push(formRow('REALITY Public Key', mInput('reality_pbk', 'public_key')));
+					rows.push(formRow('REALITY Short ID', mInput('reality_sid', 'short_id')));
+				}
+			} else if (t === 'vmess') {
+				rows.push(formRow('UUID', mInput('uuid', '00000000-0000-0000-0000-000000000000')));
+				rows.push(formRow('Транспорт', mSelect('transport_type', [['tcp', 'TCP'], ['ws', 'WebSocket'], ['grpc', 'gRPC']], renderProtoFields)));
+				if (m.transport_type && m.transport_type !== 'tcp')
+					rows.push(formRow('Path', mInput('transport_path', '/ws')));
+				rows.push(formRow('TLS', makeSwitchBtn({ checked: !!m.tls_enabled, onChange: function(n) { m.tls_enabled = n; renderProtoFields(); } })));
+				if (m.tls_enabled) rows.push(formRow('SNI', mInput('sni', 'server.example.com')));
+			} else if (t === 'trojan') {
+				rows.push(formRow('Пароль', mInput('password', 'password')));
+				rows.push(formRow('Транспорт', mSelect('transport_type', [['tcp', 'TCP'], ['ws', 'WebSocket'], ['grpc', 'gRPC']], renderProtoFields)));
+				if (m.transport_type && m.transport_type !== 'tcp')
+					rows.push(formRow('Path', mInput('transport_path', '/ws')));
+				rows.push(formRow('SNI', mInput('sni', 'server.example.com')));
+				rows.push(formRow('Insecure TLS', makeSwitchBtn({ checked: !!m.insecure, onChange: function(n) { m.insecure = n; } })));
+			} else if (t === 'shadowsocks') {
+				rows.push(formRow('Метод', mSelect('method', ['2022-blake3-aes-128-gcm', '2022-blake3-aes-256-gcm', 'aes-256-gcm', 'aes-128-gcm', 'chacha20-ietf-poly1305'])));
+				rows.push(formRow('Пароль', mInput('password', 'password')));
+			} else if (t === 'hysteria2') {
+				rows.push(formRow('Пароль', mInput('password', 'password')));
+				rows.push(formRow('Up / Down Mbps', E('div', { 'class': 'obs-vpn-form-grid' }, [
+					mInput('up_mbps', '50', { type: 'number' }),
+					mInput('down_mbps', '200', { type: 'number' })
+				])));
+				rows.push(formRow('Obfs', mSelect('obfs_type', [['', 'Нет'], ['salamander', 'salamander']], renderProtoFields)));
+				if (m.obfs_type === 'salamander') rows.push(formRow('Obfs Password', mInput('obfs_password', 'salamander-key')));
+				rows.push(formRow('SNI', mInput('sni', 'hy2.example.com')));
+				rows.push(formRow('Insecure TLS', makeSwitchBtn({ checked: !!m.insecure, onChange: function(n) { m.insecure = n; } })));
+			} else if (t === 'hysteria') {
+				rows.push(formRow('Auth String', mInput('auth_str', 'auth_str')));
+				rows.push(formRow('Протокол', mSelect('hy1_proto', ['udp', 'wechat-video', 'faketcp'])));
+				rows.push(formRow('Up / Down Mbps', E('div', { 'class': 'obs-vpn-form-grid' }, [
+					mInput('up_mbps', '50', { type: 'number' }),
+					mInput('down_mbps', '200', { type: 'number' })
+				])));
+				rows.push(formRow('SNI', mInput('sni', 'hy1.example.com')));
+				rows.push(formRow('Insecure TLS', makeSwitchBtn({ checked: !!m.insecure, onChange: function(n) { m.insecure = n; } })));
+			} else if (t === 'tuic') {
+				rows.push(formRow('UUID', mInput('uuid', '00000000-0000-0000-0000-000000000000')));
+				rows.push(formRow('Пароль', mInput('password', 'password')));
+				rows.push(formRow('Congestion', mSelect('congestion_control', ['bbr', 'cubic', 'new_reno'])));
+				rows.push(formRow('UDP Relay', mSelect('udp_relay_mode', ['native', 'quic'])));
+				rows.push(formRow('SNI', mInput('sni', 'tuic.example.com')));
+			} else if (t === 'masque') {
+				rows.push(formRow('Профиль', mSelect('masque_profile', [['cloudflare', 'cloudflare (WARP)'], ['standard', 'standard (RFC 9484)']], function(val) {
+					if (val === 'cloudflare') {
+						if (!m.masque_uri || m.masque_uri.indexOf('masque.example.com') >= 0) m.masque_uri = 'https://cloudflareaccess.com';
+						m.masque_vhttp = 'h3';
+					} else {
+						if (!m.masque_uri || m.masque_uri === 'https://cloudflareaccess.com') m.masque_uri = 'https://masque.example.com/.well-known/masque/udp/{target_host}/{target_port}/';
+						m.masque_vhttp = 'auto';
+					}
+					renderProtoFields();
+				})));
+				rows.push(formRow('vhttp', mSelect('masque_vhttp', ['h3', 'h2', 'auto'])));
+				rows.push(formRow('MASQUE URI', mInput('masque_uri', 'https://cloudflareaccess.com')));
+				if (m.masque_profile !== 'standard') {
+					rows.push(formRow('Private Key', mInput('masque_private_key', 'ECDSA P-256 Base64')));
+					rows.push(formRow('Public Key', mInput('masque_public_key', 'Server Public Key Base64')));
+					rows.push(formRow('IPv4 (ip)', mInput('masque_ip', '172.16.0.2')));
+					rows.push(formRow('IPv6 (ipv6)', mInput('masque_ipv6', '2606:4700:110::2')));
+					rows.push(formRow('MTU', mInput('masque_mtu', '1280', { type: 'number' })));
+				} else {
+					rows.push(formRow('SNI', mInput('sni', 'masque.example.com')));
+					rows.push(formRow('Insecure TLS', makeSwitchBtn({ checked: !!m.insecure, onChange: function(n) { m.insecure = n; } })));
+				}
+			} else if (t === 'anytls') {
+				rows.push(formRow('Пароль', mInput('password', 'password')));
+				rows.push(formRow('SNI', mInput('sni', 'anytls.example.com')));
+				rows.push(formRow('uTLS Fingerprint', mInput('utls_fp', 'chrome')));
+				rows.push(formRow('Idle check / timeout', E('div', { 'class': 'obs-vpn-form-grid' }, [
+					mInput('idle_check', '30s'),
+					mInput('idle_timeout', '30s')
+				])));
+				rows.push(formRow('Insecure TLS', makeSwitchBtn({ checked: !!m.insecure, onChange: function(n) { m.insecure = n; } })));
+			} else if (t === 'trusttunnel') {
+				rows.push(formRow('Логин (username)', mInput('username', 'user')));
+				rows.push(formRow('Пароль', mInput('password', 'password')));
+				rows.push(formRow('SNI', mInput('sni', 'tt.example.com')));
+				rows.push(formRow('uTLS Fingerprint', mInput('utls_fp', 'chrome')));
+				rows.push(formRow('Insecure TLS', makeSwitchBtn({ checked: !!m.insecure, onChange: function(n) { m.insecure = n; } })));
+			} else if (t === 'shadowtls') {
+				rows.push(formRow('Версия ShadowTLS', mSelect('stls_version', ['3', '2', '1'])));
+				rows.push(formRow('Пароль', mInput('password', 'password')));
+				rows.push(formRow('SNI (маскировка)', mInput('sni', 'gateway.icloud.com')));
+				rows.push(formRow('uTLS Fingerprint', mInput('utls_fp', 'chrome')));
+			} else if (t === 'wireguard') {
+				rows.push(formRow('Локальные адреса', mInput('wg_address', '10.8.0.2/32')));
+				rows.push(formRow('Private Key', mInput('wg_private_key', 'WG PrivateKey')));
+				rows.push(formRow('Peer Public Key', mInput('wg_public_key', 'Peer PublicKey')));
+				rows.push(formRow('Pre-shared Key (опц.)', mInput('wg_preshared_key', 'опционально')));
+				rows.push(formRow('MTU', mInput('wg_mtu', '1280', { type: 'number' })));
+				rows.push(formRow('AmneziaWG параметры', makeSwitchBtn({ checked: !!m.wg_awg, onChange: function(n) { m.wg_awg = n; renderProtoFields(); } })));
+				if (m.wg_awg) {
+					rows.push(formRow('Jc / Jmin / Jmax', E('div', { 'class': 'obs-ws-form-grid-4' }, [
+						mInput('wg_jc', '4', { type: 'number' }),
+						mInput('wg_jmin', '40', { type: 'number' }),
+						mInput('wg_jmax', '70', { type: 'number' }),
+						mInput('wg_s1', 'S1: 0', { type: 'number' })
+					])));
+					rows.push(formRow('S2 / H1 / H2 / H3 / H4', E('div', { 'class': 'obs-ws-form-grid-4' }, [
+						mInput('wg_s2', '0', { type: 'number' }),
+						mInput('wg_h1', '1', { type: 'number' }),
+						mInput('wg_h2', '2', { type: 'number' }),
+						mInput('wg_h3', '3', { type: 'number' })
+					])));
+					rows.push(formRow('H4', mInput('wg_h4', '4', { type: 'number' })));
+				}
+			} else if (t === 'ssh') {
+				rows.push(formRow('Пользователь', mInput('username', 'root')));
+				rows.push(formRow('Пароль', mInput('password', 'password (или ключ ниже)')));
+				rows.push(formRow('Private Key (опц.)', mInput('ssh_private_key', 'PEM private key / путь')));
+			} else if (t === 'socks') {
+				rows.push(formRow('Версия SOCKS', mSelect('socks_version', ['5', '4a', '4'])));
+				rows.push(formRow('Логин (опц.)', mInput('username', 'username')));
+				rows.push(formRow('Пароль (опц.)', mInput('password', 'password')));
+			} else if (t === 'http') {
+				rows.push(formRow('Логин (опц.)', mInput('username', 'username')));
+				rows.push(formRow('Пароль (опц.)', mInput('password', 'password')));
+				rows.push(formRow('TLS', makeSwitchBtn({ checked: !!m.tls_enabled, onChange: function(n) { m.tls_enabled = n; renderProtoFields(); } })));
+				if (m.tls_enabled) rows.push(formRow('SNI', mInput('sni', 'proxy.example.com')));
+			} else if (t === 'tor') {
+				rows.push(formRow('Путь к tor', mInput('tor_exec', '/usr/bin/tor')));
+				rows.push(formRow('Data Directory', mInput('tor_data', '/tmp/truba_proxy/tor')));
+			} else if (t === 'tailscale') {
+				rows.push(formRow('State Directory', mInput('ts_state_dir', '/var/lib/sing-box/tailscale')));
+				rows.push(formRow('Auth Key', mInput('ts_auth_key', 'tskey-auth-...')));
+				rows.push(formRow('Hostname', mInput('ts_hostname', 'openwrt-router')));
+				rows.push(formRow('Accept Routes', makeSwitchBtn({ checked: !!m.ts_accept_routes, onChange: function(n) { m.ts_accept_routes = n; } })));
+			} else if (t === 'naive') {
+				rows.push(formRow('Логин', mInput('username', 'user')));
+				rows.push(formRow('Пароль', mInput('password', 'password')));
+				rows.push(formRow('SNI', mInput('sni', 'naive.example.com')));
+			}
+
+			rows.forEach(function(r) { protoHost.appendChild(r); });
+			var compatEl = buildEngineCompatAlert(ctx, t, buildManualSingboxJson(draft));
+			if (compatEl) compatHost.appendChild(compatEl);
+		}
+
+		typeSel.addEventListener('change', function() {
+			draft.type = typeSel.value;
+			draft.manual.type = typeSel.value;
+			renderProtoFields();
+		});
+
+		var openJsonBtn = E('button', {
+			'type': 'button',
+			'class': 'xui-btn',
+			'click': function() {
+				switchToJsonWithObj(buildManualSingboxJson(draft));
+			}
+		}, 'Открыть в JSON-редакторе');
+
 		host.appendChild(E('div', { 'class': 'xui-form' }, [
 			formRow('Название', nameIn),
 			formRow('Протокол', typeSel),
-			formRow('Сервер', serverIn),
-			formRow('Порт', portIn),
+			serverRow,
+			portRow,
+			protoHost,
+			compatHost,
 			formRow('Detour', buildDetourSelect(cfg, draft, draft.id)),
+			formRow('Bind Interface', buildBindInterfaceSelect(cfg, draft)),
 			formRow('Состояние', makeSwitchBtn({ checked: draft.enabled, onChange: function(next) { draft.enabled = next; } })),
-			E('div', { 'class': 'xui-alert info' }, 'Для REALITY, XHTTP и других расширенных параметров используйте режим «Ссылка / URI» — исходная ссылка сохраняется без потери настроек.')
+			formRow('Действия', E('div', { 'class': 'xui-toolbar-left' }, [openJsonBtn]), 'Позволяет тонко донастроить или просмотреть итоговый sing-box JSON перед сохранением.')
 		]));
+		renderProtoFields();
 	}
 
 	function renderGroupMode(host) {
@@ -810,6 +1952,7 @@ function openOutboundEditor(ctx, helpers, editOb) {
 		modal.body.innerHTML = '';
 		var modes = [
 			{ id: 'uri', label: 'Ссылка / URI' },
+			{ id: 'json', label: 'JSON (sing-box)' },
 			{ id: 'interface', label: 'Интерфейс' },
 			{ id: 'manual', label: 'Вручную' },
 			{ id: 'group', label: 'Балансировщик / Группа' }
@@ -824,7 +1967,8 @@ function openOutboundEditor(ctx, helpers, editOb) {
 		modal.body.appendChild(seg);
 		var host = E('div', {});
 		modal.body.appendChild(host);
-		if (mode === 'interface') renderInterfaceMode(host);
+		if (mode === 'json') renderJsonMode(host);
+		else if (mode === 'interface') renderInterfaceMode(host);
 		else if (mode === 'manual') renderManualMode(host);
 		else if (mode === 'group') renderGroupMode(host);
 		else renderUriMode(host);
@@ -832,6 +1976,52 @@ function openOutboundEditor(ctx, helpers, editOb) {
 
 	saveBtn.addEventListener('click', function() {
 		if (saving) return;
+		if (mode === 'json') {
+			var rawJsonTxt = String(draft.raw_json || '').trim();
+			if (!rawJsonTxt) {
+				ui.addNotification(null, E('p', 'Вставьте JSON-объект outbound или примените шаблон'), 'warning');
+				return;
+			}
+			var parsedJson;
+			try {
+				parsedJson = JSON.parse(rawJsonTxt);
+			} catch (err) {
+				ui.addNotification(null, E('p', 'Некорректный JSON: ' + (err ? err.message : '')), 'warning');
+				return;
+			}
+			if (!parsedJson || typeof parsedJson !== 'object' || Array.isArray(parsedJson)) {
+				ui.addNotification(null, E('p', 'JSON должен быть объектом {...}, а не массивом'), 'warning');
+				return;
+			}
+			var jType = String(parsedJson.type || '').trim().toLowerCase();
+			if (!jType) {
+				ui.addNotification(null, E('p', 'В JSON отсутствует обязательное поле "type"'), 'warning');
+				return;
+			}
+			var jName = String(draft.name || '').trim() || String(parsedJson.tag || '').trim() || jType;
+			parsedJson.tag = jName;
+			var jDetour = String(draft.detour || parsedJson.detour || '').trim();
+			if (jDetour) parsedJson.detour = jDetour;
+			else delete parsedJson.detour;
+			var jBind = String(draft.bind_interface || parsedJson.bind_interface || '').trim();
+			if (jBind) parsedJson.bind_interface = jBind;
+			else delete parsedJson.bind_interface;
+			var jServer = String(parsedJson.server || parsedJson.address ||
+				(Array.isArray(parsedJson.peers) && parsedJson.peers[0] && (parsedJson.peers[0].address || parsedJson.peers[0].server)) || '').trim();
+			var jPort = parsedJson.server_port || parsedJson.port ||
+				(Array.isArray(parsedJson.peers) && parsedJson.peers[0] && parsedJson.peers[0].port) || '';
+			persist(Object.assign(basePayload(), {
+				name: jName,
+				type: jType,
+				server: jServer,
+				port: jPort ? String(jPort) : '',
+				bind_interface: jBind,
+				detour: jDetour,
+				raw_uri: '',
+				raw_json: JSON.stringify(parsedJson)
+			}));
+			return;
+		}
 		if (mode === 'interface') {
 			var dev = String(draft.bind_interface || '').trim();
 			if (!dev || !/^[A-Za-z0-9_.@-]{1,15}$/.test(dev)) {
@@ -843,7 +2033,9 @@ function openOutboundEditor(ctx, helpers, editOb) {
 				type: 'interface',
 				bind_interface: dev,
 				server: dev,
-				detour: ''
+				detour: '',
+				raw_uri: '',
+				raw_json: ''
 			});
 			persist(payload);
 			return;
@@ -856,26 +2048,58 @@ function openOutboundEditor(ctx, helpers, editOb) {
 			persist(Object.assign(basePayload(), {
 				type: draft.group_mode,
 				group_mode: draft.group_mode,
-				members: draft.members.slice()
+				members: draft.members.slice(),
+				raw_uri: '',
+				raw_json: ''
 			}));
 			return;
 		}
 		if (mode === 'manual') {
-			if (!String(draft.server || '').trim() || !/^\d+$/.test(String(draft.port || '')) || Number(draft.port) < 1 || Number(draft.port) > 65535) {
+			var needEndpoint = (draft.type !== 'tor' && draft.type !== 'tailscale');
+			var defaultPort = draft.type === 'wireguard' ? '51820' : (draft.type === 'ssh' ? '22' : (draft.type === 'socks' ? '1080' : '443'));
+			var portVal = String(draft.port || '').trim() || (needEndpoint ? defaultPort : '');
+			if (needEndpoint && (!String(draft.server || '').trim() || !/^\d+$/.test(portVal) || Number(portVal) < 1 || Number(portVal) > 65535)) {
 				ui.addNotification(null, E('p', 'Укажите сервер и порт от 1 до 65535'), 'warning');
 				return;
 			}
-			persist(Object.assign(basePayload(), {
+			draft.port = portVal;
+			var manualPayload = Object.assign(basePayload(), {
 				type: draft.type,
-				server: String(draft.server).trim(),
-				port: String(draft.port)
-			}));
+				server: needEndpoint ? String(draft.server || '').trim() : '',
+				port: needEndpoint ? String(portVal) : '',
+				bind_interface: String(draft.bind_interface || '').trim(),
+				raw_uri: '',
+				raw_json: ''
+			});
+			if (manualDraftHasExtendedData(draft)) {
+				manualPayload.raw_json = JSON.stringify(buildManualSingboxJson(draft));
+			}
+			persist(manualPayload);
 			return;
 		}
 		var raw = String(draft.raw_uri || '').trim();
 		if (!raw) {
 			ui.addNotification(null, E('p', 'Вставьте ссылку исходящего'), 'warning');
 			return;
+		}
+		if (raw.charAt(0) === '{') {
+			try {
+				var pastedObj = JSON.parse(raw);
+				if (pastedObj && typeof pastedObj === 'object' && !Array.isArray(pastedObj) && pastedObj.type) {
+					var pName = String(draft.name || '').trim() || String(pastedObj.tag || '').trim() || String(pastedObj.type);
+					pastedObj.tag = pName;
+					if (draft.detour) pastedObj.detour = draft.detour;
+					persist(Object.assign(basePayload(), {
+						name: pName,
+						type: String(pastedObj.type).toLowerCase(),
+						server: String(pastedObj.server || pastedObj.address || ''),
+						port: String(pastedObj.server_port || pastedObj.port || ''),
+						raw_uri: '',
+						raw_json: JSON.stringify(pastedObj)
+					}));
+					return;
+				}
+			} catch (_) {}
 		}
 		setSaving(true);
 		truba_api.parseUri(raw).then(function(res) {
@@ -886,6 +2110,7 @@ function openOutboundEditor(ctx, helpers, editOb) {
 				name: String(draft.name).trim(),
 				type: res.type || parsed.type || 'vless',
 				raw_uri: raw,
+				raw_json: '',
 				server: String(parsed.server || (parsed.peers && parsed.peers[0] && parsed.peers[0].address) || ''),
 				port: String(parsed.server_port || parsed.port || (parsed.peers && parsed.peers[0] && parsed.peers[0].port) || '')
 			}));
@@ -1287,6 +2512,11 @@ function buildOutboundRow(ctx, helpers, ob, index) {
 			{ label: 'Копировать URI', icon: 'externalLink', disabled: !ob.raw_uri, onClick: function() {
 				copyText(ob.raw_uri || '').then(function() { ui.addNotification(null, E('p', 'URI скопирован'), 'info'); }).catch(function(err) {
 					ui.addNotification(null, E('p', 'Не удалось скопировать URI: ' + (err ? err.message : '')), 'warning');
+				});
+			} },
+			{ label: 'Копировать JSON', icon: 'copy', disabled: !ob.raw_json, onClick: function() {
+				copyText(formatRawJsonText(ob.raw_json)).then(function() { ui.addNotification(null, E('p', 'JSON скопирован'), 'info'); }).catch(function(err) {
+					ui.addNotification(null, E('p', 'Не удалось скопировать JSON: ' + (err ? err.message : '')), 'warning');
 				});
 			} },
 			{ sep: true },

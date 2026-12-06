@@ -164,9 +164,19 @@ return baseclass.extend({
 				var curTheme = styles.normalizeThemeId ? styles.normalizeThemeId(ctx.state.uiTheme) : (ctx.state.uiTheme || 'calm-slate');
 				var btns = themeListEl.querySelectorAll('[data-theme-id]');
 				for (var ti = 0; ti < btns.length; ti++) {
-					var isAct = btns[ti].getAttribute('data-theme-id') === curTheme;
+					var tid = btns[ti].getAttribute('data-theme-id');
+					var isAct = tid === curTheme;
 					btns[ti].setAttribute('aria-pressed', isAct ? 'true' : 'false');
 					if (btns[ti].classList) btns[ti].classList.toggle('is-active', isAct);
+					if (tid === 'openwrt' && styles.getThemeMeta) {
+						var liveMeta = styles.getThemeMeta('openwrt');
+						var swBar = btns[ti].querySelectorAll ? btns[ti].querySelectorAll('.obs-theme-card-bar i') : [];
+						if (liveMeta && liveMeta.swatches && swBar && swBar.length) {
+							for (var si = 0; si < swBar.length && si < liveMeta.swatches.length; si++) {
+								swBar[si].style.background = liveMeta.swatches[si];
+							}
+						}
+					}
 				}
 			}
 			var densityListEl = document.getElementById('sm-set-density-seg');
@@ -569,14 +579,16 @@ return baseclass.extend({
 			var themeGridEl = null;
 
 			function makeThemeCard(th) {
+				var liveTh = (styles.getThemeMeta && th.id === 'openwrt') ? styles.getThemeMeta(th.id) : th;
 				var isAct = (th.id === curThemeId);
-				var isLight = th.mode === 'light';
-				var swatches = (th.swatches || []).slice(0, 4);
+				var isAuto = (th.mode === 'auto' || th.id === 'openwrt');
+				var isLight = (liveTh && liveTh.mode === 'light');
+				var swatches = ((liveTh && liveTh.swatches) || th.swatches || []).slice(0, 4);
 				var swEls = swatches.map(function(col) {
 					return E('i', { 'style': 'background:' + col + ';' });
 				});
 				var label = th.shortName || th.name || th.id;
-				var modeLbl = isLight ? 'Светлая' : 'Тёмная';
+				var modeLbl = isAuto ? 'Авто' : (isLight ? 'Светлая' : 'Тёмная');
 				var fullTitle = (th.name || label) + (th.desc ? (' — ' + th.desc) : '');
 				return E('button', {
 					'type': 'button',
@@ -588,14 +600,7 @@ return baseclass.extend({
 					'aria-pressed': isAct ? 'true' : 'false',
 					'click': function() {
 						var applied = ctx.setUiTheme ? ctx.setUiTheme(th.id) : styles.applyTheme(th.id, ctx.root);
-						if (themeGridEl) {
-							var btns = themeListElButtons(themeGridEl);
-							for (var i = 0; i < btns.length; i++) {
-								var activeNow = btns[i].getAttribute('data-theme-id') === applied;
-								btns[i].setAttribute('aria-pressed', activeNow ? 'true' : 'false');
-								if (btns[i].classList) btns[i].classList.toggle('is-active', activeNow);
-							}
-						}
+						syncBrowserPrefControls();
 					}
 				}, [
 					E('span', { 'class': 'obs-theme-card-bar', 'aria-hidden': 'true' }, swEls),
@@ -802,7 +807,7 @@ return baseclass.extend({
 				]),
 				makeSettingRow(
 					'Тема оформления',
-					'Четыре сдержанные универсальные темы (2 тёмные и 2 светлые).',
+					'Четыре универсальные темы (2 тёмные и 2 светлые) и динамическая тема OpenWrt · авто, наследующая активную палитру LuCI.',
 					themeGridEl,
 					{ stacked: true }
 				),

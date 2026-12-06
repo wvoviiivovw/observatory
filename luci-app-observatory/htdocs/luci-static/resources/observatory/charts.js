@@ -599,27 +599,72 @@ function drawConfigurableChart(canvas, allPoints, chartCfg, hoverIdx, animPhase,
 	ctx.fillStyle = textColor;
 	ctx.font = '10px ' + fontMono;
 	ctx.textBaseline = 'top';
-	var maxLabels = Math.max(2, Math.floor(plotW / 76));
+	var minGap = 14;
+	var plotLeft = padL;
+	var plotRight = padL + plotW;
+	var labelY = padT + plotH + 6;
+	var lastLabelRight = -Infinity;
+	var sampleTime = (points[points.length - 1] && points[points.length - 1].time) ||
+		(points[0] && points[0].time) || '00:00:00';
+	var sampleW = ctx.measureText(String(sampleTime)).width || 48;
+	var maxLabels = Math.max(2, Math.floor(plotW / Math.max(68, sampleW + minGap)));
 	var stepIdx = Math.max(1, Math.ceil(points.length / maxLabels));
 	if (isSliding) {
+		var minStepSlide = Math.max(1, Math.ceil((sampleW + minGap) / Math.max(1e-3, dxSlide)));
+		var slideStep = Math.max(stepIdx, minStepSlide);
 		ctx.textAlign = 'center';
 		for (var k = 0; k < points.length; k++) {
 			var seqVal = (points[k]._seq != null) ? points[k]._seq : k;
-			if (seqVal % stepIdx !== 0) continue;
+			if (seqVal % slideStep !== 0) continue;
+			var lblSlide = String(points[k].time || '');
+			if (!lblSlide) continue;
 			var txSlide = xs[k];
-			if (txSlide < padL + 22 || txSlide > padL + plotW - 22) continue;
-			ctx.fillText(points[k].time || '', txSlide, padT + plotH + 6);
+			var lwSlide = ctx.measureText(lblSlide).width || 0;
+			var leftSlide = txSlide - lwSlide / 2;
+			var rightSlide = txSlide + lwSlide / 2;
+			if (leftSlide < plotLeft || rightSlide > plotRight) continue;
+			if (leftSlide < lastLabelRight + minGap) continue;
+			ctx.fillText(lblSlide, txSlide, labelY);
+			lastLabelRight = rightSlide;
 		}
 	} else {
-		for (var k2 = 0; k2 < points.length; k2 += stepIdx) {
+		var lastLbl = String((points[points.length - 1] && points[points.length - 1].time) || '');
+		var lastW = lastLbl ? (ctx.measureText(lastLbl).width || 0) : 0;
+		var reservedRight = lastLbl ? (plotRight - lastW - minGap) : plotRight;
+		var spanPx = Math.abs(xs[points.length - 1] - xs[0]);
+		var avgDx = points.length > 1 ? Math.max(1e-3, spanPx / (points.length - 1)) : plotW;
+		var minStepStat = Math.max(1, Math.ceil((sampleW + minGap) / avgDx));
+		var statStep = Math.max(stepIdx, minStepStat);
+		for (var k2 = 0; k2 < points.length - 1; k2 += statStep) {
+			var lblStat = String(points[k2].time || '');
+			if (!lblStat) continue;
 			var txStat = xs[k2];
-			if (txStat < padL + 22 && k2 > 0) continue;
-			if (txStat > padL + plotW - 44) continue;
-			ctx.textAlign = (k2 === 0 && txStat <= padL + 20) ? 'left' : 'center';
-			ctx.fillText(points[k2].time || '', txStat, padT + plotH + 6);
+			var lwStat = ctx.measureText(lblStat).width || 0;
+			var alignStat = 'center';
+			var drawXStat = txStat;
+			var leftStat = txStat - lwStat / 2;
+			var rightStat = txStat + lwStat / 2;
+			if (leftStat < plotLeft) {
+				if (txStat < plotLeft) continue;
+				alignStat = 'left';
+				drawXStat = plotLeft;
+				leftStat = plotLeft;
+				rightStat = plotLeft + lwStat;
+			}
+			if (leftStat < plotLeft || rightStat > reservedRight) continue;
+			if (leftStat < lastLabelRight + minGap) continue;
+			ctx.textAlign = alignStat;
+			ctx.fillText(lblStat, drawXStat, labelY);
+			lastLabelRight = rightStat;
 		}
-		ctx.textAlign = 'right';
-		ctx.fillText(points[points.length - 1].time || '', padL + plotW, padT + plotH + 6);
+		if (lastLbl) {
+			var drawXLast = Math.min(plotRight, xs[points.length - 1]);
+			var leftLast = drawXLast - lastW;
+			if (leftLast >= plotLeft && drawXLast <= plotRight && leftLast >= lastLabelRight + minGap) {
+				ctx.textAlign = 'right';
+				ctx.fillText(lastLbl, drawXLast, labelY);
+			}
+		}
 	}
 	ctx.restore();
 
@@ -758,17 +803,49 @@ function drawHistoryBarChart(canvas, series, hoverIdx) {
 		}
 	}
 
+	ctx.save();
+	ctx.beginPath();
+	ctx.rect(padL - 2, padT + plotH, plotW + 4, padB);
+	ctx.clip();
 	ctx.fillStyle = textColor;
 	ctx.font = '10px ' + fontMono;
 	ctx.textBaseline = 'top';
-	ctx.textAlign = 'center';
+	var histMinGap = 14;
+	var histPlotLeft = padL;
+	var histPlotRight = padL + plotW;
+	var histLabelY = padT + plotH + 6;
+	var histLastRight = -Infinity;
 	var maxLabels = Math.max(2, Math.floor(plotW / 68));
 	var step = Math.max(1, Math.ceil(list.length / maxLabels));
 	for (var k = 0; k < list.length; k += step) {
 		var lbl = list[k].label || list[k].time || '';
 		if (!lbl && list[k].ts) lbl = utils.fmtTimeClock(list[k].ts * 1000).slice(0, 5);
-		ctx.fillText(String(lbl), padL + slotW * (k + 0.5), padT + plotH + 6);
+		var lblStr = String(lbl || '');
+		if (!lblStr) continue;
+		var cxLbl = padL + slotW * (k + 0.5);
+		var lwHist = ctx.measureText(lblStr).width || 0;
+		var alignHist = 'center';
+		var drawXHist = cxLbl;
+		var leftHist = cxLbl - lwHist / 2;
+		var rightHist = cxLbl + lwHist / 2;
+		if (leftHist < histPlotLeft) {
+			alignHist = 'left';
+			drawXHist = histPlotLeft;
+			leftHist = histPlotLeft;
+			rightHist = histPlotLeft + lwHist;
+		} else if (rightHist > histPlotRight) {
+			alignHist = 'right';
+			drawXHist = histPlotRight;
+			leftHist = histPlotRight - lwHist;
+			rightHist = histPlotRight;
+		}
+		if (leftHist < histPlotLeft || rightHist > histPlotRight) continue;
+		if (leftHist < histLastRight + histMinGap) continue;
+		ctx.textAlign = alignHist;
+		ctx.fillText(lblStr, drawXHist, histLabelY);
+		histLastRight = rightHist;
 	}
+	ctx.restore();
 }
 
 return baseclass.extend({
