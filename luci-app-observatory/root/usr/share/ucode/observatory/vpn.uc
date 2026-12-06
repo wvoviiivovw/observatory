@@ -810,6 +810,7 @@ function get_vpn_data() {
 	let new_prev_devs = {};
 
 	let fw_zones = [];
+	let fw_zones_detail = [];
 	let net_to_zone = {};
 	let fw_cur = uci.cursor();
 	if (fw_cur && fw_cur.load('firewall')) {
@@ -819,6 +820,15 @@ function get_vpn_data() {
 				return;
 			push_unique(fw_zones, zname);
 			let nets = to_str_list(z.network);
+			push(fw_zones_detail, {
+				name: zname,
+				input: trim('' + (z.input || '')),
+				output: trim('' + (z.output || '')),
+				forward: trim('' + (z.forward || '')),
+				masq: parse_bool_val(z.masq, false),
+				mtu_fix: parse_bool_val(z.mtu_fix, false),
+				networks: nets
+			});
 			for (let i = 0; i < length(nets); i++) {
 				if (!exists(net_to_zone, nets[i]))
 					net_to_zone[nets[i]] = zname;
@@ -1062,8 +1072,14 @@ function get_vpn_data() {
 			managed_by_obs: exists(managed_set, name),
 			up: up,
 			disabled: parse_bool_val(s.disabled, false),
+			auto: parse_bool_val(s.auto, !parse_bool_val(s.disabled, false)),
 			uptime: ub ? int(ub.uptime || 0) : 0,
 			addresses: addrs,
+			dns: to_str_list(s.dns),
+			peerdns: parse_bool_val(s.peerdns, false),
+			fwmark: trim('' + (s.fwmark || '')),
+			metric: int(s.metric || 0),
+			nohostroute: parse_bool_val(s.nohostroute, false),
 			mtu: int(s.mtu || 0),
 			listen_port: int(s.listen_port || (live_wg ? live_wg.listen_port : 0) || 0),
 			private_key_set: priv_set,
@@ -1155,8 +1171,14 @@ function get_vpn_data() {
 			managed_by_obs: false,
 			up: true,
 			disabled: false,
+			auto: true,
 			uptime: 0,
 			addresses: get_dev_ips_live(dev),
+			dns: [],
+			peerdns: false,
+			fwmark: '',
+			metric: 0,
+			nohostroute: false,
 			mtu: int(read_trimmed('/sys/class/net/' + dev + '/mtu') || 0),
 			listen_port: live_wg ? live_wg.listen_port : 0,
 			private_key_set: false,
@@ -1187,6 +1209,7 @@ function get_vpn_data() {
 		schema_version: SCHEMA_VERSION,
 		capabilities: caps,
 		firewall_zones: fw_zones,
+		firewall_zones_detail: fw_zones_detail,
 		wan_interfaces: wan_interfaces,
 		interfaces: interfaces
 	};
@@ -1571,6 +1594,8 @@ function vpn_get_job_status(job_id) {
 function normalize_awg_params(awg_in, awg31_in, is_awg31) {
 	let a = (type(awg_in) == 'object') ? awg_in : {};
 	let a31 = (type(awg31_in) == 'object') ? awg31_in : {};
+	let raw_i1 = (a.i1 != null) ? trim('' + a.i1) : '';
+	let eff_i1 = (raw_i1 == '') ? DEFAULT_I1_PROBE : ((lc(raw_i1) == 'none') ? '' : raw_i1);
 	let out = {
 		jc: (a.jc != null && a.jc != '') ? int(a.jc) : 6,
 		jmin: (a.jmin != null && a.jmin != '') ? int(a.jmin) : 10,
@@ -1581,10 +1606,8 @@ function normalize_awg_params(awg_in, awg31_in, is_awg31) {
 		h2: (a.h2 != null && a.h2 != '') ? a.h2 : 2,
 		h3: (a.h3 != null && a.h3 != '') ? a.h3 : 3,
 		h4: (a.h4 != null && a.h4 != '') ? a.h4 : 4,
-		i1: (a.i1 != null) ? trim('' + a.i1) : DEFAULT_I1_PROBE
+		i1: eff_i1
 	};
-	if (lc(out.i1) == 'none')
-		out.i1 = '';
 	for (let k = 2; k <= 5; k++) {
 		let ik = 'i' + k;
 		let iv = (a[ik] != null && trim('' + a[ik]) != '') ? trim('' + a[ik]) : ((a31[ik] != null) ? trim('' + a31[ik]) : '');
@@ -2346,6 +2369,28 @@ function vpn_save_interface(iface_arg) {
 	if (tunlink != '' && (!is_valid_vpn_ifname(tunlink, true) || tunlink == name))
 		return { ok: false, error: 'invalid_tunlink', message: 'Некорректный tunlink: ' + tunlink };
 
+	let dns_list = to_str_list(iface.dns);
+	for (let i = 0; i < length(dns_list); i++) {
+		if (!is_valid_ip(dns_list[i]))
+			return { ok: false, error: 'invalid_dns', message: 'Некорректный DNS IP: ' + dns_list[i] };
+	}
+
+	let fwmark = trim('' + (iface.fwmark || ''));
+	if (fwmark != '' && match(fwmark, /^([0-9]+|0x[0-9a-fA-F]+)$/) == null)
+		return { ok: false, error: 'invalid_fwmark', message: 'Некорректный fwmark (ожидается число или 0xHEX): ' + fwmark };
+
+	let metric = 0;
+	if (iface.metric != null && trim('' + iface.metric) != '') {
+		let ms = trim('' + iface.metric);
+		if (match(ms, /^-?[0-9]+$/) == null)
+			return { ok: false, error: 'invalid_metric', message: 'Метрика должна быть целым числом 0..65535' };
+		metric = int(ms);
+		if (metric < 0 || metric > 65535)
+			return { ok: false, error: 'invalid_metric', message: 'Метрика должна быть в диапазоне 0..65535' };
+	}
+
+	let nohostroute = parse_bool_val(iface.nohostroute, false);
+
 	let disabled = parse_bool_val(iface.disabled, false);
 
 	// Collect existing peer PSKs so edit without re-entering PSK preserves them
@@ -2416,7 +2461,9 @@ function vpn_save_interface(iface_arg) {
 		if (ka < 0 || ka > 65535)
 			return { ok: false, error: 'invalid_keepalive', message: 'Некорректный PersistentKeepalive' };
 
-		let route_aips = (route_mode == 'isolated' || route_mode == 'default') ? '1' : '0';
+		let route_aips = (p.route_allowed_ips != null)
+			? (parse_bool_val(p.route_allowed_ips, false) ? '1' : '0')
+			: ((route_mode == 'isolated' || route_mode == 'default') ? '1' : '0');
 		push(clean_peers, {
 			description: has_no_ctrl_chars('' + (p.description || '')) ? trim('' + (p.description || '')) : '',
 			disabled: parse_bool_val(p.disabled, false),
@@ -2458,12 +2505,30 @@ function vpn_save_interface(iface_arg) {
 	if (tunlink != '') net_cur.set('network', name, 'tunlink', tunlink);
 	else net_cur.delete('network', name, 'tunlink');
 
+	if (length(dns_list) > 0) net_cur.set('network', name, 'dns', dns_list);
+	else net_cur.delete('network', name, 'dns');
+
+	if (iface.peerdns != null && parse_bool_val(iface.peerdns, false))
+		net_cur.set('network', name, 'peerdns', '1');
+	else if (iface.peerdns != null)
+		net_cur.delete('network', name, 'peerdns');
+
+	if (fwmark != '') net_cur.set('network', name, 'fwmark', fwmark);
+	else net_cur.delete('network', name, 'fwmark');
+
+	if (metric > 0) net_cur.set('network', name, 'metric', '' + metric);
+	else net_cur.delete('network', name, 'metric');
+
+	if (nohostroute) net_cur.set('network', name, 'nohostroute', '1');
+	else net_cur.delete('network', name, 'nohostroute');
+
 	if (disabled) {
 		net_cur.set('network', name, 'disabled', '1');
 		net_cur.set('network', name, 'auto', '0');
 	} else {
 		net_cur.delete('network', name, 'disabled');
-		net_cur.set('network', name, 'auto', '1');
+		let auto_val = (iface.auto != null) ? (parse_bool_val(iface.auto, true) ? '1' : '0') : '1';
+		net_cur.set('network', name, 'auto', auto_val);
 	}
 
 	if (route_mode == 'isolated') {
@@ -2752,6 +2817,102 @@ function vpn_control_interface(name, action) {
 	};
 }
 
+function vpn_toggle_peer(name, peer_id, disabled) {
+	let ifname = trim('' + (name || ''));
+	if (!is_valid_vpn_ifname(ifname, true))
+		return { ok: false, error: 'invalid_name', message: 'Некорректное имя интерфейса' };
+
+	let pid = trim('' + (peer_id || ''));
+	if (pid == '' || !has_no_ctrl_chars(pid))
+		return { ok: false, error: 'invalid_peer_id', message: 'Некорректный идентификатор пира' };
+
+	let net_cur = uci.cursor();
+	if (!net_cur || !net_cur.load('network'))
+		return { ok: false, error: 'uci_load_failed', message: 'Не удалось загрузить UCI network: ' + uci_err_msg(net_cur) };
+
+	if (net_cur.get('network', ifname) != 'interface')
+		return { ok: false, error: 'not_found', message: 'Интерфейс ' + ifname + ' не найден в UCI network' };
+
+	let proto = lc(trim('' + (uci_get_safe(net_cur, 'network', ifname, 'proto') || '')));
+	if (!is_vpn_proto(proto))
+		return { ok: false, error: 'not_vpn', message: 'Интерфейс ' + ifname + ' не является VPN' };
+
+	let all_net = null;
+	try { all_net = net_cur.get_all('network'); } catch (e) { all_net = null; }
+	let target_sid = null;
+	let fallback_sid = null;
+	let wg_type = 'wireguard_' + ifname;
+	let awg_type = 'amneziawg_' + ifname;
+
+	if (type(all_net) == 'object') {
+		let sids = keys(all_net);
+		for (let i = 0; i < length(sids); i++) {
+			let sid = sids[i];
+			let s = all_net[sid];
+			if (type(s) != 'object')
+				continue;
+			let st = s['.type'] || '';
+			if (st != wg_type && st != awg_type)
+				continue;
+			let sname = s['.name'] || sid;
+			if (sname == pid || sid == pid) {
+				target_sid = sname;
+				break;
+			}
+			if (fallback_sid == null && s.public_key && trim('' + s.public_key) == pid)
+				fallback_sid = sname;
+		}
+	}
+	if (target_sid == null)
+		target_sid = fallback_sid;
+	if (target_sid == null)
+		return { ok: false, error: 'peer_not_found', message: 'Пир не найден: ' + pid };
+
+	let is_dis = parse_bool_val(disabled, false);
+	if (is_dis)
+		net_cur.set('network', target_sid, 'disabled', '1');
+	else
+		net_cur.delete('network', target_sid, 'disabled');
+
+	if (!net_cur.save('network') || !net_cur.commit('network'))
+		return { ok: false, error: 'uci_commit_failed', message: 'Не удалось сохранить UCI network: ' + uci_err_msg(net_cur) };
+
+	let dev = trim('' + (uci_get_safe(net_cur, 'network', ifname, 'device') || uci_get_safe(net_cur, 'network', ifname, 'ifname') || ifname));
+	let was_up = false;
+	let st_raw = run_cmd('ubus call network.interface.' + sh_single_quote(ifname) + ' status 2>/dev/null');
+	if (st_raw) {
+		let st_j = null;
+		try { st_j = json(trim(st_raw)); } catch (e) { st_j = null; }
+		if (type(st_j) == 'object') {
+			was_up = (st_j.up == true);
+			if (st_j.l3_device || st_j.device)
+				dev = trim('' + (st_j.l3_device || st_j.device));
+		}
+	}
+	if (!was_up && dev != '' && fs.stat('/sys/class/net/' + dev) != null)
+		was_up = true;
+
+	if (fs.access('/etc/init.d/network', 'x'))
+		system(['/etc/init.d/network', 'reload']);
+	else
+		system(['ubus', 'call', 'network', 'reload']);
+
+	if (was_up && fs.access('/sbin/ifup', 'x'))
+		system(['/sbin/ifup', ifname]);
+
+	S.wg_cache_ts = 0;
+	S.router_net_meta_cache.ts = 0;
+	S.last_snapshot_cache.ts = 0;
+
+	return {
+		ok: true,
+		name: ifname,
+		peer_id: target_sid,
+		disabled: is_dis,
+		message: 'Пир ' + target_sid + (is_dis ? ' отключён' : ' включён')
+	};
+}
+
 function vpn_start_job(op_raw, params_raw) {
 	let op = trim('' + (op_raw || ''));
 	if (!is_allowed_job_op(op))
@@ -3033,6 +3194,7 @@ export {
 	vpn_save_interface,
 	vpn_start_job,
 	vpn_test_interface,
+	vpn_toggle_peer,
 	warpscout_create_interface,
 	warpscout_delete_account,
 	warpscout_generate_conf,

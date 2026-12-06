@@ -4,7 +4,7 @@
 var VALID_OBS_RANGES = ['live', '1h', '24h', '7d'];
 var VALID_TOPO_LAYOUTS = ['hier', 'radial', 'flows'];
 var VALID_UI_DENSITIES = ['normal', 'compact', 'dense'];
-var VALID_UI_FONTS = ['inter', 'system', 'mono'];
+var VALID_UI_FONTS = ['inter', 'plex', 'system', 'mono'];
 var VALID_UI_FONT_SIZES = ['sm', 'md', 'lg', 'xl'];
 
 var DEFAULT_STATE = {

@@ -14,7 +14,6 @@
 
 return baseclass.extend({
 	create: function(ctx) {
-		var _logsAutoRefreshAtMs = 0;
 		var _panelLogsTimer = null;
 		var _trubaProbeRetryTimer = null;
 		var _maintMenuOpen = false;
@@ -313,8 +312,17 @@ return baseclass.extend({
 		function updateProxyLogsInPlace() {
 			var subHost = getSubPanelHost();
 			if (!subHost) return;
+			var allRefreshBtn = subHost.querySelector('#sm-panel-logs-refresh-btn');
+			if (allRefreshBtn) allRefreshBtn.disabled = !!(ctx.trubaPanelLogsInFlight || ctx.proxyLogsInFlight);
 			var panel = subHost.querySelector('#sm-proxy-logs-panel');
 			if (!panel) return;
+			var coreRefreshBtn = panel.querySelector('#sm-proxy-logs-refresh-btn');
+			if (coreRefreshBtn) {
+				coreRefreshBtn.disabled = !!ctx.state.proxyLogsLoading;
+				coreRefreshBtn.replaceChildren.apply(coreRefreshBtn, ctx.state.proxyLogsLoading
+					? [icons.svg('spinner', { class: 'obs-inline-icon obs-icon-spin' }), 'Загрузка...']
+					: [icons.svg('refresh', { class: 'obs-inline-icon' }), 'Обновить']);
+			}
 			var logBox = panel.querySelector('#sm-proxy-log-box');
 			if (!logBox) return;
 
@@ -322,7 +330,10 @@ return baseclass.extend({
 			var d = state.proxyLogsData || null;
 			var countBadge = panel.querySelector('#sm-proxy-logs-count');
 			var srcBadge = panel.querySelector('#sm-proxy-logs-src');
-			if (srcBadge && d && d.source) srcBadge.textContent = formatProxyLogSourceLabel(d.source);
+			if (srcBadge) {
+				srcBadge.className = 'obs-pill ' + (d && d.ok === false ? 'crit' : (d && d.source ? 'ok' : 'dim'));
+				srcBadge.textContent = formatProxyLogSourceLabel(d && d.source);
+			}
 
 			var prevScroll = logBox.scrollTop || Number(state.proxyLogsScrollTop) || 0;
 			logBox.innerHTML = '';
@@ -379,26 +390,28 @@ return baseclass.extend({
 
 		function fetchProxyLogs(force) {
 			if (!isClashMonitoringEnabled()) return Promise.resolve(ctx.state.proxyLogsData);
-			if (ctx.proxyLogsInFlight && !force) return;
+			if (ctx.proxyLogsInFlight && !force) return Promise.resolve(ctx.state.proxyLogsData);
 			ctx.proxyLogsInFlight = true;
 			ctx.state.proxyLogsLoading = true;
 			var lvl = ctx.state.proxyLogsLevel || 'info';
-			if (ctx.state.activeTab === 'proxy' && getProxySubTab() === 'settings' && !ctx.state.proxyLogsData)
+			if (ctx.state.activeTab === 'proxy' && getProxySubTab() === 'logs')
 				updateProxyLogsInPlace();
-			api.callGetProxyLogs(lvl, 150).then(function(res) {
+			return api.callGetProxyLogs(lvl, 150).then(function(res) {
 				ctx.proxyLogsInFlight = false;
 				ctx.state.proxyLogsLoading = false;
-				if (!ctx.root.isConnected) return;
+				if (!ctx.root.isConnected) return ctx.state.proxyLogsData;
 				ctx.state.proxyLogsData = res || { ok: false, source: '', level: lvl, lines: [], error: 'Пустой ответ' };
-				if (ctx.state.activeTab === 'proxy' && getProxySubTab() === 'settings')
+				if (ctx.state.activeTab === 'proxy' && getProxySubTab() === 'logs')
 					updateProxyLogsInPlace();
+				return ctx.state.proxyLogsData;
 			}).catch(function(err) {
 				ctx.proxyLogsInFlight = false;
 				ctx.state.proxyLogsLoading = false;
-				if (!ctx.root.isConnected) return;
+				if (!ctx.root.isConnected) return ctx.state.proxyLogsData;
 				ctx.state.proxyLogsData = { ok: false, source: '', level: lvl, lines: [], error: err ? err.message : 'Ошибка загрузки логов' };
-				if (ctx.state.activeTab === 'proxy' && getProxySubTab() === 'settings')
+				if (ctx.state.activeTab === 'proxy' && getProxySubTab() === 'logs')
 					updateProxyLogsInPlace();
+				return ctx.state.proxyLogsData;
 			});
 		}
 
@@ -467,7 +480,7 @@ return baseclass.extend({
 			if (!ctx.state.trubaPanelLogsData) ctx.state.trubaPanelLogsLoading = true;
 			if (ctx.state.activeTab === 'proxy' && getProxySubTab() === 'logs')
 				updatePanelLogsInPlace();
-			return truba_api.getPanelLogs(200, true).then(function(res) {
+			return truba_api.getPanelLogs(200, false).then(function(res) {
 				ctx.trubaPanelLogsInFlight = false;
 				ctx.state.trubaPanelLogsLoading = false;
 				if (!ctx.root.isConnected) return res;
@@ -510,6 +523,7 @@ return baseclass.extend({
 					return;
 				}
 				fetchPanelLogs(false);
+				if (!ctx.state.proxyLogsPaused) fetchProxyLogs(false);
 			}, 3000);
 		}
 
@@ -654,7 +668,8 @@ return baseclass.extend({
 			runProxyAction: runProxyAction,
 			openPanelLogs: openPanelLogs,
 			notifyActionError: notifyActionError,
-			fetchPanelLogs: fetchPanelLogs
+			fetchPanelLogs: fetchPanelLogs,
+			copyProxyLogs: copyProxyLogs
 		};
 
 		function getSubTabDefs() {
@@ -824,6 +839,23 @@ return baseclass.extend({
 						} else if (canBackgroundRenderSubPanel({ allowInteractive: !hadConfig })) {
 							ctx.state._proxySubpanelRenderDeferred = false;
 							renderSubTabPanel();
+						}
+					} else if (curSub === 'logs') {
+						if (!hadConfig) {
+							renderSubTabPanel();
+						} else if (ctx.state.trubaConfig && ctx.state.trubaConfig.global && !ctx.state.trubaCoreLogLevelDirty) {
+							var syncedLvl = String(ctx.state.trubaConfig.global.log_level || 'warn').toLowerCase();
+							ctx.state.trubaCoreLogLevelDraft = syncedLvl;
+							var logsHost = getSubPanelHost();
+							var lvlSel = logsHost && logsHost.querySelector('#sm-proxy-core-log-level');
+							if (lvlSel && document.activeElement !== lvlSel) {
+								lvlSel.value = syncedLvl;
+								var lvlTag = logsHost.querySelector('#sm-proxy-core-log-level-status');
+								if (lvlTag) {
+									lvlTag.className = 'xui-tag muted';
+									lvlTag.textContent = 'Применено: ' + syncedLvl;
+								}
+							}
 						}
 					}
 				}
@@ -1051,21 +1083,6 @@ return baseclass.extend({
 					: (Array.isArray(data.panel_logs) ? data.panel_logs
 						: (Array.isArray(data.items) ? data.items : [])));
 			var entries = rawLogs.map(normalizePanelLogEntry);
-
-			var rawEngine = data.engine_logs;
-			var engineLines = [];
-			if (Array.isArray(rawEngine)) {
-				engineLines = rawEngine.map(function(line) {
-					if (typeof line === 'string') return line;
-					if (line && typeof line === 'object') {
-						return [line.ts || line.time || '', line.level || '', line.message || line.msg || JSON.stringify(line)].filter(Boolean).join(' ');
-					}
-					return String(line == null ? '' : line);
-				}).filter(Boolean);
-			} else if (typeof rawEngine === 'string' && rawEngine.trim()) {
-				engineLines = rawEngine.split(/\r?\n/).filter(Boolean);
-			}
-
 			var lvlFilter = String(state.trubaPanelLogsLevel || 'all').toLowerCase();
 			var q = String(state.trubaPanelLogsSearch || '').trim().toLowerCase();
 			var viewMode = state.trubaPanelLogsView || 'both';
@@ -1076,23 +1093,33 @@ return baseclass.extend({
 				return [e.ts, e.level, e.op, e.message, e.detail].join(' ').toLowerCase().indexOf(q) >= 0;
 			});
 
-			var filteredEngine = engineLines.filter(function(line) {
-				var low = String(line || '').toLowerCase();
-				if (lvlFilter === 'err' && low.indexOf('err') < 0 && low.indexOf('fatal') < 0 && low.indexOf('fail') < 0) return false;
-				if (lvlFilter === 'warn' && low.indexOf('warn') < 0 && low.indexOf('err') < 0) return false;
-				if (!q) return true;
-				return low.indexOf(q) >= 0;
-			});
-
 			return {
 				entries: entries,
-				engineLines: engineLines,
 				lvlFilter: lvlFilter,
 				q: q,
 				viewMode: viewMode,
-				filteredEntries: filteredEntries,
-				filteredEngine: filteredEngine
+				filteredEntries: filteredEntries
 			};
+		}
+
+		function getFilteredProxyLogLines() {
+			var data = ctx.state.proxyLogsData || {};
+			var lines = Array.isArray(data.lines) ? data.lines : [];
+			var q = String(ctx.state.proxyLogsSearch || '').trim().toLowerCase();
+			if (!q) return lines;
+			return lines.filter(function(line) {
+				return line && [line.ts, line.level, line.payload].join(' ').toLowerCase().indexOf(q) >= 0;
+			});
+		}
+
+		function formatProxyLogLines(lines) {
+			return lines.map(function(line) {
+				return '[' + (line.ts || '—') + '] [' + String(line.level || 'info').toUpperCase() + '] ' + String(line.payload || '');
+			}).join('\n');
+		}
+
+		function copyProxyLogs() {
+			copyLogsToClipboard(formatProxyLogLines(getFilteredProxyLogLines()), 'Логи ядра');
 		}
 
 		function buildPanelLogsListNode(st) {
@@ -1148,29 +1175,6 @@ return baseclass.extend({
 			}, rows);
 		}
 
-		function buildEngineLogsBoxNode(st) {
-			var state = ctx.state;
-			if (state.trubaPanelLogsLoading && !st.engineLines.length) {
-				return E('div', { 'class': 'xui-empty' }, 'Загрузка логов ядра (sing-box / logread)...');
-			}
-			if (!st.filteredEngine.length) {
-				return E('div', { 'class': 'xui-empty' }, st.engineLines.length
-					? 'Нет строк лога ядра, соответствующих фильтру.'
-					: 'Логи ядра (sing-box / logread) пока пусты.');
-			}
-			return E('div', {
-				'id': 'sm-engine-logs-box',
-				'class': 'obs-px-log-box obs-mono',
-				'style': 'max-height:380px;overflow:auto;padding:10px;border:1px solid var(--obs-line);border-radius:8px;background:var(--obs-bg0);font-size:var(--xui-text-xs);line-height:1.5;'
-			}, st.filteredEngine.map(function(line) {
-				var low = String(line || '').toLowerCase();
-				var lineStyle = (low.indexOf('error') >= 0 || low.indexOf('fatal') >= 0 || low.indexOf('fail') >= 0)
-					? 'color:var(--obs-red);'
-					: (low.indexOf('warn') >= 0 ? 'color:var(--obs-amber);' : 'color:var(--obs-text2);');
-				return E('div', { 'style': lineStyle + 'white-space:pre-wrap;word-break:break-word;' }, line);
-			}));
-		}
-
 		function updatePanelLogsInPlace() {
 			var subHost = getSubPanelHost();
 			if (!subHost) return;
@@ -1196,7 +1200,7 @@ return baseclass.extend({
 
 			var refreshBtn = panelRoot.querySelector('#sm-panel-logs-refresh-btn');
 			if (refreshBtn) {
-				refreshBtn.disabled = !!ctx.trubaPanelLogsInFlight;
+				refreshBtn.disabled = !!(ctx.trubaPanelLogsInFlight || ctx.proxyLogsInFlight);
 			}
 
 			var panelBody = panelRoot.querySelector('#sm-panel-logs-body');
@@ -1213,19 +1217,6 @@ return baseclass.extend({
 			var panelCount = panelRoot.querySelector('#sm-panel-logs-count');
 			if (panelCount) panelCount.textContent = st.filteredEntries.length + ' / ' + st.entries.length;
 
-			var engBody = panelRoot.querySelector('#sm-engine-logs-body');
-			if (engBody) {
-				var prevEng = engBody.querySelector('#sm-engine-logs-box');
-				var prevEngScroll = prevEng ? prevEng.scrollTop : null;
-				engBody.innerHTML = '';
-				engBody.appendChild(buildEngineLogsBoxNode(st));
-				if (prevEngScroll != null) {
-					var nextEng = engBody.querySelector('#sm-engine-logs-box');
-					if (nextEng) nextEng.scrollTop = prevEngScroll;
-				}
-			}
-			var engCount = panelRoot.querySelector('#sm-engine-logs-count');
-			if (engCount) engCount.textContent = st.filteredEngine.length + ' / ' + st.engineLines.length;
 		}
 
 		function buildPanelLogsTabEl() {
@@ -1246,6 +1237,8 @@ return baseclass.extend({
 
 			if (!state.trubaPanelLogsData && !ctx.trubaPanelLogsInFlight)
 				fetchPanelLogs(false);
+			if (!state.proxyLogsData && !ctx.proxyLogsInFlight)
+				fetchProxyLogs(false);
 
 			var st = getFilteredPanelLogsState();
 			var lvlFilter = st.lvlFilter;
@@ -1268,7 +1261,10 @@ return baseclass.extend({
 				}, v.label);
 			}));
 
-			var lvlChips = E('div', { 'class': 'obs-px-filter-chips' }, [
+			var lvlChips = E('div', {
+				'class': 'obs-px-filter-chips',
+				'style': viewMode === 'engine' ? 'display:none;' : null
+			}, [E('span', { 'class': 'obs-label' }, 'Уровень панели:')].concat([
 				{ id: 'all', label: 'Все' },
 				{ id: 'ok', label: 'OK' },
 				{ id: 'info', label: 'INFO' },
@@ -1290,15 +1286,16 @@ return baseclass.extend({
 						updatePanelLogsInPlace();
 					}
 				}, lv.label);
-			}));
+			})));
 
 			var searchIn = E('input', {
 				'id': 'sm-truba-panel-logs-search',
 				'data-focus-key': 'truba-panel-logs-search',
 				'type': 'search',
 				'class': 'xui-inp obs-inp',
-				'style': 'width:240px;max-width:100%;',
-				'placeholder': 'Поиск: compile, tun, nft, error...',
+				'aria-label': 'Поиск по логам панели',
+				'style': 'width:240px;max-width:100%;' + (viewMode === 'engine' ? 'display:none;' : ''),
+				'placeholder': 'Поиск по панели: compile, nft, error...',
 				'value': state.trubaPanelLogsSearch || ''
 			});
 			searchIn.addEventListener('input', function() {
@@ -1323,9 +1320,12 @@ return baseclass.extend({
 				'id': 'sm-panel-logs-refresh-btn',
 				'type': 'button',
 				'class': 'xui-btn sm',
-				'disabled': ctx.trubaPanelLogsInFlight ? 'disabled' : null,
-				'click': function() { fetchPanelLogs(true); }
-			}, [icons.svg('refresh', { size: 13, class: 'obs-inline-icon' }), 'Обновить']);
+				'disabled': (ctx.trubaPanelLogsInFlight || ctx.proxyLogsInFlight) ? 'disabled' : null,
+				'click': function() {
+					fetchPanelLogs(true);
+					fetchProxyLogs(true);
+				}
+			}, [icons.svg('refresh', { size: 13, class: 'obs-inline-icon' }), 'Обновить всё']);
 
 			var copyBtn = E('button', {
 				'type': 'button',
@@ -1339,13 +1339,14 @@ return baseclass.extend({
 							parts.push('[' + (e.rawTs || e.ts || '—') + '] [' + e.level + '] [' + e.op + '] ' + e.message + (e.detail ? ('\n' + e.detail) : ''));
 						});
 					}
-					if (cur.viewMode !== 'panel' && cur.filteredEngine.length) {
-						parts.push('=== ЛОГИ ЯДРА (sing-box / logread) ===');
-						parts.push(cur.filteredEngine.join('\n'));
+					var coreLines = getFilteredProxyLogLines();
+					if (cur.viewMode !== 'panel' && coreLines.length) {
+						parts.push('=== ЛОГИ ЯДРА (sing-box / Clash API / logread) ===');
+						parts.push(formatProxyLogLines(coreLines));
 					}
 					copyLogsToClipboard(parts.join('\n'), 'Логи');
 				}
-			}, [icons.svg('copy', { size: 13, class: 'obs-inline-icon' }), 'Копировать']);
+			}, [icons.svg('copy', { size: 13, class: 'obs-inline-icon' }), 'Копировать видимые']);
 
 			function doClearPanelLogs() {
 				if (typeof truba_api.clearPanelLogs !== 'function') return;
@@ -1366,8 +1367,8 @@ return baseclass.extend({
 
 			var clearBtn = ctx.renderConfirmBtn ? ctx.renderConfirmBtn({
 				key: 'truba_clear_panel_logs',
-				label: 'Очистить',
-				promptText: 'Очистить логи панели?',
+				label: 'Очистить панель',
+				promptText: 'Очистить логи панели? Логи ядра не будут изменены.',
 				btnClass: 'xui-btn sm danger',
 				onConfirm: doClearPanelLogs
 			}) : E('button', {
@@ -1375,6 +1376,103 @@ return baseclass.extend({
 				'class': 'xui-btn sm danger',
 				'click': doClearPanelLogs
 			}, [icons.svg('trash', { size: 13, class: 'obs-inline-icon' }), 'Очистить']);
+
+			var globalConfig = (state.trubaConfig && state.trubaConfig.global) || null;
+			var configuredLogLevel = String((globalConfig && globalConfig.log_level) || 'warn').toLowerCase();
+			if (globalConfig && !state.trubaCoreLogLevelDirty)
+				state.trubaCoreLogLevelDraft = configuredLogLevel;
+			var selectLogLevel = globalConfig ? (state.trubaCoreLogLevelDraft || configuredLogLevel) : configuredLogLevel;
+			var coreLogLevelStatus = E('span', { 'id': 'sm-proxy-core-log-level-status', 'class': 'xui-tag muted' }, '');
+			var coreLogLevelSelect = E('select', {
+				'id': 'sm-proxy-core-log-level',
+				'data-focus-key': 'proxy-core-log-level',
+				'class': 'xui-select obs-inp',
+				'aria-label': 'Уровень логирования ядра sing-box',
+				'disabled': globalConfig ? null : 'disabled'
+			}, [
+				{ value: 'trace', label: 'trace — максимальная детализация' },
+				{ value: 'debug', label: 'debug' },
+				{ value: 'info', label: 'info' },
+				{ value: 'warn', label: 'warn — рекомендуется' },
+				{ value: 'error', label: 'error' },
+				{ value: 'fatal', label: 'fatal' },
+				{ value: 'panic', label: 'panic' }
+			].map(function(opt) {
+				return E('option', {
+					'value': opt.value,
+					'selected': selectLogLevel === opt.value ? 'selected' : null
+				}, opt.label);
+			}));
+			var coreLogLevelApplyBtn = E('button', {
+				'id': 'sm-proxy-core-log-level-apply',
+				'type': 'button',
+				'class': 'xui-btn sm primary',
+				'click': function() {
+					if (state.trubaCoreLogLevelSaving || state.trubaActionBusy || !state.trubaCoreLogLevelDirty) return;
+					state.trubaCoreLogLevelSaving = true;
+					syncCoreLogLevelControls();
+					truba_api.saveGlobal({ log_level: state.trubaCoreLogLevelDraft }).then(function(saveRes) {
+						if (!saveRes || saveRes.ok !== true)
+							throw new Error((saveRes && (saveRes.error || saveRes.message)) || 'Некорректный ответ saveGlobal');
+						return runProxyAction('apply', {
+							btnEl: coreLogLevelApplyBtn,
+							successMessage: 'Уровень логирования ядра сохранён и применён',
+							errorPrefix: 'Ошибка применения уровня логирования ядра'
+						});
+					}).then(function(res) {
+						if (res && res.ok === true) {
+							configuredLogLevel = state.trubaCoreLogLevelDraft;
+							state.trubaCoreLogLevelDirty = false;
+							if (state.trubaConfig && state.trubaConfig.global)
+								state.trubaConfig.global.log_level = configuredLogLevel;
+							fetchTrubaConfig(true);
+						}
+						state.trubaCoreLogLevelSaving = false;
+						setActionBtnBusy(coreLogLevelApplyBtn, false);
+						syncCoreLogLevelControls();
+						fetchPanelLogs(true);
+						fetchProxyLogs(true);
+					}).catch(function(err) {
+						state.trubaCoreLogLevelSaving = false;
+						setActionBtnBusy(coreLogLevelApplyBtn, false);
+						syncCoreLogLevelControls();
+						notifyActionError('Ошибка сохранения уровня логирования ядра', (err && err.message) || String(err));
+					});
+				}
+			}, [icons.svg('check', { size: 13, class: 'obs-inline-icon' }), 'Сохранить и применить']);
+
+			function syncCoreLogLevelControls() {
+				var dirty = !!state.trubaCoreLogLevelDirty;
+				var busy = !!state.trubaCoreLogLevelSaving || !!state.trubaActionBusy;
+				var displayVal = globalConfig ? (state.trubaCoreLogLevelDraft || configuredLogLevel) : configuredLogLevel;
+				coreLogLevelSelect.disabled = !globalConfig || busy;
+				if (coreLogLevelSelect.value !== displayVal)
+					coreLogLevelSelect.value = displayVal;
+				coreLogLevelApplyBtn.disabled = !globalConfig || !dirty || busy;
+				coreLogLevelStatus.className = 'xui-tag ' + (dirty ? 'warn' : 'muted');
+				coreLogLevelStatus.textContent = dirty ? 'Не применено' : ('Применено: ' + configuredLogLevel);
+			}
+
+			coreLogLevelSelect.addEventListener('change', function() {
+				state.trubaCoreLogLevelDraft = coreLogLevelSelect.value;
+				state.trubaCoreLogLevelDirty = state.trubaCoreLogLevelDraft !== configuredLogLevel;
+				syncCoreLogLevelControls();
+			});
+			syncCoreLogLevelControls();
+
+			var coreLogSettingsCard = E('section', { 'class': 'xui-card obs-proxy-core-log-settings' }, [
+				E('div', { 'class': 'xui-card-body' }, [
+					E('div', { 'class': 'xui-toolbar' }, [
+						E('div', { 'class': 'xui-toolbar-left' }, [
+							E('label', { 'for': 'sm-proxy-core-log-level' }, 'Уровень логирования ядра (log_level)'),
+							coreLogLevelSelect,
+							coreLogLevelStatus
+						]),
+						E('div', { 'class': 'xui-toolbar-right' }, [coreLogLevelApplyBtn])
+					]),
+					E('div', { 'class': 'sm-caption' }, 'Настройка определяет, какие события sing-box записывает в журнал. Фильтр «Уровень ядра» ниже влияет только на отображение уже полученных записей.')
+				])
+			]);
 
 			var panelNodes = [];
 			panelNodes.push(E('div', { 'class': 'xui-card', 'style': 'padding:12px;' }, [
@@ -1411,25 +1509,8 @@ return baseclass.extend({
 			}
 
 			if (viewMode === 'both' || viewMode === 'engine') {
-				panelNodes.push(E('section', { 'class': 'xui-card' }, [
-					E('div', { 'class': 'xui-card-head' }, [
-						E('div', { 'class': 'xui-toolbar-left' }, [
-							E('span', {}, 'Логи ядра (sing-box / logread)'),
-							E('span', { 'id': 'sm-engine-logs-count', 'class': 'xui-tag count' }, st.filteredEngine.length + ' / ' + st.engineLines.length)
-						]),
-						E('div', { 'class': 'xui-toolbar-right' }, [
-							E('button', {
-								'type': 'button',
-								'class': 'xui-btn sm ghost',
-								'click': function() {
-									var cur = getFilteredPanelLogsState();
-									copyLogsToClipboard(cur.filteredEngine.join('\n'), 'Логи ядра');
-								}
-							}, [icons.svg('copy', { size: 12, class: 'obs-inline-icon' }), 'Копировать логи ядра'])
-						])
-					]),
-					E('div', { 'id': 'sm-engine-logs-body', 'class': 'xui-card-body' }, [buildEngineLogsBoxNode(st)])
-				]));
+				panelNodes.push(coreLogSettingsCard);
+				panelNodes.push(proxy_panels.buildProxyLogsPanel(ctx, panelHelpers));
 			}
 
 			return E('div', {
@@ -1453,7 +1534,7 @@ return baseclass.extend({
 			var selStart = (activeEl && typeof activeEl.selectionStart === 'number') ? activeEl.selectionStart : null;
 			var selEnd = (activeEl && typeof activeEl.selectionEnd === 'number') ? activeEl.selectionEnd : null;
 			var prevPanelLogsScroll = subHost.querySelector('#sm-panel-logs-list') ? subHost.querySelector('#sm-panel-logs-list').scrollTop : null;
-			var prevEngineLogsScroll = subHost.querySelector('#sm-engine-logs-box') ? subHost.querySelector('#sm-engine-logs-box').scrollTop : null;
+			var prevProxyLogsScroll = subHost.querySelector('#sm-proxy-log-box') ? subHost.querySelector('#sm-proxy-log-box').scrollTop : null;
 
 			var subTab = getProxySubTab();
 			subHost.innerHTML = '';
@@ -1487,9 +1568,9 @@ return baseclass.extend({
 				var nextPanelList = subHost.querySelector('#sm-panel-logs-list');
 				if (nextPanelList) nextPanelList.scrollTop = prevPanelLogsScroll;
 			}
-			if (prevEngineLogsScroll != null) {
-				var nextEngBox = subHost.querySelector('#sm-engine-logs-box');
-				if (nextEngBox) nextEngBox.scrollTop = prevEngineLogsScroll;
+			if (prevProxyLogsScroll != null) {
+				var nextProxyLogBox = subHost.querySelector('#sm-proxy-log-box');
+				if (nextProxyLogBox) nextProxyLogBox.scrollTop = prevProxyLogsScroll;
 			}
 
 			var restored = activeId ? subHost.querySelector('#' + activeId) : null;
@@ -1545,10 +1626,10 @@ return baseclass.extend({
 				return;
 			}
 			if (ctx.syncChartAnimLoop) ctx.syncChartAnimLoop();
-			if (ctx.state.proxySubTab === 'settings' && !ctx.state.proxyLogsData && !ctx.state.proxyLogsLoading)
-				fetchProxyLogs(false);
 			if (ctx.state.proxySubTab === 'logs' && ctx.state.trubaAvailable && !ctx.state.trubaPanelLogsData && !ctx.trubaPanelLogsInFlight)
 				fetchPanelLogs(false);
+			if (ctx.state.proxySubTab === 'logs' && !ctx.state.proxyLogsData && !ctx.proxyLogsInFlight)
+				fetchProxyLogs(false);
 			if (ctx.state.trubaAvailable && ctx.state.proxySubTab !== 'overview' && !ctx.state.trubaConfig && !ctx.state.trubaConfigLoading)
 				fetchTrubaConfig(false);
 			renderSubTabPanel(rootNode);
@@ -3679,18 +3760,6 @@ return baseclass.extend({
 			syncSubTabsVisibility(proxyRoot, data);
 
 			var curSubTab = getProxySubTab();
-			if (curSubTab === 'settings' && !ctx.state.proxyLogsPaused && !ctx.proxyLogsInFlight) {
-				var maintBody = proxyRoot.querySelector('#sm-settings-maintenance');
-				var logBoxEl = proxyRoot.querySelector('#sm-proxy-log-box');
-				if (logBoxEl && (!maintBody || !maintBody.hidden)) {
-					var nowMs = Date.now();
-					if ((nowMs - _logsAutoRefreshAtMs) >= 4000) {
-						_logsAutoRefreshAtMs = nowMs;
-						fetchProxyLogs(true);
-					}
-				}
-			}
-
 			if (curSubTab !== 'overview') {
 				return;
 			}

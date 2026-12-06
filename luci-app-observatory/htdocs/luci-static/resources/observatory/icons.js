@@ -153,6 +153,30 @@ var ICON_NODES = {
 		['circle', { cx: 12, cy: 12, r: 5 }],
 		['circle', { cx: 12, cy: 12, r: 1 }],
 		['path', { d: 'M12 12 19 5M12 3v2M3 12h2' }]
+	],
+	clock: [
+		['circle', { cx: 12, cy: 12, r: 10 }],
+		['polyline', { points: '12 6 12 12 16 14' }]
+	],
+	terminal: [
+		['polyline', { points: '4 17 10 11 4 5' }],
+		['line', { x1: 12, y1: 19, x2: 20, y2: 19 }]
+	],
+	layers: [
+		['polygon', { points: '12 2 2 7 12 12 22 7 12 2' }],
+		['polyline', { points: '2 17 12 22 22 17' }],
+		['polyline', { points: '2 12 12 17 22 12' }]
+	],
+	user: [
+		['path', { d: 'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2' }],
+		['circle', { cx: 12, cy: 7, r: 4 }]
+	],
+	fileText: [
+		['path', { d: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z' }],
+		['polyline', { points: '14 2 14 8 20 8' }],
+		['line', { x1: 16, y1: 13, x2: 8, y2: 13 }],
+		['line', { x1: 16, y1: 17, x2: 8, y2: 17 }],
+		['polyline', { points: '10 9 9 9 8 9' }]
 	]
 };
 

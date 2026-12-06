@@ -11,9 +11,9 @@ import { build_clash_status, build_proxy_data, close_proxy_conns, curl_clash_api
 import { build_dns_payload, is_dns_logging_enabled, parse_dns_logs } from 'observatory.dns';
 import { get_clients, get_local_sockets, parse_conntrack } from 'observatory.clients_conntrack';
 import { build_topology_payload, build_uplink_health, get_router_info, read_kernel_net_health, read_system_incidents, record_state_incidents, run_outage_triage } from 'observatory.health_triage';
-import { get_system_packages, install_system_packages } from 'observatory.pkg_manager';
+import { get_system_packages, install_system_packages, remove_system_packages } from 'observatory.pkg_manager';
 import { get_firewall_data, get_firewall_drop_totals, save_firewall_zone, toggle_firewall_forwarding, toggle_firewall_rule } from 'observatory.firewall';
-import { get_vpn_data, vpn_cancel_job, vpn_control_interface, vpn_delete_interface, vpn_export_conf, vpn_gen_keypair, vpn_get_job_status, vpn_parse_conf, vpn_save_interface, vpn_start_job, vpn_test_interface, warpscout_create_interface, warpscout_delete_account, warpscout_generate_conf, warpscout_status } from 'observatory.vpn';
+import { get_vpn_data, vpn_cancel_job, vpn_control_interface, vpn_delete_interface, vpn_export_conf, vpn_gen_keypair, vpn_get_job_status, vpn_parse_conf, vpn_save_interface, vpn_start_job, vpn_test_interface, vpn_toggle_peer, warpscout_create_interface, warpscout_delete_account, warpscout_generate_conf, warpscout_status } from 'observatory.vpn';
 
 function extract_http_url_host(url) {
 	if (type(url) != 'string')
@@ -1649,6 +1649,16 @@ const methods = {
 		}
 	},
 
+	removeSystemPackages: {
+		args: {
+			packages: []
+		},
+		call: function(req) {
+			let a = req.args || {};
+			return remove_system_packages(a.packages);
+		}
+	},
+
 	getFirewallData: {
 		call: function() {
 			return get_firewall_data();
@@ -1812,6 +1822,18 @@ const methods = {
 		call: function(req) {
 			let a = req.args || {};
 			return vpn_control_interface(a.name, a.action);
+		}
+	},
+
+	vpnTogglePeer: {
+		args: {
+			name: '',
+			peer_id: '',
+			disabled: false
+		},
+		call: function(req) {
+			let a = req.args || {};
+			return vpn_toggle_peer(a.name, a.peer_id, a.disabled);
 		}
 	},
 

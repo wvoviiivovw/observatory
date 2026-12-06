@@ -1447,7 +1447,7 @@ void test_v2_http_and_ws_alerts() {
         "Connection: close\r\n\r\n");
     assert(h_clr.find("200 OK") != std::string::npos);
 
-    // 3b) /api/rpc whitelist & auth checks for getFirewallData / toggleFirewallRule
+    // 3b) /api/rpc whitelist & auth checks for firewall and package methods
     {
         auto rpc_post = [&](const std::string& body, bool with_auth) {
             std::string req = "POST /api/rpc HTTP/1.1\r\nHost: 127.0.0.1\r\n";
@@ -1476,6 +1476,14 @@ void test_v2_http_and_ws_alerts() {
         assert(r_fw_toggle.find("400 Bad Request") == std::string::npos);
         assert(r_fw_toggle.find("invalid_rpc_method") == std::string::npos);
         assert(r_fw_toggle.find("401 Unauthorized") == std::string::npos);
+
+        std::string r_unauth_remove = rpc_post(R"({"method":"removeSystemPackages","params":{"packages":["tc-tiny"]}})", false);
+        assert(r_unauth_remove.find("401 Unauthorized") != std::string::npos);
+
+        std::string r_remove = rpc_post(R"({"method":"removeSystemPackages","params":{"packages":["tc-tiny"]}})", true);
+        assert(r_remove.find("400 Bad Request") == std::string::npos);
+        assert(r_remove.find("invalid_rpc_method") == std::string::npos);
+        assert(r_remove.find("401 Unauthorized") == std::string::npos);
     }
 
     // 4) WS subscribe(["alerts"]) delivers WS_CH_ALERTS while filtering WS_CH_FAST

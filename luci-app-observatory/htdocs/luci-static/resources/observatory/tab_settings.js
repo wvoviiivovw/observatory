@@ -34,27 +34,23 @@ return baseclass.extend({
 			var on = !!checked;
 			btn._smChecked = on;
 			btn.setAttribute('aria-pressed', on ? 'true' : 'false');
-			var lblEl = btn.querySelector('.lbl');
-			if (lblEl) {
-				lblEl.textContent = on ? (onLabel || 'Вкл') : (offLabel || 'Выкл');
-			}
+			btn.setAttribute('aria-label', on ? (onLabel || 'Вкл') : (offLabel || 'Выкл'));
 		}
 
 		function makeSwitchBtn(opts) {
 			opts = opts || {};
 			var onLabel = opts.onLabel || 'Вкл';
 			var offLabel = opts.offLabel || 'Выкл';
-			var lblEl = E('span', { 'class': 'lbl' }, opts.checked ? onLabel : offLabel);
 			var attrs = {
 				'type': 'button',
-				'class': 'obs-set-switch',
-				'aria-pressed': opts.checked ? 'true' : 'false'
+				'class': 'obs-set-switch obs-set-switch-compact',
+				'aria-pressed': opts.checked ? 'true' : 'false',
+				'aria-label': opts.checked ? onLabel : offLabel
 			};
 			if (opts.id) attrs.id = opts.id;
 			if (opts.title) attrs.title = opts.title;
 			var btn = E('button', attrs, [
-				E('span', { 'class': 'track', 'aria-hidden': 'true' }),
-				lblEl
+				E('span', { 'class': 'track', 'aria-hidden': 'true' })
 			]);
 			btn._smChecked = !!opts.checked;
 			btn._smOnLabel = onLabel;
@@ -751,8 +747,9 @@ return baseclass.extend({
 				? styles.FONTS
 				: [
 					{ id: 'inter', name: 'Inter (стандарт)' },
+					{ id: 'plex', name: 'IBM Plex Sans' },
 					{ id: 'system', name: 'Системный (OS)' },
-					{ id: 'mono', name: 'JetBrains Mono' }
+					{ id: 'mono', name: 'IBM Plex Mono' }
 				];
 			var fontSegEl = E('div', { 'id': 'sm-set-font-seg', 'class': 'obs-density-seg', 'role': 'group', 'aria-label': 'Шрифт интерфейса' }, fontList.map(function(f) {
 				return E('button', {
@@ -816,7 +813,7 @@ return baseclass.extend({
 				),
 				makeSettingRow(
 					'Шрифт интерфейса',
-					'Выбор гарнитуры для основного текста интерфейса (технические поля, IP и порты остаются в моноширинном начертании).',
+					'Выбор гарнитуры для основного текста интерфейса — Inter, IBM Plex Sans, системный шрифт ОС или IBM Plex Mono (технические поля, IP и порты всегда отображаются в IBM Plex Mono).',
 					fontSegEl
 				),
 				makeSettingRow(
@@ -1225,7 +1222,8 @@ return baseclass.extend({
 			function renderPackagesPanelInner() {
 				var data = ctx.state.sysPackagesData;
 				var isLoading = !!ctx.state.sysPackagesLoading;
-				var isInstalling = !!ctx.state.sysPackagesInstalling;
+				var operation = ctx.state.sysPackagesOperation || null;
+				var isOperating = !!operation;
 				var pkgMgr = (data && data.pkg_manager) ? String(data.pkg_manager) : '';
 				var kver = (data && data.kver) ? String(data.kver) : '';
 				var flashFreeKb = (data && data.flash_free_kb != null) ? Number(data.flash_free_kb) : 0;
@@ -1241,19 +1239,12 @@ return baseclass.extend({
 				var refreshBtn = E('button', {
 					'type': 'button',
 					'class': 'obs-chip',
-					'disabled': (isLoading || isInstalling) ? 'disabled' : null,
+					'disabled': (isLoading || isOperating) ? 'disabled' : null,
 					'click': function() { fetchSystemPackages(true); }
 				}, isLoading ? E('span', { 'class': 'obs-inline-icon' }, [icons.svg('spinner', { 'class': 'obs-icon-spin' }), 'Обновление...']) : 'Обновить статус');
 
-				var installAllQosBtn = (data && hasMissingQos && pkgMgr !== 'none') ? E('button', {
-					'type': 'button',
-					'class': 'obs-btn',
-					'disabled': (isLoading || isInstalling) ? 'disabled' : null,
-					'click': function() { runInstallSystemPackages(null, 'qos_tc'); }
-				}, isInstalling ? E('span', { 'class': 'obs-inline-icon' }, [icons.svg('spinner', { 'class': 'obs-icon-spin' }), 'Установка...']) : 'Установить всё для QoS (tc HTB)') : null;
-
 				var headEl = E('div', { 'class': 'obs-panel-head' }, [
-					E('div', { 'style': 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' }, utils.notNull([
+					E('div', { 'style': 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;' }, utils.notNull([
 						E('span', { 'class': 'obs-label' }, 'Компоненты и пакеты OpenWrt'),
 						E('span', { 'class': 'obs-pill ' + mgrBadgeTone }, mgrBadgeTxt),
 						kver ? E('span', { 'class': 'obs-pill dim' }, 'kernel ' + kver) : null,
@@ -1263,10 +1254,7 @@ return baseclass.extend({
 						}, 'flash: ' + Math.round(flashFreeKb / 1024) + ' МБ') : null,
 						data ? E('span', { 'class': 'obs-pill ' + (qosReady ? 'ok' : 'warn') }, qosReady ? 'tc HTB готов' : 'Нужны пакеты QoS') : null
 					])),
-					E('div', { 'class': 'right' }, utils.notNull([
-						installAllQosBtn,
-						refreshBtn
-					]))
+					E('div', { 'class': 'right' }, refreshBtn)
 				]);
 
 				var bodyChildren = [];
@@ -1307,8 +1295,31 @@ return baseclass.extend({
 							var detailEl = comp.runtime_detail ? E('div', { 'class': 'obs-mono', 'style': 'font-size:var(--obs-text-2xs);margin-top:3px;color:var(--obs-text3);' }, String(comp.runtime_detail)) : null;
 
 							var actionEl;
-							if (ok) {
-								actionEl = E('span', { 'style': 'font-family:var(--obs-sans);font-size:var(--obs-text-xs);color:var(--obs-text3);' }, 'Готово');
+							var isInstalling = operation && operation.type === 'install' && operation.pkg === comp.pkg;
+							var isRemoving = operation && operation.type === 'remove' && operation.pkg === comp.pkg;
+							var isProtectedPkg = !!(comp.installed_pkg && (comp.removable === false || comp.one_click_safe === false || comp.pkg === 'ca-bundle' || comp.pkg === 'curl'));
+							if (comp.installed_pkg && !isProtectedPkg && pkgMgr !== 'none') {
+								actionEl = isOperating ? E('button', {
+									'type': 'button',
+									'class': 'obs-btn danger',
+									'disabled': 'disabled'
+								}, isRemoving ? E('span', { 'class': 'obs-inline-icon' }, [icons.svg('spinner', { 'class': 'obs-icon-spin' }), 'Удаление...']) : 'Удалить') : ctx.renderConfirmBtn({
+									key: 'settings_remove_pkg_' + comp.pkg,
+									label: 'Удалить',
+									promptText: 'Удалить ' + comp.installed_pkg + '?',
+									confirmLabel: 'Удалить',
+									cancelLabel: 'Отмена',
+									btnClass: 'obs-btn danger',
+									title: 'Удалить пакет ' + comp.installed_pkg,
+									onConfirm: function() { runSystemPackageAction('remove', [comp.installed_pkg], comp.pkg); }
+								});
+							} else if (ok || isProtectedPkg) {
+								actionEl = isProtectedPkg
+									? E('span', {
+										'style': 'font-family:var(--obs-sans);font-size:var(--obs-text-xs);color:var(--obs-text3);',
+										'title': 'Системный компонент защищён от удаления через панель'
+									}, 'Защищён')
+									: E('span', { 'style': 'font-family:var(--obs-sans);font-size:var(--obs-text-xs);color:var(--obs-text3);' }, 'Готово');
 							} else if (comp.one_click_safe && pkgMgr !== 'none') {
 								if (Array.isArray(comp.variants) && comp.variants.length > 1) {
 									var variantSel = E('select', {
@@ -1329,16 +1340,16 @@ return baseclass.extend({
 										E('button', {
 											'type': 'button',
 											'class': 'obs-btn',
-											'disabled': (isLoading || isInstalling) ? 'disabled' : null,
-											'click': function() { runInstallSystemPackages([comp.pkg + '@' + variantSel.value], ''); }
+											'disabled': (isLoading || isOperating) ? 'disabled' : null,
+											'click': function() { runSystemPackageAction('install', [comp.pkg + '@' + variantSel.value], comp.pkg); }
 										}, isInstalling ? E('span', { 'class': 'obs-inline-icon' }, [icons.svg('spinner', { 'class': 'obs-icon-spin' }), 'Установка...']) : 'Установить')
 									]);
 								} else {
 									actionEl = E('button', {
 										'type': 'button',
 										'class': 'obs-btn',
-										'disabled': (isLoading || isInstalling) ? 'disabled' : null,
-										'click': function() { runInstallSystemPackages([comp.pkg], ''); }
+										'disabled': (isLoading || isOperating) ? 'disabled' : null,
+										'click': function() { runSystemPackageAction('install', [comp.pkg], comp.pkg); }
 									}, isInstalling ? E('span', { 'class': 'obs-inline-icon' }, [icons.svg('spinner', { 'class': 'obs-icon-spin' }), 'Установка...']) : 'Установить');
 								}
 							} else if (!comp.one_click_safe) {
@@ -1383,7 +1394,7 @@ return baseclass.extend({
 				if (ctx.state.sysPackagesLog) {
 					bodyChildren.push(E('div', { 'style': 'padding:10px 14px 12px;border-top:1px solid var(--obs-line);' }, [
 						E('div', { 'style': 'display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;' }, [
-							E('strong', { 'style': 'font-size:var(--obs-text-sm);' }, 'Журнал установки пакетов'),
+							E('strong', { 'style': 'font-size:var(--obs-text-sm);' }, 'Журнал операций с пакетами'),
 							E('button', {
 								'type': 'button',
 								'class': 'obs-chip',
@@ -1428,13 +1439,16 @@ return baseclass.extend({
 				});
 			}
 
-			function runInstallSystemPackages(packages, group) {
-				if (ctx.state.sysPackagesInstalling) return;
-				if (!api.callInstallSystemPackages) return;
-				ctx.state.sysPackagesInstalling = true;
+			function runSystemPackageAction(action, packages, componentPkg) {
+				if (ctx.state.sysPackagesOperation) return;
+				var isRemove = action === 'remove';
+				var apiFn = isRemove ? api.callRemoveSystemPackages : api.callInstallSystemPackages;
+				if (typeof apiFn !== 'function') return;
+				ctx.state.sysPackagesOperation = { type: isRemove ? 'remove' : 'install', pkg: componentPkg };
 				refreshPackagesPanel();
-				api.callInstallSystemPackages(packages, group || '', true).then(function(res) {
-					ctx.state.sysPackagesInstalling = false;
+				var request = isRemove ? apiFn(packages) : apiFn(packages, '', true);
+				request.then(function(res) {
+					ctx.state.sysPackagesOperation = null;
 					if (res && res.output_log != null) {
 						ctx.state.sysPackagesLog = String(res.output_log);
 					} else if (res && res.log != null) {
@@ -1446,17 +1460,17 @@ return baseclass.extend({
 						fetchSystemPackages(true);
 					}
 					if (res && res.ok === false) {
-						ui.addNotification(null, E('p', res.message || res.error || 'Ошибка установки пакетов'), 'warning');
+						ui.addNotification(null, E('p', res.message || res.error || (isRemove ? 'Ошибка удаления пакета' : 'Ошибка установки пакетов')), 'warning');
 					} else {
-						ui.addNotification(null, E('p', (res && res.message) || 'Компоненты установлены, конфигурация QoS обновлена'), 'info');
+						ui.addNotification(null, E('p', (res && res.message) || (isRemove ? 'Компонент удалён' : 'Компоненты установлены, конфигурация QoS обновлена')), 'info');
 						if (ctx.fetchLimits) ctx.fetchLimits();
 						if (ctx.pollOnce) ctx.pollOnce();
 					}
 					refreshPackagesPanel();
 				}).catch(function(err) {
-					ctx.state.sysPackagesInstalling = false;
+					ctx.state.sysPackagesOperation = null;
 					ctx.state.sysPackagesLog = 'Ошибка RPC: ' + (err && err.message ? err.message : String(err));
-					ui.addNotification(null, E('p', 'Ошибка установки пакетов: ' + (err && err.message ? err.message : String(err))), 'danger');
+					ui.addNotification(null, E('p', (isRemove ? 'Ошибка удаления пакета: ' : 'Ошибка установки пакетов: ') + (err && err.message ? err.message : String(err))), 'danger');
 					refreshPackagesPanel();
 				});
 			}

@@ -112,7 +112,7 @@ const PKG_CATALOG = [
 	},
 	{
 		pkg: 'sing-box',
-		alt_pkgs: ['sing-box-tiny', 'podkop-engine', 'podkop-engine-full', 'sing-box-extended'],
+		alt_pkgs: ['sing-box-tiny', 'podkop-engine', 'podkop-engine-slim', 'podkop-engine-full', 'sing-box-extended'],
 		group: 'proxy_core',
 		title: 'Прокси-ядро sing-box',
 		desc: 'Ядро маршрутизации трафика (TUN/TPROXY, Clash API, Shadowsocks/VLESS/Hysteria/WARP)',
@@ -254,10 +254,40 @@ const PKG_CATALOG = [
 
 const ALLOWLIST_BY_PKG = {};
 const GROUP_TITLE_MAP = {};
+const PROTECTED_PKGS = {
+	'ca-bundle': true,
+	'curl': true
+};
 for (let i = 0; i < length(PKG_GROUPS); i++)
 	GROUP_TITLE_MAP[PKG_GROUPS[i].id] = PKG_GROUPS[i].title;
 for (let i = 0; i < length(PKG_CATALOG); i++)
 	ALLOWLIST_BY_PKG[PKG_CATALOG[i].pkg] = PKG_CATALOG[i];
+
+function is_spec_removable(spec) {
+	if (type(spec) != 'object')
+		return false;
+	if (!spec.one_click_safe)
+		return false;
+	if (exists(PROTECTED_PKGS, spec.pkg))
+		return false;
+	return true;
+}
+
+function find_catalog_spec(raw_p) {
+	if (exists(ALLOWLIST_BY_PKG, raw_p))
+		return ALLOWLIST_BY_PKG[raw_p];
+	for (let j = 0; j < length(PKG_CATALOG); j++) {
+		let spec = PKG_CATALOG[j];
+		if (type(spec.alt_pkgs) == 'array' && index(spec.alt_pkgs, raw_p) >= 0)
+			return spec;
+		let variants = (type(spec.variants) == 'array') ? spec.variants : [];
+		for (let k = 0; k < length(variants); k++) {
+			if (variants[k].pkg == raw_p)
+				return spec;
+		}
+	}
+	return null;
+}
 
 function detect_pkg_manager() {
 	let apk_bin = find_bin(['/usr/bin/apk', '/sbin/apk', '/bin/apk', '/usr/sbin/apk']);
@@ -572,6 +602,7 @@ function get_system_packages() {
 			runtime_detail: runtime_detail,
 			missing_kmods: missing_kmods,
 			one_click_safe: spec.one_click_safe ? true : false,
+			removable: is_spec_removable(spec) ? true : false,
 			manual_cmd: manual_cmd,
 			manual_cmd_opkg: manual_opkg,
 			manual_cmd_apk: manual_apk
@@ -833,4 +864,138 @@ function install_system_packages(packages_arg, group_arg, update_index) {
 	};
 }
 
-export { get_system_packages, install_system_packages };
+function remove_system_packages(packages_arg) {
+	let pm = detect_pkg_manager();
+	if (pm.type == 'none' || !pm.bin) {
+		return {
+			ok: false,
+			schema_version: SCHEMA_VERSION,
+			error: 'no_pkg_manager',
+			message: 'Пакетный менеджер apk или opkg не найден на системе',
+			pkg_manager: 'none',
+			requested: [],
+			removed_ok: [],
+			failed: [],
+			output_log: '',
+			packages_state: get_system_packages()
+		};
+	}
+
+	let req_list = [];
+	if (type(packages_arg) == 'array') {
+		req_list = packages_arg;
+	} else if (type(packages_arg) == 'string' && trim(packages_arg) != '') {
+		req_list = split(trim(packages_arg), /[, \t]+/);
+	}
+
+	let installed_before = read_installed_packages(pm);
+	let target_pkgs = [];
+	let seen = {};
+	for (let i = 0; i < length(req_list); i++) {
+		let raw_p = trim('' + (req_list[i] || ''));
+		if (raw_p == '')
+			continue;
+
+		let spec = find_catalog_spec(raw_p);
+		if (!spec) {
+			return {
+				ok: false,
+				schema_version: SCHEMA_VERSION,
+				error: 'disallowed_package',
+				message: 'Пакет не входит в белый список: ' + raw_p,
+				pkg_manager: pm.type,
+				requested: [],
+				removed_ok: [],
+				failed: [raw_p],
+				output_log: '',
+				packages_state: get_system_packages()
+			};
+		}
+		if (!is_spec_removable(spec)) {
+			return {
+				ok: false,
+				schema_version: SCHEMA_VERSION,
+				error: 'protected_package',
+				message: 'Пакет защищён от удаления через панель: ' + raw_p,
+				pkg_manager: pm.type,
+				requested: [],
+				removed_ok: [],
+				failed: [raw_p],
+				output_log: '',
+				packages_state: get_system_packages()
+			};
+		}
+		if (!exists(installed_before, raw_p)) {
+			return {
+				ok: false,
+				schema_version: SCHEMA_VERSION,
+				error: 'package_not_installed',
+				message: 'Пакет не установлен: ' + raw_p,
+				pkg_manager: pm.type,
+				requested: [],
+				removed_ok: [],
+				failed: [raw_p],
+				output_log: '',
+				packages_state: get_system_packages()
+			};
+		}
+		if (!exists(seen, raw_p)) {
+			seen[raw_p] = true;
+			push(target_pkgs, raw_p);
+		}
+	}
+
+	if (length(target_pkgs) == 0) {
+		return {
+			ok: false,
+			schema_version: SCHEMA_VERSION,
+			error: 'no_packages',
+			message: 'Не указаны пакеты для удаления',
+			pkg_manager: pm.type,
+			requested: [],
+			removed_ok: [],
+			failed: [],
+			output_log: '',
+			packages_state: get_system_packages()
+		};
+	}
+
+	let qpkgs = [];
+	for (let i = 0; i < length(target_pkgs); i++)
+		push(qpkgs, sh_quote(target_pkgs[i]));
+	let rcmd = (pm.type == 'apk')
+		? (pm.bin + ' del --no-interactive ' + join(' ', qpkgs))
+		: (pm.bin + ' remove ' + join(' ', qpkgs));
+	let rres = run_cmd_with_status(rcmd);
+
+	invoke_qos('apply');
+	let pkg_state = get_system_packages();
+	let installed_after = read_installed_packages(pm);
+	let removed_ok = [];
+	let failed = [];
+	for (let i = 0; i < length(target_pkgs); i++) {
+		let p = target_pkgs[i];
+		if (!exists(installed_after, p))
+			push(removed_ok, p);
+		else
+			push(failed, p);
+	}
+
+	let ok = (rres.rc == 0 && length(failed) == 0);
+	return {
+		ok: ok,
+		schema_version: SCHEMA_VERSION,
+		pkg_manager: pm.type,
+		requested: target_pkgs,
+		removed_ok: removed_ok,
+		failed: failed,
+		exit_code: rres.rc,
+		output_log: '$ ' + rcmd + ' (rc=' + rres.rc + ')\n' + trim(rres.out),
+		packages_state: pkg_state,
+		message: ok
+			? ('Удалено: ' + join(', ', removed_ok))
+			: ('Удаление завершилось с ошибкой' + (length(failed) > 0 ? (' (не удалось: ' + join(', ', failed) + ')') : ''))
+	};
+}
+
+export { get_system_packages, install_system_packages, remove_system_packages };

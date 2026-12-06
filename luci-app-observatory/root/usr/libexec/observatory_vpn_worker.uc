@@ -77,7 +77,13 @@ function has_no_ctrl(s) {
 }
 
 function is_safe_arg_token(s) {
-	return has_no_ctrl(s) && trim(s) != '' && match(trim(s), /^[A-Za-z0-9._:\/,@+=-]+$/) != null;
+	if (!has_no_ctrl(s))
+		return false;
+	let t = trim(s);
+	if (t == '')
+		return false;
+	let stripped = replace(replace(t, '[', ''), ']', '');
+	return stripped != '' && match(stripped, /^[A-Za-z0-9._:\/,@+=-]+$/) != null;
 }
 
 function strip_ansi(s) {
@@ -502,6 +508,29 @@ function is_valid_gen_i1_profile(v) {
 	return (s == 'quic' || s == 'dns' || s == 'sip' || s == 'stun' || s == 'random');
 }
 
+function merge_awg_params(params) {
+	let merged = {};
+	if (type(params) != 'object')
+		return merged;
+	if (type(params.awg) == 'object') {
+		let ks = keys(params.awg);
+		for (let i = 0; i < length(ks); i++)
+			merged[ks[i]] = params.awg[ks[i]];
+	}
+	if (type(params.awg31) == 'object') {
+		let ks = keys(params.awg31);
+		for (let i = 0; i < length(ks); i++)
+			merged[ks[i]] = params.awg31[ks[i]];
+	}
+	let top_ks = keys(params);
+	for (let i = 0; i < length(top_ks); i++) {
+		let k = top_ks[i];
+		if (k != 'awg' && k != 'awg31' && params[k] != null)
+			merged[k] = params[k];
+	}
+	return merged;
+}
+
 function append_awg_flags(argv, p, include_awg31) {
 	if (parse_bool(p.gen_junk, false))
 		push(argv, '-gen-junk');
@@ -589,7 +618,7 @@ function do_warpscout_register(job_ctx, params) {
 	}
 	if (parse_bool(params.ipv6, false))
 		push(argv, '-6');
-	append_awg_flags(argv, params, false);
+	append_awg_flags(argv, merge_awg_params(params), false);
 
 	job_ctx.update('Регистрация аккаунта Cloudflare WARP...', 20, 'register');
 	let last_err_line = '';
@@ -638,8 +667,13 @@ function parse_junk_cmd_line(cl) {
 		i1_val = 'none';
 	} else {
 		let jm_i1q = match(cl, /-i1[ \t]+"([^"]*)"/);
-		if (jm_i1q)
+		if (jm_i1q) {
 			i1_val = jm_i1q[1];
+		} else {
+			let jm_i1sq = match(cl, /-i1[ \t]+'([^']*)'/);
+			if (jm_i1sq)
+				i1_val = jm_i1sq[1];
+		}
 	}
 	return {
 		command: cl,
@@ -673,12 +707,19 @@ function do_warpscout_find_junk(job_ctx, params) {
 	if (params.timeout != null && int(params.timeout) > 0) { push(argv, '-t'); push(argv, '' + int(params.timeout)); }
 	if (parse_bool(params.ipv6, false)) push(argv, '-6');
 	if (params.target && is_safe_arg_token('' + params.target)) { push(argv, '-target'); push(argv, trim('' + params.target)); }
-	if (params.iface && is_safe_arg_token('' + params.iface)) { push(argv, '-I'); push(argv, trim('' + params.iface)); }
+	let fj_iface = (params.iface != null && trim('' + params.iface) != '') ? trim('' + params.iface) : trim('' + (params['interface'] || ''));
+	if (fj_iface != '' && is_safe_arg_token(fj_iface)) { push(argv, '-I'); push(argv, fj_iface); }
 
 	job_ctx.update('Подбор AWG junk-параметров...', 5, 'find-junk');
 	let parsed_cmd = null;
 	let best_working = 0;
 	let best_total = 0;
+	let cur_jc = 0;
+	let cur_jmin = 0;
+	let cur_jmax = 0;
+	let best_jc = 0;
+	let best_jmin = 0;
+	let best_jmax = 0;
 	let attempt = 0;
 
 	let res = spawn_warpscout_streaming(job_ctx, argv, true, null, function(line) {
@@ -692,6 +733,14 @@ function do_warpscout_find_junk(job_ctx, params) {
 			job_ctx.state.done = attempt;
 			job_ctx.state.step = cl;
 		}
+		let m_jc = match(cl, /(Jc=|-jc[ \t]+)([0-9]+)/);
+		let m_jmin = match(cl, /(Jmin=|-jmin[ \t]+)([0-9]+)/);
+		let m_jmax = match(cl, /(Jmax=|-jmax[ \t]+)([0-9]+)/);
+		if (m_jc && m_jmin && m_jmax) {
+			cur_jc = int(m_jc[2]);
+			cur_jmin = int(m_jmin[2]);
+			cur_jmax = int(m_jmax[2]);
+		}
 		let wm = match(cl, /([0-9]+)\/([0-9]+)[ \t]+working/);
 		if (wm) {
 			let w = int(wm[1]);
@@ -699,6 +748,11 @@ function do_warpscout_find_junk(job_ctx, params) {
 			if (w >= best_working || best_total == 0) {
 				best_working = w;
 				best_total = tot;
+				if (cur_jc > 0) {
+					best_jc = cur_jc;
+					best_jmin = cur_jmin;
+					best_jmax = cur_jmax;
+				}
 			}
 			job_ctx.state.step = cl;
 			if (tot > 0)
@@ -710,7 +764,7 @@ function do_warpscout_find_junk(job_ctx, params) {
 		job_ctx.flush(true);
 	});
 
-	let was_cancelled = fs.access(job_ctx.cancel_flag_path, 'r');
+	let was_cancelled = job_ctx.force_cancelled || fs.access(job_ctx.cancel_flag_path, 'r');
 	if (parsed_cmd) {
 		let out = {
 			ok: true,
@@ -728,7 +782,21 @@ function do_warpscout_find_junk(job_ctx, params) {
 	}
 	if (was_cancelled) {
 		job_ctx.force_cancelled = true;
-		return { ok: true, command: '', jc: 0, jmin: 0, jmax: 0, i1: '', working: 0, total: 0 };
+		let fallback_i1 = (best_jc > 0) ? fj_i1 : '';
+		let fallback_cmd = (best_jc > 0)
+			? ('warpscout scan -p awg -jc ' + best_jc + ' -jmin ' + best_jmin + ' -jmax ' + best_jmax +
+				(fallback_i1 != '' ? (' -i1 ' + ((fallback_i1 == 'none') ? 'none' : ('"' + fallback_i1 + '"'))) : ''))
+			: '';
+		return {
+			ok: true,
+			command: fallback_cmd,
+			jc: best_jc,
+			jmin: best_jmin,
+			jmax: best_jmax,
+			i1: fallback_i1,
+			working: best_working,
+			total: best_total
+		};
 	}
 	return { ok: false, error: 'find_junk_failed', message: 'Не удалось подобрать AWG-параметры (код ' + res.rc + ')' };
 }
@@ -738,10 +806,11 @@ function parse_sni_cmd_line(cl, default_proto) {
 		return null;
 	let pm = match(cl, /(-proto|-p)[ \t]+(masque-h2|masque)/);
 	let sm = match(cl, /-masque-sni[ \t]+([^ \t]+)/);
+	let sni_val = sm ? replace(replace(sm[1], '"', ''), "'", '') : DEFAULT_MASQUE_SNI;
 	return {
 		command: cl,
 		proto: pm ? pm[2] : default_proto,
-		masque_sni: sm ? sm[1] : DEFAULT_MASQUE_SNI
+		masque_sni: sni_val != '' ? sni_val : DEFAULT_MASQUE_SNI
 	};
 }
 
@@ -764,12 +833,15 @@ function do_warpscout_find_sni(job_ctx, params) {
 	if (jt > 0) { push(argv, '-jt'); push(argv, '' + jt); }
 	if (params.timeout != null && int(params.timeout) > 0) { push(argv, '-t'); push(argv, '' + int(params.timeout)); }
 	if (parse_bool(params.ipv6, false)) push(argv, '-6');
-	if (params.iface && is_safe_arg_token('' + params.iface)) { push(argv, '-I'); push(argv, trim('' + params.iface)); }
+	let fs_iface = (params.iface != null && trim('' + params.iface) != '') ? trim('' + params.iface) : trim('' + (params['interface'] || ''));
+	if (fs_iface != '' && is_safe_arg_token(fs_iface)) { push(argv, '-I'); push(argv, fs_iface); }
 
 	job_ctx.update('Подбор SNI для ' + proto + '...', 5, 'find-sni');
 	let parsed_cmd = null;
 	let best_working = 0;
 	let best_total = 0;
+	let cur_sni = '';
+	let best_sni = '';
 
 	let res = spawn_warpscout_streaming(job_ctx, argv, true, null, function(line) {
 		let cl = strip_ansi(line);
@@ -784,14 +856,19 @@ function do_warpscout_find_sni(job_ctx, params) {
 			job_ctx.state.total = tot;
 			job_ctx.state.progress = (tot > 0) ? int((d * 100) / tot) : 0;
 			job_ctx.state.step = cl;
+			let tok = split(trim(sm[3]), /[ \t]+/)[0] || '';
+			if (tok != '' && index(tok, '.') > 0)
+				cur_sni = tok;
 		}
 		let wm = match(cl, /([0-9]+)\/([0-9]+)[ \t]+working/);
 		if (wm) {
 			let w = int(wm[1]);
 			let tot = int(wm[2]);
-			if (w >= best_working || best_total == 0) {
+			if (w > best_working || (w >= best_working && best_sni == '') || best_total == 0) {
 				best_working = w;
 				best_total = tot;
+				if (cur_sni != '' && w > 0)
+					best_sni = cur_sni;
 			}
 			job_ctx.state.step = cl;
 		}
@@ -801,7 +878,7 @@ function do_warpscout_find_sni(job_ctx, params) {
 		job_ctx.flush(true);
 	});
 
-	let was_cancelled = fs.access(job_ctx.cancel_flag_path, 'r');
+	let was_cancelled = job_ctx.force_cancelled || fs.access(job_ctx.cancel_flag_path, 'r');
 	if (parsed_cmd) {
 		let out = {
 			ok: true,
@@ -817,9 +894,93 @@ function do_warpscout_find_sni(job_ctx, params) {
 	}
 	if (was_cancelled) {
 		job_ctx.force_cancelled = true;
-		return { ok: true, command: '', proto: proto, masque_sni: '', working: 0, total: 0 };
+		let fallback_cmd = (best_sni != '') ? ('warpscout scan -p ' + proto + ' -masque-sni ' + best_sni) : '';
+		return {
+			ok: true,
+			command: fallback_cmd,
+			proto: proto,
+			masque_sni: best_sni,
+			working: best_working,
+			total: best_total
+		};
 	}
 	return { ok: false, error: 'find_sni_failed', message: 'Не удалось подобрать MASQUE SNI (код ' + res.rc + ')' };
+}
+
+function normalize_scan_result(raw_res, fallback_endpoints, proto, params, seen_meta) {
+	let out = {};
+	if (type(raw_res) == 'object') {
+		let ks = keys(raw_res);
+		for (let i = 0; i < length(ks); i++)
+			out[ks[i]] = raw_res[ks[i]];
+	}
+
+	let fb_eps = (type(fallback_endpoints) == 'array') ? fallback_endpoints : [];
+	if (type(out.working) != 'array')
+		out.working = fb_eps;
+	if (type(out.picks) != 'array')
+		out.picks = [];
+	if (type(out.torn) != 'array')
+		out.torn = [];
+	if (out.working_count == null)
+		out.working_count = length(out.working);
+	if (out.total == null)
+		out.total = length(out.working);
+	if (out.proto == null || out.proto == '')
+		out.proto = proto;
+	if (out.best == null && length(out.working) > 0 && type(out.working[0]) == 'object')
+		out.best = out.working[0].endpoint || null;
+
+	let sm = (type(seen_meta) == 'object') ? seen_meta : {};
+	if ((out.command == null || out.command == '') && sm.command)
+		out.command = sm.command;
+
+	let awg_obj = (type(out.awg) == 'object') ? out.awg : ((type(sm.awg) == 'object') ? sm.awg : null);
+	let awg_params = merge_awg_params(params);
+	let jc = (out.jc != null && int(out.jc) > 0) ? int(out.jc)
+		: ((awg_obj && awg_obj.jc != null && int(awg_obj.jc) > 0) ? int(awg_obj.jc)
+			: ((sm.jc != null && int(sm.jc) > 0) ? int(sm.jc)
+				: ((awg_params.jc != null && int(awg_params.jc) > 0) ? int(awg_params.jc) : 0)));
+	let jmin = (out.jmin != null && int(out.jmin) > 0) ? int(out.jmin)
+		: ((awg_obj && awg_obj.jmin != null && int(awg_obj.jmin) > 0) ? int(awg_obj.jmin)
+			: ((sm.jmin != null && int(sm.jmin) > 0) ? int(sm.jmin)
+				: ((awg_params.jmin != null && int(awg_params.jmin) > 0) ? int(awg_params.jmin) : 0)));
+	let jmax = (out.jmax != null && int(out.jmax) > 0) ? int(out.jmax)
+		: ((awg_obj && awg_obj.jmax != null && int(awg_obj.jmax) > 0) ? int(awg_obj.jmax)
+			: ((sm.jmax != null && int(sm.jmax) > 0) ? int(sm.jmax)
+				: ((awg_params.jmax != null && int(awg_params.jmax) > 0) ? int(awg_params.jmax) : 0)));
+	let i1 = (out.i1 != null && trim('' + out.i1) != '') ? trim('' + out.i1)
+		: ((awg_obj && awg_obj.i1 != null && trim('' + awg_obj.i1) != '') ? trim('' + awg_obj.i1)
+			: ((sm.i1 != null && trim('' + sm.i1) != '') ? trim('' + sm.i1)
+				: ((awg_params.i1 != null && trim('' + awg_params.i1) != '') ? trim('' + awg_params.i1) : '')));
+
+	if (awg_obj != null || jc > 0 || jmin > 0 || jmax > 0 || i1 != '') {
+		let merged_awg = {};
+		if (type(awg_obj) == 'object') {
+			let aks = keys(awg_obj);
+			for (let i = 0; i < length(aks); i++)
+				merged_awg[aks[i]] = awg_obj[aks[i]];
+		}
+		if (jc > 0 && merged_awg.jc == null) merged_awg.jc = jc;
+		if (jmin > 0 && merged_awg.jmin == null) merged_awg.jmin = jmin;
+		if (jmax > 0 && merged_awg.jmax == null) merged_awg.jmax = jmax;
+		if (i1 != '' && (merged_awg.i1 == null || trim('' + merged_awg.i1) == '')) merged_awg.i1 = i1;
+		out.awg = merged_awg;
+		if (jc > 0) out.jc = jc;
+		if (jmin > 0) out.jmin = jmin;
+		if (jmax > 0) out.jmax = jmax;
+		if (i1 != '') out.i1 = i1;
+	}
+
+	let msni = (out.masque_sni != null && trim('' + out.masque_sni) != '') ? trim('' + out.masque_sni)
+		: ((sm.masque_sni != null && trim('' + sm.masque_sni) != '') ? trim('' + sm.masque_sni)
+			: (((proto == 'masque' || proto == 'masque-h2') && params && params.masque_sni != null) ? trim('' + params.masque_sni) : ''));
+	if (msni != '')
+		out.masque_sni = msni;
+
+	out.ok = true;
+	out.params = params;
+	return out;
 }
 
 function do_warpscout_scan(job_ctx, params) {
@@ -835,7 +996,8 @@ function do_warpscout_scan(job_ctx, params) {
 
 	let is_masque = (proto == 'masque' || proto == 'masque-h2');
 	let mem_info = build_low_ram_prefix();
-	let jt = (params.tunnel_jobs != null && int(params.tunnel_jobs) > 0) ? int(params.tunnel_jobs) : (mem_info.low_ram ? 3 : 0);
+	let raw_jt = (params.tunnel_jobs != null && int(params.tunnel_jobs) > 0) ? int(params.tunnel_jobs) : ((params.jt != null && int(params.jt) > 0) ? int(params.jt) : 0);
+	let jt = (raw_jt > 0) ? raw_jt : (mem_info.low_ram ? 3 : 0);
 
 	let argv = [ws.path, 'scan', '-a', WARPSCOUT_ACCOUNT_PATH, '-no-report', '-stream-json', '-p', proto];
 	let sample_n = (params.sample != null && int(params.sample) > 0) ? int(params.sample) : ((params.samples != null && int(params.samples) > 0) ? int(params.samples) : 0);
@@ -888,8 +1050,9 @@ function do_warpscout_scan(job_ctx, params) {
 		push(argv, scan_iface);
 	}
 
-	if (proto == 'awg' || proto == 'awg31')
-		append_awg_flags(argv, params, (proto == 'awg31'));
+	let needs_awg = (proto == 'awg' || proto == 'awg31' || (params.through && (params.inner_proto == 'awg' || params.inner_proto == 'awg31')));
+	if (needs_awg)
+		append_awg_flags(argv, merge_awg_params(params), (proto == 'awg31' || params.inner_proto == 'awg31'));
 
 	if (is_masque) {
 		if (params.masque_sni && is_safe_arg_token('' + params.masque_sni)) {
@@ -920,6 +1083,15 @@ function do_warpscout_scan(job_ctx, params) {
 	let err_path = VPN_JOBS_DIR + '/' + job_ctx.job_id + '.err';
 	job_ctx.update('Запуск сканирования WARP (' + proto + ')...', 2, 'ports');
 	let done_result = null;
+	let seen_meta = {
+		awg: null,
+		jc: 0,
+		jmin: 0,
+		jmax: 0,
+		i1: '',
+		command: '',
+		masque_sni: is_masque ? trim('' + (params.masque_sni || '')) : ''
+	};
 
 	let res = spawn_warpscout_streaming(job_ctx, argv, false, err_path, function(line) {
 		let cl = trim(line);
@@ -932,6 +1104,18 @@ function do_warpscout_scan(job_ctx, params) {
 			job_ctx.flush(true);
 			return;
 		}
+		if (type(ev.awg) == 'object')
+			seen_meta.awg = ev.awg;
+		if (ev.i1 != null && trim('' + ev.i1) != '')
+			seen_meta.i1 = trim('' + ev.i1);
+		if (ev.jc != null && int(ev.jc) > 0) seen_meta.jc = int(ev.jc);
+		if (ev.jmin != null && int(ev.jmin) > 0) seen_meta.jmin = int(ev.jmin);
+		if (ev.jmax != null && int(ev.jmax) > 0) seen_meta.jmax = int(ev.jmax);
+		if (ev.command != null && trim('' + ev.command) != '')
+			seen_meta.command = trim('' + ev.command);
+		if (ev.masque_sni != null && trim('' + ev.masque_sni) != '')
+			seen_meta.masque_sni = trim('' + ev.masque_sni);
+
 		if (ev.event == 'progress') {
 			let ph = trim('' + (ev.phase || 'scan'));
 			let dn = int(ev.done || 0);
@@ -944,8 +1128,18 @@ function do_warpscout_scan(job_ctx, params) {
 			job_ctx.state.step = ph_label + ': ' + dn + '/' + tot;
 			job_ctx.flush(true);
 		} else if (ev.event == 'endpoint' && type(ev.endpoint) == 'object') {
+			let ep = ev.endpoint;
+			if (type(ep.awg) == 'object')
+				seen_meta.awg = ep.awg;
+			if (ep.i1 != null && trim('' + ep.i1) != '')
+				seen_meta.i1 = trim('' + ep.i1);
+			if (ep.jc != null && int(ep.jc) > 0) seen_meta.jc = int(ep.jc);
+			if (ep.jmin != null && int(ep.jmin) > 0) seen_meta.jmin = int(ep.jmin);
+			if (ep.jmax != null && int(ep.jmax) > 0) seen_meta.jmax = int(ep.jmax);
+			if (ep.masque_sni != null && trim('' + ep.masque_sni) != '')
+				seen_meta.masque_sni = trim('' + ep.masque_sni);
 			if (length(job_ctx.state.endpoints) < 500)
-				push(job_ctx.state.endpoints, ev.endpoint);
+				push(job_ctx.state.endpoints, ep);
 			job_ctx.flush(true);
 		} else if (ev.event == 'error') {
 			append_log_tail(job_ctx.state.log_tail, 'WARN: ' + (ev.error || ''), 50);
@@ -964,25 +1158,10 @@ function do_warpscout_scan(job_ctx, params) {
 			append_log_tail(job_ctx.state.log_tail, elines[i], 50);
 	}
 
-	let was_cancelled = fs.access(job_ctx.cancel_flag_path, 'r');
+	let was_cancelled = job_ctx.force_cancelled || fs.access(job_ctx.cancel_flag_path, 'r');
 	if (was_cancelled) {
 		job_ctx.force_cancelled = true;
-		if (done_result) {
-			done_result.ok = true;
-			done_result.params = params;
-			return done_result;
-		}
-		return {
-			ok: true,
-			proto: proto,
-			working_count: length(job_ctx.state.endpoints),
-			working: job_ctx.state.endpoints,
-			picks: [],
-			torn: [],
-			total: length(job_ctx.state.endpoints),
-			best: (length(job_ctx.state.endpoints) > 0) ? job_ctx.state.endpoints[0].endpoint : null,
-			params: params
-		};
+		return normalize_scan_result(done_result, job_ctx.state.endpoints, proto, params, seen_meta);
 	}
 
 	let tail = (length(job_ctx.state.log_tail) > 0) ? job_ctx.state.log_tail[length(job_ctx.state.log_tail) - 1] : '';
@@ -994,11 +1173,10 @@ function do_warpscout_scan(job_ctx, params) {
 		};
 	}
 
-	done_result.ok = true;
-	done_result.params = params;
+	let out = normalize_scan_result(done_result, job_ctx.state.endpoints, proto, params, seen_meta);
 	if (res.rc != 0 && tail != '')
-		done_result.warning = tail;
-	return done_result;
+		out.warning = tail;
+	return out;
 }
 
 function is_tcp_port_used(port) {
@@ -1289,6 +1467,20 @@ function cmd_run_job(job_id, op, args_path) {
 	};
 
 	flush_state(false);
+
+	try {
+		if (type(signal) == 'function') {
+			let handle_cancel_sig = function(sig_name) {
+				job_ctx.force_cancelled = true;
+				try { fs.writefile(cancel_flag_path, sig_name + '\n'); } catch (e) {}
+				let cpid = int(state_obj.child_pid || 0);
+				if (cpid > 1 && fs.access('/proc/' + cpid, 'r'))
+					system(['kill', '-' + sig_name, '' + cpid]);
+			};
+			signal('SIGINT', function() { handle_cancel_sig('INT'); });
+			signal('SIGTERM', function() { handle_cancel_sig('TERM'); });
+		}
+	} catch (e) {}
 
 	let res = null;
 	try {

@@ -883,7 +883,6 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 				? g.catalog_enabled_sources.filter(Boolean)
 				: (g.catalog_enabled_sources ? String(g.catalog_enabled_sources).split(/[\s,]+/).filter(Boolean) : []),
 			watchdog_enabled: g.watchdog_enabled !== '0' ? '1' : '0',
-			log_level: g.log_level || 'warn',
 			router_traffic_mode: (g.router_traffic_mode === 'direct' || g.router_traffic_mode === 'proxy') ? g.router_traffic_mode : 'sections',
 			router_traffic_outbound: String(g.router_traffic_outbound || ''),
 			router_bypass_lan: g.router_bypass_lan !== '0' && g.router_bypass_lan !== false && g.router_bypass_lan !== 0 ? '1' : '0',
@@ -1397,19 +1396,6 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 		'value': draft.geo_custom_dir
 	});
 	geoCustomDirIn.addEventListener('input', function() { draft.geo_custom_dir = geoCustomDirIn.value; syncDirtyUi(); });
-
-	var logLevelSel = E('select', { 'class': 'xui-select obs-inp obs-set-select' }, [
-		{ v: 'trace', lbl: 'trace (макс. детализация)' },
-		{ v: 'debug', lbl: 'debug' },
-		{ v: 'info', lbl: 'info' },
-		{ v: 'warn', lbl: 'warn (рекомендуется)' },
-		{ v: 'error', lbl: 'error' },
-		{ v: 'fatal', lbl: 'fatal' },
-		{ v: 'panic', lbl: 'panic' }
-	].map(function(o) {
-		return E('option', { 'value': o.v, 'selected': draft.log_level === o.v ? 'selected' : null }, o.lbl);
-	}));
-	logLevelSel.addEventListener('change', function() { draft.log_level = logLevelSel.value; syncDirtyUi(); });
 
 	var memMb = st.mem_total_kb ? Math.round(Number(st.mem_total_kb) / 1024) : null;
 	var engText = !hasEngineInfo
@@ -2137,18 +2123,13 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 			'click': doPanicRestore
 		}, [icons.svg('alert', { class: 'obs-inline-icon' }), 'Аварийный прямой WAN']));
 
-	var logsPanel = (proxy_panels && typeof proxy_panels.buildProxyLogsPanel === 'function')
-		? proxy_panels.buildProxyLogsPanel(ctx, h)
-		: E('div', { 'class': 'xui-alert warn' }, 'Просмотр логов недоступен.');
 	var maintenanceContent = E('div', { 'class': 'xui-form' }, [
-		makeSettingRow('Уровень логирования ядра (log_level)', 'Детализация журнала sing-box (warn рекомендуется для повседневной работы).', logLevelSel, 'log_level'),
-		logsPanel,
 		E('div', { 'class': 'xui-toolbar' }, [
 			E('div', { 'class': 'xui-toolbar-left' }, [exportBtn, importBtn, importFileIn]),
 			E('div', { 'class': 'xui-toolbar-right' }, [panicBtn])
 		])
 	]);
-	container.appendChild(buildSettingsCollapse(ctx, 'maintenance', 'Логи и Резервное копирование', maintenanceContent, false, null, ['log_level']));
+	container.appendChild(buildSettingsCollapse(ctx, 'maintenance', 'Резервное копирование и аварийное восстановление', maintenanceContent));
 	container.appendChild(E('div', { 'class': 'xui-settings-actions' }, [
 		footerStatusHost,
 		E('div', { 'class': 'xui-toolbar-right' }, [previewBtn, saveGlobalBtn, applyBtn])

@@ -167,6 +167,12 @@ var callInstallSystemPackagesRpc = rpc.declare({
 	params: ['packages', 'group', 'update_index']
 });
 
+var callRemoveSystemPackagesRpc = rpc.declare({
+	object: 'luci.observatory',
+	method: 'removeSystemPackages',
+	params: ['packages']
+});
+
 var callGetFirewallDataRpc = rpc.declare({
 	object: 'luci.observatory',
 	method: 'getFirewallData'
@@ -1306,6 +1312,29 @@ function callInstallSystemPackages(packages, group, updateIndex) {
 	});
 }
 
+function callRemoveSystemPackages(packages) {
+	var pkgsArg = Array.isArray(packages) ? packages : [];
+	return daemonFetch('/api/rpc', 'rpc', '', {
+		method: 'POST',
+		timeoutMs: 65000,
+		mutating: true,
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({
+			method: 'removeSystemPackages',
+			params: {
+				packages: pkgsArg
+			}
+		})
+	}).then(function(res) {
+		return (res && res.result) ? res.result : res;
+	}).catch(function(err) {
+		if (!shouldFallbackToRpcdOnMutationError(err)) {
+			throw err;
+		}
+		return callRemoveSystemPackagesRpc(pkgsArg);
+	});
+}
+
 function callGetFirewallData() {
 	return daemonFetch('/api/rpc', 'rpc', '', {
 		method: 'POST',
@@ -1672,6 +1701,7 @@ return baseclass.extend({
 	callGetIncidents: incidentsAccelerated,
 	callGetSystemPackages: callGetSystemPackages,
 	callInstallSystemPackages: callInstallSystemPackages,
+	callRemoveSystemPackages: callRemoveSystemPackages,
 	callGetFirewallData: callGetFirewallData,
 	callToggleFirewallRule: callToggleFirewallRule,
 	callSaveFirewallZone: callSaveFirewallZone,

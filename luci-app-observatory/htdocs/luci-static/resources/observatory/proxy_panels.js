@@ -892,7 +892,10 @@ function buildProxyLogsPanel(ctx, helpers) {
 	var paused = !!state.proxyLogsPaused;
 
 	var countBadge = E('span', { 'id': 'sm-proxy-logs-count', 'class': 'obs-pill dim' }, '0');
-	var srcBadge = E('span', { 'id': 'sm-proxy-logs-src', 'class': 'obs-pill ok' }, formatSourceLabel(data && data.source));
+	var srcBadge = E('span', {
+		'id': 'sm-proxy-logs-src',
+		'class': 'obs-pill ' + (data && data.ok === false ? 'crit' : (data && data.source ? 'ok' : 'dim'))
+	}, formatSourceLabel(data && data.source));
 
 	var pauseBtn = E('button', {
 		'id': 'sm-proxy-logs-pause-btn',
@@ -911,6 +914,7 @@ function buildProxyLogsPanel(ctx, helpers) {
 	}, proxyLogsPauseBtnContent(paused));
 
 	var refreshBtn = E('button', {
+		'id': 'sm-proxy-logs-refresh-btn',
 		'type': 'button',
 		'class': 'obs-chip',
 		'disabled': loading ? 'disabled' : null,
@@ -919,9 +923,19 @@ function buildProxyLogsPanel(ctx, helpers) {
 		}
 	}, loading ? [icons.svg('spinner', { class: 'obs-inline-icon obs-icon-spin' }), 'Загрузка...'] : [icons.svg('refresh', { class: 'obs-inline-icon' }), 'Обновить']);
 
+	var copyBtn = E('button', {
+		'id': 'sm-proxy-logs-copy-btn',
+		'type': 'button',
+		'class': 'obs-chip',
+		'click': function() {
+			if (typeof h.copyProxyLogs === 'function') h.copyProxyLogs();
+		}
+	}, [icons.svg('copy', { class: 'obs-inline-icon' }), 'Копировать']);
+
 	var lvlBtns = [
-		{ id: 'info', label: 'Все / Info' },
-		{ id: 'warning', label: 'Warning' },
+		{ id: 'debug', label: 'Debug / все' },
+		{ id: 'info', label: 'Info+' },
+		{ id: 'warning', label: 'Warning+' },
 		{ id: 'error', label: 'Error' }
 	].map(function(lv) {
 		var act = curLvl === lv.id;
@@ -929,9 +943,13 @@ function buildProxyLogsPanel(ctx, helpers) {
 			'type': 'button',
 			'class': 'obs-chip',
 			'aria-pressed': act ? 'true' : 'false',
-			'click': function() {
+			'click': function(ev) {
 				if (state.proxyLogsLevel === lv.id) return;
 				state.proxyLogsLevel = lv.id;
+				var curBtn = ev && ev.currentTarget;
+				lvlBtns.forEach(function(btn) {
+					btn.setAttribute('aria-pressed', btn === curBtn ? 'true' : 'false');
+				});
 				if (typeof h.fetchProxyLogs === 'function') h.fetchProxyLogs(true);
 				else if (typeof h.renderSubTabPanel === 'function') h.renderSubTabPanel();
 			}
@@ -960,7 +978,8 @@ function buildProxyLogsPanel(ctx, helpers) {
 		var prevScroll = Number(state.proxyLogsScrollTop) || 0;
 		logBox.innerHTML = '';
 
-		if (d && d.source) srcBadge.textContent = formatSourceLabel(d.source);
+		srcBadge.className = 'obs-pill ' + (d && d.ok === false ? 'crit' : (d && d.source ? 'ok' : 'dim'));
+		srcBadge.textContent = formatSourceLabel(d && d.source);
 
 		if (state.proxyLogsLoading && !d) {
 			countBadge.textContent = '...';
@@ -1032,10 +1051,10 @@ function buildProxyLogsPanel(ctx, helpers) {
 				countBadge,
 				srcBadge
 			]),
-			E('div', { 'class': 'right' }, [pauseBtn, refreshBtn])
+			E('div', { 'class': 'right' }, [pauseBtn, refreshBtn, copyBtn])
 		]),
 		E('div', { 'class': 'obs-px-toolbar' }, [
-			E('div', { 'class': 'obs-px-filter-chips' }, lvlBtns),
+			E('div', { 'class': 'obs-px-filter-chips' }, [E('span', { 'class': 'obs-label' }, 'Уровень ядра:')].concat(lvlBtns)),
 			searchIn
 		]),
 		logBox

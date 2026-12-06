@@ -130,7 +130,7 @@ bool is_allowed_rpc_method(std::string_view m) {
         "clearDnsCache", "getLimits", "saveLimitRule", "deleteLimitRule",
         "applyLimitsNow", "getProxyData", "setProxyMode", "selectProxyNode",
         "testProxyDelay", "closeProxyConn", "runOutageTriage", "getIncidents",
-        "getSystemPackages", "installSystemPackages",
+        "getSystemPackages", "installSystemPackages", "removeSystemPackages",
         "getFirewallData", "toggleFirewallRule",
         "saveFirewallZone", "toggleFirewallForwarding"
     };
@@ -145,7 +145,7 @@ bool is_mutating_rpc_method(std::string_view m) {
            m == "clearDnsCache" || m == "saveLimitRule" || m == "deleteLimitRule" ||
            m == "applyLimitsNow" || m == "setProxyMode" || m == "selectProxyNode" ||
            m == "closeProxyConn" || m == "runOutageTriage" ||
-           m == "installSystemPackages" || m == "toggleFirewallRule" ||
+           m == "installSystemPackages" || m == "removeSystemPackages" || m == "toggleFirewallRule" ||
            m == "saveFirewallZone" || m == "toggleFirewallForwarding";
 }
 
@@ -2076,7 +2076,7 @@ HttpResponse CollectorEngine::handle_rpc(const HttpRequest& req) {
         return HttpResponse{200, "application/json; charset=utf-8", w.take(), {}};
     }
 
-    const int rpc_timeout_ms = (*method == "installSystemPackages")
+    const int rpc_timeout_ms = (*method == "installSystemPackages" || *method == "removeSystemPackages")
         ? 60000
         : ((*method == "toggleFirewallRule" || *method == "saveFirewallZone" || *method == "toggleFirewallForwarding") ? 15000 : 8000);
     auto res = ubus_.call_detailed("luci.observatory", *method, param_json, rpc_timeout_ms);
