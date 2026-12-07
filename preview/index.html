@@ -1,71 +1,57 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="ru" data-sim-theme="aurora-light">
 <head>
 	<meta charset="UTF-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1.0">
-	<title>OpenWrt LuCI — Observatory (Local UI Preview)</title>
+	<title>OpenWrt LuCI — Observatory (Multi-Theme Simulator)</title>
 	<style>
-		:root {
-			--background-color-low: #f8f9fa;
-			--background-color-medium: #f1f3f5;
-			--background-color-high: #ffffff;
-			--border-color-low: #e5e7eb;
-			--border-color-medium: #d1d5db;
-			--border-color-high: #9ca3af;
-			--text-color-high: #1f2937;
-			--text-color-medium: #4b5563;
-			--text-color-low: #6b7280;
-			--primary-color-high: #0069d9;
-			--sm-radius-panel: 6px;
-			--sm-radius-control: 4px;
-			--sm-focus-ring: rgba(0, 105, 217, 0.35);
-		}
-		[data-darkmode="true"] {
-			--background-color-low: #141821;
-			--background-color-medium: #1f2430;
-			--background-color-high: #262c3a;
-			--border-color-low: #2e3646;
-			--border-color-medium: #3b4458;
-			--border-color-high: #525e78;
-			--text-color-high: #e5e7eb;
-			--text-color-medium: #a1aab8;
-			--text-color-low: #7c8798;
-			--primary-color-high: #3b82f6;
-			--sm-focus-ring: rgba(96, 165, 250, 0.45);
-		}
+		/* =====================================================================
+		 * OpenWrt LuCI Multi-Theme Simulator Base Shell
+		 * IMPORTANT: Intentionally ZERO CSS custom properties on :root!
+		 * Each simulated OpenWrt theme defines ONLY the variables (if any)
+		 * that its real-world LuCI theme ships (Material = ZERO vars!).
+		 * Host theme selectors use :where(html[data-sim-theme="..."]) so they
+		 * match real OpenWrt specificity without inflating selector weight.
+		 * ===================================================================== */
 		html, body {
 			margin: 0;
+			padding: 0;
 			max-width: 100%;
 			overflow-x: clip;
 			box-sizing: border-box;
 		}
-		body {
-			background: var(--background-color-low);
-			color: var(--text-color-high);
-			font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-			padding: 16px;
-		}
 		*, *::before, *::after {
 			box-sizing: border-box;
 		}
-		:focus-visible {
-			outline: 2px solid var(--sm-focus-ring);
-			outline-offset: 1px;
+		body {
+			font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+			font-size: 14px;
+			line-height: 1.5;
+			min-height: 100vh;
 		}
+		html[data-sim-chrome="0"] .preview-banner {
+			display: none !important;
+		}
+		html[data-sim-host="0"] .sim-host-chrome {
+			display: none !important;
+		}
+
+		/* ---------- Simulator Control Toolbar (.preview-banner) ---------- */
 		.preview-banner {
-			max-width: 1440px;
 			width: 100%;
-			margin: 0 auto 12px;
-			padding: 10px 14px;
-			border-radius: var(--sm-radius-panel);
-			background: var(--background-color-high);
-			border: 1px solid var(--border-color-medium);
+			padding: 7px 16px;
 			font-size: 12px;
+			line-height: 1.35;
 			display: flex;
 			justify-content: space-between;
 			align-items: center;
 			flex-wrap: wrap;
-			gap: 8px 12px;
+			gap: 8px 14px;
+			background: #111827;
+			color: #e5e7eb;
+			border-bottom: 1px solid #1f2937;
+			position: relative;
+			z-index: 40;
 		}
 		.preview-banner-info,
 		.preview-banner-actions {
@@ -76,43 +62,160 @@
 			min-width: 0;
 			max-width: 100%;
 		}
-		.preview-banner-sub {
-			color: var(--text-color-medium);
+		.preview-banner .sim-badge {
+			display: inline-flex;
+			align-items: center;
+			gap: 6px;
+			font-weight: 600;
+			font-size: 11.5px;
+			letter-spacing: 0.01em;
+			color: #f9fafb;
+			background: #1f2937;
+			border: 1px solid #374151;
+			border-radius: 6px;
+			padding: 3px 8px;
+			white-space: nowrap;
+		}
+		.preview-banner .sim-badge::before {
+			content: "";
+			width: 7px;
+			height: 7px;
+			border-radius: 9999px;
+			background: #38bdf8;
+			display: inline-block;
+		}
+		.preview-banner .sim-select-wrap {
+			display: inline-flex;
+			align-items: center;
+			gap: 6px;
+			margin: 0;
+		}
+		.preview-banner .sim-label {
+			color: #9ca3af;
+			font-weight: 500;
+			white-space: nowrap;
+		}
+		.preview-banner select.sim-select {
+			appearance: auto;
+			background: #1f2937;
+			color: #f9fafb;
+			border: 1px solid #4b5563;
+			border-radius: 6px;
+			padding: 4px 8px;
+			font-family: inherit;
+			font-size: 12px;
+			font-weight: 500;
+			line-height: 1.3;
+			cursor: pointer;
+			max-width: 100%;
+		}
+		.preview-banner select.sim-select:hover,
+		.preview-banner select.sim-select:focus {
+			border-color: #60a5fa;
+			outline: none;
+		}
+		.preview-banner button.sim-btn {
+			padding: 4px 10px;
+			font-family: inherit;
+			font-size: 12px;
+			font-weight: 500;
+			line-height: 1.3;
+			border: 1px solid #4b5563;
+			border-radius: 6px;
+			background: #1f2937;
+			color: #f3f4f6;
+			cursor: pointer;
+			white-space: nowrap;
+		}
+		.preview-banner button.sim-btn:hover {
+			border-color: #60a5fa;
+			color: #ffffff;
+			background: #283548;
+		}
+		.preview-banner button.sim-btn[aria-pressed="true"] {
+			background: #2563eb;
+			border-color: #3b82f6;
+			color: #ffffff;
+		}
+		.preview-banner .preview-banner-sub {
+			color: #9ca3af;
 			overflow-wrap: anywhere;
 		}
 		.preview-banner code {
-			background: var(--background-color-medium);
-			border: 1px solid var(--border-color-low);
+			background: #1f2937;
+			color: #d1d5db;
+			border: 1px solid #374151;
 			padding: 1px 5px;
-			border-radius: var(--sm-radius-control);
+			border-radius: 4px;
 			font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-			overflow-wrap: anywhere;
+			font-size: 11px;
 		}
-		.preview-theme-btn {
-			padding: 5px 10px;
-			font-size: 12px;
-			font-weight: 500;
-			border: 1px solid var(--border-color-medium);
-			border-radius: var(--sm-radius-control);
-			background: var(--background-color-medium);
-			color: var(--text-color-high);
-			cursor: pointer;
+
+		/* ---------- Main LuCI Shell Geometry ---------- */
+		.main {
+			width: 100%;
+			min-width: 0;
 		}
-		.preview-theme-btn:hover {
-			border-color: var(--primary-color-high);
-			color: var(--primary-color-high);
+		.main-right {
+			min-width: 0;
+			width: 100%;
 		}
-		@media (max-width: 650px) {
-			body { padding: 10px; }
-			.preview-banner { padding: 8px 10px; }
-			.preview-theme-btn { min-height: 32px; }
-		}
-		#app {
+		#maincontent.container {
 			max-width: 1440px;
 			width: 100%;
 			margin: 0 auto;
+			padding: 16px 20px 32px;
 			min-width: 0;
 		}
+		#app {
+			width: 100%;
+			min-width: 0;
+		}
+
+		/* ---------- Optional LuCI Status Reference Panel ---------- */
+		.sim-luci-ref {
+			margin-bottom: 18px;
+		}
+		.sim-luci-ref[hidden] {
+			display: none !important;
+		}
+		.sim-luci-ref .sim-ref-title {
+			margin: 0 0 10px 0;
+			font-size: 16px;
+			font-weight: 600;
+		}
+		.sim-luci-ref .cbi-section h3 {
+			margin: 0 0 10px 0;
+			font-size: 14px;
+			font-weight: 600;
+		}
+		.sim-luci-ref .sim-ref-table {
+			display: table;
+			width: 100%;
+			border-collapse: collapse;
+			margin-bottom: 12px;
+		}
+		.sim-luci-ref .sim-ref-table .tr {
+			display: table-row;
+		}
+		.sim-luci-ref .sim-ref-table .td {
+			display: table-cell;
+			padding: 7px 10px;
+			font-size: 13px;
+			vertical-align: middle;
+		}
+		.sim-luci-ref .sim-ref-table .td:first-child {
+			width: 34%;
+			font-weight: 500;
+		}
+		.sim-luci-ref .sim-ref-actions {
+			display: flex;
+			flex-wrap: wrap;
+			gap: 8px;
+			align-items: center;
+		}
+
+		/* ---------- LuCI Notification Toasts ---------- */
 		.luci-notify {
 			position: fixed;
 			right: 16px;
@@ -124,21 +227,549 @@
 			max-width: min(380px, calc(100vw - 32px));
 		}
 		.luci-toast {
-			background: var(--background-color-high);
-			color: var(--text-color-high);
-			border: 1px solid var(--primary-color-high);
-			border-left: 4px solid var(--primary-color-high);
-			border-radius: var(--sm-radius-panel);
+			background: #ffffff;
+			color: #1f2937;
+			border: 1px solid #0069d9;
+			border-left: 4px solid #0069d9;
+			border-radius: 8px;
 			padding: 10px 14px;
 			font-size: 13px;
 			box-shadow: 0 6px 18px rgba(0, 0, 0, 0.16);
 		}
 		.luci-toast p { margin: 0; }
-		/* OpenWrt 25.12 LuCI Bootstrap baseline classes for standalone preview */
-		.cbi-map { margin: 0; max-width: 100%; }
-		.cbi-section { margin: 0 0 14px 0; }
-		ul.tabs,
-		ul.cbi-tabmenu {
+		html[data-sim-theme$="-dark"] .luci-toast,
+		html[data-sim-theme="argon-purple"] .luci-toast {
+			background: #1f2430;
+			color: #e5e7eb;
+			border-color: #3b82f6;
+			box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+		}
+
+		/* =====================================================================
+		 * 1 & 2. AURORA LIGHT / AURORA DARK (OpenWrt 25.12 · Tailwind v4 oklch)
+		 * - Pure oklch(...) colors
+		 * - Floating pill top navbar (NO #topmenu Bootstrap bar)
+		 * - GLOBAL Tailwind-style pill `button` rule to stress-test anti-bleed
+		 * - Aurora Dark uses class="dark" on <html> (NOT data-darkmode)
+		 * ===================================================================== */
+		html[data-sim-theme="aurora-light"] {
+			color-scheme: light;
+			--color-background: oklch(0.985 0.002 247);
+			--color-surface: oklch(1 0 0);
+			--color-surface-subtle: oklch(0.96 0.004 250);
+			--color-border: oklch(0.91 0.005 250);
+			--color-text: oklch(0.21 0.015 260);
+			--color-text-muted: oklch(0.48 0.014 260);
+			--color-primary: oklch(0.60 0.21 255);
+		}
+		html[data-sim-theme="aurora-dark"] {
+			color-scheme: dark;
+			--color-background: oklch(0.16 0.012 260);
+			--color-surface: oklch(0.205 0.014 260);
+			--color-surface-subtle: oklch(0.24 0.014 260);
+			--color-border: oklch(0.30 0.014 260);
+			--color-text: oklch(0.93 0.008 260);
+			--color-text-muted: oklch(0.70 0.012 260);
+			--color-primary: oklch(0.68 0.19 250);
+		}
+		:where(html[data-sim-theme="aurora-light"]) body {
+			background: oklch(0.985 0.002 247);
+			color: oklch(0.21 0.015 260);
+		}
+		:where(html[data-sim-theme="aurora-dark"]) body {
+			background: oklch(0.16 0.012 260);
+			color: oklch(0.93 0.008 260);
+		}
+		/* Aurora floating pill navbar */
+		.sim-chrome-aurora {
+			width: 100%;
+			padding: 12px 20px 4px;
+		}
+		.sim-chrome-aurora .aurora-nav-inner {
+			max-width: 1400px;
+			margin: 0 auto;
+			display: flex;
+			align-items: center;
+			justify-content: space-between;
+			gap: 12px;
+			flex-wrap: wrap;
+		}
+		.sim-chrome-aurora .aurora-pill {
+			display: inline-flex;
+			align-items: center;
+			gap: 8px;
+			padding: 6px 14px;
+			border-radius: 9999px;
+			text-decoration: none;
+			font-size: 13px;
+			font-weight: 600;
+			background: oklch(1 0 0);
+			color: oklch(0.21 0.015 260);
+			border: 1px solid oklch(0.91 0.005 250);
+			box-shadow: 0 2px 8px oklch(0 0 0 / 0.05);
+		}
+		.sim-chrome-aurora .aurora-dot {
+			width: 8px;
+			height: 8px;
+			border-radius: 9999px;
+			background: oklch(0.60 0.21 255);
+		}
+		.sim-chrome-aurora .aurora-menu {
+			padding: 4px;
+			gap: 4px;
+		}
+		.sim-chrome-aurora .aurora-link {
+			display: inline-flex;
+			align-items: center;
+			padding: 5px 13px;
+			border-radius: 9999px;
+			text-decoration: none;
+			font-size: 13px;
+			font-weight: 500;
+			color: oklch(0.42 0.014 260);
+			transition: background-color 0.15s ease, color 0.15s ease;
+		}
+		.sim-chrome-aurora .aurora-link:hover {
+			background: oklch(0.95 0.006 250);
+			color: oklch(0.21 0.015 260);
+		}
+		.sim-chrome-aurora .aurora-link.active {
+			background: oklch(0.60 0.21 255);
+			color: oklch(0.99 0 0);
+			font-weight: 600;
+		}
+		.sim-chrome-aurora .aurora-actions {
+			display: inline-flex;
+			align-items: center;
+			gap: 8px;
+		}
+		.sim-chrome-aurora .aurora-indicator {
+			font-size: 11.5px;
+			font-weight: 600;
+			color: oklch(0.45 0.015 260);
+			padding: 5px 11px;
+		}
+		.sim-chrome-aurora .aurora-circle {
+			width: 32px;
+			height: 32px;
+			border-radius: 9999px;
+			display: inline-flex;
+			align-items: center;
+			justify-content: center;
+			font-size: 13px;
+			background: oklch(1 0 0);
+			color: oklch(0.35 0.015 260);
+			border: 1px solid oklch(0.91 0.005 250);
+			box-shadow: 0 2px 6px oklch(0 0 0 / 0.04);
+			cursor: default;
+		}
+		html[data-sim-theme="aurora-dark"] .sim-chrome-aurora .aurora-pill,
+		html[data-sim-theme="aurora-dark"] .sim-chrome-aurora .aurora-circle {
+			background: oklch(0.205 0.014 260);
+			color: oklch(0.92 0.008 260);
+			border-color: oklch(0.30 0.014 260);
+			box-shadow: 0 2px 10px oklch(0 0 0 / 0.28);
+		}
+		html[data-sim-theme="aurora-dark"] .sim-chrome-aurora .aurora-dot {
+			background: oklch(0.68 0.19 250);
+		}
+		html[data-sim-theme="aurora-dark"] .sim-chrome-aurora .aurora-link {
+			color: oklch(0.75 0.012 260);
+		}
+		html[data-sim-theme="aurora-dark"] .sim-chrome-aurora .aurora-link:hover {
+			background: oklch(0.26 0.015 260);
+			color: oklch(0.96 0.006 260);
+		}
+		html[data-sim-theme="aurora-dark"] .sim-chrome-aurora .aurora-link.active {
+			background: oklch(0.68 0.19 250);
+			color: oklch(0.99 0 0);
+		}
+		html[data-sim-theme="aurora-dark"] .sim-chrome-aurora .aurora-indicator {
+			color: oklch(0.75 0.012 260);
+		}
+
+		/* Aurora GLOBAL Tailwind-style `button` pill CSS (stress-tests anti-bleed!) */
+		:where(html[data-sim-theme="aurora-light"]) button {
+			border-radius: 9999px;
+			padding: 0.5rem 1rem;
+			border: 1px solid oklch(0.88 0.006 250);
+			background: oklch(0.99 0 0);
+			color: oklch(0.21 0.015 260);
+			font-family: inherit;
+			font-size: 0.875rem;
+			font-weight: 500;
+			line-height: 1.25;
+			cursor: pointer;
+		}
+		:where(html[data-sim-theme="aurora-dark"]) button {
+			border-radius: 9999px;
+			padding: 0.5rem 1rem;
+			border: 1px solid oklch(0.32 0.015 260);
+			background: oklch(0.24 0.014 260);
+			color: oklch(0.93 0.008 260);
+			font-family: inherit;
+			font-size: 0.875rem;
+			font-weight: 500;
+			line-height: 1.25;
+			cursor: pointer;
+		}
+		/* Aurora LuCI component primitives */
+		:where(html[data-sim-theme="aurora-light"]) a { color: oklch(0.55 0.21 255); }
+		:where(html[data-sim-theme="aurora-dark"]) a { color: oklch(0.72 0.17 250); }
+		:where(html[data-sim-theme="aurora-light"]) .cbi-section {
+			background: oklch(1 0 0);
+			border: 1px solid oklch(0.91 0.005 250);
+			border-radius: 12px;
+			padding: 16px;
+			margin: 0 0 14px 0;
+			box-shadow: 0 1px 3px oklch(0 0 0 / 0.05), 0 1px 2px oklch(0 0 0 / 0.03);
+		}
+		:where(html[data-sim-theme="aurora-dark"]) .cbi-section {
+			background: oklch(0.205 0.014 260);
+			border: 1px solid oklch(0.30 0.014 260);
+			border-radius: 12px;
+			padding: 16px;
+			margin: 0 0 14px 0;
+			box-shadow: 0 2px 8px oklch(0 0 0 / 0.28);
+		}
+		:where(html[data-sim-theme="aurora-light"]) .sim-ref-table .tr { border-bottom: 1px solid oklch(0.93 0.004 250); }
+		:where(html[data-sim-theme="aurora-dark"]) .sim-ref-table .tr { border-bottom: 1px solid oklch(0.28 0.013 260); }
+		:where(html[data-sim-theme="aurora-light"]) ul.tabs,
+		:where(html[data-sim-theme="aurora-light"]) ul.cbi-tabmenu {
+			display: flex;
+			flex-wrap: wrap;
+			list-style: none;
+			margin: 0 0 14px 0;
+			padding: 4px;
+			gap: 4px;
+			width: fit-content;
+			max-width: 100%;
+			background: oklch(0.955 0.004 250);
+			border: 1px solid oklch(0.91 0.005 250);
+			border-radius: 9999px;
+		}
+		:where(html[data-sim-theme="aurora-dark"]) ul.tabs,
+		:where(html[data-sim-theme="aurora-dark"]) ul.cbi-tabmenu {
+			display: flex;
+			flex-wrap: wrap;
+			list-style: none;
+			margin: 0 0 14px 0;
+			padding: 4px;
+			gap: 4px;
+			width: fit-content;
+			max-width: 100%;
+			background: oklch(0.205 0.014 260);
+			border: 1px solid oklch(0.30 0.014 260);
+			border-radius: 9999px;
+		}
+		:where(html[data-sim-theme="aurora-light"]) ul.cbi-tabmenu > li > a,
+		:where(html[data-sim-theme="aurora-light"]) ul.tabs > li > a {
+			display: block;
+			padding: 6px 14px;
+			border-radius: 9999px;
+			font-size: 13px;
+			font-weight: 500;
+			text-decoration: none;
+			color: oklch(0.42 0.015 260);
+			background: transparent;
+		}
+		:where(html[data-sim-theme="aurora-dark"]) ul.cbi-tabmenu > li > a,
+		:where(html[data-sim-theme="aurora-dark"]) ul.tabs > li > a {
+			display: block;
+			padding: 6px 14px;
+			border-radius: 9999px;
+			font-size: 13px;
+			font-weight: 500;
+			text-decoration: none;
+			color: oklch(0.75 0.012 260);
+			background: transparent;
+		}
+		:where(html[data-sim-theme="aurora-light"]) ul.cbi-tabmenu > li.cbi-tab > a,
+		:where(html[data-sim-theme="aurora-light"]) ul.tabs > li.active > a {
+			background: oklch(0.60 0.21 255);
+			color: oklch(0.99 0 0);
+			font-weight: 600;
+		}
+		:where(html[data-sim-theme="aurora-dark"]) ul.cbi-tabmenu > li.cbi-tab > a,
+		:where(html[data-sim-theme="aurora-dark"]) ul.tabs > li.active > a {
+			background: oklch(0.68 0.19 250);
+			color: oklch(0.99 0 0);
+			font-weight: 600;
+		}
+		:where(html[data-sim-theme="aurora-light"]) .cbi-button,
+		:where(html[data-sim-theme="aurora-light"]) .btn.cbi-button {
+			display: inline-flex;
+			align-items: center;
+			gap: 6px;
+			padding: 0.45rem 0.95rem;
+			border-radius: 9999px;
+			font-size: 13px;
+			font-weight: 500;
+			background: oklch(0.99 0 0);
+			border: 1px solid oklch(0.88 0.006 250);
+			color: oklch(0.21 0.015 260);
+			cursor: pointer;
+		}
+		:where(html[data-sim-theme="aurora-dark"]) .cbi-button,
+		:where(html[data-sim-theme="aurora-dark"]) .btn.cbi-button {
+			display: inline-flex;
+			align-items: center;
+			gap: 6px;
+			padding: 0.45rem 0.95rem;
+			border-radius: 9999px;
+			font-size: 13px;
+			font-weight: 500;
+			background: oklch(0.24 0.014 260);
+			border: 1px solid oklch(0.33 0.015 260);
+			color: oklch(0.93 0.008 260);
+			cursor: pointer;
+		}
+		:where(html[data-sim-theme="aurora-light"]) .cbi-button-apply,
+		:where(html[data-sim-theme="aurora-light"]) .cbi-button-action,
+		:where(html[data-sim-theme="aurora-light"]) .cbi-button-save,
+		:where(html[data-sim-theme="aurora-light"]) .cbi-button-positive {
+			background: oklch(0.60 0.21 255);
+			border-color: oklch(0.60 0.21 255);
+			color: oklch(0.99 0 0);
+		}
+		:where(html[data-sim-theme="aurora-dark"]) .cbi-button-apply,
+		:where(html[data-sim-theme="aurora-dark"]) .cbi-button-action,
+		:where(html[data-sim-theme="aurora-dark"]) .cbi-button-save,
+		:where(html[data-sim-theme="aurora-dark"]) .cbi-button-positive {
+			background: oklch(0.68 0.19 250);
+			border-color: oklch(0.68 0.19 250);
+			color: oklch(0.99 0 0);
+		}
+		:where(html[data-sim-theme="aurora-light"]) .cbi-button-remove,
+		:where(html[data-sim-theme="aurora-light"]) .cbi-button-negative {
+			background: oklch(0.96 0.02 25);
+			border-color: oklch(0.82 0.10 25);
+			color: oklch(0.50 0.20 25);
+		}
+		:where(html[data-sim-theme="aurora-dark"]) .cbi-button-remove,
+		:where(html[data-sim-theme="aurora-dark"]) .cbi-button-negative {
+			background: oklch(0.26 0.05 25);
+			border-color: oklch(0.48 0.14 25);
+			color: oklch(0.75 0.16 25);
+		}
+		:where(html[data-sim-theme="aurora-light"]) .cbi-progressbar {
+			background: oklch(0.93 0.006 250);
+			border-radius: 9999px;
+			height: 10px;
+			overflow: hidden;
+		}
+		:where(html[data-sim-theme="aurora-light"]) .cbi-progressbar > div {
+			background: oklch(0.60 0.21 255);
+			height: 100%;
+			border-radius: 9999px;
+		}
+		:where(html[data-sim-theme="aurora-dark"]) .cbi-progressbar {
+			background: oklch(0.28 0.015 260);
+			border-radius: 9999px;
+			height: 10px;
+			overflow: hidden;
+		}
+		:where(html[data-sim-theme="aurora-dark"]) .cbi-progressbar > div {
+			background: oklch(0.68 0.19 250);
+			height: 100%;
+			border-radius: 9999px;
+		}
+		:where(html[data-sim-theme="aurora-light"]) .alert-message {
+			padding: 10px 14px;
+			border-radius: 12px;
+			border: 1px solid oklch(0.90 0.005 250);
+			background: oklch(1 0 0);
+			color: oklch(0.21 0.015 260);
+		}
+		:where(html[data-sim-theme="aurora-dark"]) .alert-message {
+			padding: 10px 14px;
+			border-radius: 12px;
+			border: 1px solid oklch(0.32 0.015 260);
+			background: oklch(0.22 0.014 260);
+			color: oklch(0.93 0.008 260);
+		}
+		:where(html[data-sim-theme="aurora-light"]) input[type="text"],
+		:where(html[data-sim-theme="aurora-light"]) select {
+			background: oklch(1 0 0);
+			color: oklch(0.21 0.015 260);
+			border: 1px solid oklch(0.88 0.006 250);
+			border-radius: 10px;
+			padding: 6px 10px;
+		}
+		:where(html[data-sim-theme="aurora-dark"]) input[type="text"],
+		:where(html[data-sim-theme="aurora-dark"]) select {
+			background: oklch(0.18 0.012 260);
+			color: oklch(0.93 0.008 260);
+			border: 1px solid oklch(0.32 0.015 260);
+			border-radius: 10px;
+			padding: 6px 10px;
+		}
+
+		/* =====================================================================
+		 * 3 & 4. BOOTSTRAP LIGHT / BOOTSTRAP DARK (OpenWrt 25.12 · HSL vars)
+		 * - Authentic HSL CSS variables (tests HSL resolution!)
+		 * - Classic 40px dark topbar with #topmenu and #indicators
+		 * - Bootstrap Dark sets data-darkmode="true" on <html>
+		 * ===================================================================== */
+		html[data-sim-theme="bootstrap-light"] {
+			color-scheme: light;
+			--background-color-low: hsl(0, 0%, 98%);
+			--background-color-medium: hsl(0, 0%, 95%);
+			--background-color-high: hsl(0, 0%, 100%);
+			--border-color-low: hsl(0, 0%, 88%);
+			--border-color-medium: hsl(0, 0%, 80%);
+			--border-color-high: hsl(0, 0%, 66%);
+			--text-color-highest: hsl(0, 0%, 10%);
+			--text-color-high: hsl(0, 0%, 20%);
+			--text-color-medium: hsl(0, 0%, 40%);
+			--text-color-low: hsl(0, 0%, 56%);
+			--primary-color-high: hsl(211, 100%, 42%);
+			--primary-color-medium: hsl(211, 90%, 50%);
+			--primary-color-low: hsl(211, 90%, 92%);
+			--success-color-high: hsl(142, 64%, 34%);
+			--warn-color-high: hsl(38, 92%, 44%);
+			--error-color-high: hsl(0, 74%, 46%);
+		}
+		html[data-sim-theme="bootstrap-dark"] {
+			color-scheme: dark;
+			--background-color-low: hsl(0, 0%, 10.2%);
+			--background-color-medium: hsl(0, 0%, 13.3%);
+			--background-color-high: hsl(0, 0%, 16.5%);
+			--border-color-low: hsl(0, 0%, 21%);
+			--border-color-medium: hsl(0, 0%, 28%);
+			--border-color-high: hsl(0, 0%, 38%);
+			--text-color-highest: hsl(0, 0%, 96%);
+			--text-color-high: hsl(0, 0%, 88%);
+			--text-color-medium: hsl(0, 0%, 66%);
+			--text-color-low: hsl(0, 0%, 48%);
+			--primary-color-high: hsl(217, 91%, 60%);
+			--primary-color-medium: hsl(217, 85%, 52%);
+			--primary-color-low: hsl(217, 45%, 22%);
+			--success-color-high: hsl(142, 60%, 48%);
+			--warn-color-high: hsl(38, 92%, 55%);
+			--error-color-high: hsl(0, 78%, 60%);
+		}
+		:where(html[data-sim-theme="bootstrap-light"]) body,
+		:where(html[data-sim-theme="bootstrap-dark"]) body {
+			background: var(--background-color-low);
+			color: var(--text-color-high);
+		}
+		/* Bootstrap classic 40px dark topbar */
+		.sim-chrome-bootstrap {
+			width: 100%;
+			min-height: 40px;
+			background: #222222;
+			border-bottom: 1px solid #111111;
+			color: #bfbfbf;
+			box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+		}
+		.sim-chrome-bootstrap .bs-header-inner {
+			max-width: 1440px;
+			margin: 0 auto;
+			padding: 0 20px;
+			min-height: 40px;
+			display: flex;
+			align-items: center;
+			gap: 16px;
+			flex-wrap: wrap;
+		}
+		.sim-chrome-bootstrap .brand {
+			color: #ffffff;
+			font-size: 16px;
+			font-weight: 600;
+			text-decoration: none;
+			letter-spacing: -0.01em;
+			white-space: nowrap;
+		}
+		.sim-chrome-bootstrap #topmenu {
+			display: flex;
+			align-items: center;
+			list-style: none;
+			margin: 0;
+			padding: 0;
+			gap: 2px;
+			flex-wrap: wrap;
+		}
+		.sim-chrome-bootstrap #topmenu > li {
+			position: relative;
+		}
+		.sim-chrome-bootstrap #topmenu > li > a {
+			display: block;
+			padding: 10px 11px;
+			font-size: 13px;
+			color: #bfbfbf;
+			text-decoration: none;
+			line-height: 20px;
+		}
+		.sim-chrome-bootstrap #topmenu > li > a:hover,
+		.sim-chrome-bootstrap #topmenu > li.active > a {
+			color: #ffffff;
+			background: rgba(255, 255, 255, 0.10);
+		}
+		.sim-chrome-bootstrap #topmenu .dropdown-menu {
+			display: none;
+			position: absolute;
+			top: 100%;
+			left: 0;
+			min-width: 160px;
+			list-style: none;
+			margin: 0;
+			padding: 4px 0;
+			background: #2c2c2c;
+			border: 1px solid #111111;
+			border-radius: 0 0 4px 4px;
+			box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+			z-index: 60;
+		}
+		.sim-chrome-bootstrap #topmenu > li.dropdown:hover .dropdown-menu {
+			display: block;
+		}
+		.sim-chrome-bootstrap #topmenu .dropdown-menu a {
+			display: block;
+			padding: 6px 12px;
+			font-size: 12.5px;
+			color: #d4d4d4;
+			text-decoration: none;
+		}
+		.sim-chrome-bootstrap #topmenu .dropdown-menu a:hover {
+			background: var(--primary-color-high);
+			color: #ffffff;
+		}
+		.sim-chrome-bootstrap #indicators {
+			margin-left: auto;
+			display: inline-flex;
+			align-items: center;
+			gap: 6px;
+		}
+		.sim-chrome-bootstrap #indicators > span {
+			font-size: 10.5px;
+			font-weight: 700;
+			letter-spacing: 0.03em;
+			padding: 2px 7px;
+			border-radius: 3px;
+			background: #333333;
+			color: #e5e5e5;
+			border: 1px solid #444444;
+		}
+		.sim-chrome-bootstrap #indicators > span[data-style="active"] {
+			background: var(--primary-color-high);
+			border-color: var(--primary-color-high);
+			color: #ffffff;
+		}
+		/* Bootstrap LuCI component primitives */
+		:where(html[data-sim-theme^="bootstrap-"]) a { color: var(--primary-color-high); }
+		:where(html[data-sim-theme^="bootstrap-"]) .cbi-section {
+			background: var(--background-color-high);
+			border: 1px solid var(--border-color-medium);
+			border-radius: 6px;
+			padding: 14px;
+			margin: 0 0 14px 0;
+		}
+		:where(html[data-sim-theme^="bootstrap-"]) .sim-ref-table .tr {
+			border-bottom: 1px solid var(--border-color-low);
+		}
+		:where(html[data-sim-theme^="bootstrap-"]) ul.tabs,
+		:where(html[data-sim-theme^="bootstrap-"]) ul.cbi-tabmenu {
 			display: flex;
 			flex-wrap: wrap;
 			list-style: none;
@@ -147,12 +778,12 @@
 			border-bottom: 1px solid var(--border-color-medium);
 			gap: 2px;
 		}
-		ul.tabs > li,
-		ul.cbi-tabmenu > li {
+		:where(html[data-sim-theme^="bootstrap-"]) ul.tabs > li,
+		:where(html[data-sim-theme^="bootstrap-"]) ul.cbi-tabmenu > li {
 			margin-bottom: -1px;
 		}
-		ul.tabs > li > a,
-		ul.cbi-tabmenu > li > a {
+		:where(html[data-sim-theme^="bootstrap-"]) ul.tabs > li > a,
+		:where(html[data-sim-theme^="bootstrap-"]) ul.cbi-tabmenu > li > a {
 			display: block;
 			padding: 8px 14px;
 			font-size: 13px;
@@ -162,125 +793,1006 @@
 			background: transparent;
 			border: 1px solid transparent;
 			border-bottom: none;
-			border-radius: var(--sm-radius-control) var(--sm-radius-control) 0 0;
-			transition: background-color 0.12s ease, color 0.12s ease;
+			border-radius: 4px 4px 0 0;
 		}
-		ul.tabs > li > a:hover,
-		ul.cbi-tabmenu > li > a:hover,
-		ul.cbi-tabmenu > li.cbi-tab-disabled > a:hover {
+		:where(html[data-sim-theme^="bootstrap-"]) ul.tabs > li > a:hover,
+		:where(html[data-sim-theme^="bootstrap-"]) ul.cbi-tabmenu > li > a:hover {
 			color: var(--text-color-high);
 			background: var(--background-color-medium);
 		}
-		ul.tabs > li.active > a,
-		ul.cbi-tabmenu > li.cbi-tab > a,
-		ul.cbi-tabmenu > li.active > a {
+		:where(html[data-sim-theme^="bootstrap-"]) ul.tabs > li.active > a,
+		:where(html[data-sim-theme^="bootstrap-"]) ul.cbi-tabmenu > li.cbi-tab > a {
 			background: var(--background-color-high);
 			color: var(--primary-color-high);
 			border-color: var(--border-color-medium);
 			border-bottom-color: var(--background-color-high);
 			font-weight: 600;
 		}
-		ul.cbi-tabmenu > li.cbi-tab-disabled > a {
-			color: var(--text-color-medium);
+		:where(html[data-sim-theme^="bootstrap-"]) .cbi-button,
+		:where(html[data-sim-theme^="bootstrap-"]) .btn.cbi-button {
+			display: inline-flex;
+			align-items: center;
+			gap: 5px;
+			padding: 5px 11px;
+			font-size: 12.5px;
+			font-weight: 500;
+			border: 1px solid var(--border-color-medium);
+			border-radius: 4px;
+			background: var(--background-color-medium);
+			color: var(--text-color-high);
+			cursor: pointer;
+			line-height: 1.35;
+		}
+		:where(html[data-sim-theme^="bootstrap-"]) .cbi-button-apply,
+		:where(html[data-sim-theme^="bootstrap-"]) .cbi-button-action,
+		:where(html[data-sim-theme^="bootstrap-"]) .cbi-button-save,
+		:where(html[data-sim-theme^="bootstrap-"]) .cbi-button-positive {
+			background: var(--primary-color-high);
+			border-color: var(--primary-color-high);
+			color: #ffffff;
+		}
+		:where(html[data-sim-theme^="bootstrap-"]) .cbi-button-remove,
+		:where(html[data-sim-theme^="bootstrap-"]) .cbi-button-negative {
+			border-color: var(--error-color-high);
+			color: var(--error-color-high);
 			background: transparent;
-			border-color: transparent;
 		}
-		[data-darkmode="true"] ul.cbi-tabmenu > li.cbi-tab > a,
-		[data-darkmode="true"] ul.tabs > li.active > a {
+		:where(html[data-sim-theme^="bootstrap-"]) .cbi-progressbar {
+			background: var(--background-color-medium);
+			border: 1px solid var(--border-color-low);
+			border-radius: 4px;
+			height: 12px;
+			overflow: hidden;
+		}
+		:where(html[data-sim-theme^="bootstrap-"]) .cbi-progressbar > div {
+			background: var(--primary-color-high);
+			height: 100%;
+		}
+		:where(html[data-sim-theme^="bootstrap-"]) .alert-message {
+			padding: 10px 14px;
+			border-radius: 6px;
+			border: 1px solid var(--border-color-medium);
 			background: var(--background-color-high);
-			color: var(--primary-color-high);
-			border-color: var(--border-color-medium);
-			border-bottom-color: var(--background-color-high);
+			color: var(--text-color-high);
 		}
-		.btn.cbi-button { display: inline-flex; align-items: center; gap: 4px; padding: 5px 10px; font-size: 12px; font-weight: 500; border: 1px solid var(--border-color-medium); border-radius: var(--sm-radius-control); background: var(--background-color-medium); color: var(--text-color-high); cursor: pointer; line-height: 1.35; }
-		.btn.cbi-button:hover { border-color: var(--primary-color-high); color: var(--primary-color-high); }
-		.btn.cbi-button.cbi-button-action, .btn.cbi-button.cbi-button-apply, .btn.cbi-button.cbi-button-save { background: var(--primary-color-high); border-color: var(--primary-color-high); color: #ffffff; }
-		.btn.cbi-button.cbi-button-reset { background: var(--background-color-medium); border-color: var(--border-color-medium); color: var(--text-color-high); }
-		.btn.cbi-button.cbi-button-remove { border-color: rgba(220, 38, 38, 0.35); color: #b91c1c; background: rgba(220, 38, 38, 0.08); }
-		[data-darkmode="true"] .btn.cbi-button.cbi-button-remove { border-color: rgba(248, 113, 113, 0.38); color: #f87171; background: rgba(248, 113, 113, 0.14); }
-		.alert-message { padding: 10px 14px; border-radius: var(--sm-radius-panel); border: 1px solid var(--border-color-medium); background: var(--background-color-high); color: var(--text-color-high); font-size: 12.5px; }
-		.alert-message.warning { border-color: rgba(217, 119, 6, 0.45); background: rgba(217, 119, 6, 0.10); color: var(--text-color-high); }
-		.alert-message.error, .alert-message.danger { border-color: rgba(220, 38, 38, 0.45); background: rgba(220, 38, 38, 0.10); color: var(--text-color-high); }
+		:where(html[data-sim-theme^="bootstrap-"]) input[type="text"],
+		:where(html[data-sim-theme^="bootstrap-"]) select {
+			background: var(--background-color-high);
+			color: var(--text-color-high);
+			border: 1px solid var(--border-color-medium);
+			border-radius: 4px;
+			padding: 5px 8px;
+		}
+
+		/* =====================================================================
+		 * 5, 6, 7. ARGON LIGHT / ARGON DARK / ARGON PURPLE
+		 * - Left fixed 220px sidebar (.main-left) + #maincontent on right
+		 * - Uses --primary ONLY (NO Bootstrap --background-color-* variables!)
+		 * - Soft elevated 10px cards, pill cbi-tabmenu
+		 * ===================================================================== */
+		html[data-sim-theme="argon-light"] {
+			color-scheme: light;
+			--primary: #5e72e4;
+		}
+		html[data-sim-theme="argon-dark"] {
+			color-scheme: dark;
+			--primary: #6366f1;
+		}
+		html[data-sim-theme="argon-purple"] {
+			color-scheme: dark;
+			--primary: #a855f7;
+		}
+		:where(html[data-sim-theme="argon-light"]) body {
+			background: #f4f5f7;
+			color: #32325d;
+		}
+		:where(html[data-sim-theme="argon-dark"]) body {
+			background: #1e1e2e;
+			color: #e2e8f0;
+		}
+		:where(html[data-sim-theme="argon-purple"]) body {
+			background: #1e1e2e;
+			color: #ece6f8;
+		}
+		html[data-sim-theme^="argon-"] .main {
+			display: flex;
+			align-items: stretch;
+			min-height: calc(100vh - 42px);
+		}
+		html[data-sim-theme^="argon-"] .main-left {
+			flex: 0 0 220px;
+			width: 220px;
+			position: sticky;
+			top: 0;
+			align-self: flex-start;
+			min-height: calc(100vh - 42px);
+			max-height: 100vh;
+			overflow-y: auto;
+			display: flex;
+			flex-direction: column;
+			padding: 16px 12px;
+			z-index: 20;
+		}
+		html[data-sim-theme="argon-light"] .main-left {
+			background: #ffffff;
+			border-right: 1px solid #e9ecef;
+			box-shadow: 0 0 1.5rem rgba(136, 152, 170, 0.14);
+			color: #525f7f;
+		}
+		html[data-sim-theme="argon-dark"] .main-left {
+			background: #171826;
+			border-right: 1px solid #2b2e45;
+			color: #a6b0cf;
+		}
+		html[data-sim-theme="argon-purple"] .main-left {
+			background: #171424;
+			border-right: 1px solid #302847;
+			color: #b7aed0;
+		}
+		html[data-sim-theme^="argon-"] .main-right {
+			flex: 1 1 auto;
+			min-width: 0;
+		}
+		.sim-chrome-argon .argon-sidenav-header {
+			padding: 4px 8px 16px;
+			margin-bottom: 10px;
+			border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+		}
+		.sim-chrome-argon .argon-brand {
+			display: inline-flex;
+			align-items: center;
+			gap: 10px;
+			text-decoration: none;
+			font-size: 16px;
+			font-weight: 700;
+			color: var(--primary);
+		}
+		.sim-chrome-argon .argon-logo {
+			width: 28px;
+			height: 28px;
+			border-radius: 8px;
+			background: var(--primary);
+			color: #ffffff;
+			display: inline-flex;
+			align-items: center;
+			justify-content: center;
+			font-size: 14px;
+			font-weight: 800;
+		}
+		.sim-chrome-argon .argon-nav {
+			list-style: none;
+			margin: 0;
+			padding: 0;
+			display: flex;
+			flex-direction: column;
+			gap: 4px;
+			flex: 1 1 auto;
+		}
+		.sim-chrome-argon .argon-nav-group {
+			font-size: 10.5px;
+			font-weight: 700;
+			text-transform: uppercase;
+			letter-spacing: 0.06em;
+			opacity: 0.6;
+			padding: 10px 10px 4px;
+		}
+		.sim-chrome-argon .argon-nav li > a {
+			display: flex;
+			align-items: center;
+			padding: 8px 12px;
+			border-radius: 8px;
+			font-size: 13.5px;
+			font-weight: 500;
+			text-decoration: none;
+			color: inherit;
+			transition: background-color 0.14s ease, color 0.14s ease;
+		}
+		.sim-chrome-argon .argon-nav li > a:hover {
+			background: rgba(148, 163, 184, 0.14);
+		}
+		.sim-chrome-argon .argon-nav li.active > a {
+			background: var(--primary);
+			color: #ffffff;
+			font-weight: 600;
+			box-shadow: 0 3px 10px rgba(0, 0, 0, 0.16);
+		}
+		.sim-chrome-argon .argon-sidenav-footer {
+			padding: 12px 10px 2px;
+			font-size: 11px;
+			opacity: 0.65;
+			border-top: 1px solid rgba(148, 163, 184, 0.18);
+		}
+		@media (max-width: 900px) {
+			html[data-sim-theme^="argon-"] .main-left { display: none; }
+		}
+		/* Argon LuCI component primitives */
+		:where(html[data-sim-theme^="argon-"]) a { color: var(--primary); }
+		:where(html[data-sim-theme="argon-light"]) .cbi-section {
+			background: #ffffff;
+			border: 1px solid #e9ecef;
+			border-radius: 10px;
+			padding: 16px;
+			margin: 0 0 16px 0;
+			box-shadow: 0 0 1.25rem rgba(136, 152, 170, 0.12);
+		}
+		:where(html[data-sim-theme="argon-dark"]) .cbi-section {
+			background: #26283b;
+			border: 1px solid #343750;
+			border-radius: 10px;
+			padding: 16px;
+			margin: 0 0 16px 0;
+			box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
+		}
+		:where(html[data-sim-theme="argon-purple"]) .cbi-section {
+			background: #26233a;
+			border: 1px solid #3a3357;
+			border-radius: 10px;
+			padding: 16px;
+			margin: 0 0 16px 0;
+			box-shadow: 0 4px 16px rgba(0, 0, 0, 0.32);
+		}
+		:where(html[data-sim-theme="argon-light"]) .sim-ref-table .tr { border-bottom: 1px solid #edf0f5; }
+		:where(html[data-sim-theme="argon-dark"]) .sim-ref-table .tr { border-bottom: 1px solid #32354d; }
+		:where(html[data-sim-theme="argon-purple"]) .sim-ref-table .tr { border-bottom: 1px solid #383152; }
+		:where(html[data-sim-theme^="argon-"]) ul.tabs,
+		:where(html[data-sim-theme^="argon-"]) ul.cbi-tabmenu {
+			display: flex;
+			flex-wrap: wrap;
+			list-style: none;
+			margin: 0 0 14px 0;
+			padding: 0;
+			gap: 8px;
+		}
+		:where(html[data-sim-theme="argon-light"]) ul.cbi-tabmenu > li > a,
+		:where(html[data-sim-theme="argon-light"]) ul.tabs > li > a {
+			display: block;
+			padding: 7px 15px;
+			border-radius: 8px;
+			font-size: 13px;
+			font-weight: 500;
+			text-decoration: none;
+			background: #ffffff;
+			color: #525f7f;
+			border: 1px solid #e9ecef;
+			box-shadow: 0 1px 3px rgba(50, 50, 93, 0.08);
+		}
+		:where(html[data-sim-theme="argon-dark"]) ul.cbi-tabmenu > li > a,
+		:where(html[data-sim-theme="argon-dark"]) ul.tabs > li > a {
+			display: block;
+			padding: 7px 15px;
+			border-radius: 8px;
+			font-size: 13px;
+			font-weight: 500;
+			text-decoration: none;
+			background: #26283b;
+			color: #cbd5e1;
+			border: 1px solid #343750;
+		}
+		:where(html[data-sim-theme="argon-purple"]) ul.cbi-tabmenu > li > a,
+		:where(html[data-sim-theme="argon-purple"]) ul.tabs > li > a {
+			display: block;
+			padding: 7px 15px;
+			border-radius: 8px;
+			font-size: 13px;
+			font-weight: 500;
+			text-decoration: none;
+			background: #26233a;
+			color: #d3c9eb;
+			border: 1px solid #3a3357;
+		}
+		:where(html[data-sim-theme^="argon-"]) ul.cbi-tabmenu > li.cbi-tab > a,
+		:where(html[data-sim-theme^="argon-"]) ul.tabs > li.active > a {
+			background: var(--primary);
+			border-color: var(--primary);
+			color: #ffffff;
+			font-weight: 600;
+		}
+		:where(html[data-sim-theme="argon-light"]) .cbi-button,
+		:where(html[data-sim-theme="argon-light"]) .btn.cbi-button {
+			display: inline-flex;
+			align-items: center;
+			gap: 6px;
+			padding: 6px 13px;
+			border-radius: 8px;
+			font-size: 13px;
+			font-weight: 600;
+			background: #ffffff;
+			border: 1px solid #dee2e6;
+			color: #32325d;
+			cursor: pointer;
+		}
+		:where(html[data-sim-theme="argon-dark"]) .cbi-button,
+		:where(html[data-sim-theme="argon-dark"]) .btn.cbi-button,
+		:where(html[data-sim-theme="argon-purple"]) .cbi-button,
+		:where(html[data-sim-theme="argon-purple"]) .btn.cbi-button {
+			display: inline-flex;
+			align-items: center;
+			gap: 6px;
+			padding: 6px 13px;
+			border-radius: 8px;
+			font-size: 13px;
+			font-weight: 600;
+			background: #2e3148;
+			border: 1px solid #3f4363;
+			color: #e2e8f0;
+			cursor: pointer;
+		}
+		:where(html[data-sim-theme^="argon-"]) .cbi-button-apply,
+		:where(html[data-sim-theme^="argon-"]) .cbi-button-action,
+		:where(html[data-sim-theme^="argon-"]) .cbi-button-save,
+		:where(html[data-sim-theme^="argon-"]) .cbi-button-positive {
+			background: var(--primary);
+			border-color: var(--primary);
+			color: #ffffff;
+		}
+		:where(html[data-sim-theme="argon-light"]) .cbi-button-remove,
+		:where(html[data-sim-theme="argon-light"]) .cbi-button-negative {
+			background: #fff5f5;
+			border-color: #f5c2c7;
+			color: #dc2626;
+		}
+		:where(html[data-sim-theme="argon-dark"]) .cbi-button-remove,
+		:where(html[data-sim-theme="argon-dark"]) .cbi-button-negative,
+		:where(html[data-sim-theme="argon-purple"]) .cbi-button-remove,
+		:where(html[data-sim-theme="argon-purple"]) .cbi-button-negative {
+			background: rgba(248, 113, 113, 0.14);
+			border-color: rgba(248, 113, 113, 0.35);
+			color: #f87171;
+		}
+		:where(html[data-sim-theme="argon-light"]) .cbi-progressbar {
+			background: #e9ecef;
+			border-radius: 9999px;
+			height: 10px;
+			overflow: hidden;
+		}
+		:where(html[data-sim-theme="argon-dark"]) .cbi-progressbar,
+		:where(html[data-sim-theme="argon-purple"]) .cbi-progressbar {
+			background: #333652;
+			border-radius: 9999px;
+			height: 10px;
+			overflow: hidden;
+		}
+		:where(html[data-sim-theme^="argon-"]) .cbi-progressbar > div {
+			background: var(--primary);
+			height: 100%;
+			border-radius: 9999px;
+		}
+		:where(html[data-sim-theme="argon-light"]) .alert-message {
+			padding: 10px 14px;
+			border-radius: 10px;
+			border: 1px solid #e9ecef;
+			background: #ffffff;
+			color: #32325d;
+		}
+		:where(html[data-sim-theme="argon-dark"]) .alert-message,
+		:where(html[data-sim-theme="argon-purple"]) .alert-message {
+			padding: 10px 14px;
+			border-radius: 10px;
+			border: 1px solid #3a3d5c;
+			background: #26283b;
+			color: #e2e8f0;
+		}
+
+		/* =====================================================================
+		 * 8 & 9. MATERIAL LIGHT / MATERIAL DARK
+		 * - ZERO CSS custom properties (--*) on :root, html, or body!
+		 * - Pure rule-based CSS (tests DOM Specimen Probe with zero CSS vars!)
+		 * - Top indigo (#3f51b5) or dark (#1f1f1f) app bar, sharp 4px cards,
+		 *   underline cbi-tabmenu
+		 * ===================================================================== */
+		html[data-sim-theme="material-light"] {
+			color-scheme: light;
+		}
+		html[data-sim-theme="material-dark"] {
+			color-scheme: dark;
+		}
+		:where(html[data-sim-theme="material-light"]) body {
+			background: #f5f5f5;
+			color: #212121;
+		}
+		:where(html[data-sim-theme="material-dark"]) body {
+			background: #121212;
+			color: #e0e0e0;
+		}
+		/* Material top app bar */
+		.sim-chrome-material {
+			width: 100%;
+			min-height: 52px;
+			background: #3f51b5;
+			color: #ffffff;
+			box-shadow: 0 2px 4px rgba(0, 0, 0, 0.22);
+		}
+		html[data-sim-theme="material-dark"] .sim-chrome-material {
+			background: #1f1f1f;
+			color: #e0e0e0;
+			border-bottom: 1px solid #2e2e2e;
+			box-shadow: 0 2px 6px rgba(0, 0, 0, 0.48);
+		}
+		.sim-chrome-material .mat-header-inner {
+			max-width: 1440px;
+			margin: 0 auto;
+			padding: 0 20px;
+			min-height: 52px;
+			display: flex;
+			align-items: center;
+			gap: 18px;
+			flex-wrap: wrap;
+		}
+		.sim-chrome-material .mat-left {
+			display: inline-flex;
+			align-items: center;
+			gap: 12px;
+		}
+		.sim-chrome-material .mat-burger {
+			font-size: 18px;
+			opacity: 0.9;
+		}
+		.sim-chrome-material .mat-brand {
+			color: inherit;
+			text-decoration: none;
+			font-size: 16px;
+			font-weight: 500;
+			letter-spacing: 0.01em;
+			white-space: nowrap;
+		}
+		.sim-chrome-material .mat-nav {
+			display: inline-flex;
+			align-items: center;
+			gap: 4px;
+			flex-wrap: wrap;
+		}
+		.sim-chrome-material .mat-link {
+			display: inline-flex;
+			align-items: center;
+			height: 52px;
+			padding: 0 12px;
+			font-size: 13px;
+			font-weight: 500;
+			text-transform: uppercase;
+			letter-spacing: 0.04em;
+			text-decoration: none;
+			color: rgba(255, 255, 255, 0.78);
+			border-bottom: 3px solid transparent;
+		}
+		.sim-chrome-material .mat-link:hover {
+			color: #ffffff;
+			background: rgba(255, 255, 255, 0.08);
+		}
+		.sim-chrome-material .mat-link.active {
+			color: #ffffff;
+			border-bottom-color: #ffffff;
+		}
+		html[data-sim-theme="material-dark"] .sim-chrome-material .mat-link {
+			color: #a3a3a3;
+		}
+		html[data-sim-theme="material-dark"] .sim-chrome-material .mat-link.active {
+			color: #80cbc4;
+			border-bottom-color: #80cbc4;
+		}
+		.sim-chrome-material .mat-right {
+			margin-left: auto;
+		}
+		.sim-chrome-material .mat-chip {
+			display: inline-block;
+			font-size: 11px;
+			font-weight: 600;
+			letter-spacing: 0.04em;
+			padding: 3px 9px;
+			border-radius: 3px;
+			background: rgba(255, 255, 255, 0.16);
+			color: #ffffff;
+		}
+		html[data-sim-theme="material-dark"] .sim-chrome-material .mat-chip {
+			background: #2b2b2b;
+			color: #80cbc4;
+			border: 1px solid #3a3a3a;
+		}
+		/* Material LuCI component primitives (ZERO CSS custom properties!) */
+		:where(html[data-sim-theme="material-light"]) a { color: #3f51b5; }
+		:where(html[data-sim-theme="material-dark"]) a { color: #80cbc4; }
+		:where(html[data-sim-theme="material-light"]) .cbi-section {
+			background: #ffffff;
+			border: none;
+			border-radius: 4px;
+			padding: 16px;
+			margin: 0 0 16px 0;
+			box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12), 0 1px 2px rgba(0, 0, 0, 0.24);
+		}
+		:where(html[data-sim-theme="material-dark"]) .cbi-section {
+			background: #1e1e1e;
+			border: 1px solid #2c2c2c;
+			border-radius: 4px;
+			padding: 16px;
+			margin: 0 0 16px 0;
+			box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+		}
+		:where(html[data-sim-theme="material-light"]) .sim-ref-table .tr { border-bottom: 1px solid #eeeeee; }
+		:where(html[data-sim-theme="material-dark"]) .sim-ref-table .tr { border-bottom: 1px solid #2d2d2d; }
+		:where(html[data-sim-theme="material-light"]) ul.tabs,
+		:where(html[data-sim-theme="material-light"]) ul.cbi-tabmenu {
+			display: flex;
+			flex-wrap: wrap;
+			list-style: none;
+			margin: 0 0 14px 0;
+			padding: 0;
+			border-bottom: 1px solid #e0e0e0;
+			gap: 4px;
+		}
+		:where(html[data-sim-theme="material-dark"]) ul.tabs,
+		:where(html[data-sim-theme="material-dark"]) ul.cbi-tabmenu {
+			display: flex;
+			flex-wrap: wrap;
+			list-style: none;
+			margin: 0 0 14px 0;
+			padding: 0;
+			border-bottom: 1px solid #2e2e2e;
+			gap: 4px;
+		}
+		:where(html[data-sim-theme="material-light"]) ul.cbi-tabmenu > li > a,
+		:where(html[data-sim-theme="material-light"]) ul.tabs > li > a {
+			display: block;
+			padding: 9px 14px;
+			font-size: 13px;
+			font-weight: 500;
+			text-decoration: none;
+			text-transform: uppercase;
+			letter-spacing: 0.03em;
+			color: #616161;
+			background: transparent;
+			border-bottom: 2px solid transparent;
+			margin-bottom: -1px;
+		}
+		:where(html[data-sim-theme="material-dark"]) ul.cbi-tabmenu > li > a,
+		:where(html[data-sim-theme="material-dark"]) ul.tabs > li > a {
+			display: block;
+			padding: 9px 14px;
+			font-size: 13px;
+			font-weight: 500;
+			text-decoration: none;
+			text-transform: uppercase;
+			letter-spacing: 0.03em;
+			color: #9e9e9e;
+			background: transparent;
+			border-bottom: 2px solid transparent;
+			margin-bottom: -1px;
+		}
+		:where(html[data-sim-theme="material-light"]) ul.cbi-tabmenu > li.cbi-tab > a,
+		:where(html[data-sim-theme="material-light"]) ul.tabs > li.active > a {
+			color: #3f51b5;
+			border-bottom: 2px solid #3f51b5;
+			font-weight: 600;
+		}
+		:where(html[data-sim-theme="material-dark"]) ul.cbi-tabmenu > li.cbi-tab > a,
+		:where(html[data-sim-theme="material-dark"]) ul.tabs > li.active > a {
+			color: #80cbc4;
+			border-bottom: 2px solid #80cbc4;
+			font-weight: 600;
+		}
+		:where(html[data-sim-theme="material-light"]) .cbi-button,
+		:where(html[data-sim-theme="material-light"]) .btn.cbi-button {
+			display: inline-flex;
+			align-items: center;
+			gap: 5px;
+			padding: 6px 14px;
+			border-radius: 3px;
+			font-size: 12.5px;
+			font-weight: 500;
+			text-transform: uppercase;
+			letter-spacing: 0.03em;
+			background: #eeeeee;
+			border: 1px solid #d5d5d5;
+			color: #212121;
+			cursor: pointer;
+			box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+		}
+		:where(html[data-sim-theme="material-dark"]) .cbi-button,
+		:where(html[data-sim-theme="material-dark"]) .btn.cbi-button {
+			display: inline-flex;
+			align-items: center;
+			gap: 5px;
+			padding: 6px 14px;
+			border-radius: 3px;
+			font-size: 12.5px;
+			font-weight: 500;
+			text-transform: uppercase;
+			letter-spacing: 0.03em;
+			background: #2c2c2c;
+			border: 1px solid #3d3d3d;
+			color: #e0e0e0;
+			cursor: pointer;
+		}
+		:where(html[data-sim-theme="material-light"]) .cbi-button-apply,
+		:where(html[data-sim-theme="material-light"]) .cbi-button-action,
+		:where(html[data-sim-theme="material-light"]) .cbi-button-save,
+		:where(html[data-sim-theme="material-light"]) .cbi-button-positive {
+			background: #3f51b5;
+			border-color: #3f51b5;
+			color: #ffffff;
+		}
+		:where(html[data-sim-theme="material-dark"]) .cbi-button-apply,
+		:where(html[data-sim-theme="material-dark"]) .cbi-button-action,
+		:where(html[data-sim-theme="material-dark"]) .cbi-button-save,
+		:where(html[data-sim-theme="material-dark"]) .cbi-button-positive {
+			background: #80cbc4;
+			border-color: #80cbc4;
+			color: #0b1f1e;
+		}
+		:where(html[data-sim-theme="material-light"]) .cbi-button-remove,
+		:where(html[data-sim-theme="material-light"]) .cbi-button-negative {
+			background: #ffebee;
+			border-color: #ef9a9a;
+			color: #c62828;
+		}
+		:where(html[data-sim-theme="material-dark"]) .cbi-button-remove,
+		:where(html[data-sim-theme="material-dark"]) .cbi-button-negative {
+			background: #3b1e21;
+			border-color: #7f393e;
+			color: #ef9a9a;
+		}
+		:where(html[data-sim-theme="material-light"]) .cbi-progressbar {
+			background: #e0e0e0;
+			border-radius: 2px;
+			height: 8px;
+			overflow: hidden;
+		}
+		:where(html[data-sim-theme="material-light"]) .cbi-progressbar > div {
+			background: #3f51b5;
+			height: 100%;
+		}
+		:where(html[data-sim-theme="material-dark"]) .cbi-progressbar {
+			background: #2f2f2f;
+			border-radius: 2px;
+			height: 8px;
+			overflow: hidden;
+		}
+		:where(html[data-sim-theme="material-dark"]) .cbi-progressbar > div {
+			background: #80cbc4;
+			height: 100%;
+		}
+		:where(html[data-sim-theme="material-light"]) .alert-message {
+			padding: 10px 14px;
+			border-radius: 4px;
+			border: 1px solid #e0e0e0;
+			background: #ffffff;
+			color: #212121;
+			box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+		}
+		:where(html[data-sim-theme="material-dark"]) .alert-message {
+			padding: 10px 14px;
+			border-radius: 4px;
+			border: 1px solid #2e2e2e;
+			background: #1e1e1e;
+			color: #e0e0e0;
+		}
+		:where(html[data-sim-theme="material-light"]) input[type="text"],
+		:where(html[data-sim-theme="material-light"]) select {
+			background: #ffffff;
+			color: #212121;
+			border: 1px solid #bdbdbd;
+			border-radius: 3px;
+			padding: 5px 8px;
+		}
+		:where(html[data-sim-theme="material-dark"]) input[type="text"],
+		:where(html[data-sim-theme="material-dark"]) select {
+			background: #1e1e1e;
+			color: #e0e0e0;
+			border: 1px solid #3c3c3c;
+			border-radius: 3px;
+			padding: 5px 8px;
+		}
+
+		@media (max-width: 650px) {
+			#maincontent.container { padding: 10px 10px 24px; }
+			.preview-banner { padding: 8px 10px; }
+		}
 	</style>
 </head>
 <body>
-	<header hidden>
-		<a class="brand" href="/cgi-bin/luci/admin/status/overview">OpenWRT</a>
-		<ul class="nav" id="topmenu">
-			<li class="active"><a href="/cgi-bin/luci/admin/observatory">Observatory</a></li>
-			<li class="dropdown"><a class="menu" href="/cgi-bin/luci/admin/status/overview">Status</a><ul class="dropdown-menu"><li><a href="/cgi-bin/luci/admin/status/overview">Overview</a></li><li><a href="/cgi-bin/luci/admin/status/realtime">Realtime</a></li></ul></li>
-			<li class="dropdown"><a class="menu" href="/cgi-bin/luci/admin/system/system">System</a><ul class="dropdown-menu"><li><a href="/cgi-bin/luci/admin/system/system">System</a></li><li><a href="/cgi-bin/luci/admin/system/admin">Administration</a></li><li><a href="/cgi-bin/luci/admin/system/opkg">Software</a></li></ul></li>
-			<li class="dropdown"><a class="menu" href="/cgi-bin/luci/admin/services">Services</a><ul class="dropdown-menu"><li><a href="/cgi-bin/luci/admin/services">Overview</a></li></ul></li>
-			<li class="dropdown"><a class="menu" href="/cgi-bin/luci/admin/network/network">Network</a><ul class="dropdown-menu"><li><a href="/cgi-bin/luci/admin/network/network">Interfaces</a></li><li><a href="/cgi-bin/luci/admin/network/wireless">Wireless</a></li><li><a href="/cgi-bin/luci/admin/network/dhcp">DHCP / DNS</a></li><li><a href="/cgi-bin/luci/admin/network/firewall">Firewall</a></li></ul></li>
-			<li><a href="/cgi-bin/luci/admin/logout">Log out</a></li>
-		</ul>
-		<div id="indicators"><span>REFRESHING</span><span>UNSAVED CHANGES: 2</span></div>
-	</header>
-	<div class="preview-banner">
+	<div class="preview-banner" id="sim-preview-banner">
 		<div class="preview-banner-info">
-			<strong>LuCI Observatory — Локальный предпросмотр интерфейса</strong>
-			<span class="preview-banner-sub">
-				Загружает оригинальный <code>overview.js</code> (на роутере используется только реальный <code>ubus</code>, здесь подключён тестовый RPC-shim)
-			</span>
+			<span class="sim-badge">OpenWrt LuCI Simulator</span>
+			<label class="sim-select-wrap" for="openwrt-theme-select">
+				<span class="sim-label">Host Theme:</span>
+				<select id="openwrt-theme-select" class="sim-select" aria-label="OpenWrt Host Theme">
+					<optgroup label="Aurora (OpenWrt 25.12 · Tailwind v4 oklch)">
+						<option value="aurora-light">Aurora Light (default)</option>
+						<option value="aurora-dark">Aurora Dark (.dark)</option>
+					</optgroup>
+					<optgroup label="Bootstrap (OpenWrt 25.12 · HSL vars)">
+						<option value="bootstrap-light">Bootstrap Light</option>
+						<option value="bootstrap-dark">Bootstrap Dark (data-darkmode)</option>
+					</optgroup>
+					<optgroup label="Argon (Left Sidebar · --primary)">
+						<option value="argon-light">Argon Light</option>
+						<option value="argon-dark">Argon Dark</option>
+						<option value="argon-purple">Argon Purple (custom accent)</option>
+					</optgroup>
+					<optgroup label="Material (Zero :root CSS vars)">
+						<option value="material-light">Material Light</option>
+						<option value="material-dark">Material Dark</option>
+					</optgroup>
+				</select>
+			</label>
+			<button type="button" id="openwrt-mode-toggle" class="sim-btn" title="Переключить Light / Dark текущей темы">Light / Dark</button>
+			<button type="button" id="sim-compare-toggle" class="sim-btn" aria-pressed="false" title="Показать эталонную карточку OpenWrt LuCI Status над Observatory">Сравнить с LuCI Status</button>
 		</div>
 		<div class="preview-banner-actions">
-			<button type="button" id="theme-toggle" class="preview-theme-btn">Тема: Тёмная</button>
-			<span class="preview-banner-sub">Деплой: <code>./install_to_router.sh root@192.168.1.1</code></span>
+			<span id="sim-theme-meta" class="preview-banner-sub"></span>
+			<span class="preview-banner-sub"><code>?theme=&lt;id&gt;&amp;tab=&lt;tab&gt;&amp;chrome=0</code></span>
 		</div>
 	</div>
-	<div id="app">Загрузка интерфейса...</div>
+
+	<div class="main" id="sim-luci-main">
+		<div class="main-right" id="sim-luci-main-right">
+			<div id="maincontent" class="container">
+				<div id="sim-luci-status-ref" class="cbi-map sim-luci-ref" hidden>
+					<h2 class="sim-ref-title">Status — Эталонная страница LuCI (сравнение стиля хоста)</h2>
+					<ul class="cbi-tabmenu">
+						<li class="cbi-tab"><a href="#ref-overview" onclick="return false;">Overview</a></li>
+						<li class="cbi-tab-disabled"><a href="#ref-routes" onclick="return false;">Routes</a></li>
+						<li class="cbi-tab-disabled"><a href="#ref-logs" onclick="return false;">System Log</a></li>
+					</ul>
+					<div class="cbi-section">
+						<h3>System</h3>
+						<div class="table sim-ref-table">
+							<div class="tr"><div class="td left">Hostname</div><div class="td left">OpenWrt-Router</div></div>
+							<div class="tr"><div class="td left">Firmware Version</div><div class="td left">OpenWrt 25.12-SNAPSHOT</div></div>
+							<div class="tr"><div class="td left">Memory Usage</div><div class="td left">
+								<div class="cbi-progressbar" title="38%">
+									<div style="width:38%"></div>
+								</div>
+							</div></div>
+						</div>
+						<div class="sim-ref-actions">
+							<button type="button" class="btn cbi-button cbi-button-apply">Save &amp; Apply</button>
+							<button type="button" class="btn cbi-button cbi-button-reset">Reset</button>
+							<button type="button" class="btn cbi-button cbi-button-remove">Disconnect</button>
+						</div>
+					</div>
+				</div>
+				<div id="app">Загрузка интерфейса...</div>
+			</div>
+		</div>
+	</div>
 	<div id="toasts" class="luci-notify"></div>
 
 	<script>
 		window.__SM_PREVIEW_MODE__ = true;
 
-		var THEME_CYCLE = ['calm-slate', 'nord-mist', 'light', 'warm-paper'];
-		var THEME_LABELS = {
-			'calm-slate': 'Тема: Graphite',
-			'nord-mist': 'Тема: Nord',
-			'light': 'Тема: Daylight',
-			'warm-paper': 'Тема: Warm Paper'
-		};
-		function isLightTheme(t) { return t === 'light' || t === 'warm-paper'; }
-		function syncPreviewThemeBtn(t) {
-			var btn = document.getElementById('theme-toggle');
-			if (btn) btn.textContent = THEME_LABELS[t] || THEME_LABELS['calm-slate'];
-		}
-		(function() {
-			var cur = 'calm-slate';
-			try {
-				var saved = window.localStorage && (window.localStorage.getItem('sm_theme_v1') || window.localStorage.getItem('sm_ui_theme_v1'));
-				if (THEME_CYCLE.indexOf(saved) >= 0) cur = saved;
-			} catch (e) {}
-			document.documentElement.setAttribute('data-sm-theme', cur);
-			document.documentElement.setAttribute('data-sm-mode', isLightTheme(cur) ? 'light' : 'dark');
-			document.documentElement.setAttribute('data-darkmode', isLightTheme(cur) ? 'false' : 'true');
-			syncPreviewThemeBtn(cur);
-		})();
-		document.getElementById('theme-toggle').addEventListener('click', function() {
-			var root = document.documentElement;
-			var cur = root.getAttribute('data-sm-theme') || 'calm-slate';
-			var idx = THEME_CYCLE.indexOf(cur);
-			var next = THEME_CYCLE[(idx + 1) % THEME_CYCLE.length];
-			var mode = isLightTheme(next) ? 'light' : 'dark';
-			root.setAttribute('data-sm-theme', next);
-			root.setAttribute('data-sm-mode', mode);
-			root.setAttribute('data-darkmode', mode === 'light' ? 'false' : 'true');
-			var wrap = document.querySelector('.sm-wrap');
-			if (wrap) {
-				wrap.setAttribute('data-sm-theme', next);
-				wrap.setAttribute('data-sm-mode', mode);
+		(function initOpenWrtThemeSimulator() {
+			var SIM_THEMES = {
+				'aurora-light':    { family: 'aurora',    dark: false, darkSignal: 'none',          pair: 'aurora-dark',     meta: 'Aurora · Tailwind v4 oklch · pill buttons' },
+				'aurora-dark':     { family: 'aurora',    dark: true,  darkSignal: 'class-dark',    pair: 'aurora-light',    meta: 'Aurora · html.dark · oklch · pill buttons' },
+				'bootstrap-light': { family: 'bootstrap', dark: false, darkSignal: 'none',          pair: 'bootstrap-dark',  meta: 'Bootstrap 25.12 · HSL vars · #topmenu' },
+				'bootstrap-dark':  { family: 'bootstrap', dark: true,  darkSignal: 'data-darkmode', pair: 'bootstrap-light', meta: 'Bootstrap 25.12 · data-darkmode="true" · HSL' },
+				'argon-light':     { family: 'argon',     dark: false, darkSignal: 'none',          pair: 'argon-dark',      meta: 'Argon · 220px sidebar · --primary #5e72e4' },
+				'argon-dark':      { family: 'argon',     dark: true,  darkSignal: 'bg-luminance',  pair: 'argon-light',     meta: 'Argon Dark · 220px sidebar · --primary #6366f1' },
+				'argon-purple':    { family: 'argon',     dark: true,  darkSignal: 'bg-luminance',  pair: 'argon-light',     meta: 'Argon Purple · 220px sidebar · --primary #a855f7' },
+				'material-light':  { family: 'material',  dark: false, darkSignal: 'none',          pair: 'material-dark',   meta: 'Material Light · ZERO CSS vars · #3f51b5' },
+				'material-dark':   { family: 'material',  dark: true,  darkSignal: 'bg-luminance',  pair: 'material-light',  meta: 'Material Dark · ZERO CSS vars · #80cbc4' }
+			};
+			var THEME_IDS = Object.keys(SIM_THEMES);
+			var DEFAULT_SIM_THEME = 'aurora-light';
+
+			function parseParams() {
+				try { return new URLSearchParams(window.location.search || ''); }
+				catch (e) { return null; }
 			}
-			try {
-				if (window.localStorage) {
-					window.localStorage.setItem('sm_theme_v1', next);
-					window.localStorage.setItem('sm_ui_theme_v1', next);
+
+			function buildHostHeaderHtml(family) {
+				if (family === 'aurora') {
+					return (
+						'<header class="sim-host-chrome sim-chrome-aurora" data-sim-chrome-kind="aurora" aria-label="Aurora Navigation">' +
+							'<div class="aurora-nav-inner">' +
+								'<a class="aurora-pill aurora-brand" href="#status" onclick="return false;"><span class="aurora-dot"></span><span>OpenWRT</span></a>' +
+								'<nav class="aurora-pill aurora-menu" aria-label="Aurora Main Menu">' +
+									'<a class="aurora-link active" href="#observatory" onclick="return false;">Observatory</a>' +
+									'<a class="aurora-link" href="#status" onclick="return false;">Status</a>' +
+									'<a class="aurora-link" href="#system" onclick="return false;">System</a>' +
+									'<a class="aurora-link" href="#services" onclick="return false;">Services</a>' +
+									'<a class="aurora-link" href="#network" onclick="return false;">Network</a>' +
+								'</nav>' +
+								'<div class="aurora-actions">' +
+									'<span class="aurora-pill aurora-indicator">OpenWrt 25.12</span>' +
+									'<span class="aurora-circle" title="Refresh" aria-hidden="true">&#8635;</span>' +
+									'<span class="aurora-circle" title="System" aria-hidden="true">&#9881;</span>' +
+									'<span class="aurora-circle" title="Log out" aria-hidden="true">&#9211;</span>' +
+								'</div>' +
+							'</div>' +
+						'</header>'
+					);
 				}
-			} catch (e) {}
-			syncPreviewThemeBtn(next);
-			window.dispatchEvent(new CustomEvent('sm-theme-change', { detail: { theme: next } }));
-			window.dispatchEvent(new Event('resize'));
-		});
+				if (family === 'bootstrap') {
+					return (
+						'<header class="sim-host-chrome sim-chrome-bootstrap" data-sim-chrome-kind="bootstrap" aria-label="Bootstrap Navigation">' +
+							'<div class="bs-header-inner">' +
+								'<a class="brand" href="/cgi-bin/luci/admin/status/overview" onclick="return false;">OpenWRT</a>' +
+								'<ul class="nav" id="topmenu">' +
+									'<li class="active"><a href="/cgi-bin/luci/admin/observatory" onclick="return false;">Observatory</a></li>' +
+									'<li class="dropdown"><a class="menu" href="/cgi-bin/luci/admin/status/overview" onclick="return false;">Status</a><ul class="dropdown-menu"><li><a href="/cgi-bin/luci/admin/status/overview" onclick="return false;">Overview</a></li><li><a href="/cgi-bin/luci/admin/status/realtime" onclick="return false;">Realtime</a></li></ul></li>' +
+									'<li class="dropdown"><a class="menu" href="/cgi-bin/luci/admin/system/system" onclick="return false;">System</a><ul class="dropdown-menu"><li><a href="/cgi-bin/luci/admin/system/system" onclick="return false;">System</a></li><li><a href="/cgi-bin/luci/admin/system/admin" onclick="return false;">Administration</a></li><li><a href="/cgi-bin/luci/admin/system/opkg" onclick="return false;">Software</a></li></ul></li>' +
+									'<li class="dropdown"><a class="menu" href="/cgi-bin/luci/admin/services" onclick="return false;">Services</a><ul class="dropdown-menu"><li><a href="/cgi-bin/luci/admin/services" onclick="return false;">Overview</a></li></ul></li>' +
+									'<li class="dropdown"><a class="menu" href="/cgi-bin/luci/admin/network/network" onclick="return false;">Network</a><ul class="dropdown-menu"><li><a href="/cgi-bin/luci/admin/network/network" onclick="return false;">Interfaces</a></li><li><a href="/cgi-bin/luci/admin/network/wireless" onclick="return false;">Wireless</a></li><li><a href="/cgi-bin/luci/admin/network/dhcp" onclick="return false;">DHCP / DNS</a></li><li><a href="/cgi-bin/luci/admin/network/firewall" onclick="return false;">Firewall</a></li></ul></li>' +
+									'<li><a href="/cgi-bin/luci/admin/logout" onclick="return false;">Log out</a></li>' +
+								'</ul>' +
+								'<div id="indicators"><span data-style="active">REFRESHING</span><span>UNSAVED: 0</span></div>' +
+							'</div>' +
+						'</header>'
+					);
+				}
+				if (family === 'material') {
+					return (
+						'<header class="sim-host-chrome sim-chrome-material" data-sim-chrome-kind="material" aria-label="Material Navigation">' +
+							'<div class="mat-header-inner">' +
+								'<div class="mat-left">' +
+									'<span class="mat-burger" aria-hidden="true">&#9776;</span>' +
+									'<a class="mat-brand" href="#status" onclick="return false;">OpenWrt LuCI</a>' +
+								'</div>' +
+								'<nav class="mat-nav" aria-label="Material Menu">' +
+									'<a class="mat-link active" href="#observatory" onclick="return false;">Observatory</a>' +
+									'<a class="mat-link" href="#status" onclick="return false;">Status</a>' +
+									'<a class="mat-link" href="#system" onclick="return false;">System</a>' +
+									'<a class="mat-link" href="#services" onclick="return false;">Services</a>' +
+									'<a class="mat-link" href="#network" onclick="return false;">Network</a>' +
+								'</nav>' +
+								'<div class="mat-right"><span class="mat-chip">AUTO REFRESH</span></div>' +
+							'</div>' +
+						'</header>'
+					);
+				}
+				return '';
+			}
+
+			function buildArgonSidebarHtml() {
+				return (
+					'<aside class="main-left sim-host-chrome sim-chrome-argon" data-sim-chrome-kind="argon" aria-label="Argon Sidebar">' +
+						'<div class="argon-sidenav-header">' +
+							'<a class="argon-brand" href="#status" onclick="return false;"><span class="argon-logo">O</span><span>OpenWRT</span></a>' +
+						'</div>' +
+						'<ul class="argon-nav">' +
+							'<li class="argon-nav-group">Monitoring</li>' +
+							'<li class="active"><a href="#observatory" onclick="return false;">Observatory</a></li>' +
+							'<li><a href="#status" onclick="return false;">Status</a></li>' +
+							'<li class="argon-nav-group">Administration</li>' +
+							'<li><a href="#system" onclick="return false;">System</a></li>' +
+							'<li><a href="#services" onclick="return false;">Services</a></li>' +
+							'<li><a href="#network" onclick="return false;">Network</a></li>' +
+							'<li class="argon-nav-group">Session</li>' +
+							'<li><a href="#logout" onclick="return false;">Log out</a></li>' +
+						'</ul>' +
+						'<div class="argon-sidenav-footer"><span>OpenWrt 25.12 &middot; Argon</span></div>' +
+					'</aside>'
+				);
+			}
+
+			var activeFamily = null;
+			function mountHostChrome(family) {
+				if (activeFamily === family) return;
+				activeFamily = family;
+				var oldHeader = document.querySelector('body > header.sim-host-chrome');
+				if (oldHeader && oldHeader.parentNode) oldHeader.parentNode.removeChild(oldHeader);
+				var oldAside = document.querySelector('#sim-luci-main > aside.sim-host-chrome');
+				if (oldAside && oldAside.parentNode) oldAside.parentNode.removeChild(oldAside);
+
+				var mainEl = document.getElementById('sim-luci-main');
+				var tmp = document.createElement('div');
+				var headerHtml = buildHostHeaderHtml(family);
+				if (headerHtml && mainEl && mainEl.parentNode) {
+					tmp.innerHTML = headerHtml;
+					if (tmp.firstElementChild) mainEl.parentNode.insertBefore(tmp.firstElementChild, mainEl);
+				}
+				if (family === 'argon' && mainEl) {
+					tmp.innerHTML = buildArgonSidebarHtml();
+					var rightEl = document.getElementById('sim-luci-main-right');
+					if (tmp.firstElementChild) mainEl.insertBefore(tmp.firstElementChild, rightEl);
+				}
+			}
+
+			var currentSimTheme = DEFAULT_SIM_THEME;
+			function applySimulatedOpenWrtTheme(themeId, opts) {
+				opts = opts || {};
+				var id = SIM_THEMES[themeId] ? themeId : DEFAULT_SIM_THEME;
+				var spec = SIM_THEMES[id];
+				var root = document.documentElement;
+				currentSimTheme = id;
+
+				// IMPORTANT: NEVER touch data-sm-theme or data-sm-mode here!
+				// Only set the simulated OpenWrt host theme's own attributes so
+				// Observatory's automatic theme detection & MutationObserver are genuinely tested.
+				for (var i = 0; i < THEME_IDS.length; i++) {
+					root.classList.remove('sim-theme-' + THEME_IDS[i]);
+				}
+				root.classList.add('sim-theme-' + id);
+
+				if (spec.darkSignal === 'class-dark') {
+					root.classList.add('dark');
+				} else {
+					root.classList.remove('dark');
+				}
+
+				if (spec.darkSignal === 'data-darkmode') {
+					root.setAttribute('data-darkmode', 'true');
+				} else {
+					root.removeAttribute('data-darkmode');
+				}
+
+				root.setAttribute('data-sim-theme', id);
+				mountHostChrome(spec.family);
+
+				var sel = document.getElementById('openwrt-theme-select');
+				if (sel && sel.value !== id) sel.value = id;
+
+				var modeBtn = document.getElementById('openwrt-mode-toggle');
+				if (modeBtn) {
+					modeBtn.textContent = spec.dark ? 'Switch to Light' : 'Switch to Dark';
+				}
+
+				var metaEl = document.getElementById('sim-theme-meta');
+				if (metaEl) metaEl.textContent = spec.meta;
+
+				if (opts.updateUrl && window.history && window.history.replaceState && window.location.protocol !== 'file:') {
+					try {
+						var u = new URL(window.location.href);
+						u.searchParams.set('theme', id);
+						window.history.replaceState(null, '', u.toString());
+					} catch (e) {}
+				}
+
+				if (!opts.silent) {
+					window.dispatchEvent(new Event('resize'));
+				}
+			}
+
+			var params = parseParams();
+			var urlTheme = params ? params.get('theme') : null;
+			var initialTheme = (urlTheme && SIM_THEMES[urlTheme]) ? urlTheme : DEFAULT_SIM_THEME;
+			if (params && params.get('chrome') === '0') {
+				document.documentElement.setAttribute('data-sim-chrome', '0');
+			}
+			if (params && params.get('host') === '0') {
+				document.documentElement.setAttribute('data-sim-host', '0');
+			}
+
+			applySimulatedOpenWrtTheme(initialTheme, { silent: true });
+
+			var selEl = document.getElementById('openwrt-theme-select');
+			if (selEl) {
+				selEl.addEventListener('change', function() {
+					applySimulatedOpenWrtTheme(selEl.value, { updateUrl: true });
+				});
+			}
+
+			var modeBtnEl = document.getElementById('openwrt-mode-toggle');
+			if (modeBtnEl) {
+				modeBtnEl.addEventListener('click', function() {
+					var spec = SIM_THEMES[currentSimTheme] || SIM_THEMES[DEFAULT_SIM_THEME];
+					applySimulatedOpenWrtTheme(spec.pair, { updateUrl: true });
+				});
+			}
+
+			var refBox = document.getElementById('sim-luci-status-ref');
+			var cmpBtn = document.getElementById('sim-compare-toggle');
+			function setCompareVisible(show) {
+				if (!refBox || !cmpBtn) return;
+				refBox.hidden = !show;
+				cmpBtn.setAttribute('aria-pressed', show ? 'true' : 'false');
+			}
+			if (params && params.get('compare') === '1') {
+				setCompareVisible(true);
+			}
+			if (cmpBtn) {
+				cmpBtn.addEventListener('click', function() {
+					setCompareVisible(refBox && refBox.hidden);
+				});
+			}
+
+			window.__SM_SIM__ = {
+				themes: THEME_IDS.slice(),
+				getTheme: function() { return currentSimTheme; },
+				setTheme: function(id) { applySimulatedOpenWrtTheme(id, { updateUrl: true }); },
+				setCompare: setCompareVisible
+			};
+		})();
 
 		function E(tag, attrs, children) {
 			if (Array.isArray(attrs) || typeof attrs === 'string' || typeof attrs === 'number' || attrs instanceof Node) {
@@ -4367,21 +5879,23 @@
 			}
 		};
 
-		window.L = window.L || {
-			dom: {
-				content: function(node, data) {
-					if (!node) return;
-					node.innerHTML = '';
-					if (Array.isArray(data)) {
-						data.forEach(function(item) {
-							if (item != null)
-								node.appendChild(typeof item === 'string' ? document.createTextNode(item) : item);
-						});
-					} else if (data != null) {
-						node.appendChild(typeof data === 'string' ? document.createTextNode(data) : data);
-					}
+		window.L = window.L || {};
+		window.L.dom = window.L.dom || {
+			content: function(node, data) {
+				if (!node) return;
+				node.innerHTML = '';
+				if (Array.isArray(data)) {
+					data.forEach(function(item) {
+						if (item != null)
+							node.appendChild(typeof item === 'string' ? document.createTextNode(item) : item);
+					});
+				} else if (data != null) {
+					node.appendChild(typeof data === 'string' ? document.createTextNode(data) : data);
 				}
 			}
+		};
+		window.L.resource = window.L.resource || function(path) {
+			return '../luci-app-observatory/htdocs/luci-static/resources/' + String(path || '').replace(/^\/+/, '');
 		};
 
 		function LuciBaseclassCtor() {}
@@ -4454,6 +5968,19 @@
 			return p;
 		}
 
+		(function syncQueryTabToHash() {
+			try {
+				var q = new URLSearchParams(window.location.search || '').get('tab');
+				var safeId = q ? String(q).trim().replace(/[^a-zA-Z0-9_-]/g, '') : '';
+				if (safeId && (!window.location.hash || window.location.hash === '#')) {
+					if (window.history && typeof window.history.replaceState === 'function')
+						window.history.replaceState(null, '', window.location.pathname + window.location.search + '#' + safeId);
+					else
+						window.location.hash = '#' + safeId;
+				}
+			} catch (e) {}
+		})();
+
 		loadLuciModule('view.observatory.overview')
 			.then(function(viewObj) {
 				return Promise.resolve(viewObj.load()).then(function(initData) {
@@ -4464,10 +5991,10 @@
 			})
 			.catch(function(err) {
 				document.getElementById('app').innerHTML =
-					'<div style="padding:20px;background:var(--background-color-high);border-radius:4px;border:1px solid #dc2626;">' +
+					'<div class="alert-message error" style="padding:20px;border:1px solid #dc2626;">' +
 					'<strong>Не удалось загрузить overview.js:</strong> ' + err.message +
 					'<br><br>Откройте предпросмотр через локальный HTTP-сервер:<br>' +
-					'<code>python3 -m http.server 8765</code> → <a href="http://localhost:8765/preview/index.html" style="color:var(--primary-color-high);">http://localhost:8765/preview/index.html</a>' +
+					'<code>python3 -m http.server 8765</code> &rarr; <a href="http://localhost:8765/preview/index.html">http://localhost:8765/preview/index.html</a>' +
 					'</div>';
 			});
 	</script>

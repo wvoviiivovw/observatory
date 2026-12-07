@@ -4,40 +4,22 @@
 var VALID_OBS_RANGES = ['live', '1h', '24h', '7d'];
 var VALID_TOPO_LAYOUTS = ['hier', 'radial', 'flows'];
 var VALID_UI_DENSITIES = ['normal', 'compact', 'dense'];
-var VALID_UI_FONTS = ['inter', 'plex', 'system', 'mono'];
+var VALID_UI_FONTS = ['inherit', 'mono'];
 var VALID_UI_FONT_SIZES = ['sm', 'md', 'lg', 'xl'];
-var VALID_UI_THEMES = ['calm-slate', 'nord-mist', 'light', 'warm-paper', 'openwrt'];
-
-var LEGACY_UI_THEME_MAP = {
-	'nord': 'nord-mist',
-	'emerald': 'nord-mist',
-	'sage-dusk': 'nord-mist',
-	'warm': 'warm-paper',
-	'sand': 'warm-paper',
-	'clean-light': 'light',
-	'daylight': 'light',
-	'dark': 'calm-slate',
-	'radar': 'calm-slate',
-	'slate': 'calm-slate',
-	'amber': 'calm-slate',
-	'crimson': 'calm-slate',
-	'midnight': 'calm-slate',
-	'graphite': 'calm-slate',
-	'terminal': 'calm-slate'
-};
+var VALID_UI_THEMES = ['openwrt'];
 
 var DEFAULT_STATE = {
 	obsRange: 'live',
 	topoLayout: 'hier',
-	obsFullscreen: true,
+	obsFullscreen: false,
 	obsAnim: true,
-	showTicker: true,
+	showTicker: false,
 	showAlerts: true,
 	notifyAutoDismiss: true,
 	uiDensity: 'normal',
-	uiFont: 'inter',
+	uiFont: 'inherit',
 	uiFontSize: 'md',
-	uiTheme: 'calm-slate'
+	uiTheme: 'openwrt'
 };
 
 function normalizeUiDensity(val, fallback) {
@@ -49,8 +31,10 @@ function normalizeUiDensity(val, fallback) {
 
 function normalizeUiFont(val, fallback) {
 	var s = String(val || '').trim().toLowerCase();
+	if (s === 'inter' || s === 'plex' || s === 'system') return 'inherit';
 	if (VALID_UI_FONTS.indexOf(s) >= 0) return s;
 	var fb = String(fallback || DEFAULT_STATE.uiFont).trim().toLowerCase();
+	if (fb === 'inter' || fb === 'plex' || fb === 'system') return 'inherit';
 	return VALID_UI_FONTS.indexOf(fb) >= 0 ? fb : DEFAULT_STATE.uiFont;
 }
 
@@ -61,14 +45,8 @@ function normalizeUiFontSize(val, fallback) {
 	return VALID_UI_FONT_SIZES.indexOf(fb) >= 0 ? fb : DEFAULT_STATE.uiFontSize;
 }
 
-function normalizeUiTheme(val, fallback) {
-	var s = String(val || '').trim().toLowerCase();
-	if (VALID_UI_THEMES.indexOf(s) >= 0) return s;
-	if (LEGACY_UI_THEME_MAP[s]) return LEGACY_UI_THEME_MAP[s];
-	var fb = String(fallback || DEFAULT_STATE.uiTheme).trim().toLowerCase();
-	if (VALID_UI_THEMES.indexOf(fb) >= 0) return fb;
-	if (LEGACY_UI_THEME_MAP[fb]) return LEGACY_UI_THEME_MAP[fb];
-	return DEFAULT_STATE.uiTheme;
+function normalizeUiTheme() {
+	return 'openwrt';
 }
 
 function normalizeObsRange(val, fallback) {
@@ -213,7 +191,7 @@ var defaultPersistRegistry = {
 		}
 	},
 	uiTheme: {
-		storageKey: 'sm_theme_v1',
+		storageKey: 'sm_theme_v2',
 		serialize: function(v) { return normalizeUiTheme(v, DEFAULT_STATE.uiTheme); },
 		deserialize: function(raw, fallback) { return normalizeUiTheme(raw, fallback); }
 	},
@@ -223,7 +201,7 @@ var defaultPersistRegistry = {
 		deserialize: function(raw, fallback) { return normalizeUiDensity(raw, fallback); }
 	},
 	uiFont: {
-		storageKey: 'sm_ui_font_v1',
+		storageKey: 'sm_ui_font_v2',
 		serialize: function(v) { return normalizeUiFont(v, DEFAULT_STATE.uiFont); },
 		deserialize: function(raw, fallback) { return normalizeUiFont(raw, fallback); }
 	},
@@ -239,8 +217,8 @@ var defaultPersistRegistry = {
 	},
 	obsFullscreen: {
 		storageKey: 'obs_fullscreen_v1',
-		serialize: function(v) { return v === false ? '0' : '1'; },
-		deserialize: function(raw) { return raw !== '0'; }
+		serialize: function() { return '0'; },
+		deserialize: function() { return false; }
 	},
 	obsAnim: {
 		storageKey: 'obs_anim_v1',
@@ -248,9 +226,9 @@ var defaultPersistRegistry = {
 		deserialize: function(raw) { return raw !== '0'; }
 	},
 	showTicker: {
-		storageKey: 'sm_show_ticker_v1',
-		serialize: function(v) { return v === false ? '0' : '1'; },
-		deserialize: function(raw) { return raw !== '0'; }
+		storageKey: 'sm_show_ticker_v2',
+		serialize: function(v) { return v ? '1' : '0'; },
+		deserialize: function(raw) { return raw === '1'; }
 	},
 	showAlerts: {
 		storageKey: 'sm_show_alerts_v1',
@@ -511,6 +489,7 @@ function createStore(initialState, customRegistry) {
 	} else {
 		raw.uiTheme = normalizeUiTheme(raw.uiTheme, DEFAULT_STATE.uiTheme);
 	}
+	raw.obsFullscreen = false;
 
 	return {
 		state: stateProxy,

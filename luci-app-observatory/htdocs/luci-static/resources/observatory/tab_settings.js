@@ -158,27 +158,101 @@ return baseclass.extend({
 			]));
 		}
 
-		function syncBrowserPrefControls() {
-			var themeListEl = document.getElementById('theme-list');
-			if (themeListEl) {
-				var curTheme = styles.normalizeThemeId ? styles.normalizeThemeId(ctx.state.uiTheme) : (ctx.state.uiTheme || 'calm-slate');
-				var btns = themeListEl.querySelectorAll('[data-theme-id]');
-				for (var ti = 0; ti < btns.length; ti++) {
-					var tid = btns[ti].getAttribute('data-theme-id');
-					var isAct = tid === curTheme;
-					btns[ti].setAttribute('aria-pressed', isAct ? 'true' : 'false');
-					if (btns[ti].classList) btns[ti].classList.toggle('is-active', isAct);
-					if (tid === 'openwrt' && styles.getThemeMeta) {
-						var liveMeta = styles.getThemeMeta('openwrt');
-						var swBar = btns[ti].querySelectorAll ? btns[ti].querySelectorAll('.obs-theme-card-bar i') : [];
-						if (liveMeta && liveMeta.swatches && swBar && swBar.length) {
-							for (var si = 0; si < swBar.length && si < liveMeta.swatches.length; si++) {
-								swBar[si].style.background = liveMeta.swatches[si];
-							}
-						}
-					}
+		function resolveThemeProbeInfo() {
+			var probe = (styles.getProbeInfo && typeof styles.getProbeInfo === 'function') ? styles.getProbeInfo() : null;
+			var meta = (styles.getThemeMeta && typeof styles.getThemeMeta === 'function') ? styles.getThemeMeta('openwrt') : null;
+			var cs = null;
+			if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+				var target = ctx.root || (document.querySelector ? document.querySelector('.sm-wrap') : null) || document.documentElement;
+				if (target) {
+					try { cs = window.getComputedStyle(target); } catch (e) {}
 				}
 			}
+			function readVar(names) {
+				if (!cs) return '';
+				for (var i = 0; i < names.length; i++) {
+					var v = cs.getPropertyValue(names[i]);
+					if (v && v.trim()) return v.trim();
+				}
+				return '';
+			}
+			var modeRaw = (probe && probe.mode) || (meta && meta.mode) ||
+				(ctx.root && ctx.root.getAttribute && ctx.root.getAttribute('data-obs-mode')) ||
+				(document.documentElement && document.documentElement.getAttribute && document.documentElement.getAttribute('data-obs-mode')) ||
+				'dark';
+			var isLight = (modeRaw === 'light') || !!(probe && probe.isLight);
+			var swObj = (probe && probe.swatches && !Array.isArray(probe.swatches)) ? probe.swatches : null;
+			var swArr = (probe && Array.isArray(probe.swatches)) ? probe.swatches
+				: ((meta && Array.isArray(meta.swatches)) ? meta.swatches : []);
+			var bg0 = (probe && (probe.bg0 || probe.pageBg || probe.bg)) || (swObj && (swObj.bg0 || swObj.bg || swObj.pageBg)) || readVar(['--obs-bg0', '--obs-bg']) || swArr[0] || (isLight ? '#f1f3f6' : '#16191e');
+			var bg1 = (probe && (probe.bg1 || probe.cardBg || probe.card || probe.surface)) || (swObj && (swObj.bg1 || swObj.card || swObj.surface)) || readVar(['--obs-bg1', '--obs-surface']) || swArr[1] || (isLight ? '#ffffff' : '#1d2128');
+			var accent = (probe && (probe.accent || probe.cyan || probe.primary)) || (swObj && (swObj.accent || swObj.cyan || swObj.primary)) || readVar(['--obs-accent', '--obs-cyan']) || swArr[2] || (isLight ? '#0069d6' : '#4da3ff');
+			var border = (probe && (probe.border || probe.line)) || (swObj && (swObj.border || swObj.line)) || readVar(['--obs-line', '--obs-border']) || swArr[3] || (isLight ? '#dfe4ec' : '#2d333f');
+			var radiusRaw = (probe && (probe.radius != null ? probe.radius : (probe.radiusPx != null ? probe.radiusPx : probe.cornerRadius))) || readVar(['--obs-r']) || '12px';
+			var radiusStr = (typeof radiusRaw === 'number' || /^\d+(\.\d+)?$/.test(String(radiusRaw).trim()))
+				? (String(radiusRaw).trim() + 'px')
+				: String(radiusRaw).trim();
+			return {
+				isLight: isLight,
+				modeLabel: isLight ? 'Светлая тема' : 'Тёмная тема',
+				radiusStr: radiusStr || '12px',
+				swatches: [
+					{ label: 'Фон', color: bg0 },
+					{ label: 'Карточка', color: bg1 },
+					{ label: 'Акцент', color: accent },
+					{ label: 'Граница', color: border }
+				]
+			};
+		}
+
+		function buildThemeStatusChildren() {
+			var info = resolveThemeProbeInfo();
+			return [
+				E('div', { 'class': 'obs-theme-status-head', 'style': 'display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;' }, [
+					E('div', { 'style': 'display:flex;align-items:center;flex-wrap:wrap;gap:6px;' }, [
+						E('span', { 'class': 'obs-pill ' + (info.isLight ? 'info' : 'dim') }, info.modeLabel),
+						E('span', { 'class': 'obs-pill dim obs-mono' }, 'Скругление: ' + info.radiusStr)
+					]),
+					E('button', {
+						'type': 'button',
+						'id': 'sm-set-reprobe-btn',
+						'class': 'obs-btn ghost',
+						'click': function() {
+							if (typeof ctx.reprobeTheme === 'function') ctx.reprobeTheme();
+							else if (styles.reprobeTheme) styles.reprobeTheme(ctx.root);
+							else if (styles.applyTheme) styles.applyTheme('openwrt', ctx.root);
+							updateThemeStatusInPlace();
+						}
+					}, 'Пересчитать палитру')
+				]),
+				E('div', { 'class': 'obs-theme-swatches', 'style': 'display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;' }, info.swatches.map(function(sw) {
+					return E('span', {
+						'class': 'obs-theme-swatch',
+						'title': sw.label + ': ' + sw.color,
+						'style': 'display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;border:1px solid var(--obs-line);background:var(--obs-bg2);font-size:var(--obs-text-xs);color:var(--obs-text2);'
+					}, [
+						E('span', {
+							'class': 'obs-theme-swatch-dot',
+							'aria-hidden': 'true',
+							'style': 'display:inline-block;width:11px;height:11px;border-radius:3px;border:1px solid var(--obs-line2);background:' + sw.color + ';flex:none;'
+						}),
+						E('span', {}, sw.label)
+					]);
+				}))
+			];
+		}
+
+		function updateThemeStatusInPlace() {
+			var statusEl = document.getElementById('sm-set-theme-status');
+			if (!statusEl) return;
+			statusEl.innerHTML = '';
+			buildThemeStatusChildren().forEach(function(ch) {
+				statusEl.appendChild(ch);
+			});
+		}
+
+		function syncBrowserPrefControls() {
+			updateThemeStatusInPlace();
 			var densityListEl = document.getElementById('sm-set-density-seg');
 			if (densityListEl) {
 				var curDensity = styles.normalizeDensityId ? styles.normalizeDensityId(ctx.state.uiDensity) : (ctx.state.uiDensity || 'normal');
@@ -190,7 +264,7 @@ return baseclass.extend({
 			}
 			var fontListEl = document.getElementById('sm-set-font-seg');
 			if (fontListEl) {
-				var curFont = styles.normalizeFontId ? styles.normalizeFontId(ctx.state.uiFont) : (ctx.state.uiFont || 'inter');
+				var curFont = styles.normalizeFontId ? styles.normalizeFontId(ctx.state.uiFont) : (ctx.state.uiFont || 'inherit');
 				var fBtns = fontListEl.querySelectorAll('[data-font-id]');
 				for (var fi = 0; fi < fBtns.length; fi++) {
 					var fid = fBtns[fi].getAttribute('data-font-id');
@@ -206,12 +280,10 @@ return baseclass.extend({
 					sBtns[si].setAttribute('aria-pressed', sid === curSize ? 'true' : 'false');
 				}
 			}
-			setSwitchState(document.getElementById('sm-set-fullscreen'), ctx.state.obsFullscreen !== false, 'Включён', 'Выключен');
 			setSwitchState(document.getElementById('sm-set-smooth'), !!ctx.state.chartSmoothAnim, 'Вкл (60 FPS)', 'Выкл');
 			setSwitchState(document.getElementById('sm-set-anim'), ctx.state.obsAnim !== false, 'Включены', 'Отключены');
-			setSwitchState(document.getElementById('sm-set-ticker'), ctx.state.showTicker !== false, 'Показана', 'Скрыта');
+			setSwitchState(document.getElementById('sm-set-ticker'), !!ctx.state.showTicker, 'Показана', 'Скрыта');
 			setSwitchState(document.getElementById('sm-set-alerts'), ctx.state.showAlerts !== false, 'Показаны', 'Скрыты');
-			setSwitchState(document.getElementById('sm-set-notify-auto'), ctx.state.notifyAutoDismiss !== false, 'Вкл', 'Выкл');
 			setSwitchState(document.getElementById('sm-set-live'), !ctx.state.paused, 'Активны', 'На паузе');
 
 			var pollSel = document.getElementById('sm-set-poll');
@@ -574,68 +646,10 @@ return baseclass.extend({
 			}
 
 			// ==================== Section 1: Оформление и интерфейс ====================
-			var curThemeId = styles.normalizeThemeId ? styles.normalizeThemeId(ctx.state.uiTheme) : (ctx.state.uiTheme || 'calm-slate');
-			var allThemes = (styles.THEMES || []).slice();
-			var themeGridEl = null;
-
-			function makeThemeCard(th) {
-				var liveTh = (styles.getThemeMeta && th.id === 'openwrt') ? styles.getThemeMeta(th.id) : th;
-				var isAct = (th.id === curThemeId);
-				var isAuto = (th.mode === 'auto' || th.id === 'openwrt');
-				var isLight = (liveTh && liveTh.mode === 'light');
-				var swatches = ((liveTh && liveTh.swatches) || th.swatches || []).slice(0, 4);
-				var swEls = swatches.map(function(col) {
-					return E('i', { 'style': 'background:' + col + ';' });
-				});
-				var label = th.shortName || th.name || th.id;
-				var modeLbl = isAuto ? 'Авто' : (isLight ? 'Светлая' : 'Тёмная');
-				var fullTitle = (th.name || label) + (th.desc ? (' — ' + th.desc) : '');
-				return E('button', {
-					'type': 'button',
-					'class': 'obs-theme-card' + (isAct ? ' is-active' : ''),
-					'data-theme': th.id,
-					'data-theme-id': th.id,
-					'title': fullTitle,
-					'aria-label': label + ' (' + modeLbl.toLowerCase() + ')',
-					'aria-pressed': isAct ? 'true' : 'false',
-					'click': function() {
-						var applied = ctx.setUiTheme ? ctx.setUiTheme(th.id) : styles.applyTheme(th.id, ctx.root);
-						syncBrowserPrefControls();
-					}
-				}, [
-					E('span', { 'class': 'obs-theme-card-bar', 'aria-hidden': 'true' }, swEls),
-					E('span', { 'class': 'obs-theme-card-head' }, [
-						E('span', { 'class': 'obs-theme-card-name' }, label),
-						E('span', { 'class': 'obs-theme-card-mode' }, modeLbl),
-						E('span', { 'class': 'obs-theme-card-check', 'aria-hidden': 'true' }, icons.svg('check', { size: 14 }))
-					]),
-					th.desc ? E('span', { 'class': 'obs-theme-card-desc' }, th.desc) : null
-				]);
-			}
-
-			function themeListElButtons(container) {
-				return container && container.querySelectorAll ? container.querySelectorAll('[data-theme-id]') : [];
-			}
-
-			themeGridEl = E('div', {
-				'class': 'obs-theme-grid',
-				'id': 'theme-list'
-			}, allThemes.map(makeThemeCard));
-
-			var fsSw = makeSwitchBtn({
-				id: 'sm-set-fullscreen',
-				checked: ctx.state.obsFullscreen !== false,
-				onLabel: 'Включён',
-				offLabel: 'Выключен',
-				onChange: function(next) {
-					if (ctx.setObsFullscreen) ctx.setObsFullscreen(next);
-					else {
-						ctx.state.obsFullscreen = next;
-						if (styles.applyFullscreen) styles.applyFullscreen(next, ctx.root);
-					}
-					syncBrowserPrefControls();
-				}
-			});
+			var themeStatusEl = E('div', {
+				'class': 'obs-theme-status',
+				'id': 'sm-set-theme-status'
+			}, buildThemeStatusChildren());
 
 			var smoothSw = makeSwitchBtn({
 				id: 'sm-set-smooth',
@@ -668,7 +682,7 @@ return baseclass.extend({
 
 			var tickerSw = makeSwitchBtn({
 				id: 'sm-set-ticker',
-				checked: ctx.state.showTicker !== false,
+				checked: !!ctx.state.showTicker,
 				onLabel: 'Показана',
 				offLabel: 'Скрыта',
 				onChange: function(next) {
@@ -686,21 +700,6 @@ return baseclass.extend({
 				onChange: function(next) {
 					if (ctx.setShowAlerts) ctx.setShowAlerts(next);
 					else ctx.state.showAlerts = next;
-					syncBrowserPrefControls();
-				}
-			});
-
-			var notifyAutoSw = makeSwitchBtn({
-				id: 'sm-set-notify-auto',
-				checked: ctx.state.notifyAutoDismiss !== false,
-				onLabel: 'Вкл',
-				offLabel: 'Выкл',
-				onChange: function(next) {
-					if (ctx.setNotifyAutoDismiss) ctx.setNotifyAutoDismiss(next);
-					else {
-						ctx.state.notifyAutoDismiss = next;
-						if (styles.setNotifyAutoDismiss) styles.setNotifyAutoDismiss(next);
-					}
 					syncBrowserPrefControls();
 				}
 			});
@@ -747,14 +746,12 @@ return baseclass.extend({
 				}, d.name || d.id);
 			}));
 
-			var curFontId = styles.normalizeFontId ? styles.normalizeFontId(ctx.state.uiFont) : (ctx.state.uiFont || 'inter');
+			var curFontId = styles.normalizeFontId ? styles.normalizeFontId(ctx.state.uiFont) : (ctx.state.uiFont || 'inherit');
 			var fontList = (styles.FONTS && styles.FONTS.length)
 				? styles.FONTS
 				: [
-					{ id: 'inter', name: 'Inter (стандарт)' },
-					{ id: 'plex', name: 'IBM Plex Sans' },
-					{ id: 'system', name: 'Системный (OS)' },
-					{ id: 'mono', name: 'IBM Plex Mono' }
+					{ id: 'inherit', name: 'Шрифт темы OpenWrt (авто)' },
+					{ id: 'mono', name: 'Моноширинный (NOC)' }
 				];
 			var fontSegEl = E('div', { 'id': 'sm-set-font-seg', 'class': 'obs-density-seg', 'role': 'group', 'aria-label': 'Шрифт интерфейса' }, fontList.map(function(f) {
 				return E('button', {
@@ -806,9 +803,9 @@ return baseclass.extend({
 					E('span', { 'class': 'obs-label' }, 'Оформление и интерфейс')
 				]),
 				makeSettingRow(
-					'Тема оформления',
-					'Четыре универсальные темы (2 тёмные и 2 светлые) и динамическая тема OpenWrt · авто, наследующая активную палитру LuCI.',
-					themeGridEl,
+					'Синхронизация с темой OpenWrt',
+					'Observatory автоматически наследует палитру, режим (светлый/тёмный) и скругление активной темы LuCI.',
+					themeStatusEl,
 					{ stacked: true }
 				),
 				makeSettingRow(
@@ -817,42 +814,32 @@ return baseclass.extend({
 					densitySegEl
 				),
 				makeSettingRow(
-					'Шрифт интерфейса',
-					'Выбор гарнитуры для основного текста интерфейса — Inter, IBM Plex Sans, системный шрифт ОС или IBM Plex Mono (технические поля, IP и порты всегда отображаются в IBM Plex Mono).',
+					'Шрифт',
+					'Использует шрифт активной темы OpenWrt или моноширинную гарнитуру NOC (технические поля, IP и порты всегда отображаются в моноширинном шрифте).',
 					fontSegEl
 				),
 				makeSettingRow(
-					'Размер шрифта',
+					'Масштаб текста',
 					'Масштабирует размер текста по всему интерфейсу независимо от плотности.',
 					fontSizeSegEl
 				),
 				makeSettingRow(
-					'Автоскрытие уведомлений',
-					'Автоматически скрывает всплывающие уведомления OpenWrt / LuCI через 4.5–8.5 с (пауза при наведении).',
-					notifyAutoSw
-				),
-				makeSettingRow(
-					'Полноэкранный режим в LuCI',
-					'Разворачивает Observatory поверх стандартной навигации LuCI для максимального рабочего пространства.',
-					fsSw
-				),
-				makeSettingRow(
-					'Плавная отрисовка графиков (60 FPS)',
+					'Плавная анимация графиков (60 FPS)',
 					'Интерполирует кривые скорости между тиками опроса. Отключите для экономии заряда или CPU браузера.',
 					smoothSw
 				),
 				makeSettingRow(
-					'Анимации потоков и эффекты',
+					'Анимации интерфейса',
 					'Включает движение пакетов на карте топологии, радар и плавные переходы интерфейса.',
 					animSw
 				),
 				makeSettingRow(
-					'Лента новостей (тикер)',
-					'Бегущая строка системных событий, алертов, VPN и счётчиков под панелью вкладок.',
+					'Бегущая строка событий',
+					'Лента системных событий, алертов, VPN и счётчиков под панелью вкладок.',
 					tickerSw
 				),
 				makeSettingRow(
-					'Алерты и баннеры UI',
+					'Панель предупреждений и аномалий',
 					'Показывает верхнюю полосу активных аномалий и глобальные предупреждения (Flow Offloading, обходной DNS).',
 					alertsUiSw
 				),
@@ -964,26 +951,23 @@ return baseclass.extend({
 						'sm_dash_charts_v1', 'sm_dash_cols_v1', 'sm_dash_tall_v1', 'sm_topo_tall_v1',
 						'sm_iface_cols_v1', 'sm_iface_sort_v1', 'sm_dash_smooth_v1',
 						'sm_dash_svc_mode_v1', 'sm_dns_summary_v1', 'sm_sankey_scale_v1', 'sm_limit_unit_v1',
-						'sm_poll_ms_v1', 'sm_theme_v1', 'sm_ui_theme_v1', 'sm_ui_density_v1', 'sm_ui_font_v1', 'sm_ui_font_size_v1',
+						'sm_poll_ms_v1', 'sm_theme_v1', 'sm_theme_v2', 'sm_ui_theme_v1', 'sm_ui_density_v1', 'sm_ui_font_v1', 'sm_ui_font_v2', 'sm_ui_font_size_v1',
 						'obs_fullscreen_v1', 'obs_anim_v1',
-						'sm_show_ticker_v1', 'sm_show_alerts_v1', 'sm_notify_auto_v1'
+						'sm_show_ticker_v1', 'sm_show_ticker_v2', 'sm_show_alerts_v1', 'sm_notify_auto_v1'
 					].forEach(function(k) {
 						try { if (window.localStorage) window.localStorage.removeItem(k); } catch (e) {}
 					});
-					var defaultTheme = styles.DEFAULT_THEME_ID || 'calm-slate';
+					var defaultTheme = styles.DEFAULT_THEME_ID || 'openwrt';
 					if (ctx.setUiTheme) ctx.setUiTheme(defaultTheme);
 					else styles.applyTheme(defaultTheme, ctx.root);
 					if (ctx.setUiDensity) ctx.setUiDensity('normal');
 					else if (styles.applyDensity) styles.applyDensity('normal', ctx.root);
-					if (ctx.setUiFont) ctx.setUiFont('inter');
-					else if (styles.applyFont) styles.applyFont('inter', ctx.root);
+					if (ctx.setUiFont) ctx.setUiFont('inherit');
+					else if (styles.applyFont) styles.applyFont('inherit', ctx.root);
 					if (ctx.setUiFontSize) ctx.setUiFontSize('md');
 					else if (styles.applyFontSize) styles.applyFontSize('md', ctx.root);
-					if (ctx.setNotifyAutoDismiss) ctx.setNotifyAutoDismiss(true);
-					else if (styles.setNotifyAutoDismiss) styles.setNotifyAutoDismiss(true);
-					if (ctx.setObsFullscreen) ctx.setObsFullscreen(true);
 					if (ctx.setObsAnim) ctx.setObsAnim(true);
-					if (ctx.setShowTicker) ctx.setShowTicker(true);
+					if (ctx.setShowTicker) ctx.setShowTicker(false);
 					if (ctx.setShowAlerts) ctx.setShowAlerts(true);
 					ctx.state.pollMs = 2000;
 					api.callSetConfig(null, null, 2000).catch(function() {});
@@ -1023,7 +1007,7 @@ return baseclass.extend({
 				perfPanelWrap,
 				makeSettingRow(
 					'Локальное хранилище браузера (localStorage)',
-					'Тема, период опроса, тикер, видимость алертов и расположение топологии сохраняются локально в этом браузере и применяются сразу.',
+					'Плотность, шрифт, масштаб, период опроса, тикер, видимость алертов и расположение топологии сохраняются локально в этом браузере и применяются сразу.',
 					resetLocalBtn
 				)
 			]);

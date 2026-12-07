@@ -280,7 +280,7 @@ return baseclass.extend({
 			var clientsValEl = E('div', { 'class': 'v', 'id': 'obs-kpi-clients' }, fmtInt(v.onlineCnt));
 			var clientsSubEl = E('div', { 'class': 'd' }, utils.notNull([
 				E('span', {}, formatClientsSub(v)),
-				(dns53KpiBadge || dohKpiBadge) ? E('span', { 'style': 'display:inline-flex;gap:4px;margin-left:6px;vertical-align:middle;' }, utils.notNull([dns53KpiBadge, dohKpiBadge])) : null
+				(dns53KpiBadge || dohKpiBadge) ? E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:4px;margin-top:4px;max-width:100%;' }, utils.notNull([dns53KpiBadge, dohKpiBadge])) : null
 			]));
 
 			var connsValEl = E('div', { 'class': 'v', 'id': 'obs-kpi-conns' }, fmtInt(v.conntrackCount));
@@ -292,7 +292,7 @@ return baseclass.extend({
 			var rxValEl = E('div', { 'class': 'v', 'id': 'obs-kpi-rx' }, utils.fmtBitsSpeed(v.wanRxBps));
 			var rxSubEl = E('div', { 'class': 'd' }, utils.notNull([
 				E('span', {}, formatWanRxSub(v)),
-				(errKpiBadge || completenessBadge) ? E('span', { 'style': 'display:inline-flex;gap:4px;margin-left:6px;vertical-align:middle;' }, utils.notNull([errKpiBadge, completenessBadge])) : null
+				(errKpiBadge || completenessBadge) ? E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:4px;margin-top:4px;max-width:100%;' }, utils.notNull([errKpiBadge, completenessBadge])) : null
 			]));
 
 			var txValEl = E('div', { 'class': 'v', 'id': 'obs-kpi-tx' }, utils.fmtBitsSpeed(v.wanTxBps));
@@ -307,7 +307,10 @@ return baseclass.extend({
 					'style': 'cursor:pointer;',
 					'title': 'Открыть вкладку Клиенты'
 				}, function() { ctx.switchTab('clients'); }), [
-					E('div', { 'class': 'label obs-label' }, 'Клиенты онлайн'),
+					E('div', { 'class': 'label obs-label' }, [
+						E('span', { 'class': 'obs-kpi-dot', 'aria-hidden': 'true' }),
+						'Клиенты онлайн'
+					]),
 					clientsValEl,
 					clientsSubEl
 				]),
@@ -316,7 +319,10 @@ return baseclass.extend({
 					'style': 'cursor:pointer;',
 					'title': 'Открыть активные соединения'
 				}, function() { ctx.switchTab('connections'); }), [
-					E('div', { 'class': 'label obs-label' }, 'Соединения'),
+					E('div', { 'class': 'label obs-label' }, [
+						E('span', { 'class': 'obs-kpi-dot', 'aria-hidden': 'true' }),
+						'Соединения'
+					]),
 					connsValEl,
 					connsSubEl
 				]),
@@ -325,7 +331,10 @@ return baseclass.extend({
 					'style': 'cursor:pointer;',
 					'title': 'Открыть DNS Монитор'
 				}, function() { ctx.switchTab('dns'); }), [
-					E('div', { 'class': 'label obs-label' }, 'DNS запросов/мин'),
+					E('div', { 'class': 'label obs-label' }, [
+						E('span', { 'class': 'obs-kpi-dot', 'aria-hidden': 'true' }),
+						'DNS запросов/мин'
+					]),
 					dnsValEl,
 					dnsSubEl
 				]),
@@ -333,7 +342,10 @@ return baseclass.extend({
 					'class': 'obs-kpi cyan',
 					'title': 'Входящая скорость WAN (' + v.wanDevLabel + ') · Транзит клиентов: ' + utils.fmtBitsSpeed(v.ctClientRxBps) + ' · Служ./туннель: UI ' + utils.fmtBitsSpeed(v.mgmtBps) + ' · Und ' + utils.fmtBitsSpeed(v.underlayBps)
 				}, [
-					E('div', { 'class': 'label obs-label' }, 'Входящий WAN · ' + utils.middleTruncate(v.wanDevLabel, 14)),
+					E('div', { 'class': 'label obs-label' }, [
+						E('span', { 'class': 'obs-kpi-dot', 'aria-hidden': 'true' }),
+						'Входящий WAN · ' + utils.middleTruncate(v.wanDevLabel, 14)
+					]),
 					rxValEl,
 					rxSubEl
 				]),
@@ -341,7 +353,10 @@ return baseclass.extend({
 					'class': 'obs-kpi mint',
 					'title': 'Исходящая скорость WAN (' + v.wanDevLabel + ') · Транзит клиентов: ' + utils.fmtBitsSpeed(v.ctClientTxBps)
 				}, [
-					E('div', { 'class': 'label obs-label' }, 'Исходящий WAN · ' + utils.middleTruncate(v.wanDevLabel, 14)),
+					E('div', { 'class': 'label obs-label' }, [
+						E('span', { 'class': 'obs-kpi-dot', 'aria-hidden': 'true' }),
+						'Исходящий WAN · ' + utils.middleTruncate(v.wanDevLabel, 14)
+					]),
 					txValEl,
 					txSubEl
 				]),
@@ -350,7 +365,10 @@ return baseclass.extend({
 					'style': 'cursor:pointer;',
 					'title': 'Открыть Фаервол (fw4) и QoS лимиты'
 				}, function() { ctx.switchTab('firewall'); }), [
-					E('div', { 'class': 'label obs-label' }, 'Отброшено FW'),
+					E('div', { 'class': 'label obs-label' }, [
+						E('span', { 'class': 'obs-kpi-dot', 'aria-hidden': 'true' }),
+						'Отброшено FW'
+					]),
 					fwValEl,
 					fwSubEl
 				])
@@ -713,7 +731,7 @@ return baseclass.extend({
 							E('button', {
 								'type': 'button',
 								'class': 'obs-chip',
-								'style': 'padding:2px 8px;font-size:var(--obs-text-2xs);flex-shrink:0;white-space:nowrap;',
+								'style': 'flex-shrink:0;',
 								'title': 'Добавить отдельный график для ' + i.name,
 								'click': function(ev) {
 									ev.stopPropagation();
@@ -1472,7 +1490,7 @@ return baseclass.extend({
 				var ackBtn = (it.isDaemon && !it.acked && it.id != null) ? E('button', {
 					'type': 'button',
 					'class': 'obs-chip',
-					'style': 'margin-left:auto;padding:2px 8px;font-size:var(--obs-text-2xs);flex:none;',
+					'style': 'margin-left:auto;flex:none;',
 					'title': 'Подтвердить (Acknowledge) алерт',
 					'click': function(ev) {
 						ev.stopPropagation();

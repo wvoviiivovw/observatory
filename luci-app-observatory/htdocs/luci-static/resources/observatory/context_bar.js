@@ -264,6 +264,12 @@ return baseclass.extend({
 			var key = o.key || ('cf_' + Math.random());
 			var wrap = E('span', { 'class': 'obs-confirm-wrap sm-confirm-wrap' });
 
+			var baseBtnCls = String(o.btnClass || o.cls || 'obs-btn danger');
+			var isChipConfirm = baseBtnCls.indexOf('obs-chip') >= 0;
+			var isXuiSmConfirm = baseBtnCls.indexOf('xui-btn') >= 0 && baseBtnCls.indexOf('sm') >= 0;
+			var confirmCls = isChipConfirm ? 'obs-chip danger' : (isXuiSmConfirm ? 'xui-btn sm danger' : 'obs-btn danger');
+			var cancelCls = isChipConfirm ? 'obs-chip' : (isXuiSmConfirm ? 'xui-btn sm ghost' : 'obs-btn ghost');
+
 			function drawConfirmState() {
 				wrap.innerHTML = '';
 				var entry = ctx.state.pendingConfirms[key];
@@ -273,8 +279,7 @@ return baseclass.extend({
 					wrap.appendChild(E('span', { 'class': 'sm-confirm-prompt' }, o.promptText || 'Точно?'));
 					wrap.appendChild(E('button', {
 						'type': 'button',
-						'class': 'obs-btn danger',
-						'style': 'padding:4px 10px;font-size:var(--obs-text-2xs);',
+						'class': confirmCls,
 						'click': function(ev) {
 							if (ev && ev.stopPropagation) ev.stopPropagation();
 							clearPendingConfirm(key);
@@ -284,8 +289,7 @@ return baseclass.extend({
 					}, o.confirmLabel || 'Да'));
 					wrap.appendChild(E('button', {
 						'type': 'button',
-						'class': 'obs-btn ghost',
-						'style': 'padding:4px 10px;font-size:var(--obs-text-2xs);',
+						'class': cancelCls,
 						'click': function(ev) {
 							if (ev && ev.stopPropagation) ev.stopPropagation();
 							clearPendingConfirm(key);
@@ -296,8 +300,7 @@ return baseclass.extend({
 					if (entry) clearPendingConfirm(key);
 					wrap.appendChild(E('button', {
 						'type': 'button',
-						'class': o.btnClass || o.cls || 'obs-btn danger',
-						'style': 'padding:4px 10px;font-size:var(--obs-text-2xs);',
+						'class': baseBtnCls,
 						'title': o.title || '',
 						'click': function(ev) {
 							if (ev && ev.stopPropagation) ev.stopPropagation();

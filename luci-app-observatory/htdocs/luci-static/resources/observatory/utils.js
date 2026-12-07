@@ -1054,6 +1054,7 @@ function isDarkTheme() {
 	if (typeof document === 'undefined') return false;
 	var wrap = document.querySelector ? document.querySelector('.sm-wrap') : null;
 	var de = document.documentElement;
+	var body = document.body;
 	var smMode = (wrap && wrap.getAttribute && wrap.getAttribute('data-sm-mode')) ||
 		(de && de.getAttribute && de.getAttribute('data-sm-mode')) || '';
 	if (smMode) {
@@ -1061,24 +1062,29 @@ function isDarkTheme() {
 		if (smMode === 'light') return false;
 		if (smMode === 'dark') return true;
 	}
-	var smTheme = (wrap && wrap.getAttribute && wrap.getAttribute('data-sm-theme')) ||
-		(de && de.getAttribute && de.getAttribute('data-sm-theme')) || '';
-	if (smTheme) {
-		smTheme = String(smTheme).toLowerCase().trim();
-		if (smTheme === 'light' || smTheme === 'warm' || smTheme === 'warm-paper' || smTheme === 'daylight' || smTheme === 'sand') return false;
-		if (smTheme === 'calm-slate' || smTheme === 'nord-mist' || smTheme === 'sage-dusk' ||
-			smTheme === 'dark' || smTheme === 'terminal' || smTheme === 'midnight' ||
-			smTheme === 'nord' || smTheme === 'emerald' || smTheme === 'graphite') return true;
+	if ((de && de.classList && de.classList.contains('dark')) ||
+		(body && body.classList && body.classList.contains('dark'))) {
+		return true;
 	}
-	var body = document.body;
-	if (de && (de.getAttribute('data-darkmode') === 'true' || de.getAttribute('data-theme') === 'dark')) return true;
-	if (body && (body.getAttribute('data-darkmode') === 'true' || body.getAttribute('data-theme') === 'dark')) return true;
+	if ((de && (de.getAttribute('data-darkmode') === 'true' || de.getAttribute('data-theme') === 'dark' || de.getAttribute('data-color-scheme') === 'dark')) ||
+		(body && (body.getAttribute('data-darkmode') === 'true' || body.getAttribute('data-theme') === 'dark' || body.getAttribute('data-color-scheme') === 'dark'))) {
+		return true;
+	}
 	if (body && typeof getComputedStyle === 'function') {
 		var bg = getComputedStyle(body).backgroundColor;
-		var m = bg && bg.match(/\d+/g);
-		if (m && m.length >= 3) {
-			var lum = (0.299 * Number(m[0]) + 0.587 * Number(m[1]) + 0.114 * Number(m[2]));
-			return lum < 128;
+		if (bg) {
+			var m = bg.match(/^rgba?\(\s*(\d+(?:\.\d+)?)\s*[\s,]\s*(\d+(?:\.\d+)?)\s*[\s,]\s*(\d+(?:\.\d+)?)(?:\s*[,/]\s*([\d.]+%?))?\s*\)/i);
+			if (m) {
+				var alphaOk = true;
+				if (m[4] !== undefined) {
+					var av = String(m[4]).indexOf('%') >= 0 ? (parseFloat(m[4]) / 100) : parseFloat(m[4]);
+					if (isFinite(av) && av === 0) alphaOk = false;
+				}
+				if (alphaOk) {
+					var lum = (0.299 * Number(m[1]) + 0.587 * Number(m[2]) + 0.114 * Number(m[3]));
+					return lum < 128;
+				}
+			}
 		}
 	}
 	return false;
@@ -1104,8 +1110,10 @@ function colorWithAlpha(color, alpha) {
 	var c = String(color || '').trim();
 	if (c.charAt(0) === '#') {
 		var hex = c.slice(1);
-		if (hex.length === 3)
+		if (hex.length === 3 || hex.length === 4)
 			hex = hex.charAt(0) + hex.charAt(0) + hex.charAt(1) + hex.charAt(1) + hex.charAt(2) + hex.charAt(2);
+		if (hex.length === 8)
+			hex = hex.slice(0, 6);
 		if (hex.length === 6) {
 			var r = parseInt(hex.slice(0, 2), 16);
 			var g = parseInt(hex.slice(2, 4), 16);
@@ -1114,9 +1122,9 @@ function colorWithAlpha(color, alpha) {
 				return 'rgba(' + r + ',' + g + ',' + b + ',' + a + ')';
 		}
 	}
-	var m = c.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+	var m = c.match(/^rgba?\(\s*(\d+(?:\.\d+)?)\s*[\s,]\s*(\d+(?:\.\d+)?)\s*[\s,]\s*(\d+(?:\.\d+)?)(?:\s*[,/]\s*[\d.]+%?)?\s*\)$/i);
 	if (m)
-		return 'rgba(' + m[1] + ',' + m[2] + ',' + m[3] + ',' + a + ')';
+		return 'rgba(' + Math.round(Number(m[1])) + ',' + Math.round(Number(m[2])) + ',' + Math.round(Number(m[3])) + ',' + a + ')';
 	return 'rgba(37,99,235,' + a + ')';
 }
 
@@ -1135,18 +1143,19 @@ function getThemeCacheKey() {
 	var de = document.documentElement;
 	var body = document.body;
 	return [
-		wrap && wrap.getAttribute ? (wrap.getAttribute('data-sm-theme') || '') : '',
 		wrap && wrap.getAttribute ? (wrap.getAttribute('data-sm-mode') || '') : '',
+		wrap && wrap.getAttribute ? (wrap.getAttribute('data-sm-density') || '') : '',
 		wrap && wrap.getAttribute ? (wrap.getAttribute('data-sm-font') || '') : '',
 		wrap && wrap.getAttribute ? (wrap.getAttribute('data-sm-font-size') || '') : '',
-		de && de.getAttribute ? (de.getAttribute('data-sm-theme') || '') : '',
-		de && de.getAttribute ? (de.getAttribute('data-sm-mode') || '') : '',
-		de && de.getAttribute ? (de.getAttribute('data-sm-font') || '') : '',
-		de && de.getAttribute ? (de.getAttribute('data-sm-font-size') || '') : '',
+		wrap && wrap.getAttribute ? (wrap.getAttribute('data-obs-probe-rev') || '') : '',
+		de && de.className ? String(de.className) : '',
+		body && body.className ? String(body.className) : '',
 		de && de.getAttribute ? (de.getAttribute('data-darkmode') || '') : '',
 		de && de.getAttribute ? (de.getAttribute('data-theme') || '') : '',
+		de && de.getAttribute ? (de.getAttribute('data-color-scheme') || '') : '',
 		body && body.getAttribute ? (body.getAttribute('data-darkmode') || '') : '',
-		body && body.getAttribute ? (body.getAttribute('data-theme') || '') : ''
+		body && body.getAttribute ? (body.getAttribute('data-theme') || '') : '',
+		body && body.getAttribute ? (body.getAttribute('data-color-scheme') || '') : ''
 	].join('|');
 }
 
@@ -1160,7 +1169,7 @@ function ensureThemeCacheObservers() {
 	if (typeof MutationObserver === 'function' && typeof document !== 'undefined') {
 		try {
 			if (!_themeMutObs) _themeMutObs = new MutationObserver(invalidateThemeCache);
-			var opts = { attributes: true, attributeFilter: ['data-darkmode', 'data-theme', 'data-sm-theme', 'data-sm-mode', 'data-sm-font', 'data-sm-font-size', 'class'] };
+			var opts = { attributes: true, attributeFilter: ['data-darkmode', 'data-theme', 'data-color-scheme', 'data-sm-theme', 'data-sm-mode', 'data-sm-density', 'data-sm-font', 'data-sm-font-size', 'data-obs-probe-rev', 'class'] };
 			if (!_themeObsDoc && document.documentElement) {
 				_themeMutObs.observe(document.documentElement, opts);
 				_themeObsDoc = true;
