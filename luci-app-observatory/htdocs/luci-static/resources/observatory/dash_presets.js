@@ -23,13 +23,64 @@ var PRESET_DEFS = [
 	}
 ];
 
+var VALID_SPANS = ['narrow', 'half', 'wide', 'full'];
+var SPAN_LABELS = { narrow: '33%', half: '50%', wide: '66%', full: '100%' };
+var ALERT_SHAPES = [
+	{ id: 'list', label: 'Список', title: 'Классическая лента событий' },
+	{ id: 'compact', label: 'Компакт', title: 'Компактная невысокая полоса' },
+	{ id: 'tall', label: 'Высокий', title: 'Высокая развёрнутая лента' },
+	{ id: 'cards', label: 'Карточки', title: 'Сетка карточек (удобно для 66%/100%)' }
+];
+
+function getAllowedSpansForSection(secId) {
+	if (secId === 'alerts') return ['narrow', 'half', 'wide', 'full'];
+	if (secId === 'kpi') return ['half', 'wide', 'full'];
+	return ['half', 'wide', 'full'];
+}
+
+function normalizeSectionSpan(secId, rawSpan, fallbackSpan) {
+	var allowed = getAllowedSpansForSection(secId);
+	if (allowed.indexOf(rawSpan) >= 0) return rawSpan;
+	if (allowed.indexOf(fallbackSpan) >= 0) return fallbackSpan;
+	return allowed[allowed.length - 1];
+}
+
+function normalizeAlertShape(rawShape) {
+	for (var i = 0; i < ALERT_SHAPES.length; i++) {
+		if (ALERT_SHAPES[i].id === rawShape) return rawShape;
+	}
+	return 'list';
+}
+
+function getAlertShapeMeta(shapeId) {
+	for (var i = 0; i < ALERT_SHAPES.length; i++) {
+		if (ALERT_SHAPES[i].id === shapeId) return ALERT_SHAPES[i];
+	}
+	return ALERT_SHAPES[0];
+}
+
+function nextSectionSpan(secId, curSpan) {
+	var allowed = getAllowedSpansForSection(secId);
+	var idx = allowed.indexOf(curSpan);
+	return allowed[(idx + 1) % allowed.length];
+}
+
+function nextAlertShape(curShape) {
+	var idx = 0;
+	for (var i = 0; i < ALERT_SHAPES.length; i++) {
+		if (ALERT_SHAPES[i].id === curShape) { idx = i; break; }
+	}
+	return ALERT_SHAPES[(idx + 1) % ALERT_SHAPES.length].id;
+}
+
 function defaultDashSections() {
 	return [
 		{ id: 'kpi', label: 'Сводка KPI', visible: true, collapsed: false, span: 'full' },
 		{ id: 'uplinks', label: 'Здоровье аплинков и VPN', visible: true, collapsed: false, span: 'full' },
-		{ id: 'charts', label: 'Графики нагрузки', visible: true, collapsed: false, span: 'full' },
-		{ id: 'ifaces', label: 'Сетевые интерфейсы', visible: true, collapsed: false, span: 'full' },
+		{ id: 'charts', label: 'Трафик WAN и графики', visible: true, collapsed: false, span: 'wide' },
+		{ id: 'alerts', label: 'События и алерты', visible: true, collapsed: false, span: 'narrow', shape: 'list' },
 		{ id: 'bottom', label: 'Топ клиентов и сервисов', visible: true, collapsed: false, span: 'full' },
+		{ id: 'ifaces', label: 'Сетевые интерфейсы', visible: true, collapsed: false, span: 'full' },
 		{ id: 'history', label: 'Историческая аналитика', visible: true, collapsed: false, span: 'full' },
 		{ id: 'triage', label: 'Диагностика L1 → L7 и TCP', visible: true, collapsed: false, span: 'half' },
 		{ id: 'incidents', label: 'Лента инцидентов и SQM', visible: true, collapsed: false, span: 'half' }
@@ -57,31 +108,39 @@ function buildPresetLayout(presetId) {
 	};
 
 	if (pid === 'noc') {
-		var nocOrder = ['kpi', 'uplinks', 'charts', 'ifaces', 'bottom', 'history', 'triage', 'incidents'];
+		var nocOrder = ['kpi', 'uplinks', 'charts', 'alerts', 'bottom', 'ifaces', 'history', 'triage', 'incidents'];
 		lay.sections = nocOrder.map(function(id) {
 			var s = byId[id];
 			s.visible = true;
 			s.collapsed = false;
-			s.span = (id === 'triage' || id === 'incidents') ? 'half' : 'full';
+			if (id === 'charts') s.span = 'wide';
+			else if (id === 'alerts') { s.span = 'narrow'; s.shape = 'list'; }
+			else if (id === 'triage' || id === 'incidents') s.span = 'half';
+			else s.span = 'full';
 			return s;
 		});
 	} else if (pid === 'compact') {
 		lay.density = 'compact';
-		var cmpOrder = ['kpi', 'charts', 'bottom', 'ifaces', 'uplinks', 'triage', 'incidents', 'history'];
+		var cmpOrder = ['kpi', 'charts', 'alerts', 'bottom', 'ifaces', 'uplinks', 'triage', 'incidents', 'history'];
 		lay.sections = cmpOrder.map(function(id) {
 			var s = byId[id];
-			s.visible = (id === 'kpi' || id === 'charts' || id === 'bottom' || id === 'ifaces');
+			s.visible = (id === 'kpi' || id === 'charts' || id === 'alerts' || id === 'bottom' || id === 'ifaces');
 			s.collapsed = false;
-			s.span = 'full';
+			if (id === 'charts') s.span = 'wide';
+			else if (id === 'alerts') { s.span = 'narrow'; s.shape = 'compact'; }
+			else s.span = 'full';
 			return s;
 		});
 	} else if (pid === 'wifi') {
-		var wifiOrder = ['kpi', 'bottom', 'ifaces', 'charts', 'triage', 'uplinks', 'incidents', 'history'];
+		var wifiOrder = ['kpi', 'bottom', 'ifaces', 'charts', 'alerts', 'triage', 'uplinks', 'incidents', 'history'];
 		lay.sections = wifiOrder.map(function(id) {
 			var s = byId[id];
 			s.visible = (id !== 'history');
 			s.collapsed = (id === 'incidents');
-			s.span = (id === 'triage' || id === 'uplinks') ? 'half' : 'full';
+			if (id === 'charts') s.span = 'wide';
+			else if (id === 'alerts') { s.span = 'narrow'; s.shape = 'list'; }
+			else if (id === 'triage' || id === 'uplinks') s.span = 'half';
+			else s.span = 'full';
 			return s;
 		});
 	}
@@ -144,15 +203,32 @@ return baseclass.extend({
 						parsed.sections.forEach(function(s) {
 							if (s && byId[s.id] && !seen[s.id]) {
 								seen[s.id] = true;
-								merged.push({
+								var entry = {
 									id: s.id,
 									label: byId[s.id].label,
 									visible: s.visible !== false,
 									collapsed: !!s.collapsed,
-									span: (s.span === 'half') ? 'half' : 'full'
-								});
+									span: normalizeSectionSpan(s.id, s.span, byId[s.id].span)
+								};
+								if (s.id === 'alerts') entry.shape = normalizeAlertShape(s.shape);
+								merged.push(entry);
 							}
 						});
+						// Smoothly migrate pre-alerts layouts: place 'alerts' right beside 'charts'
+						if (!seen.alerts && byId.alerts) {
+							seen.alerts = true;
+							var alertsDef = Object.assign({}, byId.alerts);
+							var chartIdx = -1;
+							for (var ci = 0; ci < merged.length; ci++) {
+								if (merged[ci] && merged[ci].id === 'charts') { chartIdx = ci; break; }
+							}
+							if (chartIdx >= 0) {
+								if (merged[chartIdx].span === 'full') merged[chartIdx].span = 'wide';
+								merged.splice(chartIdx + 1, 0, alertsDef);
+							} else {
+								merged.push(alertsDef);
+							}
+						}
 						defaultDashSections().forEach(function(d) {
 							if (!seen[d.id]) merged.push(Object.assign({}, d));
 						});
@@ -364,22 +440,37 @@ return baseclass.extend({
 						chk,
 						E('span', { 'style': 'font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;' }, sec.label)
 					]),
-					E('div', { 'style': 'display:flex;gap:3px;align-items:center;flex-shrink:0;' }, [
-						E('button', {
+					E('div', { 'style': 'display:flex;gap:3px;align-items:center;flex-shrink:0;' }, utils.notNull([
+						sec.id === 'alerts' ? E('button', {
 							'type': 'button',
 							'class': 'obs-chip',
-							'style': 'padding:2px 7px;font-size:var(--obs-text-2xs);',
-							'aria-pressed': sec.span === 'half' ? 'true' : 'false',
-							'title': 'Ширина блока: 100% или 50%',
+							'style': 'padding:2px 6px;font-size:var(--obs-text-2xs);',
+							'aria-pressed': (sec.shape && sec.shape !== 'list') ? 'true' : 'false',
+							'title': 'Форма блока События и алерты: Список / Компакт / Высокий / Карточки',
 							'click': function() {
-								sec.span = (sec.span === 'half') ? 'full' : 'half';
+								sec.shape = nextAlertShape(sec.shape || 'list');
 								lay.preset = null;
 								ctx.state.dashPreset = null;
 								persistDashLayout();
 								ctx.renderTab();
 								ctx.redrawActiveCanvasesAfterLayout();
 							}
-						}, sec.span === 'half' ? '50%' : '100%'),
+						}, getAlertShapeMeta(sec.shape || 'list').label) : null,
+						E('button', {
+							'type': 'button',
+							'class': 'obs-chip',
+							'style': 'padding:2px 7px;font-size:var(--obs-text-2xs);',
+							'aria-pressed': sec.span !== 'full' ? 'true' : 'false',
+							'title': 'Ширина блока в сетке (' + getAllowedSpansForSection(sec.id).map(function(sp) { return SPAN_LABELS[sp]; }).join(' / ') + ')',
+							'click': function() {
+								sec.span = nextSectionSpan(sec.id, sec.span);
+								lay.preset = null;
+								ctx.state.dashPreset = null;
+								persistDashLayout();
+								ctx.renderTab();
+								ctx.redrawActiveCanvasesAfterLayout();
+							}
+						}, SPAN_LABELS[sec.span] || '100%'),
 						E('button', {
 							'type': 'button',
 							'class': 'obs-chip',
@@ -406,7 +497,7 @@ return baseclass.extend({
 							'disabled': idx === lay.sections.length - 1 ? 'disabled' : null,
 							'click': function() { moveDashSection(idx, 1, false); }
 						}, '↓')
-					])
+					]))
 				]);
 			});
 
@@ -516,6 +607,11 @@ return baseclass.extend({
 
 		return {
 			PRESET_DEFS: PRESET_DEFS,
+			SPAN_LABELS: SPAN_LABELS,
+			ALERT_SHAPES: ALERT_SHAPES,
+			getAlertShapeMeta: getAlertShapeMeta,
+			nextSectionSpan: nextSectionSpan,
+			nextAlertShape: nextAlertShape,
 			defaultDashSections: defaultDashSections,
 			defaultDashLayout: defaultDashLayout,
 			ensureDashLayout: ensureDashLayout,

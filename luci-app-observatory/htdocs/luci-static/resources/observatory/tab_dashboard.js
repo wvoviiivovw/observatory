@@ -879,11 +879,19 @@ return baseclass.extend({
 				});
 			}
 
+			var addExtraChartBtn = E('button', {
+				'type': 'button',
+				'class': 'obs-chip',
+				'title': 'Добавить дополнительный график телеметрии',
+				'click': function() { addNewChart('ALL_SUM'); }
+			}, E('span', { 'class': 'obs-inline-icon' }, [icons.svg('plus'), 'График']));
+
 			return E('div', { 'id': 'sm-chart-card-' + cfg.id, 'class': 'obs-panel obs-overview-primary' + (isExp ? ' sm-chart-card sm-expanded' : '') }, [
 				E('div', { 'class': 'obs-panel-head' }, [
 					E('span', { 'class': 'label obs-label', 'id': 'obs-traffic-title' }, titleText),
-					E('div', { 'class': 'right', 'style': 'gap:12px;' }, [
+					E('div', { 'class': 'right', 'style': 'gap:8px;' }, [
 						E('div', { 'id': 'obs-traffic-legend', 'class': 'obs-legend' }, formatPrimaryLegendItems(cfg)),
+						addExtraChartBtn,
 						cfgBtn
 					])
 				]),
@@ -1467,24 +1475,66 @@ return baseclass.extend({
 				E('div', { 'id': 'sm-dash-clients-body' }, widgets.buildDashboardClientsList(clients))
 			]);
 
-			// 4. Alerts panel (top right of .obs-grid-overview)
+			// 4. Alerts panel (independent customizable dashboard section)
+			var alertsSec = secById.alerts || { id: 'alerts', span: 'narrow', shape: 'list', visible: true, collapsed: false };
+			var alertsShape = alertsSec.shape || 'list';
+			var alertsShapeMeta = presets.getAlertShapeMeta ? presets.getAlertShapeMeta(alertsShape) : { id: 'list', label: 'Список', title: 'Форма ленты' };
+			var alertsSpanLabel = (presets.SPAN_LABELS && presets.SPAN_LABELS[alertsSec.span]) || '33%';
+
+			var alertsShapeBtn = E('button', {
+				'type': 'button',
+				'class': 'obs-chip',
+				'style': 'padding:2px 7px;font-size:var(--obs-text-2xs);',
+				'aria-pressed': alertsShape !== 'list' ? 'true' : 'false',
+				'title': 'Форма блока: ' + alertsShapeMeta.label + ' — ' + alertsShapeMeta.title + ' (клик для смены)',
+				'click': function() {
+					alertsSec.shape = presets.nextAlertShape ? presets.nextAlertShape(alertsSec.shape || 'list') : 'list';
+					lay.preset = null;
+					ctx.state.dashPreset = null;
+					presets.persistDashLayout();
+					ctx.renderTab();
+					ctx.redrawActiveCanvasesAfterLayout();
+				}
+			}, alertsShapeMeta.label);
+
+			var alertsSpanBtn = E('button', {
+				'type': 'button',
+				'class': 'obs-chip',
+				'style': 'padding:2px 6px;font-size:var(--obs-text-2xs);',
+				'aria-pressed': alertsSec.span !== 'narrow' ? 'true' : 'false',
+				'title': 'Ширина блока: 33% → 50% → 66% → 100% (порядок меняется в «Вид и пресеты ▾»)',
+				'click': function() {
+					alertsSec.span = presets.nextSectionSpan ? presets.nextSectionSpan('alerts', alertsSec.span) : 'full';
+					lay.preset = null;
+					ctx.state.dashPreset = null;
+					presets.persistDashLayout();
+					ctx.renderTab();
+					ctx.redrawActiveCanvasesAfterLayout();
+				}
+			}, alertsSpanLabel);
+
 			var alertsFilterBtn = E('button', {
 				'type': 'button',
 				'id': 'obs-alerts-filter',
 				'class': 'obs-chip',
+				'style': 'padding:2px 7px;font-size:var(--obs-text-2xs);',
 				'aria-pressed': ctx.state.dashAlertsImportant ? 'true' : 'false',
+				'title': 'Фильтр: показывать только важные события или все',
 				'click': function() {
 					ctx.state.dashAlertsImportant = !ctx.state.dashAlertsImportant;
 					alertsFilterBtn.setAttribute('aria-pressed', ctx.state.dashAlertsImportant ? 'true' : 'false');
-					alertsFilterBtn.textContent = ctx.state.dashAlertsImportant ? 'показать все' : 'только важные';
+					alertsFilterBtn.textContent = ctx.state.dashAlertsImportant ? 'Все' : 'Важные';
 					updateAlertsPanelInPlace();
 				}
-			}, ctx.state.dashAlertsImportant ? 'показать все' : 'только важные');
+			}, ctx.state.dashAlertsImportant ? 'Все' : 'Важные');
 
-			var alertsPanel = E('div', { 'id': 'sm-dash-alerts-panel', 'class': 'obs-panel obs-overview-alerts' }, [
+			var alertsPanel = E('div', {
+				'id': 'sm-dash-alerts-panel',
+				'class': 'obs-panel obs-overview-alerts obs-alerts-panel shape-' + alertsShape
+			}, [
 				E('div', { 'class': 'obs-panel-head' }, [
 					E('span', { 'class': 'label obs-label' }, 'События и алерты'),
-					E('div', { 'class': 'right' }, [alertsFilterBtn])
+					E('div', { 'class': 'right', 'style': 'gap:4px;' }, [alertsShapeBtn, alertsSpanBtn, alertsFilterBtn])
 				]),
 				E('div', { 'id': 'sm-dash-alerts-body', 'class': 'obs-alerts-scroll' }, widgets.buildDashboardAlertsList(snap))
 			]);
@@ -1526,15 +1576,7 @@ return baseclass.extend({
 				E('div', { 'id': 'sm-dash-svcs-body', 'class': 'obs-panel-body' }, widgets.buildDashboardSvcsList(conns, snap))
 			]);
 
-			var showPrimaryChart = !secById.charts || (secById.charts.visible && !secById.charts.collapsed);
-			var showBottomPanels = !secById.bottom || (secById.bottom.visible && !secById.bottom.collapsed);
-			var overviewNodes = [];
-			if (showPrimaryChart) overviewNodes.push(primaryTrafficPanel);
-			if (showBottomPanels) overviewNodes.push(talkersPanel);
-			overviewNodes.push(alertsPanel);
-			if (showBottomPanels) overviewNodes.push(svcsPanel);
-
-			var mainOverviewGrid = E('div', { 'class': 'obs-grid-overview', 'style': 'margin-bottom:14px;' }, overviewNodes);
+			var bottomPairEl = E('div', { 'class': 'obs-bottom-pair' }, [talkersPanel, svcsPanel]);
 
 			// 6. Additional Custom Multi-Charts panel (#sm-dash-charts-grid)
 			var extraCharts = (ctx.state.charts || []).slice(1);
@@ -1730,7 +1772,7 @@ return baseclass.extend({
 				}
 			}, E('span', { 'class': 'obs-inline-icon' }, [icons.svg('menu'), 'Столбцы']));
 
-			var ifaceTable = E('div', { 'id': 'sm-dash-ifaces-panel', 'class': 'obs-panel', 'style': 'overflow:visible;position:relative;z-index:20;' }, [
+			var ifaceTable = E('div', { 'id': 'sm-dash-ifaces-panel', 'class': 'obs-panel', 'style': 'overflow:visible;position:relative;z-index:10;' }, [
 				E('div', { 'class': 'obs-panel-head', 'style': 'overflow:visible;' }, [
 					E('span', { 'style': 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' }, utils.notNull([
 						E('span', { 'id': 'sm-dash-ifaces-title', 'class': 'label obs-label' },
@@ -1826,92 +1868,111 @@ return baseclass.extend({
 
 			var dashToolbar = E('div', {
 				'id': 'sm-dash-toolbar',
-				'style': 'display:flex;justify-content:flex-end;align-items:center;margin-bottom:10px;'
+				'style': 'display:flex;justify-content:flex-end;align-items:center;margin-bottom:0;'
 			}, [
 				buildEnhancedPresetPopoverControl()
 			]);
 
-			var lowerSectionNodes = {
-				charts: extraChartsPanel,
+			var sectionNodes = {
+				kpi: kpiBlock,
 				uplinks: uplinkHealthPanel,
+				charts: primaryTrafficPanel,
+				alerts: alertsPanel,
+				bottom: bottomPairEl,
 				triage: triagePanel,
 				incidents: incidentsPanel,
 				ifaces: ifaceTable,
 				history: historyPanel
 			};
 
-			var rootChildren = [dashToolbar];
-			var lowerGridChildren = [];
-			var lowerGridMounted = false;
-			var overviewInserted = false;
-			var showOverviewGrid = overviewNodes.length > 0;
+			var spanColWeights = { narrow: 2, half: 3, wide: 4, full: 6 };
+			var spanClassMap = { narrow: 'span-narrow', half: 'span-half', wide: 'span-wide', full: 'span-full' };
 
-			function flushLowerGrid() {
-				if (!lowerGridChildren.length) return;
-				var gridAttrs = { 'class': 'sm-dash-grid' };
-				if (!lowerGridMounted) gridAttrs.id = 'sm-dash-lower-grid';
-				rootChildren.push(E('div', gridAttrs, lowerGridChildren));
-				lowerGridMounted = true;
-				lowerGridChildren = [];
-			}
-
+			// Build ordered visible items and pack into 6-col rows so lone non-full items auto-expand cleanly (no orphan blank holes)
+			var orderedItems = [];
 			lay.sections.forEach(function(sec) {
-				if (!sec) return;
-				if (sec.id === 'kpi') {
-					flushLowerGrid();
-					rootChildren.push(kpiBlock);
-					return;
-				}
-				if (sec.id === 'charts' || sec.id === 'bottom') {
-					if (!overviewInserted) {
-						if (showOverviewGrid) {
-							flushLowerGrid();
-							rootChildren.push(mainOverviewGrid);
-						}
-						overviewInserted = true;
-					}
-					if (sec.id === 'bottom') return;
-				}
-				if (!sec.visible) return;
-				var inner = lowerSectionNodes[sec.id];
+				if (!sec || !sec.visible) return;
+				var inner = sectionNodes[sec.id];
 				if (!inner) return;
-				var spanCls = (sec.span === 'half' && sec.id !== 'charts') ? 'span-half' : 'span-full';
+				var sp = spanClassMap[sec.span] ? sec.span : 'full';
+				var w = spanColWeights[sp] || 6;
+				var nodeEl;
 				if (sec.collapsed) {
 					var collapsedBadges = (sec.id === 'triage')
 						? widgets.buildTriageSummaryBadges(snap)
 						: ((sec.id === 'incidents') ? widgets.buildIncidentsSummaryBadges(snap) : []);
-					lowerGridChildren.push(E('div', { 'class': 'sm-dash-sec ' + spanCls, 'data-sec-id': sec.id }, [
-						E('div', { 'class': 'obs-panel' }, [
-							E('div', { 'class': 'obs-panel-head' }, [
-								E('div', { 'style': 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' }, [
-									E('span', { 'class': 'label obs-label' }, sec.label + ' (свёрнуто)')
-								].concat(collapsedBadges)),
-								E('div', { 'class': 'right' }, utils.notNull([
-									(sec.id === 'triage') ? E('button', {
-										'type': 'button',
-										'class': 'obs-chip',
-										'aria-pressed': 'true',
-										'click': function() { triggerOutageTriage(); }
-									}, 'Проверить L1 → L7') : null,
-									E('button', {
-										'type': 'button',
-										'class': 'obs-chip',
-										'click': function() {
-											sec.collapsed = false;
-											presets.persistDashLayout();
-											ctx.renderTab();
-											ctx.redrawActiveCanvasesAfterLayout();
-										}
-									}, E('span', { 'class': 'obs-inline-icon' }, [icons.svg('expand'), 'Развернуть']))
-								]))
-							])
+					nodeEl = E('div', { 'class': 'obs-panel' }, [
+						E('div', { 'class': 'obs-panel-head' }, [
+							E('div', { 'style': 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' }, [
+								E('span', { 'class': 'label obs-label' }, sec.label + ' (свёрнуто)')
+							].concat(collapsedBadges)),
+							E('div', { 'class': 'right' }, utils.notNull([
+								(sec.id === 'triage') ? E('button', {
+									'type': 'button',
+									'class': 'obs-chip',
+									'aria-pressed': 'true',
+									'click': function() { triggerOutageTriage(); }
+								}, 'Проверить L1 → L7') : null,
+								E('button', {
+									'type': 'button',
+									'class': 'obs-chip',
+									'click': function() {
+										sec.collapsed = false;
+										presets.persistDashLayout();
+										ctx.renderTab();
+										ctx.redrawActiveCanvasesAfterLayout();
+									}
+								}, E('span', { 'class': 'obs-inline-icon' }, [icons.svg('expand'), 'Развернуть']))
+							]))
 						])
-					]));
+					]);
 				} else {
-					lowerGridChildren.push(E('div', { 'class': 'sm-dash-sec ' + spanCls, 'data-sec-id': sec.id }, [inner]));
+					nodeEl = inner;
 				}
+				orderedItems.push({
+					id: sec.id,
+					w: w,
+					spanCls: spanClassMap[sp],
+					node: nodeEl,
+					wantsExtraCharts: (sec.id === 'charts' && !sec.collapsed && extraCharts.length > 0)
+				});
 			});
-			flushLowerGrid();
+
+			var gridChildren = [];
+			var curRow = [];
+			var curRowW = 0;
+			var rowNeedsExtraCharts = false;
+
+			function flushDashRow() {
+				if (!curRow.length) return;
+				// If a single block sits alone on a row (e.g. charts 66% after user moved/resized alerts to 100%), fill full width
+				if (curRow.length === 1 && curRow[0].w < 6 && curRow[0].id !== 'alerts') {
+					curRow[0].spanCls = 'span-full';
+				}
+				curRow.forEach(function(item) {
+					gridChildren.push(E('div', { 'class': 'sm-dash-sec ' + item.spanCls, 'data-sec-id': item.id }, [item.node]));
+				});
+				if (rowNeedsExtraCharts) {
+					gridChildren.push(E('div', { 'class': 'sm-dash-sec span-full', 'data-sec-id': 'extra-charts' }, [extraChartsPanel]));
+					rowNeedsExtraCharts = false;
+				}
+				curRow = [];
+				curRowW = 0;
+			}
+
+			orderedItems.forEach(function(item) {
+				if (curRow.length > 0 && (curRowW + item.w > 6)) {
+					flushDashRow();
+				}
+				curRow.push(item);
+				curRowW += item.w;
+				if (item.wantsExtraCharts) rowNeedsExtraCharts = true;
+				if (curRowW >= 6) flushDashRow();
+			});
+			flushDashRow();
+
+			var unifiedGrid = E('div', { 'id': 'sm-dash-lower-grid', 'class': 'sm-dash-grid' }, gridChildren);
+			var rootChildren = [dashToolbar, unifiedGrid];
 
 			var rootCls = 'sm-dash-root' + (lay.modernStyle ? ' sm-dash-modern' : '') + (lay.density === 'compact' ? ' sm-dash-compact' : '');
 			return E('div', { 'class': rootCls.trim() }, rootChildren);
