@@ -1716,16 +1716,16 @@ return baseclass.extend({
 			var tag = String(rawTag || '').trim();
 			var lc = tag.toLowerCase();
 			if (!tag) {
-				return { tag: '', name: '—', proto: '', protoCls: 'muted', sub: '', isDirect: false, isBlock: false, isGlobal: false, isGroup: false, hasRawJson: false, configFound: false };
+				return { tag: '', name: '—', proto: '', protoCls: 'muted', sub: '', domain: 'proxy', isDirect: false, isBlock: false, isGlobal: false, isGroup: false, hasRawJson: false, configFound: false };
 			}
 			if (lc === 'direct') {
-				return { tag: tag, name: 'Direct (напрямую)', shortName: 'Direct', proto: 'DIRECT', protoCls: 'direct', sub: 'Прямой выход через WAN', isDirect: true, isBlock: false, isGlobal: false, isGroup: false, hasRawJson: false, configFound: true };
+				return { tag: tag, name: 'Direct (напрямую)', shortName: 'Direct', proto: 'DIRECT', protoCls: 'direct', sub: 'Прямой выход через WAN', domain: 'system', isDirect: true, isBlock: false, isGlobal: false, isGroup: false, hasRawJson: false, configFound: true };
 			}
 			if (lc === 'block' || lc === 'reject') {
-				return { tag: tag, name: 'Block (блокировка)', shortName: 'Block', proto: 'BLOCK', protoCls: 'block', sub: 'Сброс трафика', isDirect: false, isBlock: true, isGlobal: false, isGroup: false, hasRawJson: false, configFound: true };
+				return { tag: tag, name: 'Block (блокировка)', shortName: 'Block', proto: 'BLOCK', protoCls: 'block', sub: 'Сброс трафика', domain: 'system', isDirect: false, isBlock: true, isGlobal: false, isGroup: false, hasRawJson: false, configFound: true };
 			}
 			if (lc === 'global') {
-				return { tag: tag, name: 'GLOBAL', shortName: 'GLOBAL', proto: 'GROUP', protoCls: 'muted', sub: 'Системная группа sing-box', isDirect: false, isBlock: false, isGlobal: true, isGroup: true, hasRawJson: false, configFound: true };
+				return { tag: tag, name: 'GLOBAL', shortName: 'GLOBAL', proto: 'GROUP', protoCls: 'muted', sub: 'Системная группа sing-box', domain: 'subscription', isDirect: false, isBlock: false, isGlobal: true, isGroup: true, hasRawJson: false, configFound: true };
 			}
 			var cfg = ctx.state.trubaConfig || {};
 			var outbounds = Array.isArray(cfg.outbounds) ? cfg.outbounds : [];
@@ -1761,6 +1761,13 @@ return baseclass.extend({
 						subTxt = 'ID: ' + oid;
 					}
 					var hName = String(o.name || o.tag || (jsonObj && jsonObj.tag) || '').trim() || oid;
+					var isDir = effType === 'direct';
+					var isBlk = effType === 'block' || effType === 'blackhole';
+					var isGrp = effType === 'selector' || effType === 'urltest';
+					var isIface = effType === 'interface' || /^iface_(.+)/.test(tag);
+					var nodeDomain = (isDir || isBlk) ? 'system'
+						: (isIface ? 'interface'
+						: ((isGrp || effType === 'subscription') ? 'subscription' : 'proxy'));
 					return {
 						tag: tag,
 						name: hName,
@@ -1768,11 +1775,12 @@ return baseclass.extend({
 						proto: pm.label,
 						protoCls: pm.cls,
 						sub: subTxt,
-						isDirect: effType === 'direct',
-						isBlock: effType === 'block' || effType === 'blackhole',
+						domain: nodeDomain,
+						isDirect: isDir,
+						isBlock: isBlk,
 						isGlobal: false,
-						isGroup: effType === 'selector' || effType === 'urltest',
-						groupMode: (effType === 'selector' || effType === 'urltest') ? effType : '',
+						isGroup: isGrp,
+						groupMode: isGrp ? effType : '',
 						hasRawJson: !!(jsonObj || (o.raw_json && String(o.raw_json).trim())),
 						enabled: o.enabled !== '0' && o.enabled !== false,
 						configFound: true
@@ -1794,6 +1802,7 @@ return baseclass.extend({
 						proto: 'ПОДПИСКА',
 						protoCls: 'balancer',
 						sub: (s.group_mode === 'selector' ? 'Selector' : 'URLTest') + (nCnt > 0 ? (' · ' + nCnt + ' узл.') : ''),
+						domain: 'subscription',
 						isDirect: false,
 						isBlock: false,
 						isGlobal: false,
@@ -1804,13 +1813,31 @@ return baseclass.extend({
 					};
 				}
 			}
+			if (/^iface_(.+)/.test(tag)) {
+				var dev = tag.slice(6);
+				return {
+					tag: tag,
+					name: dev || tag,
+					shortName: dev || tag,
+					proto: 'IFACE',
+					protoCls: 'muted',
+					sub: 'Интерфейс: ' + dev,
+					domain: 'interface',
+					isDirect: false,
+					isBlock: false,
+					isGlobal: false,
+					isGroup: false,
+					configFound: false
+				};
+			}
 			return {
 				tag: tag,
 				name: tag,
 				shortName: tag,
 				proto: 'PROXY',
 				protoCls: 'net',
-				sub: /^node_|^sub_|^iface_/.test(tag) ? ('ID: ' + tag) : 'Узел прокси',
+				sub: /^node_|^sub_/.test(tag) ? ('ID: ' + tag) : 'Узел прокси',
+				domain: 'proxy',
 				isDirect: false,
 				isBlock: false,
 				isGlobal: false,
@@ -2775,7 +2802,7 @@ return baseclass.extend({
 				? [icons.svg('spinner', { size: 12, class: 'obs-inline-icon obs-icon-spin' }), 'Проверка...']
 				: [icons.svg('zap', { size: 12, class: 'obs-inline-icon' }), 'Проверить все']) : null;
 
-			var nodeCards = nodeEntries.map(function(n) {
+			function renderNodeCard(n) {
 				var isFiltered = ctx.state.proxyOutboundFilter === n.tag;
 				var dotCls = 'xui-dash-dot';
 				var statusBadge;
@@ -2858,6 +2885,31 @@ return baseclass.extend({
 						]))
 					])
 				]);
+			}
+
+			var domainDefs = [
+				{ key: 'proxy', title: 'Прокси-узлы' },
+				{ key: 'subscription', title: 'Подписки и группы' },
+				{ key: 'interface', title: 'Интерфейсы роутера' },
+				{ key: 'system', title: 'Прямой выход' }
+			];
+			var domainBuckets = { proxy: [], subscription: [], interface: [], system: [] };
+			nodeEntries.forEach(function(n) {
+				var dk = (n.meta && n.meta.domain && domainBuckets[n.meta.domain]) ? n.meta.domain : 'proxy';
+				domainBuckets[dk].push(n);
+			});
+			var domainSections = [];
+			domainDefs.forEach(function(def) {
+				var list = domainBuckets[def.key];
+				if (!list || !list.length) return;
+				var domWorking = list.filter(function(n) { return n.hasTraffic || n.isReady; }).length;
+				domainSections.push(E('div', { 'class': 'xui-dash-domain-sec' }, [
+					E('div', { 'class': 'xui-dash-domain-head' }, [
+						E('span', { 'class': 'xui-dash-domain-title' }, def.title),
+						E('span', { 'class': 'xui-tag ' + (domWorking > 0 ? 'direct' : 'muted') }, 'Активно: ' + domWorking + ' / ' + list.length)
+					]),
+					E('div', { 'class': 'xui-dash-nodes-grid' }, list.map(renderNodeCard))
+				]));
 			});
 
 			// Interactive Selector groups (exclude non-selector fallback GLOBAL to avoid noise)
@@ -2925,14 +2977,14 @@ return baseclass.extend({
 				});
 
 				return E('div', { 'class': 'xui-dash-group-section' }, [
-					E('div', { 'class': 'xui-dash-group-bar' }, [
+					E('div', { 'class': 'xui-dash-group-bar' }, utils.notNull([
 						E('div', { 'class': 'xui-dash-head-left' }, utils.notNull([
 							E('strong', { 'style': 'font-size:var(--xui-text-sm);font-weight:600;color:var(--obs-text);' }, 'Переключатель: ' + gMeta.name),
 							E('span', { 'class': 'xui-tag balancer' }, 'Selector'),
 							gNow ? E('span', { 'class': 'xui-tag direct' }, 'Активен: ' + utils.middleTruncate(gNowMeta.shortName, 22)) : null
 						])),
 						toggleBtn
-					]),
+					])),
 					E('div', {
 						'data-proxy-group': gName,
 						'data-proxy-scrollable': (isExpanded && isLarge) ? '1' : '0',
@@ -2971,8 +3023,8 @@ return baseclass.extend({
 
 			var bodyChildren = [];
 			if (engineHintEl) bodyChildren.push(engineHintEl);
-			if (nodeCards.length) {
-				bodyChildren.push(E('div', { 'class': 'xui-dash-nodes-grid' }, nodeCards));
+			if (domainSections.length) {
+				domainSections.forEach(function(sec) { bodyChildren.push(sec); });
 			} else {
 				bodyChildren.push(E('div', { 'class': 'xui-dash-empty' }, 'Нет настроенных прокси-узлов. Добавьте сервер или подписку во вкладке «Outbounds».'));
 			}
@@ -3753,13 +3805,6 @@ return baseclass.extend({
 			var elTotUl = proxyRoot.querySelector('#sm-proxy-kpi-total-ul');
 			if (elTotUl) elTotUl.textContent = '↑ ' + utils.fmtBytes(totUl);
 
-			var cDl = proxyRoot.querySelector('#sm-proxy-chart-dl-badge');
-			if (cDl) cDl.textContent = '↓ ' + utils.fmtBitsSpeed(dlBps);
-			var cUl = proxyRoot.querySelector('#sm-proxy-chart-ul-badge');
-			if (cUl) cUl.textContent = '↑ ' + utils.fmtBitsSpeed(ulBps);
-			var cConns = proxyRoot.querySelector('#sm-proxy-chart-conns-badge');
-			if (cConns) cConns.textContent = String(actConns) + ' сес.';
-
 			if (getProxySubTab() === 'overview' && isProxyApiReady(data)) {
 				var canvas = proxyRoot.querySelector('#sm-proxy-live-chart');
 				if (canvas && canvas.clientWidth > 0) {
@@ -3988,10 +4033,7 @@ return baseclass.extend({
 			var liveChartPanel = E('div', { 'id': 'sm-proxy-live-chart-panel', 'class': 'xui-card' }, [
 				E('div', { 'class': 'xui-card-head' }, [
 					E('div', { 'class': 'xui-dash-head-left' }, [
-						E('span', {}, 'Трафик в реальном времени'),
-						E('span', { 'id': 'sm-proxy-chart-dl-badge', 'class': 'xui-tag net addr' }, '↓ 0 bit/s'),
-						E('span', { 'id': 'sm-proxy-chart-ul-badge', 'class': 'xui-tag direct addr' }, '↑ 0 bit/s'),
-						E('span', { 'id': 'sm-proxy-chart-conns-badge', 'class': 'xui-tag count' }, '0 сес.')
+						E('span', {}, 'Трафик в реальном времени')
 					]),
 					E('div', { 'class': 'xui-dash-head-right' }, [
 						E('span', { 'class': 'xui-tag muted addr' }, '1 Гц · /traffic')

@@ -605,7 +605,7 @@ return baseclass.extend({
 				return;
 			}
 
-			var maxMs = 20;
+			var maxMs = 4;
 			for (var i = 0; i < list.length; i++) {
 				var p = Number(list[i].probe_dns_ms != null ? list[i].probe_dns_ms : list[i].upstream_ms);
 				var g = Number(list[i].upstream_ping_ms);
@@ -642,7 +642,7 @@ return baseclass.extend({
 				c2d.lineTo(w - padR, y);
 				c2d.stroke();
 				c2d.fillStyle = textColor;
-				c2d.fillText(Math.round(val) + ' ms', padL - 6, y);
+				c2d.fillText(fmtDnsMs(val) + ' ms', padL - 6, y);
 			}
 
 			var stepX = list.length > 1 ? plotW / (list.length - 1) : plotW;
@@ -1690,17 +1690,26 @@ return baseclass.extend({
 			};
 		}
 
+		function fmtDnsMs(v) {
+			if (v == null) return '—';
+			var n = Number(v);
+			if (!isFinite(n) || n < 0) return '—';
+			if (n > 0 && n < 0.05) return '<0.1';
+			if (n < 10) return (Math.round(n * 10) / 10).toFixed(1).replace(/\.0$/, '');
+			return String(Math.round(n));
+		}
+
 		function buildDnsKpiStrip(snap) {
 			var m = computeDnsMetrics(snap);
 			var rttMain = (m.dnsmasqPrec === 'ms' && m.medMs != null)
-				? (Math.round(m.medMs) + ' мс')
-				: (m.probeMs != null ? (Math.round(m.probeMs) + ' мс') : (m.dnsmasqPrec === '1s' ? 'шаг 1с' : '—'));
+				? (fmtDnsMs(m.medMs) + ' мс')
+				: (m.probeMs != null ? (fmtDnsMs(m.probeMs) + ' мс') : (m.dnsmasqPrec === '1s' ? 'шаг 1с' : '—'));
 			var rttSub = (m.dnsmasqPrec === 'ms' && m.p95Ms != null)
-				? ('лог p95: ' + Math.round(m.p95Ms) + ' мс · ' + m.probeTarget)
-				: ('проба ' + m.probeTarget + (m.ds.upstream_ping_ms != null ? (' · ping ' + Math.round(m.ds.upstream_ping_ms) + ' мс') : ''));
+				? ('лог p95: ' + fmtDnsMs(m.p95Ms) + ' мс · ' + m.probeTarget)
+				: ('проба ' + m.probeTarget + (m.ds.upstream_ping_ms != null ? (' · ping ' + fmtDnsMs(m.ds.upstream_ping_ms) + ' мс') : ''));
 
 			return E('div', { 'class': 'obs-dns-stats' }, [
-				E('div', { 'class': 'obs-kpi' }, [
+				E('div', { 'class': 'obs-kpi magenta' }, [
 					E('div', { 'class': 'obs-label' }, 'Запросы (без шума)'),
 					E('div', { 'class': 'v' }, fmtInt(m.total)),
 					E('div', { 'class': 'd' }, m.qpm + ' запр/мин' + (m.noiseCnt > 0 ? (' · шум: ' + m.noiseCnt) : ''))
@@ -1736,7 +1745,7 @@ return baseclass.extend({
 			var medMs = ds.dnsmasq_median_ms != null ? ds.dnsmasq_median_ms : (dnsmasqPrec === 'ms' ? ds.median_duration_ms : null);
 			var p95Ms = ds.dnsmasq_p95_ms != null ? ds.dnsmasq_p95_ms : (dnsmasqPrec === 'ms' ? ds.p95_duration_ms : null);
 			var dnsmasqValStr = (dnsmasqPrec === 'ms' && (medMs != null || p95Ms != null))
-				? ('Median ' + (medMs != null ? Math.round(medMs) : '—') + ' ms · p95 ' + (p95Ms != null ? Math.round(p95Ms) : '—') + ' ms')
+				? ('Median ' + (medMs != null ? fmtDnsMs(medMs) : '—') + ' ms · p95 ' + (p95Ms != null ? fmtDnsMs(p95Ms) : '—') + ' ms')
 				: (dnsmasqPrec === '1s' ? 'Недостаточная точность лога (шаг 1с)' : 'Нет DNS-записей в логе');
 			var dnsmasqNote = (dnsmasqPrec === 'ms')
 				? ('Точные мс из лога dnsmasq (' + (ds.dnsmasq_measured_count || ds.syslog_measured_count || 0) + ' отв.).')
@@ -1746,18 +1755,18 @@ return baseclass.extend({
 			var probeTarget = ds.probe_upstream || ds.probe_target || ds.probe_upstream_ip || 'не определён';
 			var isLocalProxy = !!(ds.probe_upstream_is_local_proxy || ds.upstream_is_local);
 			var probeValStr = (probeMs != null)
-				? (Math.round(probeMs) + ' ms' + (ds.probe_median_ms != null ? (' (мед. ' + Math.round(ds.probe_median_ms) + ' ms)') : ''))
+				? (fmtDnsMs(probeMs) + ' ms' + (ds.probe_median_ms != null ? (' (мед. ' + fmtDnsMs(ds.probe_median_ms) + ' ms)') : ''))
 				: ((ds.probe_upstream || ds.probe_target) ? 'таймаут / ошибка nslookup' : 'нет цели для проверки');
 			var probeSubParts = ['До: ' + probeTarget];
 			if (ds.local_rtt_ms != null)
-				probeSubParts.push('Лок. dnsmasq (127.0.0.1): ' + Math.round(ds.local_rtt_ms) + ' ms');
+				probeSubParts.push('Лок. dnsmasq (127.0.0.1): ' + fmtDnsMs(ds.local_rtt_ms) + ' ms');
 			if (isLocalProxy)
 				probeSubParts.push('127.0.0.x — локальный прокси на роутере');
 
 			var pingMs = ds.upstream_ping_ms != null ? ds.upstream_ping_ms : ds.upstream_icmp_rtt_ms;
 			var pingTarget = ds.upstream_ping_target || ds.upstream_target;
 			var pingValStr = pingTarget
-				? (pingMs != null ? (Number(pingMs).toFixed(1).replace(/\.0$/, '') + ' ms') : 'нет ICMP-ответа')
+				? (pingMs != null ? (fmtDnsMs(pingMs) + ' ms') : 'нет ICMP-ответа')
 				: 'не измеряется';
 			var pingSub = pingTarget
 				? ('ICMP до ' + pingTarget + ' — вспомогательная метрика задержки до сервера, не является временем DNS-ответа.')
@@ -1797,7 +1806,12 @@ return baseclass.extend({
 			]);
 
 			var dnsmasqConns = byp.dnsmasq_matched_conns != null ? byp.dnsmasq_matched_conns : (sum.dns_only_matched_conns || 0);
-			var dnsmasqCli = byp.dnsmasq_clients != null ? byp.dnsmasq_clients : 0;
+			var dnsmasqQueriesCnt = (byp.dnsmasq_queries != null && (Number(byp.dnsmasq_queries) > 0 || total === 0))
+				? byp.dnsmasq_queries
+				: total;
+			var dnsmasqCli = (byp.dnsmasq_clients != null && (Number(byp.dnsmasq_clients) > 0 || !ds.unique_clients))
+				? byp.dnsmasq_clients
+				: (ds.unique_clients || 0);
 			var ext53Conns = byp.ext_dns53_conns != null ? byp.ext_dns53_conns : (sum.ext_dns53_conns || 0);
 			var ext53Clients = byp.ext_dns53_clients || [];
 			var ext53Servers = byp.ext_dns53_servers || sum.ext_dns53_servers || [];
@@ -1828,7 +1842,7 @@ return baseclass.extend({
 							E('span', { 'class': 'obs-pill ok' }, 'имена доменов доступны')
 						]),
 						E('div', { 'class': 'obs-mono', 'style': 'font-size:var(--obs-text-sm);margin-top:3px;' },
-							'Запросов в логе: ' + (byp.dnsmasq_queries != null ? byp.dnsmasq_queries : total) + ' · Клиентов: ' + dnsmasqCli + ' · Потоков с DNS-атрибуцией: ' + dnsmasqConns)
+							'Запросов в логе: ' + dnsmasqQueriesCnt + ' · Клиентов: ' + dnsmasqCli + ' · Потоков с DNS-атрибуцией: ' + dnsmasqConns)
 					]),
 					E('div', { 'class': 'obs-kv', 'style': 'flex-direction:column;align-items:stretch;' }, [
 						E('div', { 'style': 'display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;' }, [
@@ -1893,7 +1907,32 @@ return baseclass.extend({
 				'style': 'position:absolute;pointer-events:none;background:var(--obs-bg2);border:1px solid var(--obs-line2);border-radius:6px;padding:6px 10px;font-size:var(--obs-text-xs);color:var(--obs-text);box-shadow:var(--obs-shadow);z-index:16;display:none;white-space:nowrap;'
 			});
 			var buckets = (ds.timeline_buckets || []).slice(-24);
+			var hasBucketsData = buckets.some(function(b) {
+				return b && (Number(b.total) > 0 || Number(b.cached) > 0 || Number(b.resolved) > 0 ||
+					Number(b.blocked) > 0 || Number(b.nodata) > 0 || Number(b.error) > 0);
+			});
+			if (!hasBucketsData && Array.isArray(snap && snap.dns_queries) &&
+				snap.dns_queries.some(function(q) { return q && !q.is_local_noise && q.status !== 'LOCAL'; }) &&
+				api.buildDnsTimelineBucketsFromQueries) {
+				buckets = api.buildDnsTimelineBucketsFromQueries(snap.dns_queries).slice(-24);
+			}
 			var samples = (ds.latency_samples || []).slice(-24);
+			if (!samples.length && (ds.probe_dns_ms != null || ds.probe_rtt_ms != null || ds.upstream_ping_ms != null || ds.upstream_icmp_rtt_ms != null || ds.local_rtt_ms != null)) {
+				var nowS = Math.floor(Date.now() / 1000);
+				var dNow = new Date(nowS * 1000);
+				var pad2 = function(n) { return n < 10 ? ('0' + n) : String(n); };
+				var pVal = ds.probe_dns_ms != null ? ds.probe_dns_ms : ds.probe_rtt_ms;
+				var gVal = ds.upstream_ping_ms != null ? ds.upstream_ping_ms : ds.upstream_icmp_rtt_ms;
+				samples = [{
+					ts: nowS,
+					time_str: pad2(dNow.getHours()) + ':' + pad2(dNow.getMinutes()) + ':' + pad2(dNow.getSeconds()),
+					probe_dns_ms: pVal,
+					upstream_ms: pVal,
+					upstream_ping_ms: gVal,
+					local_ms: ds.local_rtt_ms,
+					upstream_is_local_proxy: !!(ds.probe_upstream_is_local_proxy || ds.upstream_is_local)
+				}];
+			}
 			var isTimeline = ctx.state.dnsChartMode !== 'latency';
 
 			chartCanvas.addEventListener('mouseenter', function() { ctx.state.dnsChartHovering = true; });
@@ -1928,9 +1967,9 @@ return baseclass.extend({
 					var pVal = (pt.probe_dns_ms != null) ? pt.probe_dns_ms : pt.upstream_ms;
 					var upLabel = ds.probe_upstream ? (' (' + ds.probe_upstream + ')') : '';
 					var isPx = !!(pt.upstream_is_local_proxy || ds.probe_upstream_is_local_proxy);
-					var pTxt = (pVal != null && isFinite(Number(pVal))) ? (Number(pVal).toFixed(1).replace(/\.0$/, '') + ' ms') : 'ошибка/таймаут';
-					var pingTxt = (pt.upstream_ping_ms != null && isFinite(Number(pt.upstream_ping_ms))) ? (Number(pt.upstream_ping_ms).toFixed(1).replace(/\.0$/, '') + ' ms') : '';
-					var locTxt = (pt.local_ms != null && isFinite(Number(pt.local_ms))) ? (Number(pt.local_ms).toFixed(1).replace(/\.0$/, '') + ' ms') : '';
+					var pTxt = (pVal != null && isFinite(Number(pVal))) ? (fmtDnsMs(pVal) + ' ms') : 'ошибка/таймаут';
+					var pingTxt = (pt.upstream_ping_ms != null && isFinite(Number(pt.upstream_ping_ms))) ? (fmtDnsMs(pt.upstream_ping_ms) + ' ms') : '';
+					var locTxt = (pt.local_ms != null && isFinite(Number(pt.local_ms))) ? (fmtDnsMs(pt.local_ms) + ' ms') : '';
 					chartTip.innerHTML = '<div class="obs-mono" style="font-weight:700;margin-bottom:2px;">' + utils.esc(pt.time_str || '') + '</div>' +
 						'<div class="obs-mono" style="color:var(--obs-cyan);">Проба DNS' + utils.esc(upLabel) + ': ' + utils.esc(pTxt) + (isPx ? ' (лок. прокси)' : '') + '</div>' +
 						(pingTxt ? ('<div class="obs-mono" style="color:var(--obs-amber);">Ping upstream' + (ds.upstream_ping_target ? (' (' + utils.esc(ds.upstream_ping_target) + ')') : '') + ': ' + utils.esc(pingTxt) + '</div>') : '') +
@@ -1953,10 +1992,20 @@ return baseclass.extend({
 				});
 			}
 
-			setTimeout(function() {
+			var drawActiveChart = function() {
+				if (!chartCanvas.isConnected) return;
 				if (isTimeline) drawDnsTimelineChart(chartCanvas, buckets, null);
 				else drawDnsLatencyChart(chartCanvas, samples, null);
-			}, 0);
+			};
+			var raf = window.requestAnimationFrame || function(fn) { return setTimeout(fn, 0); };
+			raf(function() {
+				if (!chartCanvas.isConnected) return;
+				if (chartCanvas.clientWidth === 0) {
+					setTimeout(drawActiveChart, 60);
+				} else {
+					drawActiveChart();
+				}
+			});
 
 			var modeChips = [
 				E('button', {

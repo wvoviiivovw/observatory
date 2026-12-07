@@ -51,6 +51,17 @@ struct DomainStat {
     int64_t last_ts_sec{0};
 };
 
+struct DnsTimelineBucket {
+    int64_t ts{0};
+    std::string time_str;
+    uint64_t cached{0};
+    uint64_t resolved{0};
+    uint64_t blocked{0};
+    uint64_t nodata{0};
+    uint64_t error{0};
+    uint64_t total{0};
+};
+
 struct DnsSnapshot {
     int64_t ts_ms{0};
     bool logging_enabled{false};
@@ -81,6 +92,7 @@ struct DnsSnapshot {
     std::vector<DnsQueryEntry> queries;
     std::vector<DomainStat> top_domains;
     std::vector<std::pair<std::string, uint64_t>> upstreams;
+    std::vector<DnsTimelineBucket> timeline_buckets;
 };
 
 class DnsLogCollector {
@@ -88,7 +100,8 @@ public:
     DnsLogCollector();
 
     // Incremental update; safe to call every ~1s
-    DnsSnapshot poll_and_snapshot(size_t max_queries = 150, size_t max_top_domains = 25);
+    DnsSnapshot poll_and_snapshot(size_t max_queries = 150, size_t max_top_domains = 25,
+                                    int64_t override_now_sec = 0);
 
     // Force immediate re-discovery of dnsmasq log-queries/conf-dir config (e.g. after setConfig)
     void invalidate_config_cache();

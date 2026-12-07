@@ -875,12 +875,31 @@ function buildProxyDnsPanel(ctx, helpers) {
 		var ttlNum = (draft.dns_ttl === '' || draft.dns_ttl == null || isNaN(Number(draft.dns_ttl))) ? 60 : Number(draft.dns_ttl);
 		var capNum = Math.max(0, Math.min(1048576, parseInt(draft.dns_cache_capacity, 10) || 0));
 
+		var cleanServers = [];
+		var seenServers = {};
+		(draft.dns_servers || []).forEach(function(u) {
+			var s = String(u || '').trim();
+			if (s && !seenServers[s]) {
+				seenServers[s] = true;
+				cleanServers.push(s);
+			}
+		});
+		draft.dns_servers = cleanServers;
+		if (!cleanServers.length) {
+			ui.addNotification(null, E('p', 'Выберите хотя бы один DNS-сервер'), 'warning');
+			return;
+		}
+		var stratVal = (draft.dns_list_strategy === 'probe' || draft.dns_list_strategy === 'fallback' || draft.dns_list_strategy === 'parallel')
+			? draft.dns_list_strategy
+			: 'parallel';
+		draft.dns_list_strategy = stratVal;
+
 		var payload = {
 			dns_protocol: draft.dns_protocol,
-			dns_servers: draft.dns_servers.slice(),
-			remote_dns: draft.dns_servers[0] || pickDefaultServerForProto(draft.dns_protocol),
+			dns_servers: cleanServers.slice(),
+			remote_dns: cleanServers[0] || pickDefaultServerForProto(draft.dns_protocol),
 			dns_fallback_server: fallbackNorm,
-			dns_list_strategy: draft.dns_list_strategy,
+			dns_list_strategy: stratVal,
 			dns_bootstrap_mode: draft.dns_bootstrap_mode,
 			dns_bootstrap_list: bsList,
 			bootstrap_dns: bsList[0] || '1.1.1.1',
@@ -964,9 +983,9 @@ function buildProxyDnsPanel(ctx, helpers) {
 	};
 
 	var stratHints = {
-		probe: 'Раз в 2 минуты проверяется доступность первого сервера; при отказе трафик переключается на следующий рабочий сервер в списке.',
-		fallback: 'sing-box использует первый сервер, а при ошибке резолва или таймауте обращается к резервным серверам по порядку.',
-		parallel: 'Каждый запрос уходит сразу на все серверы списка, и берётся первый нормальный ответ — самый быстрый вариант, но запросов к DNS больше. Работает внутри sing-box, без перезапусков.'
+		probe: 'Выбирает самый быстрый DNS-сервер с перепроверкой каждые 2 минуты (win_ttl: 2m). На sing-box-lx работает через нативную DNS-группу (mode: fastest), на стандартном sing-box — через адаптивный опрос портов в dnsmasq.',
+		fallback: 'Использует первый сервер из списка и переключается на следующий при ошибке или таймауте. На sing-box-lx работает через нативную DNS-группу (mode: stable), на стандартном sing-box — через dnsmasq strict-order.',
+		parallel: 'Отправляет каждый запрос сразу на все выбранные серверы и берёт первый ответ — максимальная скорость. На sing-box-lx работает внутри нативной DNS-группы (mode: parallel), на стандартном sing-box — через несколько DNS-портов и dnsmasq all-servers.'
 	};
 
 	// 1. Protocol & Server Order Card
@@ -1131,7 +1150,7 @@ function buildProxyDnsPanel(ctx, helpers) {
 				E('span', { 'style': 'font-size:var(--xui-text-sm);color:var(--obs-text2);font-weight:500;' }, 'Работа списка'),
 				stratSeg
 			]),
-			E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);line-height:1.45;' }, stratHints[draft.dns_list_strategy]),
+			E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);line-height:1.45;' }, stratHints[draft.dns_list_strategy] || stratHints.parallel),
 			// Optional fallback remote DNS server
 			E('div', { 'style': 'display:flex;flex-direction:column;gap:8px;padding-top:10px;border-top:1px solid var(--obs-line);' }, [
 				E('div', { 'style': 'display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;' }, [

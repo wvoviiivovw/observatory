@@ -547,10 +547,14 @@ function createVpnTab(ctx) {
 		state.vpnTestResults[iface.name] = { loading: true, url: url };
 		refreshPanel(true);
 		vpn_api.vpnTestInterface(iface.name, url).then(function(res) {
-			state.vpnTestResults[iface.name] = Object.assign({ url: url }, res || { ok: false, error: 'Пустой ответ' });
+			if (!res || typeof res !== 'object' || (res.ok === undefined && res.reachable === undefined)) {
+				state.vpnTestResults[iface.name] = { ok: false, reachable: false, url: url, error: 'Пустой ответ RPC или таймаут проверки' };
+			} else {
+				state.vpnTestResults[iface.name] = Object.assign({ url: url }, res);
+			}
 			refreshPanel(true);
 		}).catch(function(err) {
-			state.vpnTestResults[iface.name] = { ok: false, url: url, error: errorText(err) };
+			state.vpnTestResults[iface.name] = { ok: false, reachable: false, url: url, error: errorText(err) };
 			refreshPanel(true);
 		});
 	}
@@ -1048,10 +1052,24 @@ function createVpnTab(ctx) {
 				E('span', {}, 'Проверка связи через ' + iface.name + ' (' + (test.url || curUrl) + ')…')
 			]);
 		} else if (test) {
-			var ok = test.ok !== false && test.reachable !== false;
-			var summary = ok
-				? ('Доступен · ' + (test.delay_ms || '—') + ' мс · выход ' + (test.exit_ip || '—') + (([test.country, test.city, test.asn_org].filter(Boolean).length) ? ' · ' + [test.country, test.city, test.asn_org].filter(Boolean).join(', ') : ''))
-				: (test.error || 'Интерфейс недоступен');
+			var ok = test.ok === true && test.reachable === true;
+			var latText = (test.delay_ms != null && test.delay_ms !== '' && Number(test.delay_ms) > 0)
+				? (Math.round(Number(test.delay_ms)) + ' мс')
+				: ((test.delay_ms === 0 || test.delay_ms === '0') ? '<1 мс' : '—');
+			var httpTag = (test.http_code != null && Number(test.http_code) > 0) ? ('HTTP ' + Number(test.http_code)) : '';
+			var geoInfo = [test.country, test.city, test.asn_org].filter(Boolean).join(', ');
+			var summary;
+			if (ok) {
+				var okParts = ['Доступен', latText];
+				if (httpTag) okParts.push(httpTag);
+				okParts.push('выход ' + (test.exit_ip || '—'));
+				if (geoInfo) okParts.push(geoInfo);
+				summary = okParts.join(' · ');
+			} else {
+				var errParts = [test.error || 'Интерфейс недоступен'];
+				if (httpTag) errParts.push(httpTag);
+				summary = errParts.join(' · ');
+			}
 			alertEl = E('div', { 'class': 'xui-alert ' + (ok ? 'info' : 'err') + ' obs-vpn-test-alert' }, [
 				E('span', { 'class': 'obs-vpn-test-msg' }, summary),
 				E('div', { 'class': 'obs-vpn-test-alert-btns' }, [

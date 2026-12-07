@@ -805,6 +805,1010 @@ function parse_raw_json(raw) {
 	return fail('json: object must contain "type", "outbounds", or "endpoints"');
 }
 
+// ---------- Mihomo / Clash YAML subset parser ----------
+
+function yaml_strip_comment(line) {
+	let in_sq = false;
+	let in_dq = false;
+	let n = length(line);
+	for (let i = 0; i < n; i++) {
+		let ch = substr(line, i, 1);
+		if (in_sq) {
+			if (ch == "'") {
+				if (i + 1 < n && substr(line, i + 1, 1) == "'")
+					i++;
+				else
+					in_sq = false;
+			}
+			continue;
+		}
+		if (in_dq) {
+			if (ch == '\\') {
+				i++;
+				continue;
+			}
+			if (ch == '"')
+				in_dq = false;
+			continue;
+		}
+		if (ch == "'") {
+			in_sq = true;
+		} else if (ch == '"') {
+			in_dq = true;
+		} else if (ch == '#') {
+			let prev = (i > 0) ? substr(line, i - 1, 1) : '';
+			if (i == 0 || prev == ' ' || prev == '\t')
+				return substr(line, 0, i);
+		}
+	}
+	return line;
+}
+
+function yaml_unescape_dq(s) {
+	let out = '';
+	let n = length(s);
+	for (let i = 0; i < n; i++) {
+		let ch = substr(s, i, 1);
+		if (ch == '\\' && i + 1 < n) {
+			let nx = substr(s, i + 1, 1);
+			if (nx == 'n') out += '\n';
+			else if (nx == 'r') out += '\r';
+			else if (nx == 't') out += '\t';
+			else if (nx == '0') out += '';
+			else out += nx;
+			i++;
+		} else {
+			out += ch;
+		}
+	}
+	return out;
+}
+
+function yaml_parse_scalar(raw) {
+	let s = trim('' + (raw == null ? '' : raw));
+	let n = length(s);
+	if (n == 0 || s == '~' || s == 'null' || s == 'Null' || s == 'NULL')
+		return null;
+	if (n >= 2 && substr(s, 0, 1) == "'" && substr(s, n - 1, 1) == "'")
+		return replace(substr(s, 1, n - 2), "''", "'");
+	if (n >= 2 && substr(s, 0, 1) == '"' && substr(s, n - 1, 1) == '"')
+		return yaml_unescape_dq(substr(s, 1, n - 2));
+	let ls = lc(s);
+	if (ls == 'true')
+		return true;
+	if (ls == 'false')
+		return false;
+	if (match(s, /^-?[0-9]+$/) != null && n <= 15)
+		return int(s);
+	return s;
+}
+
+function yaml_find_colon(s, allow_no_space) {
+	let in_sq = false;
+	let in_dq = false;
+	let depth = 0;
+	let n = length(s);
+	for (let i = 0; i < n; i++) {
+		let ch = substr(s, i, 1);
+		if (in_sq) {
+			if (ch == "'") {
+				if (i + 1 < n && substr(s, i + 1, 1) == "'")
+					i++;
+				else
+					in_sq = false;
+			}
+			continue;
+		}
+		if (in_dq) {
+			if (ch == '\\') {
+				i++;
+				continue;
+			}
+			if (ch == '"')
+				in_dq = false;
+			continue;
+		}
+		if (ch == "'") {
+			in_sq = true;
+		} else if (ch == '"') {
+			in_dq = true;
+		} else if (ch == '{' || ch == '[') {
+			depth++;
+		} else if (ch == '}' || ch == ']') {
+			if (depth > 0) depth--;
+		} else if (ch == ':' && depth == 0) {
+			if (allow_no_space) {
+				if (substr(s, i, 3) != '://')
+					return i;
+			} else {
+				if (i == n - 1)
+					return i;
+				let nx = substr(s, i + 1, 1);
+				if (nx == ' ' || nx == '\t')
+					return i;
+			}
+		}
+	}
+	return -1;
+}
+
+function yaml_split_flow(inner) {
+	let parts = [];
+	let cur = '';
+	let depth = 0;
+	let in_sq = false;
+	let in_dq = false;
+	let n = length(inner);
+	for (let i = 0; i < n; i++) {
+		let ch = substr(inner, i, 1);
+		if (in_sq) {
+			cur += ch;
+			if (ch == "'") {
+				if (i + 1 < n && substr(inner, i + 1, 1) == "'") {
+					cur += "'";
+					i++;
+				} else {
+					in_sq = false;
+				}
+			}
+			continue;
+		}
+		if (in_dq) {
+			cur += ch;
+			if (ch == '\\' && i + 1 < n) {
+				cur += substr(inner, i + 1, 1);
+				i++;
+			} else if (ch == '"') {
+				in_dq = false;
+			}
+			continue;
+		}
+		if (ch == "'") {
+			in_sq = true;
+			cur += ch;
+		} else if (ch == '"') {
+			in_dq = true;
+			cur += ch;
+		} else if (ch == '{' || ch == '[') {
+			depth++;
+			cur += ch;
+		} else if (ch == '}' || ch == ']') {
+			if (depth > 0) depth--;
+			cur += ch;
+		} else if (ch == ',' && depth == 0) {
+			let tp = trim(cur);
+			if (tp != '')
+				push(parts, tp);
+			cur = '';
+		} else {
+			cur += ch;
+		}
+	}
+	let tail = trim(cur);
+	if (tail != '')
+		push(parts, tail);
+	return parts;
+}
+
+function yaml_parse_flow(text) {
+	let s = trim('' + (text == null ? '' : text));
+	let n = length(s);
+	if (n >= 2 && substr(s, 0, 1) == '{' && substr(s, n - 1, 1) == '}') {
+		let obj = {};
+		let inner = trim(substr(s, 1, n - 2));
+		if (inner == '')
+			return obj;
+		let parts = yaml_split_flow(inner);
+		for (let i = 0; i < length(parts); i++) {
+			let item = parts[i];
+			let col = yaml_find_colon(item, true);
+			if (col < 1)
+				continue;
+			let k = '' + yaml_parse_scalar(substr(item, 0, col));
+			let v = trim(substr(item, col + 1));
+			obj[k] = yaml_parse_flow(v);
+		}
+		return obj;
+	}
+	if (n >= 2 && substr(s, 0, 1) == '[' && substr(s, n - 1, 1) == ']') {
+		let arr = [];
+		let inner = trim(substr(s, 1, n - 2));
+		if (inner == '')
+			return arr;
+		let parts = yaml_split_flow(inner);
+		for (let i = 0; i < length(parts); i++)
+			push(arr, yaml_parse_flow(parts[i]));
+		return arr;
+	}
+	return yaml_parse_scalar(s);
+}
+
+function yaml_flow_balance(s) {
+	let depth = 0;
+	let in_sq = false;
+	let in_dq = false;
+	let n = length(s);
+	for (let i = 0; i < n; i++) {
+		let ch = substr(s, i, 1);
+		if (in_sq) {
+			if (ch == "'") {
+				if (i + 1 < n && substr(s, i + 1, 1) == "'")
+					i++;
+				else
+					in_sq = false;
+			}
+			continue;
+		}
+		if (in_dq) {
+			if (ch == '\\') {
+				i++;
+				continue;
+			}
+			if (ch == '"')
+				in_dq = false;
+			continue;
+		}
+		if (ch == "'") in_sq = true;
+		else if (ch == '"') in_dq = true;
+		else if (ch == '{' || ch == '[') depth++;
+		else if (ch == '}' || ch == ']') depth--;
+	}
+	return depth;
+}
+
+function yaml_preprocess_lines(raw_text) {
+	let raw_lines = split(replace('' + (raw_text || ''), '\r', ''), '\n');
+	let out = [];
+	for (let i = 0; i < length(raw_lines); i++) {
+		let line = yaml_strip_comment(raw_lines[i]);
+		let indent = 0;
+		let n = length(line);
+		while (indent < n) {
+			let ch = substr(line, indent, 1);
+			if (ch == ' ') indent++;
+			else if (ch == '\t') indent += 2;
+			else break;
+		}
+		let t = trim(line);
+		if (t == '' || t == '---' || t == '...')
+			continue;
+		let check_part = t;
+		if (substr(t, 0, 2) == '- ' || substr(t, 0, 2) == '-\t')
+			check_part = trim(substr(t, 1));
+		let col = yaml_find_colon(check_part, false);
+		let flow_part = (col >= 0) ? trim(substr(check_part, col + 1)) : check_part;
+		if (length(flow_part) > 0 && (substr(flow_part, 0, 1) == '{' || substr(flow_part, 0, 1) == '[')) {
+			let bal = yaml_flow_balance(flow_part);
+			while (bal > 0 && i + 1 < length(raw_lines)) {
+				i++;
+				let nt = trim(yaml_strip_comment(raw_lines[i]));
+				if (nt == '')
+					continue;
+				t += ' ' + nt;
+				bal += yaml_flow_balance(nt);
+			}
+		}
+		push(out, { indent: indent, text: t });
+	}
+	return out;
+}
+
+function yaml_is_seq_line(t) {
+	return t == '-' || substr(t, 0, 2) == '- ' || substr(t, 0, 2) == '-\t';
+}
+
+function yaml_parse_block(lines, start_idx, min_indent) {
+	let total = length(lines);
+	if (start_idx >= total)
+		return { val: null, next_idx: start_idx };
+	let base_indent = lines[start_idx].indent;
+	if (base_indent < min_indent)
+		return { val: null, next_idx: start_idx };
+	let first_text = lines[start_idx].text;
+
+	if (yaml_is_seq_line(first_text)) {
+		let arr = [];
+		let i = start_idx;
+		while (i < total) {
+			let ln = lines[i];
+			if (ln.indent < base_indent || ln.indent > base_indent)
+				break;
+			if (!yaml_is_seq_line(ln.text))
+				break;
+			let dash_len = 1;
+			while (dash_len < length(ln.text) && (substr(ln.text, dash_len, 1) == ' ' || substr(ln.text, dash_len, 1) == '\t'))
+				dash_len++;
+			let rest = trim(substr(ln.text, dash_len));
+			if (rest == '') {
+				if (i + 1 < total && lines[i + 1].indent > base_indent) {
+					let sub = yaml_parse_block(lines, i + 1, base_indent + 1);
+					push(arr, sub.val);
+					i = sub.next_idx;
+				} else {
+					push(arr, null);
+					i++;
+				}
+			} else if (substr(rest, 0, 1) == '{' || substr(rest, 0, 1) == '[') {
+				push(arr, yaml_parse_flow(rest));
+				i++;
+			} else {
+				let col = yaml_find_colon(rest, false);
+				if (col > 0) {
+					let item_map_indent = base_indent + dash_len;
+					let obj = {};
+					let k = '' + yaml_parse_scalar(substr(rest, 0, col));
+					let v_raw = trim(substr(rest, col + 1));
+					i++;
+					if (v_raw == '') {
+						if (i < total && (lines[i].indent > item_map_indent || (lines[i].indent == item_map_indent && yaml_is_seq_line(lines[i].text)))) {
+							let sub = yaml_parse_block(lines, i, item_map_indent);
+							obj[k] = sub.val;
+							i = sub.next_idx;
+						} else {
+							obj[k] = null;
+						}
+					} else if (substr(v_raw, 0, 1) == '{' || substr(v_raw, 0, 1) == '[') {
+						obj[k] = yaml_parse_flow(v_raw);
+					} else {
+						obj[k] = yaml_parse_scalar(v_raw);
+					}
+					if (i < total && lines[i].indent > base_indent && !yaml_is_seq_line(lines[i].text) && yaml_find_colon(lines[i].text, false) > 0) {
+						let rest_map = yaml_parse_block(lines, i, base_indent + 1);
+						if (type(rest_map.val) == 'object') {
+							let rks = keys(rest_map.val);
+							for (let ri = 0; ri < length(rks); ri++)
+								obj[rks[ri]] = rest_map.val[rks[ri]];
+						}
+						i = rest_map.next_idx;
+					}
+					push(arr, obj);
+				} else {
+					push(arr, yaml_parse_scalar(rest));
+					i++;
+				}
+			}
+		}
+		return { val: arr, next_idx: i };
+	}
+
+	if (yaml_find_colon(first_text, false) > 0) {
+		let obj = {};
+		let i = start_idx;
+		while (i < total) {
+			let ln = lines[i];
+			if (ln.indent < base_indent)
+				break;
+			if (ln.indent > base_indent) {
+				i++;
+				continue;
+			}
+			if (yaml_is_seq_line(ln.text))
+				break;
+			let col = yaml_find_colon(ln.text, false);
+			if (col < 1) {
+				i++;
+				continue;
+			}
+			let k = '' + yaml_parse_scalar(substr(ln.text, 0, col));
+			let v_raw = trim(substr(ln.text, col + 1));
+			i++;
+			if (v_raw == '') {
+				if (i < total && (lines[i].indent > base_indent || (lines[i].indent == base_indent && yaml_is_seq_line(lines[i].text)))) {
+					let sub = yaml_parse_block(lines, i, base_indent);
+					obj[k] = sub.val;
+					i = sub.next_idx;
+				} else {
+					obj[k] = null;
+				}
+			} else if (substr(v_raw, 0, 1) == '{' || substr(v_raw, 0, 1) == '[') {
+				obj[k] = yaml_parse_flow(v_raw);
+			} else {
+				obj[k] = yaml_parse_scalar(v_raw);
+			}
+		}
+		return { val: obj, next_idx: i };
+	}
+
+	if (substr(first_text, 0, 1) == '{' || substr(first_text, 0, 1) == '[')
+		return { val: yaml_parse_flow(first_text), next_idx: start_idx + 1 };
+	return { val: yaml_parse_scalar(first_text), next_idx: start_idx + 1 };
+}
+
+function parse_yaml_doc(raw_text) {
+	let lines = yaml_preprocess_lines(raw_text);
+	if (!length(lines))
+		return null;
+	return yaml_parse_block(lines, 0, 0).val;
+}
+
+function mihomo_norm_keys(val, preserve_headers) {
+	if (type(val) == 'array') {
+		let out = [];
+		for (let i = 0; i < length(val); i++)
+			push(out, mihomo_norm_keys(val[i], preserve_headers));
+		return out;
+	}
+	if (type(val) != 'object')
+		return val;
+	let out = {};
+	let ks = keys(val);
+	for (let i = 0; i < length(ks); i++) {
+		let k = ks[i];
+		if (preserve_headers) {
+			out[k] = val[k];
+		} else {
+			let lk = lc(k);
+			out[lk] = mihomo_norm_keys(val[k], lk == 'headers');
+		}
+	}
+	return out;
+}
+
+function mihomo_parse_mbps(v) {
+	if (v == null)
+		return 0;
+	if (type(v) == 'int')
+		return v > 0 ? v : 0;
+	let s = trim('' + v);
+	let m = match(s, /^([0-9]+)/);
+	if (m) {
+		let n = int(m[1]);
+		if (n > 0)
+			return n;
+	}
+	return 0;
+}
+
+function mihomo_str_list(v) {
+	if (type(v) == 'array') {
+		let out = [];
+		for (let i = 0; i < length(v); i++) {
+			if (v[i] != null && trim('' + v[i]) != '')
+				push(out, trim('' + v[i]));
+		}
+		return out;
+	}
+	if (type(v) == 'string' && trim(v) != '')
+		return csv(v);
+	return [];
+}
+
+function mihomo_duration(v) {
+	if (v == null || v == '')
+		return null;
+	if (type(v) == 'int')
+		return '' + v + 's';
+	let s = trim('' + v);
+	if (s == '')
+		return null;
+	if (match(s, /^[0-9]+$/) != null)
+		return s + 's';
+	return s;
+}
+
+function mihomo_cidr(addr, default_prefix) {
+	let s = trim('' + (addr || ''));
+	if (s == '')
+		return '';
+	if (index(s, '/') >= 0)
+		return s;
+	return s + default_prefix;
+}
+
+function clash_proxy_to_outbound(raw_p) {
+	if (type(raw_p) != 'object')
+		return null;
+	let p = mihomo_norm_keys(raw_p, false);
+	let t = lc(trim('' + (p.type || '')));
+	if (t == '')
+		return null;
+
+	let host = trim('' + (p.server || ''));
+	let port = 0;
+	if (p.port != null && match(trim('' + p.port), /^[0-9]{1,5}$/) != null)
+		port = int(p.port);
+	if (port == 0 && t == 'ssh')
+		port = 22;
+	if (port == 0 && t == 'masque')
+		port = 443;
+
+	let apply_common = function(ob) {
+		if (type(p['dialer-proxy']) == 'string' && trim(p['dialer-proxy']) != '')
+			ob.detour = trim(p['dialer-proxy']);
+		if (type(p['interface-name']) == 'string' && trim(p['interface-name']) != '')
+			ob.bind_interface = trim(p['interface-name']);
+		return ob;
+	};
+
+	let build_clash_tls = function(force, allow_utls) {
+		let ro = (type(p['reality-opts']) == 'object') ? p['reality-opts'] : null;
+		let enabled = force || is_true(p.tls) || ro != null;
+		if (!enabled)
+			return null;
+		let tls = { enabled: true };
+		let sni = p.servername || p.sni || p.peer || '';
+		if (sni != '')
+			tls.server_name = '' + sni;
+		else if (host != '' && !is_valid_ip(host))
+			tls.server_name = host;
+		if (is_true(p['skip-cert-verify']))
+			tls.insecure = true;
+		let alpn = mihomo_str_list(p.alpn);
+		if (length(alpn) > 0)
+			tls.alpn = alpn;
+		if (allow_utls) {
+			let fp = p['client-fingerprint'] || p.fingerprint || (ro ? 'chrome' : '');
+			if (fp != '' && fp != 'none')
+				tls.utls = { enabled: true, fingerprint: '' + fp };
+		}
+		if (ro) {
+			tls.reality = {
+				enabled: true,
+				public_key: '' + (ro['public-key'] || ''),
+				short_id: ro['short-id'] != null ? ('' + ro['short-id']) : ''
+			};
+		}
+		return tls;
+	};
+
+	let build_clash_transport = function() {
+		let net = lc('' + (p.network || 'tcp'));
+		let wo = (type(p['ws-opts']) == 'object') ? p['ws-opts'] : null;
+		if (net == 'httpupgrade' || (net == 'ws' && wo && is_true(wo['v2ray-http-upgrade']))) {
+			let uo = (type(p['httpupgrade-opts']) == 'object') ? p['httpupgrade-opts'] : (wo || {});
+			let tr = { type: 'httpupgrade', path: '' + (uo.path || '/') };
+			let uh = (type(uo.headers) == 'object') ? uo.headers : null;
+			let hval = uo.host || (uh && (uh.Host || uh.host)) || '';
+			if (hval != '')
+				tr.host = '' + hval;
+			return tr;
+		}
+		if (net == 'ws') {
+			let w = wo || {};
+			let tr = { type: 'ws', path: '' + (w.path || '/') };
+			let wh = (type(w.headers) == 'object') ? w.headers : null;
+			if (wh && (wh.Host || wh.host))
+				tr.headers = { Host: '' + (wh.Host || wh.host) };
+			if (w['max-early-data'] != null && match('' + w['max-early-data'], /^[0-9]+$/) != null && int(w['max-early-data']) > 0)
+				tr.max_early_data = int(w['max-early-data']);
+			if (w['early-data-header-name'])
+				tr.early_data_header_name = '' + w['early-data-header-name'];
+			return tr;
+		}
+		if (net == 'grpc') {
+			let go = (type(p['grpc-opts']) == 'object') ? p['grpc-opts'] : {};
+			return { type: 'grpc', service_name: '' + (go['grpc-service-name'] || go['service-name'] || '') };
+		}
+		if (net == 'h2' || net == 'http') {
+			let ho = (type(p['h2-opts']) == 'object') ? p['h2-opts'] : ((type(p['http-opts']) == 'object') ? p['http-opts'] : {});
+			let path_v = (type(ho.path) == 'array') ? (ho.path[0] || '/') : (ho.path || '/');
+			let tr = { type: 'http', path: '' + path_v };
+			let hlist = mihomo_str_list(ho.host);
+			if (!length(hlist) && type(ho.headers) == 'object' && (ho.headers.Host || ho.headers.host))
+				hlist = mihomo_str_list(ho.headers.Host || ho.headers.host);
+			if (length(hlist) > 0)
+				tr.host = hlist;
+			if (net == 'http' && ho.method)
+				tr.method = '' + ho.method;
+			return tr;
+		}
+		if (net == 'xhttp' || net == 'splithttp') {
+			let xo = (type(p['xhttp-opts']) == 'object') ? p['xhttp-opts'] : ((type(p['splithttp-opts']) == 'object') ? p['splithttp-opts'] : {});
+			let tr = { type: 'xhttp', path: '' + (xo.path || '/') };
+			let xh = (type(xo.headers) == 'object') ? xo.headers : null;
+			let xhost = xo.host || (xh && (xh.Host || xh.host)) || '';
+			if (xhost != '')
+				tr.host = '' + xhost;
+			if (xo.mode)
+				tr.mode = '' + xo.mode;
+			return tr;
+		}
+		return null;
+	};
+
+	if (t == 'wireguard' || t == 'wg') {
+		if (!p['private-key'] && !p.private_key)
+			return null;
+		let priv = '' + (p['private-key'] || p.private_key);
+		let addrs = [];
+		let add_addr = function(v, def_sfx) {
+			if (type(v) == 'array') {
+				for (let i = 0; i < length(v); i++) {
+					let c = mihomo_cidr(v[i], def_sfx);
+					if (c != '') push(addrs, c);
+				}
+			} else if (v != null && trim('' + v) != '') {
+				let parts = csv('' + v);
+				for (let i = 0; i < length(parts); i++) {
+					let c = mihomo_cidr(parts[i], index(parts[i], ':') >= 0 ? '/128' : def_sfx);
+					if (c != '') push(addrs, c);
+				}
+			}
+		};
+		add_addr(p.ip, '/32');
+		add_addr(p.ipv6, '/128');
+		add_addr(p.address, '/32');
+		add_addr(p.addresses, '/32');
+
+		let peer_list = [];
+		let add_wg_peer = function(mp) {
+			if (type(mp) != 'object')
+				return;
+			let psrv = trim('' + (mp.server || mp.address || host || ''));
+			let pport = 0;
+			if (mp.port != null && match(trim('' + mp.port), /^[0-9]{1,5}$/) != null)
+				pport = int(mp.port);
+			else
+				pport = port;
+			let ppub = trim('' + (mp['public-key'] || mp.public_key || ''));
+			if (psrv == '' || pport < 1 || pport > 65535 || ppub == '')
+				return;
+			let aips = mihomo_str_list(mp['allowed-ips'] != null ? mp['allowed-ips'] : mp.allowed_ips);
+			if (!length(aips))
+				aips = ['0.0.0.0/0', '::/0'];
+			let po = {
+				address: psrv,
+				port: pport,
+				public_key: ppub,
+				allowed_ips: aips
+			};
+			let psk = mp['pre-shared-key'] || mp['preshared-key'] || mp.pre_shared_key || '';
+			if (psk != '')
+				po.pre_shared_key = '' + psk;
+			let rsv = (mp.reserved != null) ? mp.reserved : p.reserved;
+			if (type(rsv) == 'array' && length(rsv) > 0) {
+				let rarr = [];
+				for (let ri = 0; ri < length(rsv); ri++)
+					push(rarr, int(rsv[ri]));
+				po.reserved = rarr;
+			} else if (type(rsv) == 'string' && trim(rsv) != '') {
+				po.reserved = trim(rsv);
+			}
+			let pka = mp['persistent-keepalive'] != null ? mp['persistent-keepalive'] : mp.persistent_keepalive_interval;
+			if (pka != null && match('' + pka, /^[0-9]+$/) != null && int(pka) > 0)
+				po.persistent_keepalive_interval = int(pka);
+			push(peer_list, po);
+		};
+
+		if (type(p.peers) == 'array' && length(p.peers) > 0) {
+			for (let i = 0; i < length(p.peers); i++)
+				add_wg_peer(p.peers[i]);
+		} else {
+			add_wg_peer({
+				server: host,
+				port: port,
+				'public-key': p['public-key'] || p.public_key,
+				'pre-shared-key': p['pre-shared-key'] || p['preshared-key'] || p.pre_shared_key,
+				'allowed-ips': p['allowed-ips'] || p.allowed_ips,
+				reserved: p.reserved,
+				'persistent-keepalive': p['persistent-keepalive']
+			});
+		}
+		if (!length(peer_list))
+			return null;
+
+		let wg_tag = default_name(p.name ? ('' + p.name) : '', peer_list[0].address, peer_list[0].port);
+		let ep = {
+			type: 'wireguard',
+			tag: wg_tag,
+			address: addrs,
+			private_key: priv,
+			peers: peer_list
+		};
+		if (p.mtu != null && match('' + p.mtu, /^[0-9]+$/) != null && int(p.mtu) > 0)
+			ep.mtu = int(p.mtu);
+
+		let awg = (type(p['amnezia-wg-option']) == 'object') ? p['amnezia-wg-option'] : null;
+		if (awg) {
+			let amn = {};
+			let int_map = [
+				['jc', 'jc'], ['jmin', 'jmin'], ['jmax', 'jmax'],
+				['s1', 's1'], ['s2', 's2'], ['s3', 's3'], ['s4', 's4'],
+				['h1', 'h1'], ['h2', 'h2'], ['h3', 'h3'], ['h4', 'h4'],
+				['content-padding-addition', 'content_padding_addition'],
+				['rekey-after-time', 'rekey_after_time'],
+				['rekey-timeout', 'rekey_timeout'],
+				['reject-after-time', 'reject_after_time'],
+				['keepalive-timeout', 'keepalive_timeout'],
+				['max-handshake-attempts', 'max_handshake_attempts']
+			];
+			for (let i = 0; i < length(int_map); i++) {
+				let mk = int_map[i][0];
+				let sk = int_map[i][1];
+				if (awg[mk] != null && awg[mk] !== '') {
+					let sv = trim('' + awg[mk]);
+					if (mk == 'content-padding-addition' || mk == 'rekey-after-time' || mk == 'rekey-timeout' || mk == 'reject-after-time' || mk == 'keepalive-timeout') {
+						if (match(sv, /^[0-9]+$/) != null && mk == 'content-padding-addition')
+							amn[sk] = int(sv);
+						else
+							amn[sk] = sv;
+					} else if (match(sv, /^-?[0-9]+$/) != null) {
+						amn[sk] = int(sv);
+					}
+				}
+			}
+			let str_keys = ['i1', 'i2', 'i3', 'i4', 'i5'];
+			for (let i = 0; i < length(str_keys); i++) {
+				let ik = str_keys[i];
+				if (awg[ik] != null && trim('' + awg[ik]) != '')
+					amn[ik] = '' + awg[ik];
+			}
+			if (awg['disable-cookies'] != null)
+				amn.disable_cookies = is_true(awg['disable-cookies']);
+			if (awg['random-trailers'] != null)
+				amn.random_trailers = is_true(awg['random-trailers']);
+			if (length(keys(amn)) > 0)
+				ep.amnezia = amn;
+		}
+		return apply_common(ep);
+	}
+
+	if (host == '' || port < 1 || port > 65535)
+		return null;
+	let tag = default_name(p.name ? ('' + p.name) : '', host, port);
+
+	if (t == 'masque') {
+		let net = lc(trim('' + (p.network || '')));
+		let vhttp = (net == 'h2' || net == 'http2') ? 'h2' : ((net == 'h3' || net == 'http3') ? 'h3' : (p.vhttp ? lc('' + p.vhttp) : ''));
+		let has_cf_keys = (p['private-key'] || p['public-key'] || p.ip || p.ipv6);
+		let ob = {
+			type: 'masque',
+			tag: tag,
+			profile: p.profile ? ('' + p.profile) : (has_cf_keys ? 'cloudflare' : 'standard'),
+			vhttp: vhttp != '' ? vhttp : (has_cf_keys ? 'h3' : 'auto'),
+			server: host,
+			server_port: port
+		};
+		if (p.uri)
+			ob.uri = '' + p.uri;
+		else if (ob.profile == 'cloudflare')
+			ob.uri = 'https://cloudflareaccess.com';
+		if (p['private-key']) ob.private_key = '' + p['private-key'];
+		if (p['public-key']) ob.public_key = '' + p['public-key'];
+		if (p.ip) ob.ip = '' + p.ip;
+		if (p.ipv6) ob.ipv6 = '' + p.ipv6;
+		if (p.mtu != null && match('' + p.mtu, /^[0-9]+$/) != null && int(p.mtu) > 0)
+			ob.mtu = int(p.mtu);
+		let has_tls_opts = (p.sni || p.servername || p.peer || is_true(p.tls) || is_true(p['skip-cert-verify']) || p.alpn != null || ob.profile == 'standard');
+		if (has_tls_opts) {
+			let tls = build_clash_tls(true, false);
+			if (ob.profile == 'standard' && !tls.alpn)
+				tls.alpn = ['h3', 'h2'];
+			ob.tls = tls;
+		}
+		return apply_common(ob);
+	}
+
+	if (t == 'vless') {
+		if (!p.uuid) return null;
+		let ob = { type: 'vless', tag: tag, server: host, server_port: port, uuid: '' + p.uuid };
+		if (p.flow) ob.flow = '' + p.flow;
+		let pe = p['packet-encoding'];
+		if (pe && pe != 'none') ob.packet_encoding = '' + pe;
+		let tls = build_clash_tls(false, true);
+		if (tls) ob.tls = tls;
+		let tr = build_clash_transport();
+		if (tr) ob.transport = tr;
+		return apply_common(ob);
+	}
+	if (t == 'vmess') {
+		if (!p.uuid) return null;
+		let ob = {
+			type: 'vmess', tag: tag, server: host, server_port: port,
+			uuid: '' + p.uuid,
+			security: p.cipher ? ('' + p.cipher) : 'auto',
+			alter_id: int(p.alterid != null ? p.alterid : 0)
+		};
+		let pe = p['packet-encoding'];
+		if (pe && pe != 'none') ob.packet_encoding = '' + pe;
+		let tls = build_clash_tls(false, true);
+		if (tls) ob.tls = tls;
+		let tr = build_clash_transport();
+		if (tr) ob.transport = tr;
+		return apply_common(ob);
+	}
+	if (t == 'trojan') {
+		if (!p.password) return null;
+		let ob = { type: 'trojan', tag: tag, server: host, server_port: port, password: '' + p.password };
+		ob.tls = build_clash_tls(true, true);
+		let tr = build_clash_transport();
+		if (tr) ob.transport = tr;
+		return apply_common(ob);
+	}
+	if (t == 'ss' || t == 'shadowsocks') {
+		let method = p.cipher || p.method || '';
+		if (method == '' || !p.password) return null;
+		let ob = {
+			type: 'shadowsocks', tag: tag, server: host, server_port: port,
+			method: '' + method, password: '' + p.password
+		};
+		if (p.plugin) {
+			let pl = '' + p.plugin;
+			if (pl == 'obfs')
+				pl = 'obfs-local';
+			ob.plugin = pl;
+			let po = p['plugin-opts'];
+			if (type(po) == 'string' && trim(po) != '') {
+				ob.plugin_opts = trim(po);
+			} else if (type(po) == 'object') {
+				let parts = [];
+				let pks = keys(po);
+				for (let i = 0; i < length(pks); i++) {
+					let pk = pks[i];
+					let pv = po[pk];
+					if (pv == null || pv === false)
+						continue;
+					if (pl == 'obfs-local') {
+						if (pk == 'mode') push(parts, 'obfs=' + pv);
+						else if (pk == 'host') push(parts, 'obfs-host=' + pv);
+						else if (pv === true) push(parts, pk);
+						else push(parts, pk + '=' + pv);
+					} else {
+						if (pv === true) push(parts, pk);
+						else push(parts, pk + '=' + pv);
+					}
+				}
+				if (length(parts) > 0)
+					ob.plugin_opts = join(';', parts);
+			}
+		}
+		return apply_common(ob);
+	}
+	if (t == 'hysteria2' || t == 'hy2') {
+		if (!p.password) return null;
+		let ob = { type: 'hysteria2', tag: tag, server: host, server_port: port, password: '' + p.password };
+		let up = mihomo_parse_mbps(p.up != null ? p.up : (p['up-mbps'] != null ? p['up-mbps'] : p.up_mbps));
+		let down = mihomo_parse_mbps(p.down != null ? p.down : (p['down-mbps'] != null ? p['down-mbps'] : p.down_mbps));
+		if (up > 0) ob.up_mbps = up;
+		if (down > 0) ob.down_mbps = down;
+		if (p.obfs && lc('' + p.obfs) != 'none')
+			ob.obfs = { type: '' + p.obfs, password: '' + (p['obfs-password'] || '') };
+		ob.tls = build_clash_tls(true, false);
+		if (!ob.tls.alpn) ob.tls.alpn = ['h3'];
+		return apply_common(ob);
+	}
+	if (t == 'hysteria' || t == 'hy') {
+		let ob = { type: 'hysteria', tag: tag, server: host, server_port: port };
+		let auth = p['auth-str'] || p.auth_str || p.auth || '';
+		if (auth != '') ob.auth_str = '' + auth;
+		let up = mihomo_parse_mbps(p.up != null ? p.up : (p['up-mbps'] != null ? p['up-mbps'] : p.up_mbps));
+		let down = mihomo_parse_mbps(p.down != null ? p.down : (p['down-mbps'] != null ? p['down-mbps'] : p.down_mbps));
+		ob.up_mbps = up > 0 ? up : 10;
+		ob.down_mbps = down > 0 ? down : 50;
+		if (p['obfs-str'] || (p.obfs && lc('' + p.obfs) != 'none' && lc('' + p.obfs) != 'xplus'))
+			ob.obfs = '' + (p['obfs-str'] || p.obfs);
+		if (p.protocol) ob.protocol = '' + p.protocol;
+		if (p['recv-window-conn'] != null && int(p['recv-window-conn']) > 0)
+			ob.recv_window_conn = int(p['recv-window-conn']);
+		if (p['recv-window'] != null && int(p['recv-window']) > 0)
+			ob.recv_window = int(p['recv-window']);
+		if (is_true(p['disable-mtu-discovery']) || is_true(p.disable_mtu_discovery))
+			ob.disable_mtu_discovery = true;
+		ob.tls = build_clash_tls(true, false);
+		if (!ob.tls.alpn) ob.tls.alpn = ['h3'];
+		return apply_common(ob);
+	}
+	if (t == 'tuic') {
+		if (!p.uuid) return null;
+		let ob = {
+			type: 'tuic', tag: tag, server: host, server_port: port,
+			uuid: '' + p.uuid, password: '' + (p.password || '')
+		};
+		let cc = p['congestion-controller'] || p['congestion-control'] || p.congestion_control;
+		if (cc) ob.congestion_control = '' + cc;
+		let ur = p['udp-relay-mode'] || p.udp_relay_mode;
+		if (ur) ob.udp_relay_mode = '' + ur;
+		if (is_true(p['zero-rtt-handshake']))
+			ob.zero_rtt_handshake = true;
+		if (p['heartbeat-interval'] != null) {
+			let hb = p['heartbeat-interval'];
+			if (type(hb) == 'int' && hb >= 1000) ob.heartbeat = '' + int(hb / 1000) + 's';
+			else if ('' + hb != '') ob.heartbeat = '' + hb;
+		}
+		ob.tls = build_clash_tls(true, false);
+		return apply_common(ob);
+	}
+	if (t == 'anytls') {
+		if (!p.password) return null;
+		let ob = {
+			type: 'anytls', tag: tag, server: host, server_port: port,
+			password: '' + p.password
+		};
+		let chk = mihomo_duration(p['idle-session-check-interval'] != null ? p['idle-session-check-interval'] : p.idle_session_check_interval);
+		if (chk != null) ob.idle_session_check_interval = chk;
+		let ito = mihomo_duration(p['idle-session-timeout'] != null ? p['idle-session-timeout'] : p.idle_session_timeout);
+		if (ito != null) ob.idle_session_timeout = ito;
+		let mis = p['min-idle-session'] != null ? p['min-idle-session'] : p.min_idle_session;
+		if (mis != null && match('' + mis, /^[0-9]+$/) != null)
+			ob.min_idle_session = int(mis);
+		ob.tls = build_clash_tls(true, true);
+		return apply_common(ob);
+	}
+	if (t == 'socks5' || t == 'socks' || t == 'http' || t == 'https') {
+		let ob = { type: (t == 'http' || t == 'https') ? 'http' : 'socks', tag: tag, server: host, server_port: port };
+		if (ob.type == 'socks') ob.version = '5';
+		if (p.username) ob.username = '' + p.username;
+		if (p.password) ob.password = '' + p.password;
+		let tls = build_clash_tls(t == 'https', true);
+		if (tls) ob.tls = tls;
+		return apply_common(ob);
+	}
+	if (t == 'ssh') {
+		let ob = { type: 'ssh', tag: tag, server: host, server_port: port };
+		if (p.username || p.user) ob.user = '' + (p.username || p.user);
+		if (p.password) ob.password = '' + p.password;
+		if (p['private-key']) ob.private_key = '' + p['private-key'];
+		if (p['private-key-passphrase']) ob.private_key_passphrase = '' + p['private-key-passphrase'];
+		let hk = mihomo_str_list(p['host-key']);
+		if (length(hk)) ob.host_key = hk;
+		let hka = mihomo_str_list(p['host-key-algorithms']);
+		if (length(hka)) ob.host_key_algorithms = hka;
+		if (p['client-version']) ob.client_version = '' + p['client-version'];
+		return apply_common(ob);
+	}
+	return null;
+}
+
+function parse_clash_payload(body, res) {
+	// Support JSON Clash payload { proxies: [...] } as well as YAML proxies: or single/list proxy YAML
+	let trimmed = trim('' + (body || ''));
+	let first = substr(trimmed, 0, 1);
+	if (first == '{') {
+		let j = null;
+		try { j = json(trimmed); } catch (e) { j = null; }
+		if (type(j) == 'object' && type(j.proxies) == 'array') {
+			res.format = 'clash-json';
+			for (let i = 0; i < length(j.proxies); i++) {
+				let ob = clash_proxy_to_outbound(j.proxies[i]);
+				if (ob) push(res.outbounds, ob);
+			}
+			res.ok = length(res.outbounds) > 0;
+			return true;
+		}
+		return false;
+	}
+	let doc = parse_yaml_doc(trimmed);
+	let entries = null;
+	if (type(doc) == 'object') {
+		if (type(doc.proxies) == 'array') {
+			entries = doc.proxies;
+		} else if (type(doc.Proxies) == 'array') {
+			entries = doc.Proxies;
+		} else {
+			let norm = mihomo_norm_keys(doc, false);
+			if (type(norm.proxies) == 'array')
+				entries = norm.proxies;
+			else if (norm.type != null)
+				entries = [doc];
+		}
+	} else if (type(doc) == 'array') {
+		entries = doc;
+	}
+	if (!entries || !length(entries))
+		return false;
+	res.format = 'clash-yaml';
+	for (let i = 0; i < length(entries); i++) {
+		let ob = clash_proxy_to_outbound(entries[i]);
+		if (ob)
+			push(res.outbounds, ob);
+	}
+	res.ok = length(res.outbounds) > 0;
+	return true;
+}
+
+function looks_like_mihomo_yaml(raw) {
+	if (match(raw, /(^|\n)[ \t]*proxies:[ \t]*(#[^\n]*)?(\r?\n|$)/i) != null)
+		return true;
+	if (match(raw, /^[A-Za-z0-9+.-]+:\/\//) != null)
+		return false;
+	if (match(raw, /(^|\n)[ \t]*(-[ \t]+)?type:[ \t]*[A-Za-z0-9_-]+/i) != null &&
+		match(raw, /(^|\n)[ \t]*(-[ \t]+)?(server|peers):/i) != null)
+		return true;
+	if (match(raw, /(^|\n)[ \t]*-[ \t]*\{[^\n]*type[ \t]*:/i) != null)
+		return true;
+	return false;
+}
+
 // ---------- public API ----------
 
 function parse_proxy_uri(raw) {
@@ -817,6 +1821,27 @@ function parse_proxy_uri(raw) {
 		return parse_raw_json(raw);
 	if (index(raw, '[Interface]') >= 0 || index(raw, '[interface]') >= 0)
 		return parse_wg_conf(raw);
+	if (looks_like_mihomo_yaml(raw)) {
+		let yres = { ok: false, format: 'unknown', outbounds: [], errors: [] };
+		if (!parse_clash_payload(raw, yres) || !length(yres.outbounds))
+			return fail('mihomo-yaml: no supported proxy nodes found');
+		let first = yres.outbounds[0];
+		let info = extract_json_convenience(first);
+		let meta = {
+			format: 'mihomo-yaml',
+			count: length(yres.outbounds),
+			kind: info.is_endpoint ? 'endpoint' : 'outbound',
+			raw_json: info.raw_json
+		};
+		if (info.is_endpoint)
+			meta.endpoint = first;
+		let out = done(info.type, info.name, first, meta);
+		out.outbounds = yres.outbounds;
+		out.raw_json = info.raw_json;
+		out.server = info.server;
+		out.server_port = info.server_port;
+		return out;
+	}
 	let p = index(raw, '://');
 	if (p < 1)
 		return fail('unsupported or malformed URI');
@@ -918,324 +1943,6 @@ function parse_singbox_json_body(body, res) {
 	return true;
 }
 
-function yaml_unquote(s) {
-	s = trim('' + (s == null ? '' : s));
-	let n = length(s);
-	if (n >= 2) {
-		let f = substr(s, 0, 1);
-		let l = substr(s, n - 1, 1);
-		if ((f == '"' && l == '"') || (f == "'" && l == "'"))
-			return substr(s, 1, n - 2);
-	}
-	return s;
-}
-
-function parse_flow_map(text) {
-	let obj = {};
-	let s = trim(text);
-	if (length(s) >= 2 && substr(s, 0, 1) == '{' && substr(s, length(s) - 1, 1) == '}')
-		s = trim(substr(s, 1, length(s) - 2));
-	if (s == '')
-		return obj;
-	let parts = [];
-	let cur = '';
-	let depth = 0;
-	let in_q = '';
-	let n = length(s);
-	for (let i = 0; i < n; i++) {
-		let ch = substr(s, i, 1);
-		if (in_q != '') {
-			cur += ch;
-			if (ch == in_q && (i == 0 || substr(s, i - 1, 1) != '\\'))
-				in_q = '';
-			continue;
-		}
-		if (ch == '"' || ch == "'") {
-			in_q = ch;
-			cur += ch;
-		} else if (ch == '{' || ch == '[') {
-			depth++;
-			cur += ch;
-		} else if (ch == '}' || ch == ']') {
-			if (depth > 0) depth--;
-			cur += ch;
-		} else if (ch == ',' && depth == 0) {
-			push(parts, cur);
-			cur = '';
-		} else {
-			cur += ch;
-		}
-	}
-	if (trim(cur) != '')
-		push(parts, cur);
-	for (let i = 0; i < length(parts); i++) {
-		let item = trim(parts[i]);
-		let col = index(item, ':');
-		if (col < 1)
-			continue;
-		let k = lc(yaml_unquote(substr(item, 0, col)));
-		let v = trim(substr(item, col + 1));
-		if (substr(v, 0, 1) == '{' && substr(v, length(v) - 1, 1) == '}')
-			obj[k] = parse_flow_map(v);
-		else if (substr(v, 0, 1) == '[' && substr(v, length(v) - 1, 1) == ']') {
-			let inner = trim(substr(v, 1, length(v) - 2));
-			let arr = [];
-			if (inner != '') {
-				let a = split(inner, ',');
-				for (let j = 0; j < length(a); j++) {
-					let av = yaml_unquote(a[j]);
-					if (av != '') push(arr, av);
-				}
-			}
-			obj[k] = arr;
-		} else {
-			obj[k] = yaml_unquote(v);
-		}
-	}
-	return obj;
-}
-
-function clash_proxy_to_outbound(p) {
-	if (type(p) != 'object')
-		return null;
-	let t = lc('' + (p.type || ''));
-	let host = '' + (p.server || '');
-	let port = int(p.port || 0);
-	if (t == '' || host == '' || port < 1 || port > 65535)
-		return null;
-	let tag = default_name(p.name ? ('' + p.name) : '', host, port);
-
-	let build_clash_tls = function(force) {
-		let ro = (type(p['reality-opts']) == 'object') ? p['reality-opts'] : null;
-		let enabled = force || is_true(p.tls) || ro != null;
-		if (!enabled)
-			return null;
-		let tls = { enabled: true };
-		let sni = p.servername || p.sni || p.peer || '';
-		if (sni != '')
-			tls.server_name = '' + sni;
-		else if (!is_valid_ip(host))
-			tls.server_name = host;
-		if (is_true(p['skip-cert-verify']))
-			tls.insecure = true;
-		if (type(p.alpn) == 'array' && length(p.alpn) > 0)
-			tls.alpn = p.alpn;
-		let fp = p['client-fingerprint'] || (ro ? 'chrome' : '');
-		if (fp != '' && fp != 'none')
-			tls.utls = { enabled: true, fingerprint: '' + fp };
-		if (ro) {
-			tls.reality = {
-				enabled: true,
-				public_key: '' + (ro['public-key'] || ''),
-				short_id: '' + (ro['short-id'] || '')
-			};
-		}
-		return tls;
-	};
-
-	let build_clash_transport = function() {
-		let net = lc('' + (p.network || 'tcp'));
-		if (net == 'ws') {
-			let wo = (type(p['ws-opts']) == 'object') ? p['ws-opts'] : {};
-			let tr = { type: 'ws', path: '' + (wo.path || '/') };
-			let wh = (type(wo.headers) == 'object') ? wo.headers : null;
-			if (wh && (wh.host || wh.Host))
-				tr.headers = { Host: '' + (wh.Host || wh.host) };
-			return tr;
-		}
-		if (net == 'grpc') {
-			let go = (type(p['grpc-opts']) == 'object') ? p['grpc-opts'] : {};
-			return { type: 'grpc', service_name: '' + (go['grpc-service-name'] || go['service-name'] || '') };
-		}
-		if (net == 'h2' || net == 'http') {
-			let ho = (type(p['h2-opts']) == 'object') ? p['h2-opts'] : {};
-			let tr = { type: 'http', path: '' + (ho.path || '/') };
-			if (type(ho.host) == 'array' && length(ho.host) > 0)
-				tr.host = ho.host;
-			else if (type(ho.host) == 'string' && ho.host != '')
-				tr.host = [ho.host];
-			return tr;
-		}
-		return null;
-	};
-
-	if (t == 'vless') {
-		if (!p.uuid) return null;
-		let ob = { type: 'vless', tag: tag, server: host, server_port: port, uuid: '' + p.uuid };
-		if (p.flow) ob.flow = '' + p.flow;
-		let tls = build_clash_tls(false);
-		if (tls) ob.tls = tls;
-		let tr = build_clash_transport();
-		if (tr) ob.transport = tr;
-		return ob;
-	}
-	if (t == 'vmess') {
-		if (!p.uuid) return null;
-		let ob = {
-			type: 'vmess', tag: tag, server: host, server_port: port,
-			uuid: '' + p.uuid,
-			security: p.cipher ? ('' + p.cipher) : 'auto',
-			alter_id: int(p.alterid || p.alterId || 0)
-		};
-		let tls = build_clash_tls(false);
-		if (tls) ob.tls = tls;
-		let tr = build_clash_transport();
-		if (tr) ob.transport = tr;
-		return ob;
-	}
-	if (t == 'trojan') {
-		if (!p.password) return null;
-		let ob = { type: 'trojan', tag: tag, server: host, server_port: port, password: '' + p.password };
-		ob.tls = build_clash_tls(true);
-		let tr = build_clash_transport();
-		if (tr) ob.transport = tr;
-		return ob;
-	}
-	if (t == 'ss') {
-		if (!p.cipher || !p.password) return null;
-		return {
-			type: 'shadowsocks', tag: tag, server: host, server_port: port,
-			method: '' + p.cipher, password: '' + p.password
-		};
-	}
-	if (t == 'hysteria2') {
-		if (!p.password) return null;
-		let ob = { type: 'hysteria2', tag: tag, server: host, server_port: port, password: '' + p.password };
-		if (p.obfs && p.obfs != 'none')
-			ob.obfs = { type: '' + p.obfs, password: '' + (p['obfs-password'] || '') };
-		ob.tls = build_clash_tls(true);
-		if (!ob.tls.alpn) ob.tls.alpn = ['h3'];
-		return ob;
-	}
-	if (t == 'tuic') {
-		if (!p.uuid) return null;
-		let ob = {
-			type: 'tuic', tag: tag, server: host, server_port: port,
-			uuid: '' + p.uuid, password: '' + (p.password || '')
-		};
-		if (p['congestion-controller']) ob.congestion_control = '' + p['congestion-controller'];
-		if (p['udp-relay-mode']) ob.udp_relay_mode = '' + p['udp-relay-mode'];
-		ob.tls = build_clash_tls(true);
-		return ob;
-	}
-	if (t == 'socks5' || t == 'socks' || t == 'http') {
-		let ob = { type: (t == 'http') ? 'http' : 'socks', tag: tag, server: host, server_port: port };
-		if (ob.type == 'socks') ob.version = '5';
-		if (p.username) ob.username = '' + p.username;
-		if (p.password) ob.password = '' + p.password;
-		let tls = build_clash_tls(false);
-		if (tls) ob.tls = tls;
-		return ob;
-	}
-	return null;
-}
-
-function parse_clash_payload(body, res) {
-	// Support JSON Clash payload { proxies: [...] } as well as YAML proxies:
-	let first = substr(body, 0, 1);
-	if (first == '{') {
-		let j = null;
-		try { j = json(body); } catch (e) { j = null; }
-		if (type(j) == 'object' && type(j.proxies) == 'array') {
-			res.format = 'clash-json';
-			for (let i = 0; i < length(j.proxies); i++) {
-				let ob = clash_proxy_to_outbound(j.proxies[i]);
-				if (ob) push(res.outbounds, ob);
-			}
-			res.ok = length(res.outbounds) > 0;
-			return true;
-		}
-		return false;
-	}
-	let lines = split(replace(body, '\r', ''), '\n');
-	let in_proxies = false;
-	let entries = [];
-	let cur = null;
-	let sub_key = null;
-	let sub_indent = -1;
-	for (let i = 0; i < length(lines); i++) {
-		let raw = lines[i];
-		let tline = trim(raw);
-		if (tline == '' || substr(tline, 0, 1) == '#')
-			continue;
-		let indent = 0;
-		while (indent < length(raw) && (substr(raw, indent, 1) == ' ' || substr(raw, indent, 1) == '\t'))
-			indent++;
-		if (indent == 0 && match(tline, /^[A-Za-z0-9_-]+:/)) {
-			if (match(tline, /^proxies:[ \t]*$/)) {
-				in_proxies = true;
-				continue;
-			}
-			if (in_proxies)
-				break;
-			continue;
-		}
-		if (!in_proxies)
-			continue;
-		if (substr(tline, 0, 2) == '- ') {
-			let rest = trim(substr(tline, 2));
-			sub_key = null;
-			sub_indent = -1;
-			if (substr(rest, 0, 1) == '{') {
-				cur = parse_flow_map(rest);
-				push(entries, cur);
-				cur = null;
-			} else {
-				cur = {};
-				push(entries, cur);
-				let col = index(rest, ':');
-				if (col > 0) {
-					let k = lc(yaml_unquote(substr(rest, 0, col)));
-					let v = trim(substr(rest, col + 1));
-					if (v == '') {
-						cur[k] = {};
-						sub_key = k;
-						sub_indent = indent + 2;
-					} else {
-						cur[k] = yaml_unquote(v);
-					}
-				}
-			}
-		} else if (cur != null) {
-			let col = index(tline, ':');
-			if (col < 1)
-				continue;
-			let k = lc(yaml_unquote(substr(tline, 0, col)));
-			let v = trim(substr(tline, col + 1));
-			if (sub_key != null && indent > sub_indent) {
-				if (type(cur[sub_key]) != 'object')
-					cur[sub_key] = {};
-				if (substr(v, 0, 1) == '{' && substr(v, length(v) - 1, 1) == '}')
-					cur[sub_key][k] = parse_flow_map(v);
-				else
-					cur[sub_key][k] = yaml_unquote(v);
-			} else {
-				sub_key = null;
-				sub_indent = -1;
-				if (v == '') {
-					cur[k] = {};
-					sub_key = k;
-					sub_indent = indent;
-				} else if (substr(v, 0, 1) == '{' && substr(v, length(v) - 1, 1) == '}') {
-					cur[k] = parse_flow_map(v);
-				} else {
-					cur[k] = yaml_unquote(v);
-				}
-			}
-		}
-	}
-	if (!length(entries))
-		return false;
-	res.format = 'clash-yaml';
-	for (let i = 0; i < length(entries); i++) {
-		let ob = clash_proxy_to_outbound(entries[i]);
-		if (ob)
-			push(res.outbounds, ob);
-	}
-	res.ok = length(res.outbounds) > 0;
-	return true;
-}
-
 function parse_subscription_payload(raw_body, headers_str, format_hint) {
 	let res = { ok: false, format: 'unknown', outbounds: [], sub_info: parse_userinfo_header(headers_str), errors: [] };
 	if (type(raw_body) != 'string' || trim(raw_body) == '') {
@@ -1265,7 +1972,7 @@ function parse_subscription_payload(raw_body, headers_str, format_hint) {
 			if (parse_clash_payload(dbody, res))
 				return res;
 		}
-		if (match(dbody, /(^|\n)proxies:[ \t]*(\r?\n|$)/) != null && parse_clash_payload(dbody, res))
+		if (looks_like_mihomo_yaml(dbody) && parse_clash_payload(dbody, res))
 			return res;
 		if (index(dbody, '://') >= 0) {
 			res.format = 'base64-uri-list';
@@ -1307,7 +2014,7 @@ function parse_subscription_payload(raw_body, headers_str, format_hint) {
 		res.ok = r.ok;
 		return res;
 	}
-	if (match(body, /(^|\n)proxies:[ \t]*(\r?\n|$)/) != null && parse_clash_payload(body, res))
+	if (looks_like_mihomo_yaml(body) && parse_clash_payload(body, res))
 		return res;
 	if (index(body, '://') >= 0) {
 		res.format = 'uri-list';
@@ -1328,14 +2035,14 @@ function parse_subscription_payload(raw_body, headers_str, format_hint) {
 		if (parse_clash_payload(dbody, res))
 			return res;
 	}
+	if (looks_like_mihomo_yaml(dbody) && parse_clash_payload(dbody, res))
+		return res;
 	if (index(dbody, '://') >= 0) {
 		res.format = 'base64-uri-list';
 		parse_uri_lines(dbody, res.outbounds, res.errors);
 		res.ok = length(res.outbounds) > 0;
 		return res;
 	}
-	if (match(dbody, /(^|\n)proxies:[ \t]*(\r?\n|$)/) != null && parse_clash_payload(dbody, res))
-		return res;
 	push(res.errors, { error: 'not a recognized subscription format' });
 	return res;
 }

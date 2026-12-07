@@ -1581,7 +1581,17 @@ function parse_doh_json_ipv4(out) {
 	return '';
 }
 
-function resolve_real_ipv4_for_test(host, dev) {
+function dev_has_global_ipv6(dev) {
+	if (type(dev) != 'string' || dev == '')
+		return false;
+	let ip_bin = find_bin(['/sbin/ip', '/usr/sbin/ip', '/bin/ip', '/usr/bin/ip']);
+	if (!ip_bin)
+		return false;
+	let out = run_cmd(sh_single_quote(ip_bin) + ' -6 -o addr show dev ' + sh_single_quote(dev) + ' scope global 2>/dev/null') || '';
+	return trim(out) != '';
+}
+
+function resolve_real_ipv4_for_test(host, dev, ipv4_only) {
 	let h = lc(trim('' + (host || '')));
 	while (length(h) > 0 && substr(h, length(h) - 1) == '.')
 		h = substr(h, 0, length(h) - 1);
@@ -1592,26 +1602,43 @@ function resolve_real_ipv4_for_test(host, dev) {
 	if (index(h, ':') >= 0 || match(h, /^[a-z0-9._-]+$/) == null)
 		return '';
 
+	let use_v4 = (ipv4_only != null) ? !!ipv4_only : ((type(dev) == 'string' && dev != '') ? !dev_has_global_ipv6(dev) : false);
+	let v4_flag = use_v4 ? ' -4' : '';
+	let curl_bin = find_bin(['/usr/bin/curl', '/bin/curl', '/opt/bin/curl']);
+	let cf_url = 'https://1.1.1.1/dns-query?name=' + h + '&type=A';
+
+	// 1) Try DoH directly over the tunnel interface FIRST (bypasses router FakeIP & block_doh nftables)
+	if (curl_bin && type(dev) == 'string' && dev != '') {
+		let doh_cmd = sh_single_quote(curl_bin) + v4_flag + ' -fsS --connect-timeout 2 --max-time 3 --interface ' +
+			sh_single_quote(dev) + ' -H ' + sh_single_quote('accept: application/dns-json') + ' ' +
+			sh_single_quote(cf_url) + ' 2>/dev/null';
+		let jout = run_cmd(doh_cmd) || '';
+		let ip = parse_doh_json_ipv4(jout);
+		if (ip != '')
+			return ip;
+	}
+
+	// 2) Fast dig/nslookup fallback capped at 2s total
 	let dig_bin = find_bin(['/usr/bin/dig', '/bin/dig', '/opt/bin/dig']);
 	let nslookup_bin = find_bin(['/usr/bin/nslookup', '/bin/nslookup', '/opt/bin/nslookup']);
-
-	// Query external DNS directly over UDP/TCP 53 to bypass local 127.0.0.1 FakeIP DNS.
 	if (dig_bin || nslookup_bin) {
+		let dns_t0 = now_ms();
 		let servers = ['1.1.1.1', '8.8.8.8'];
 		for (let i = 0; i < length(servers); i++) {
+			if ((now_ms() - dns_t0) >= 2000)
+				break;
 			let dns = servers[i];
 			if (dig_bin) {
-				let dout = run_cmd(sh_single_quote(dig_bin) + ' +short +time=2 +tries=1 A ' + sh_single_quote(h) + ' @' + dns + ' 2>/dev/null') || '';
+				let dout = run_cmd(sh_single_quote(dig_bin) + ' +short +time=1 +tries=1 A ' + sh_single_quote(h) + ' @' + dns + ' 2>/dev/null') || '';
 				let dlines = split(dout, '\n');
 				for (let k = 0; k < length(dlines); k++) {
 					let cand = trim(dlines[k]);
 					if (is_valid_ipv4(cand) && !is_nonpublic_or_fake_ipv4(cand))
 						return cand;
 				}
-			}
-			if (nslookup_bin) {
+			} else if (nslookup_bin) {
 				let ncmd = '(' + sh_single_quote(nslookup_bin) + ' ' + sh_single_quote(h) + ' ' + dns +
-					' 2>/dev/null & p=$!; (sleep 3 && kill $p 2>/dev/null) </dev/null >/dev/null 2>&1 & w=$!; wait $p 2>/dev/null; kill $w 2>/dev/null)';
+					' 2>/dev/null & p=$!; (sleep 1 && kill $p 2>/dev/null) </dev/null >/dev/null 2>&1 & w=$!; wait $p 2>/dev/null; kill $w 2>/dev/null)';
 				let nout = run_cmd(ncmd) || '';
 				let ip = parse_nslookup_ipv4(nout);
 				if (ip != '')
@@ -1620,28 +1647,13 @@ function resolve_real_ipv4_for_test(host, dev) {
 		}
 	}
 
-	// Fallback to DoH JSON over IP literals when UDP/53 is intercepted/returning FakeIP.
-	let curl_bin = find_bin(['/usr/bin/curl', '/bin/curl', '/opt/bin/curl']);
-	if (curl_bin) {
-		let doh_cmds = [];
-		let cf_url = 'https://1.1.1.1/dns-query?name=' + h + '&type=A';
-		let gg_url = 'https://dns.google/resolve?name=' + h + '&type=A';
-		if (type(dev) == 'string' && dev != '') {
-			push(doh_cmds, sh_single_quote(curl_bin) + ' -fsS --connect-timeout 2 --max-time 3 --interface ' +
-				sh_single_quote(dev) + ' -H ' + sh_single_quote('accept: application/dns-json') + ' ' +
-				sh_single_quote(cf_url) + ' 2>/dev/null');
-		}
-		push(doh_cmds, sh_single_quote(curl_bin) + ' -fsS --connect-timeout 2 --max-time 3 -H ' +
-			sh_single_quote('accept: application/dns-json') + ' ' + sh_single_quote(cf_url) + ' 2>/dev/null');
-		push(doh_cmds, sh_single_quote(curl_bin) + ' -fsS --connect-timeout 2 --max-time 3 --resolve ' +
-			sh_single_quote('dns.google:443:8.8.8.8') + ' -H ' + sh_single_quote('accept: application/dns-json') + ' ' +
-			sh_single_quote(gg_url) + ' 2>/dev/null');
-		for (let i = 0; i < length(doh_cmds); i++) {
-			let jout = run_cmd(doh_cmds[i]) || '';
-			let ip = parse_doh_json_ipv4(jout);
-			if (ip != '')
-				return ip;
-		}
+	// 3) Fallback to direct DoH if no tunnel interface was specified
+	if (curl_bin && (type(dev) != 'string' || dev == '')) {
+		let jout = run_cmd(sh_single_quote(curl_bin) + ' -fsS --connect-timeout 2 --max-time 2 -H ' +
+			sh_single_quote('accept: application/dns-json') + ' ' + sh_single_quote(cf_url) + ' 2>/dev/null') || '';
+		let ip = parse_doh_json_ipv4(jout);
+		if (ip != '')
+			return ip;
 	}
 	return '';
 }
@@ -1675,131 +1687,213 @@ function format_vpn_curl_error(rc, http_code, stderr_raw) {
 }
 
 function vpn_test_interface(name, custom_url) {
-	let ifname = trim('' + (name || ''));
-	if (!is_valid_vpn_ifname(ifname, true))
-		return { ok: false, error: 'invalid_interface', message: 'Некорректное имя интерфейса' };
+	let ifname = '';
+	try {
+		ifname = trim('' + (name || ''));
+		if (!is_valid_vpn_ifname(ifname, true))
+			return { ok: false, error: 'invalid_interface', message: 'Некорректное имя интерфейса' };
 
-	let test_url = (type(custom_url) == 'string') ? trim(custom_url) : '';
-	if (test_url == '')
-		test_url = 'https://www.gstatic.com/generate_204';
-	if (match(test_url, /^https?:\/\/[^ \t\r\n]+$/) == null)
-		return { ok: false, error: 'invalid_url', message: 'Некорректный URL проверки' };
-	if (is_ssrf_blocked_url(test_url))
-		return { ok: false, error: 'ssrf_blocked', message: 'Локальные и приватные адреса запрещены для проверки' };
+		let test_url = (type(custom_url) == 'string') ? trim(custom_url) : '';
+		if (test_url == '')
+			test_url = 'https://www.gstatic.com/generate_204';
+		if (match(test_url, /^https?:\/\/[^ \t\r\n]+$/) == null)
+			return { ok: false, error: 'invalid_url', message: 'Некорректный URL проверки' };
+		if (is_ssrf_blocked_url(test_url))
+			return { ok: false, error: 'ssrf_blocked', message: 'Локальные и приватные адреса запрещены для проверки' };
 
-	let netifd = read_ubus_netifd_dump();
-	let ub = exists(netifd, ifname) ? netifd[ifname] : null;
-	let dev = '';
-	let is_up = false;
+		let netifd = read_ubus_netifd_dump();
+		let ub = exists(netifd, ifname) ? netifd[ifname] : null;
+		let dev = '';
+		let is_up = false;
 
-	if (ub) {
-		dev = trim('' + (ub.l3_device || ub.device || ifname));
-		is_up = (ub.up == true);
-	} else {
-		let cur = uci.cursor();
-		if (cur && cur.load('network')) {
-			let sec_proto = uci_get_safe(cur, 'network', ifname, 'proto');
-			if (sec_proto != null && !is_vpn_proto(sec_proto))
-				return { ok: false, error: 'not_vpn', message: 'Интерфейс ' + ifname + ' не является VPN' };
-			dev = trim('' + (uci_get_safe(cur, 'network', ifname, 'device') || ifname));
+		if (ub) {
+			dev = trim('' + (ub.l3_device || ub.device || ifname));
+			is_up = (ub.up == true);
 		} else {
-			dev = ifname;
+			let cur = uci.cursor();
+			if (cur && cur.load('network')) {
+				let sec_proto = uci_get_safe(cur, 'network', ifname, 'proto');
+				if (sec_proto != null && !is_vpn_proto(sec_proto))
+					return { ok: false, error: 'not_vpn', message: 'Интерфейс ' + ifname + ' не является VPN' };
+				dev = trim('' + (uci_get_safe(cur, 'network', ifname, 'device') || ifname));
+			} else {
+				dev = ifname;
+			}
+			if (is_kernel_vpn_dev(dev) && fs.stat('/sys/class/net/' + dev) != null)
+				is_up = true;
 		}
-		if (is_kernel_vpn_dev(dev) && fs.stat('/sys/class/net/' + dev) != null)
-			is_up = true;
-	}
 
-	if (!is_up || dev == '' || fs.stat('/sys/class/net/' + dev) == null) {
+		if (!is_up || dev == '' || fs.stat('/sys/class/net/' + dev) == null) {
+			return {
+				ok: true,
+				name: ifname,
+				reachable: false,
+				delay_ms: 0,
+				http_code: 0,
+				exit_ip: '',
+				country: '',
+				city: '',
+				asn_org: '',
+				error: 'Интерфейс ' + ifname + ' не активен (DOWN)'
+			};
+		}
+
+		let curl_bin = find_bin(['/usr/bin/curl', '/bin/curl', '/opt/bin/curl']);
+		if (!curl_bin)
+			return { ok: false, error: 'curl_missing', message: 'Утилита curl не установлена' };
+
+		let test_t0 = now_ms();
+		let ipv4_only = !dev_has_global_ipv6(dev);
+		let v4_flag = ipv4_only ? ' -4' : '';
+
+		let lat_hp = extract_http_url_host_port(test_url);
+		let lat_ip = (lat_hp.host != '' && !lat_hp.is_ipv6) ? resolve_real_ipv4_for_test(lat_hp.host, dev, ipv4_only) : '';
+		let lat_resolve_arg = (lat_ip != '' && !is_valid_ipv4(lat_hp.host))
+			? (' --resolve ' + sh_single_quote(lat_hp.host + ':' + lat_hp.port + ':' + lat_ip))
+			: '';
+
+		let lat_cmd = sh_single_quote(curl_bin) + v4_flag + ' --interface ' + sh_single_quote(dev) + lat_resolve_arg +
+			' -sS --connect-timeout 3 --max-time 5 -o /dev/null -w ' + sh_single_quote('\n__OBS_CURL__:%{http_code} %{time_total}\n') +
+			' ' + sh_single_quote(test_url) + ' 2>&1';
+		let t0 = now_ms();
+		let p_lat = fs.popen(lat_cmd, 'r');
+		let lat_raw = '';
+		let lat_rc = -1;
+		if (p_lat) {
+			lat_raw = p_lat.read('all') || '';
+			let rc_val = p_lat.close();
+			lat_rc = (rc_val == null) ? -1 : rc_val;
+		}
+		let wall_ms = now_ms() - t0;
+		if (wall_ms < 0) wall_ms = 0;
+
+		let reachable = false;
+		let delay_ms = 0;
+		let lat_err = '';
+		let http_code = 0;
+		let time_str = '';
+		let cm = match(lat_raw, /__OBS_CURL__:([0-9]+)[ \t]+([0-9]+(?:\.[0-9]+)?)/);
+		if (cm) {
+			http_code = int(cm[1]);
+			time_str = cm[2];
+		}
+		if (lat_rc == 0 && http_code >= 200 && http_code < 500) {
+			reachable = true;
+			if (time_str != '') {
+				let sec_parts = split(time_str, '.');
+				let whole = int(sec_parts[0]);
+				let frac_str = (length(sec_parts) > 1) ? substr(sec_parts[1] + '000', 0, 3) : '000';
+				delay_ms = (whole * 1000) + int(frac_str);
+			}
+			if (delay_ms <= 0 && wall_ms > 0)
+				delay_ms = wall_ms;
+		} else {
+			lat_err = format_vpn_curl_error(lat_rc, http_code, lat_raw);
+		}
+
+		let exit_ip = '';
+		let country = '';
+		let city = '';
+		let asn_org = '';
+
+		// 1) Fast zero-DNS exit IP & country via Cloudflare trace
+		let trace_t0 = now_ms();
+		let trace_cmd = sh_single_quote(curl_bin) + v4_flag + ' --interface ' + sh_single_quote(dev) +
+			' -fsS --connect-timeout 2 --max-time 4 ' + sh_single_quote('https://1.1.1.1/cdn-cgi/trace') + ' 2>/dev/null';
+		let trace_raw = run_cmd(trace_cmd) || '';
+		let trace_wall_ms = now_ms() - trace_t0;
+		if (trace_wall_ms < 0) trace_wall_ms = 0;
+		if (trace_raw != '') {
+			let tlines = split(trace_raw, '\n');
+			for (let i = 0; i < length(tlines); i++) {
+				let tl = trim(tlines[i]);
+				if (substr(tl, 0, 3) == 'ip=') {
+					let tip = trim(substr(tl, 3));
+					if (is_valid_ip(tip))
+						exit_ip = tip;
+				} else if (substr(tl, 0, 4) == 'loc=') {
+					let tloc = trim(substr(tl, 4));
+					if (tloc != '' && tloc != 'XX')
+						country = tloc;
+				}
+			}
+			if (exit_ip != '') {
+				if (!reachable) {
+					reachable = true;
+					lat_err = '';
+				}
+				if (delay_ms <= 0 && trace_wall_ms > 0)
+					delay_ms = trace_wall_ms;
+			}
+		}
+
+		// 2) Enrich city/asn_org (or recover exit_ip if trace failed) within tight time budget
+		if ((reachable || exit_ip != '' || (now_ms() - test_t0) < 6000)) {
+			let geo_endpoints = [
+				{ host: 'ipwho.is', url: 'https://ipwho.is/' },
+				{ host: 'ifconfig.co', url: 'https://ifconfig.co/json' }
+			];
+			for (let gi = 0; gi < length(geo_endpoints); gi++) {
+				if ((now_ms() - test_t0) >= 9500)
+					break;
+				let ep = geo_endpoints[gi];
+				let geo_ip = resolve_real_ipv4_for_test(ep.host, dev, ipv4_only);
+				let geo_resolve_arg = (geo_ip != '')
+					? (' --resolve ' + sh_single_quote(ep.host + ':443:' + geo_ip))
+					: '';
+				let geo_cmd = sh_single_quote(curl_bin) + v4_flag + ' --interface ' + sh_single_quote(dev) + geo_resolve_arg +
+					' -fsS --connect-timeout 2 --max-time 3 ' + sh_single_quote(ep.url) + ' 2>/dev/null';
+				let geo_raw = run_cmd(geo_cmd) || '';
+				let geo = parse_json_relaxed(geo_raw);
+				if (type(geo) == 'object' && geo.success != false) {
+					let g_ip = trim('' + (geo.ip || ''));
+					if (exit_ip == '' && is_valid_ip(g_ip))
+						exit_ip = g_ip;
+					let g_cc = trim('' + (geo.country_code || geo.country_iso || geo.country || ''));
+					if (country == '' && g_cc != '')
+						country = g_cc;
+					let g_city = trim('' + (geo.city || ''));
+					if (city == '' && g_city != '')
+						city = g_city;
+					let g_asn = '';
+					if (type(geo.connection) == 'object')
+						g_asn = trim('' + (geo.connection.org || geo.connection.isp || ''));
+					if (g_asn == '')
+						g_asn = trim('' + (geo.asn_org || geo.asn || ''));
+					if (asn_org == '' && g_asn != '')
+						asn_org = g_asn;
+					if (!reachable && exit_ip != '') {
+						reachable = true;
+						lat_err = '';
+					}
+					if (city != '' || asn_org != '')
+						break;
+				}
+			}
+		}
+
 		return {
 			ok: true,
+			name: ifname,
+			reachable: reachable,
+			delay_ms: delay_ms,
+			http_code: http_code,
+			exit_ip: exit_ip,
+			country: country,
+			city: city,
+			asn_org: asn_org,
+			error: reachable ? '' : lat_err
+		};
+	} catch (e) {
+		return {
+			ok: false,
 			name: ifname,
 			reachable: false,
 			delay_ms: 0,
 			exit_ip: '',
-			country: '',
-			city: '',
-			asn_org: '',
-			error: 'Интерфейс ' + ifname + ' не активен (DOWN)'
+			error: 'Ошибка теста: ' + e
 		};
 	}
-
-	let curl_bin = find_bin(['/usr/bin/curl', '/bin/curl', '/opt/bin/curl']);
-	if (!curl_bin)
-		return { ok: false, error: 'curl_missing', message: 'Утилита curl не установлена' };
-
-	let lat_hp = extract_http_url_host_port(test_url);
-	let lat_ip = (lat_hp.host != '' && !lat_hp.is_ipv6) ? resolve_real_ipv4_for_test(lat_hp.host, dev) : '';
-	let lat_resolve_arg = (lat_ip != '' && !is_valid_ipv4(lat_hp.host))
-		? (' --resolve ' + sh_single_quote(lat_hp.host + ':' + lat_hp.port + ':' + lat_ip))
-		: '';
-
-	let lat_cmd = sh_single_quote(curl_bin) + ' --interface ' + sh_single_quote(dev) + lat_resolve_arg +
-		' -sS --connect-timeout 4 --max-time 7 -o /dev/null -w ' + sh_single_quote('\n__OBS_CURL__:%{http_code} %{time_total}\n') +
-		' ' + sh_single_quote(test_url) + ' 2>&1';
-	let p_lat = fs.popen(lat_cmd, 'r');
-	let lat_raw = '';
-	let lat_rc = -1;
-	if (p_lat) {
-		lat_raw = p_lat.read('all') || '';
-		let rc_val = p_lat.close();
-		lat_rc = (rc_val == null) ? -1 : rc_val;
-	}
-	let reachable = false;
-	let delay_ms = 0;
-	let lat_err = '';
-	let http_code = 0;
-	let time_str = '';
-	let cm = match(lat_raw, /__OBS_CURL__:([0-9]+)[ \t]+([0-9]+(?:\.[0-9]+)?)/);
-	if (cm) {
-		http_code = int(cm[1]);
-		time_str = cm[2];
-	}
-	if (lat_rc == 0 && http_code >= 200 && http_code < 500) {
-		reachable = true;
-		if (time_str != '') {
-			let sec_parts = split(time_str, '.');
-			let whole = int(sec_parts[0]);
-			let frac_str = (length(sec_parts) > 1) ? substr(sec_parts[1] + '000', 0, 3) : '000';
-			delay_ms = (whole * 1000) + int(frac_str);
-		}
-	} else {
-		lat_err = format_vpn_curl_error(lat_rc, http_code, lat_raw);
-	}
-
-	let exit_ip = '';
-	let country = '';
-	let city = '';
-	let asn_org = '';
-	let geo_ip = resolve_real_ipv4_for_test('ifconfig.co', dev);
-	let geo_resolve_arg = (geo_ip != '')
-		? (' --resolve ' + sh_single_quote('ifconfig.co:443:' + geo_ip))
-		: '';
-	let geo_cmd = sh_single_quote(curl_bin) + ' --interface ' + sh_single_quote(dev) + geo_resolve_arg +
-		' -sS --connect-timeout 4 --max-time 7 ' + sh_single_quote('https://ifconfig.co/json') + ' 2>/dev/null';
-	let geo_raw = run_cmd(geo_cmd) || '';
-	let geo = parse_json_relaxed(geo_raw);
-	if (type(geo) == 'object') {
-		exit_ip = trim('' + (geo.ip || ''));
-		country = trim('' + (geo.country_iso || geo.country || ''));
-		city = trim('' + (geo.city || ''));
-		asn_org = trim('' + (geo.asn_org || geo.asn || ''));
-		if (!reachable && exit_ip != '') {
-			reachable = true;
-			lat_err = '';
-		}
-	}
-
-	return {
-		ok: true,
-		name: ifname,
-		reachable: reachable,
-		delay_ms: delay_ms,
-		exit_ip: exit_ip,
-		country: country,
-		city: city,
-		asn_org: asn_org,
-		error: reachable ? '' : lat_err
-	};
 }
 
 function warpscout_status() {

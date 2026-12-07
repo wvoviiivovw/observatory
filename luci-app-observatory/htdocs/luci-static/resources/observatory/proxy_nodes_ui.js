@@ -871,6 +871,176 @@ var SINGBOX_TEMPLATES = [
 	}
 ];
 
+var MIHOMO_YAML_TEMPLATES = [
+	{
+		id: 'vless_reality',
+		label: 'VLESS Reality',
+		yaml: [
+			'proxies:',
+			'  - name: "VLESS Reality"',
+			'    type: vless',
+			'    server: vless.example.com',
+			'    port: 443',
+			'    uuid: 00000000-0000-0000-0000-000000000000',
+			'    network: tcp',
+			'    tls: true',
+			'    udp: true',
+			'    flow: xtls-rprx-vision',
+			'    servername: www.google.com',
+			'    client-fingerprint: chrome',
+			'    reality-opts:',
+			'      public-key: <REALITY_PUBLIC_KEY>',
+			'      short-id: "01ab"'
+		].join('\n')
+	},
+	{
+		id: 'hysteria2',
+		label: 'Hysteria2',
+		yaml: [
+			'proxies:',
+			'  - name: "Hysteria2"',
+			'    type: hysteria2',
+			'    server: hy2.example.com',
+			'    port: 443',
+			'    password: change-me-password',
+			'    up: "50 Mbps"',
+			'    down: "200 Mbps"',
+			'    sni: hy2.example.com',
+			'    alpn:',
+			'      - h3',
+			'    skip-cert-verify: false'
+		].join('\n')
+	},
+	{
+		id: 'wireguard_awg',
+		label: 'WireGuard / AmneziaWG',
+		yaml: [
+			'name: "AWG WARP"',
+			'type: wireguard',
+			'private-key: <WG_PRIVATE_KEY>',
+			'ip: 172.16.0.2',
+			'ipv6: 2606:4700:110::2',
+			'mtu: 1280',
+			'udp: true',
+			'peers:',
+			'  - server: 162.159.192.1',
+			'    port: 2408',
+			'    public-key: <PEER_PUBLIC_KEY>',
+			'    allowed-ips: ["0.0.0.0/0", "::/0"]',
+			'    persistent-keepalive: 25',
+			'amnezia-wg-option:',
+			'  jc: 4',
+			'  jmin: 40',
+			'  jmax: 70',
+			'  s1: 0',
+			'  s2: 0',
+			'  h1: 1',
+			'  h2: 2',
+			'  h3: 3',
+			'  h4: 4'
+		].join('\n')
+	},
+	{
+		id: 'masque',
+		label: 'MASQUE (WARP)',
+		yaml: [
+			'name: "MASQUE H3 WARP"',
+			'type: masque',
+			'server: 162.159.198.1',
+			'port: 443',
+			'sni: consumer-masque.cloudflareclient.com',
+			'private-key: <ECDSA_P256_PRIVATE_KEY_BASE64>',
+			'public-key: <SERVER_PUBLIC_KEY_BASE64>',
+			'ip: 172.16.0.2',
+			'ipv6: 2606:4700:110::2',
+			'mtu: 1280',
+			'udp: true'
+		].join('\n')
+	},
+	{
+		id: 'trojan',
+		label: 'Trojan (WS)',
+		yaml: [
+			'proxies:',
+			'  - name: "Trojan WS"',
+			'    type: trojan',
+			'    server: trojan.example.com',
+			'    port: 443',
+			'    password: change-me-password',
+			'    sni: trojan.example.com',
+			'    udp: true',
+			'    network: ws',
+			'    ws-opts:',
+			'      path: /ws',
+			'      headers:',
+			'        Host: trojan.example.com'
+		].join('\n')
+	},
+	{
+		id: 'ss',
+		label: 'Shadowsocks',
+		yaml: [
+			'proxies:',
+			'  - name: "Shadowsocks"',
+			'    type: ss',
+			'    server: ss.example.com',
+			'    port: 8388',
+			'    cipher: 2022-blake3-aes-128-gcm',
+			'    password: <BASE64_KEY>',
+			'    udp: true'
+		].join('\n')
+	},
+	{
+		id: 'anytls',
+		label: 'AnyTLS',
+		yaml: [
+			'proxies:',
+			'  - name: "AnyTLS"',
+			'    type: anytls',
+			'    server: anytls.example.com',
+			'    port: 443',
+			'    password: change-me-password',
+			'    sni: anytls.example.com',
+			'    client-fingerprint: chrome',
+			'    idle-session-check-interval: 30',
+			'    idle-session-timeout: 30',
+			'    min-idle-session: 0',
+			'    udp: true'
+		].join('\n')
+	},
+	{
+		id: 'tuic',
+		label: 'TUIC',
+		yaml: [
+			'proxies:',
+			'  - name: "TUIC"',
+			'    type: tuic',
+			'    server: tuic.example.com',
+			'    port: 443',
+			'    uuid: 00000000-0000-0000-0000-000000000000',
+			'    password: change-me-password',
+			'    congestion-controller: bbr',
+			'    udp-relay-mode: native',
+			'    sni: tuic.example.com',
+			'    alpn: ["h3"]'
+		].join('\n')
+	},
+	{
+		id: 'socks5',
+		label: 'SOCKS5',
+		yaml: [
+			'proxies:',
+			'  - name: "SOCKS5"',
+			'    type: socks5',
+			'    server: proxy.example.com',
+			'    port: 1080',
+			'    username: user',
+			'    password: change-me-password',
+			'    udp: true'
+		].join('\n')
+	}
+];
+
 var MANUAL_PROTOCOLS = [
 	{ value: 'vless', label: 'VLESS' },
 	{ value: 'vmess', label: 'VMess' },
@@ -1235,6 +1405,7 @@ function openOutboundEditor(ctx, helpers, editOb) {
 		type: initProto,
 		raw_uri: ob.raw_uri || '',
 		raw_json: hasRawJson ? formatRawJsonText(ob.raw_json) : '',
+		raw_yaml: '',
 		server: initServer,
 		port: initPort,
 		bind_interface: ob.bind_interface || (jsonObj && jsonObj.bind_interface) || (initProto === 'interface' ? (ob.server || '') : ''),
@@ -1253,6 +1424,9 @@ function openOutboundEditor(ctx, helpers, editOb) {
 	var parseTimer = null;
 	var parseSeq = 0;
 	var lastParsedUriOutbound = null;
+	var yamlParseTimer = null;
+	var yamlParseSeq = 0;
+	var lastParsedYamlRes = null;
 	var saving = false;
 	var saveBtn = E('button', { 'type': 'button', 'class': 'xui-btn primary' }, editing ? 'Сохранить' : 'Добавить');
 	var modal = openModal({
@@ -1262,7 +1436,10 @@ function openOutboundEditor(ctx, helpers, editOb) {
 			E('button', { 'type': 'button', 'class': 'xui-btn ghost', 'click': function() { if (!saving) modal.close(); } }, 'Отмена'),
 			saveBtn
 		],
-		onClose: function() { if (parseTimer) clearTimeout(parseTimer); }
+		onClose: function() {
+			if (parseTimer) clearTimeout(parseTimer);
+			if (yamlParseTimer) clearTimeout(yamlParseTimer);
+		}
 	});
 
 	function setSaving(value) {
@@ -1584,6 +1761,155 @@ function openOutboundEditor(ctx, helpers, editOb) {
 			formRow('Состояние', makeSwitchBtn({ checked: draft.enabled, onChange: function(next) { draft.enabled = next; } }))
 		]));
 		syncStatusAndCompat();
+	}
+
+	function renderYamlMode(host) {
+		var tplSel = E('select', { 'class': 'xui-select obs-inp' }, MIHOMO_YAML_TEMPLATES.map(function(tpl) {
+			return E('option', { 'value': tpl.id }, tpl.label);
+		}));
+		var nameIn = E('input', { 'type': 'text', 'class': 'xui-input obs-inp', 'value': draft.name, 'placeholder': 'Опционально — синхронизируется с name в YAML' });
+		nameIn.addEventListener('input', function() { draft.name = nameIn.value; });
+		var yamlArea = E('textarea', {
+			'class': 'obs-inp obs-px-textarea obs-mono',
+			'style': 'width:100%;box-sizing:border-box;',
+			'rows': '13',
+			'spellcheck': 'false',
+			'placeholder': 'proxies:\n  - name: "My Node"\n    type: vless\n    server: example.com\n    port: 443\n    uuid: 00000000-0000-0000-0000-000000000000\n    tls: true'
+		}, draft.raw_yaml);
+		var statusHost = E('div', {});
+		var compatHost = E('div', {});
+		var previewHost = E('div', {});
+
+		function parseYamlPreview() {
+			var txt = String(yamlArea.value || '').trim();
+			draft.raw_yaml = yamlArea.value;
+			var seq = ++yamlParseSeq;
+			statusHost.innerHTML = '';
+			compatHost.innerHTML = '';
+			previewHost.innerHTML = '';
+			if (!txt) {
+				lastParsedYamlRes = null;
+				statusHost.appendChild(E('div', { 'class': 'xui-alert info' }, 'Вставьте Mihomo / Clash YAML (блок proxies: или отдельный узел) или выберите готовый шаблон выше.'));
+				return;
+			}
+			statusHost.appendChild(E('div', { 'class': 'xui-alert info' }, 'Разбор YAML…'));
+			truba_api.parseUri(txt).then(function(res) {
+				if (seq !== yamlParseSeq) return;
+				statusHost.innerHTML = '';
+				compatHost.innerHTML = '';
+				previewHost.innerHTML = '';
+				if (!res || res.ok !== true || !res.outbound) {
+					lastParsedYamlRes = null;
+					statusHost.appendChild(E('div', { 'class': 'xui-alert err' }, (res && res.error) || 'Не удалось разобрать Mihomo YAML'));
+					return;
+				}
+				lastParsedYamlRes = res;
+				var parsed = res.outbound;
+				var list = Array.isArray(res.outbounds) && res.outbounds.length ? res.outbounds : [parsed];
+				var count = (res.meta && Number(res.meta.count)) || list.length;
+				var pType = String(res.type || parsed.type || '').toLowerCase();
+				var pm = protocolBadgeMeta(pType);
+				var srv = parsed.server || (Array.isArray(parsed.peers) && parsed.peers[0] && (parsed.peers[0].address || parsed.peers[0].server)) || '';
+				var prt = parsed.server_port || parsed.port || (Array.isArray(parsed.peers) && parsed.peers[0] && parsed.peers[0].port) || '';
+				var epText = srv ? (String(srv) + (prt ? ':' + prt : '')) : 'без адреса';
+				if (!String(nameIn.value || '').trim() && count === 1 && (res.name || parsed.tag)) {
+					draft.name = String(res.name || parsed.tag);
+					nameIn.value = draft.name;
+				}
+				statusHost.appendChild(E('div', { 'class': 'xui-alert info', 'style': 'justify-content:space-between;flex-wrap:wrap;gap:8px;' }, [
+					E('div', { 'style': 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' }, [
+						E('span', { 'class': 'xui-tag ' + pm.cls }, pm.label),
+						E('span', { 'class': 'obs-mono' }, epText),
+						count > 1 ? E('span', { 'class': 'xui-tag net' }, count + ' узлов') : null,
+						(count === 1 && parsed.tag) ? E('span', { 'class': 'xui-tag muted' }, 'tag: ' + String(parsed.tag)) : null
+					].filter(Boolean)),
+					E('span', { 'class': 'xui-tag direct' }, count > 1 ? 'Импорт всех узлов (' + count + ')' : 'YAML распознан')
+				]));
+				var compatEl = buildEngineCompatAlert(ctx, pType, parsed);
+				if (compatEl) compatHost.appendChild(compatEl);
+				var previewJson = count > 1 ? list : parsed;
+				previewHost.appendChild(E('div', { 'class': 'xui-card' }, [
+					E('div', { 'class': 'xui-card-head' }, [
+						E('strong', {}, count > 1 ? ('Предпросмотр sing-box JSON (' + count + ' узлов)') : ('Предпросмотр sing-box JSON: ' + (res.name || parsed.tag || pm.label))),
+						E('span', { 'class': 'xui-tag ' + pm.cls }, pm.label)
+					]),
+					E('div', { 'class': 'xui-card-body' }, [
+						E('pre', { 'class': 'obs-mono obs-px-code-block', 'style': 'max-height:230px;overflow:auto;margin:0;' }, JSON.stringify(previewJson, null, 2))
+					])
+				]));
+			}).catch(function(err) {
+				if (seq !== yamlParseSeq) return;
+				lastParsedYamlRes = null;
+				statusHost.innerHTML = '';
+				statusHost.appendChild(E('div', { 'class': 'xui-alert err' }, err ? err.message : 'Ошибка разбора YAML'));
+			});
+		}
+
+		yamlArea.addEventListener('input', function() {
+			draft.raw_yaml = yamlArea.value;
+			lastParsedYamlRes = null;
+			if (yamlParseTimer) clearTimeout(yamlParseTimer);
+			yamlParseTimer = setTimeout(parseYamlPreview, 350);
+		});
+
+		var applyTplBtn = E('button', {
+			'type': 'button',
+			'class': 'xui-btn',
+			'click': function() {
+				var tpl = MIHOMO_YAML_TEMPLATES.filter(function(item) { return item.id === tplSel.value; })[0];
+				if (!tpl) return;
+				yamlArea.value = tpl.yaml;
+				draft.raw_yaml = tpl.yaml;
+				lastParsedYamlRes = null;
+				if (yamlParseTimer) clearTimeout(yamlParseTimer);
+				parseYamlPreview();
+			}
+		}, 'Применить шаблон');
+
+		var toJsonBtn = E('button', {
+			'type': 'button',
+			'class': 'xui-btn',
+			'title': 'Конвертировать Mihomo YAML в редактируемый sing-box JSON',
+			'click': function() {
+				var value = String(yamlArea.value || '').trim();
+				if (!value) {
+					ui.addNotification(null, E('p', 'Вставьте YAML-конфигурацию или примените шаблон'), 'warning');
+					return;
+				}
+				if (lastParsedYamlRes && lastParsedYamlRes.outbound) {
+					switchToJsonWithObj(lastParsedYamlRes.outbound);
+					return;
+				}
+				toJsonBtn.disabled = true;
+				truba_api.parseUri(value).then(function(res) {
+					toJsonBtn.disabled = false;
+					if (!res || res.ok !== true || !res.outbound)
+						throw new Error((res && res.error) || 'Не удалось конвертировать YAML');
+					if (!String(draft.name || '').trim() && res.name) draft.name = res.name;
+					switchToJsonWithObj(res.outbound);
+				}).catch(function(err) {
+					toJsonBtn.disabled = false;
+					ui.addNotification(null, E('p', 'Ошибка конвертации YAML в JSON: ' + (err ? err.message : '')), 'warning');
+				});
+			}
+		}, 'Открыть в JSON-редакторе');
+
+		host.appendChild(E('div', { 'class': 'xui-form' }, [
+			formRow('Шаблон', E('div', { 'class': 'xui-toolbar-left', 'style': 'width:100%;flex-wrap:wrap;gap:8px;' }, [
+				E('div', { 'style': 'flex:1 1 220px;min-width:0;' }, tplSel),
+				applyTplBtn,
+				toJsonBtn
+			]), 'Готовые примеры Mihomo YAML (VLESS Reality, Hysteria2, AWG, MASQUE и др.).'),
+			formRow('YAML (Mihomo)', yamlArea),
+			statusHost,
+			compatHost,
+			previewHost,
+			formRow('Название', nameIn, 'Для одиночного узла переопределяет имя; при импорте нескольких узлов берутся имена из YAML.'),
+			formRow('Detour', buildDetourSelect(cfg, draft, draft.id), 'Необязательная цепочка через другой исходящий.'),
+			formRow('Bind Interface', buildBindInterfaceSelect(cfg, draft), 'Необязательная привязка исходящих соединений к интерфейсу.'),
+			formRow('Состояние', makeSwitchBtn({ checked: draft.enabled, onChange: function(next) { draft.enabled = next; } }))
+		]));
+		parseYamlPreview();
 	}
 
 	function renderManualMode(host) {
@@ -1953,6 +2279,7 @@ function openOutboundEditor(ctx, helpers, editOb) {
 		var modes = [
 			{ id: 'uri', label: 'Ссылка / URI' },
 			{ id: 'json', label: 'JSON (sing-box)' },
+			{ id: 'yaml', label: 'YAML (Mihomo)' },
 			{ id: 'interface', label: 'Интерфейс' },
 			{ id: 'manual', label: 'Вручную' },
 			{ id: 'group', label: 'Балансировщик / Группа' }
@@ -1968,6 +2295,7 @@ function openOutboundEditor(ctx, helpers, editOb) {
 		var host = E('div', {});
 		modal.body.appendChild(host);
 		if (mode === 'json') renderJsonMode(host);
+		else if (mode === 'yaml') renderYamlMode(host);
 		else if (mode === 'interface') renderInterfaceMode(host);
 		else if (mode === 'manual') renderManualMode(host);
 		else if (mode === 'group') renderGroupMode(host);
@@ -1976,6 +2304,85 @@ function openOutboundEditor(ctx, helpers, editOb) {
 
 	saveBtn.addEventListener('click', function() {
 		if (saving) return;
+		if (mode === 'yaml') {
+			var rawYamlTxt = String(draft.raw_yaml || '').trim();
+			if (!rawYamlTxt) {
+				ui.addNotification(null, E('p', 'Вставьте Mihomo YAML или примените шаблон'), 'warning');
+				return;
+			}
+			setSaving(true);
+			truba_api.parseUri(rawYamlTxt).then(function(res) {
+				if (!res || res.ok !== true || !res.outbound)
+					throw new Error((res && res.error) || 'Не удалось разобрать Mihomo YAML');
+				var list = (Array.isArray(res.outbounds) && res.outbounds.length) ? res.outbounds : [res.outbound];
+				if (list.length > 1) {
+					var importItems = list.map(function(item, idx) {
+						var copy = Object.assign({}, item);
+						var itemName = String(copy.tag || '').trim() || (String(copy.type || 'node') + '_' + (idx + 1));
+						copy.tag = itemName;
+						var itemDetour = String(draft.detour || copy.detour || '').trim();
+						if (itemDetour) copy.detour = itemDetour;
+						var itemBind = String(draft.bind_interface || copy.bind_interface || '').trim();
+						if (itemBind) copy.bind_interface = itemBind;
+						var itemSrv = String(copy.server || copy.address ||
+							(Array.isArray(copy.peers) && copy.peers[0] && (copy.peers[0].address || copy.peers[0].server)) || '').trim();
+						var itemPort = copy.server_port || copy.port ||
+							(Array.isArray(copy.peers) && copy.peers[0] && copy.peers[0].port) || '';
+						var rawT = String(copy.type || '').toLowerCase();
+						var normT = rawT === 'shadowsocks' ? 'ss' : ((rawT === 'wireguard' && copy.amnezia) ? 'amneziawg' : rawT);
+						return {
+							name: itemName,
+							enabled: draft.enabled ? '1' : '0',
+							type: normT || 'vless',
+							raw_uri: '',
+							raw_json: JSON.stringify(copy),
+							server: itemSrv,
+							port: itemPort ? Number(itemPort) : null,
+							bind_interface: itemBind,
+							detour: itemDetour
+						};
+					});
+					return truba_api.importOutbounds({ schema: 'truba_proxy_outbounds', outbounds: importItems }).then(function(impRes) {
+						if (!impRes || impRes.ok !== true)
+							throw new Error((impRes && (impRes.error || (Array.isArray(impRes.errors) ? impRes.errors.join('; ') : ''))) || 'Ошибка импорта YAML-узлов');
+						var errs = Array.isArray(impRes.errors) ? impRes.errors : [];
+						ui.addNotification(null, E('p', 'Импортировано узлов из YAML: ' + (impRes.imported || importItems.length) + (errs.length ? '; ошибок: ' + errs.length : '')), errs.length ? 'warning' : 'info');
+						setSaving(false);
+						modal.close();
+						return refreshAfterSave(helpers);
+					});
+				}
+				var compiledObj = Object.assign({}, list[0]);
+				var yTypeRaw = String(compiledObj.type || '').trim().toLowerCase();
+				var yType = String(res.type || (yTypeRaw === 'shadowsocks' ? 'ss' : ((yTypeRaw === 'wireguard' && compiledObj.amnezia) ? 'amneziawg' : yTypeRaw))).toLowerCase();
+				var yName = String(draft.name || '').trim() || String(res.name || compiledObj.tag || '').trim() || yType;
+				compiledObj.tag = yName;
+				var yDetour = String(draft.detour || compiledObj.detour || '').trim();
+				if (yDetour) compiledObj.detour = yDetour;
+				else delete compiledObj.detour;
+				var yBind = String(draft.bind_interface || compiledObj.bind_interface || '').trim();
+				if (yBind) compiledObj.bind_interface = yBind;
+				else delete compiledObj.bind_interface;
+				var yServer = String(compiledObj.server || compiledObj.address ||
+					(Array.isArray(compiledObj.peers) && compiledObj.peers[0] && (compiledObj.peers[0].address || compiledObj.peers[0].server)) || '').trim();
+				var yPort = compiledObj.server_port || compiledObj.port ||
+					(Array.isArray(compiledObj.peers) && compiledObj.peers[0] && compiledObj.peers[0].port) || '';
+				persist(Object.assign(basePayload(), {
+					name: yName,
+					type: yType,
+					server: yServer,
+					port: yPort ? String(yPort) : '',
+					bind_interface: yBind,
+					detour: yDetour,
+					raw_uri: '',
+					raw_json: JSON.stringify(compiledObj)
+				}));
+			}).catch(function(err) {
+				setSaving(false);
+				ui.addNotification(null, E('p', 'Ошибка разбора YAML: ' + (err ? err.message : '')), 'danger');
+			});
+			return;
+		}
 		if (mode === 'json') {
 			var rawJsonTxt = String(draft.raw_json || '').trim();
 			if (!rawJsonTxt) {

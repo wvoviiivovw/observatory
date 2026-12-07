@@ -150,7 +150,8 @@ bool is_mutating_rpc_method(std::string_view m) {
 }
 
 // Native UDP DNS A-record probe (zero external processes, strict numeric IP)
-double probe_dns_udp(const std::string& server_ip, uint16_t port, const std::string& domain, int timeout_ms) {
+double probe_dns_udp(const std::string& server_ip, uint16_t port, const std::string& domain,
+                     int timeout_ms, bool allow_nxdomain = false) {
     struct in_addr in4{};
     struct in6_addr in6{};
     int af = AF_INET;
@@ -222,7 +223,8 @@ double probe_dns_udp(const std::string& server_ip, uint16_t port, const std::str
     if (recvd < 12) return -1.0;
     if (resp[0] != pkt[0] || resp[1] != pkt[1]) return -1.0;
     if ((resp[2] & 0x80) == 0) return -1.0;
-    if ((resp[3] & 0x0F) != 0) return -1.0;
+    uint8_t rcode = static_cast<uint8_t>(resp[3] & 0x0F);
+    if (rcode != 0 && !(allow_nxdomain && rcode == 3)) return -1.0;
     return static_cast<double>(t1 - t0) / 1000.0;
 }
 
@@ -351,14 +353,113 @@ void log_auth_reject(std::string_view sid, std::string_view func, std::string_vi
                  static_cast<int>(reason.size()), reason.data());
 }
 
-std::string strip_port_from_upstream(std::string_view up) {
-    size_t hash = up.find('#');
-    if (hash != std::string_view::npos) up = up.substr(0, hash);
-    size_t colon = up.find(':');
-    if (colon != std::string_view::npos && up.find(':', colon + 1) == std::string_view::npos) {
-        up = up.substr(0, colon);
+bool parse_upstream_host_port(std::string_view up, std::string& ip_out, uint16_t& port_out) {
+    ip_out.clear();
+    port_out = 53;
+    up = trim_sv(up);
+    if (up.empty()) return false;
+
+    std::string_view host_sv = up;
+    std::string_view port_sv;
+    if (size_t hash = up.find('#'); hash != std::string_view::npos) {
+        host_sv = trim_sv(up.substr(0, hash));
+        port_sv = trim_sv(up.substr(hash + 1));
+    } else if (up.front() == '[') {
+        size_t rb = up.find(']');
+        if (rb != std::string_view::npos) {
+            host_sv = trim_sv(up.substr(1, rb - 1));
+            if (rb + 1 < up.size() && up[rb + 1] == ':') {
+                port_sv = trim_sv(up.substr(rb + 2));
+            }
+        }
+    } else if (size_t colon = up.find(':'); colon != std::string_view::npos &&
+                                          up.find(':', colon + 1) == std::string_view::npos) {
+        host_sv = trim_sv(up.substr(0, colon));
+        port_sv = trim_sv(up.substr(colon + 1));
     }
-    return std::string(trim_sv(up));
+
+    if (host_sv.size() >= 2 && host_sv.front() == '[' && host_sv.back() == ']') {
+        host_sv = host_sv.substr(1, host_sv.size() - 2);
+    }
+    if (!is_valid_ip(host_sv)) return false;
+    if (!port_sv.empty()) {
+        if (auto p = parse_u64(port_sv); p && *p >= 1 && *p <= 65535) {
+            port_out = static_cast<uint16_t>(*p);
+        }
+    }
+    ip_out = std::string(host_sv);
+    return true;
+}
+
+std::string extract_first_ext_ipv4(std::string_view text) {
+    for (size_t i = 0; i < text.size(); ++i) {
+        if (text[i] < '0' || text[i] > '9') continue;
+        size_t j = i;
+        int dots = 0;
+        while (j < text.size() && ((text[j] >= '0' && text[j] <= '9') || text[j] == '.')) {
+            if (text[j] == '.') ++dots;
+            ++j;
+        }
+        if (dots == 3) {
+            std::string_view cand = text.substr(i, j - i);
+            if (is_valid_ipv4(cand) && cand.rfind("127.", 0) != 0 && cand != "0.0.0.0") {
+                return std::string(cand);
+            }
+        }
+        i = j;
+    }
+    return {};
+}
+
+std::string find_external_dns_ip_for_probe() {
+    if (auto uci_txt = read_file_to_string("/etc/config/truba_proxy", 65536)) {
+        std::string srv_ip, rem_ip, boot_ip;
+        size_t pos = 0;
+        while (pos < uci_txt->size()) {
+            size_t nl = uci_txt->find('\n', pos);
+            if (nl == std::string::npos) nl = uci_txt->size();
+            std::string_view line = trim_sv(strip_uci_comment(std::string_view(*uci_txt).substr(pos, nl - pos)));
+            pos = (nl < uci_txt->size()) ? (nl + 1) : nl;
+            if (line.empty()) continue;
+            if ((line.starts_with("option ") || line.starts_with("option\t") ||
+                 line.starts_with("list ") || line.starts_with("list\t"))) {
+                size_t sp1 = line.find_first_of(" \t");
+                if (sp1 == std::string_view::npos) continue;
+                std::string_view rest = trim_sv(line.substr(sp1 + 1));
+                size_t sp2 = rest.find_first_of(" \t");
+                if (sp2 == std::string_view::npos) continue;
+                std::string_view key = unquote_sv(trim_sv(rest.substr(0, sp2)));
+                std::string_view val = trim_sv(rest.substr(sp2 + 1));
+                if (key == "dns_servers" && srv_ip.empty()) {
+                    srv_ip = extract_first_ext_ipv4(val);
+                } else if (key == "remote_dns" && rem_ip.empty()) {
+                    rem_ip = extract_first_ext_ipv4(val);
+                } else if (key == "bootstrap_dns" && boot_ip.empty()) {
+                    boot_ip = extract_first_ext_ipv4(val);
+                }
+            }
+        }
+        if (!srv_ip.empty()) return srv_ip;
+        if (!rem_ip.empty()) return rem_ip;
+        if (!boot_ip.empty()) return boot_ip;
+    }
+
+    for (const char* rf : {"/tmp/resolv.conf.d/resolv.conf.auto", "/tmp/resolv.conf.auto", "/etc/resolv.conf"}) {
+        if (auto rtxt = read_file_to_string(rf, 16384)) {
+            size_t pos = 0;
+            while (pos < rtxt->size()) {
+                size_t nl = rtxt->find('\n', pos);
+                if (nl == std::string::npos) nl = rtxt->size();
+                std::string_view line = trim_sv(std::string_view(*rtxt).substr(pos, nl - pos));
+                pos = (nl < rtxt->size()) ? (nl + 1) : nl;
+                if (line.starts_with("nameserver")) {
+                    std::string ip = extract_first_ext_ipv4(line.substr(10));
+                    if (!ip.empty()) return ip;
+                }
+            }
+        }
+    }
+    return "1.1.1.1";
 }
 
 std::string json_escape_str(std::string_view s) {
@@ -1179,23 +1280,79 @@ void CollectorEngine::run_proxy_live_loop(std::stop_token st) {
 DnsProbeResult CollectorEngine::run_dns_and_icmp_probe(const std::string& active_upstream) {
     DnsProbeResult res;
     res.ts_ms = now_wall_ms();
-    res.probe_target = "127.0.0.1:53";
-    res.probe_domain = "one.one.one.one";
-    res.probe_rtt_ms = probe_dns_udp("127.0.0.1", 53, res.probe_domain, 750);
-    res.probe_ok = (res.probe_rtt_ms >= 0.0);
-
-    std::string up_ip = strip_port_from_upstream(active_upstream);
-    if (!up_ip.empty() && is_valid_ip(up_ip)) {
-        res.upstream_target = up_ip;
-        res.upstream_is_local = (up_ip.rfind("127.", 0) == 0 || up_ip == "::1");
-        if (!res.upstream_is_local) {
-            res.upstream_icmp_rtt_ms = probe_icmp_ping(up_ip);
+    {
+        std::time_t now_t = static_cast<std::time_t>(res.ts_ms / 1000);
+        struct tm lt{};
+        char tbuf[16]{};
+        if (::localtime_r(&now_t, &lt) != nullptr) {
+            std::snprintf(tbuf, sizeof(tbuf), "%02d:%02d:%02d", lt.tm_hour, lt.tm_min, lt.tm_sec);
         }
-    } else {
-        res.upstream_target = "1.1.1.1";
-        res.upstream_is_local = false;
-        res.upstream_icmp_rtt_ms = probe_icmp_ping("1.1.1.1");
+        res.time_str = tbuf;
     }
+
+    res.local_rtt_ms = probe_dns_udp("127.0.0.1", 53, "one.one.one.one", 750);
+
+    std::string up_ip;
+    uint16_t up_port = 53;
+    const bool has_up = parse_upstream_host_port(active_upstream, up_ip, up_port);
+    const bool is_local = has_up && (up_ip.rfind("127.", 0) == 0 || up_ip == "::1");
+    const std::string ext_ip = (has_up && !is_local) ? up_ip : find_external_dns_ip_for_probe();
+
+    res.upstream_is_local = is_local;
+    res.upstream_target = ext_ip;
+    res.upstream_icmp_rtt_ms = probe_icmp_ping(ext_ip);
+
+    const std::string unique_dom = "p" + std::to_string(now_steady_us()) + ".one.one.one.one";
+    if (has_up && is_local && up_port != 53) {
+        double rtt = probe_dns_udp(up_ip, up_port, unique_dom, 900, true);
+        if (rtt >= 0.0) {
+            res.probe_rtt_ms = rtt;
+            res.probe_target = up_ip + ":" + std::to_string(up_port);
+            res.probe_domain = unique_dom;
+        } else {
+            double ext_rtt = probe_dns_udp(ext_ip, 53, "one.one.one.one", 900, false);
+            if (ext_rtt >= 0.0) {
+                res.probe_rtt_ms = ext_rtt;
+                res.probe_target = ext_ip + ":53";
+                res.probe_domain = "one.one.one.one";
+            } else {
+                double loc_uncached = probe_dns_udp("127.0.0.1", 53, unique_dom, 750, true);
+                res.probe_rtt_ms = (loc_uncached >= 0.0) ? loc_uncached : res.local_rtt_ms;
+                res.probe_target = "127.0.0.1:53";
+                res.probe_domain = (loc_uncached >= 0.0) ? unique_dom : "one.one.one.one";
+            }
+        }
+    } else if (has_up && !is_local) {
+        double rtt = probe_dns_udp(up_ip, up_port, unique_dom, 900, true);
+        if (rtt >= 0.0) {
+            res.probe_rtt_ms = rtt;
+            res.probe_domain = unique_dom;
+        } else {
+            res.probe_rtt_ms = probe_dns_udp(up_ip, up_port, "one.one.one.one", 900, false);
+            res.probe_domain = "one.one.one.one";
+        }
+        res.probe_target = up_ip + ":" + std::to_string(up_port);
+    } else {
+        double ext_rtt = probe_dns_udp(ext_ip, 53, unique_dom, 900, true);
+        if (ext_rtt >= 0.0) {
+            res.probe_rtt_ms = ext_rtt;
+            res.probe_target = ext_ip + ":53";
+            res.probe_domain = unique_dom;
+        } else {
+            double ext_rtt2 = probe_dns_udp(ext_ip, 53, "one.one.one.one", 900, false);
+            if (ext_rtt2 >= 0.0) {
+                res.probe_rtt_ms = ext_rtt2;
+                res.probe_target = ext_ip + ":53";
+                res.probe_domain = "one.one.one.one";
+            } else {
+                double loc_uncached = probe_dns_udp("127.0.0.1", 53, unique_dom, 750, true);
+                res.probe_rtt_ms = (loc_uncached >= 0.0) ? loc_uncached : res.local_rtt_ms;
+                res.probe_target = "127.0.0.1:53";
+                res.probe_domain = (loc_uncached >= 0.0) ? unique_dom : "one.one.one.one";
+            }
+        }
+    }
+    res.probe_ok = (res.probe_rtt_ms >= 0.0);
     return res;
 }
 
@@ -1292,7 +1449,11 @@ void CollectorEngine::run_slow_loop(std::stop_token st) {
             std::string slow_json;
             {
                 std::lock_guard<std::mutex> lk(state_mu_);
-                latest_probe_ = std::move(probe);
+                latest_probe_ = probe;
+                probe_history_.push_back(probe);
+                while (probe_history_.size() > 24) {
+                    probe_history_.pop_front();
+                }
                 std::string_view valid_json;
                 if (is_valid_json_object_output(snap_r, valid_json)) {
                     slow_ubus_snapshot_json_.assign(valid_json.data(), valid_json.size());
@@ -1344,6 +1505,50 @@ void CollectorEngine::run_slow_loop(std::stop_token st) {
     }
 }
 
+void CollectorEngine::write_dns_probe_json_locked(JsonWriter& w) const {
+    w.key("dns_probe");
+    w.begin_object();
+    w.kv_int("ts_ms", latest_probe_.ts_ms);
+    w.kv_string("time_str", latest_probe_.time_str);
+    w.kv_string("probe_target", latest_probe_.probe_target);
+    w.kv_string("probe_domain", latest_probe_.probe_domain);
+    w.kv_bool("probe_ok", latest_probe_.probe_ok);
+    if (latest_probe_.probe_rtt_ms >= 0.0) w.kv_double("probe_rtt_ms", latest_probe_.probe_rtt_ms, 2);
+    else w.kv_null("probe_rtt_ms");
+    if (latest_probe_.local_rtt_ms >= 0.0) w.kv_double("local_rtt_ms", latest_probe_.local_rtt_ms, 2);
+    else w.kv_null("local_rtt_ms");
+    w.kv_string("upstream_target", latest_probe_.upstream_target);
+    w.kv_bool("upstream_is_local", latest_probe_.upstream_is_local);
+    if (latest_probe_.upstream_icmp_rtt_ms >= 0.0) {
+        w.kv_double("upstream_icmp_rtt_ms", latest_probe_.upstream_icmp_rtt_ms, 2);
+    } else {
+        w.kv_null("upstream_icmp_rtt_ms");
+    }
+    w.key("latency_samples");
+    w.begin_array();
+    for (const auto& s : probe_history_) {
+        w.begin_object();
+        w.kv_int("ts", s.ts_ms / 1000);
+        w.kv_int("ts_ms", s.ts_ms);
+        w.kv_string("time_str", s.time_str);
+        if (s.probe_rtt_ms >= 0.0) {
+            w.kv_double("probe_dns_ms", s.probe_rtt_ms, 2);
+            w.kv_double("upstream_ms", s.probe_rtt_ms, 2);
+        } else {
+            w.kv_null("probe_dns_ms");
+            w.kv_null("upstream_ms");
+        }
+        if (s.upstream_icmp_rtt_ms >= 0.0) w.kv_double("upstream_ping_ms", s.upstream_icmp_rtt_ms, 2);
+        else w.kv_null("upstream_ping_ms");
+        if (s.local_rtt_ms >= 0.0) w.kv_double("local_ms", s.local_rtt_ms, 2);
+        else w.kv_null("local_ms");
+        w.kv_bool("upstream_is_local_proxy", s.upstream_is_local);
+        w.end_object();
+    }
+    w.end_array();
+    w.end_object();
+}
+
 std::string CollectorEngine::build_slow_json_locked(size_t unacked_alerts) const {
     JsonWriter w;
     w.begin_object();
@@ -1354,22 +1559,7 @@ std::string CollectorEngine::build_slow_json_locked(size_t unacked_alerts) const
     w.kv_string("ubus_backend", UbusClient::backend_name());
     w.kv_string("history_backend", "daemon_bin_ring");
     w.kv_uint("unacked_alerts", unacked_alerts);
-    w.key("dns_probe");
-    w.begin_object();
-    w.kv_int("ts_ms", latest_probe_.ts_ms);
-    w.kv_string("probe_target", latest_probe_.probe_target);
-    w.kv_string("probe_domain", latest_probe_.probe_domain);
-    w.kv_bool("probe_ok", latest_probe_.probe_ok);
-    if (latest_probe_.probe_rtt_ms >= 0.0) w.kv_double("probe_rtt_ms", latest_probe_.probe_rtt_ms, 2);
-    else w.kv_null("probe_rtt_ms");
-    w.kv_string("upstream_target", latest_probe_.upstream_target);
-    w.kv_bool("upstream_is_local", latest_probe_.upstream_is_local);
-    if (latest_probe_.upstream_icmp_rtt_ms >= 0.0) {
-        w.kv_double("upstream_icmp_rtt_ms", latest_probe_.upstream_icmp_rtt_ms, 2);
-    } else {
-        w.kv_null("upstream_icmp_rtt_ms");
-    }
-    w.end_object();
+    write_dns_probe_json_locked(w);
     w.kv_raw("ubus_snapshot", slow_ubus_snapshot_json_);
     if (proxy_api_.monitoring_enabled()) {
         w.kv_raw("proxy", slow_proxy_json_);
@@ -1898,22 +2088,7 @@ HttpResponse CollectorEngine::handle_luci_snapshot(const HttpRequest& req) {
     w.kv_raw("fast", latest_fast_json_);
     w.kv_raw("conntrack", latest_ct_json_);
     w.kv_raw("dns", latest_dns_json_);
-    w.key("dns_probe");
-    w.begin_object();
-    w.kv_int("ts_ms", latest_probe_.ts_ms);
-    w.kv_string("probe_target", latest_probe_.probe_target);
-    w.kv_string("probe_domain", latest_probe_.probe_domain);
-    w.kv_bool("probe_ok", latest_probe_.probe_ok);
-    if (latest_probe_.probe_rtt_ms >= 0.0) w.kv_double("probe_rtt_ms", latest_probe_.probe_rtt_ms, 2);
-    else w.kv_null("probe_rtt_ms");
-    w.kv_string("upstream_target", latest_probe_.upstream_target);
-    w.kv_bool("upstream_is_local", latest_probe_.upstream_is_local);
-    if (latest_probe_.upstream_icmp_rtt_ms >= 0.0) {
-        w.kv_double("upstream_icmp_rtt_ms", latest_probe_.upstream_icmp_rtt_ms, 2);
-    } else {
-        w.kv_null("upstream_icmp_rtt_ms");
-    }
-    w.end_object();
+    write_dns_probe_json_locked(w);
     w.kv_raw("perf", build_perf_json());
     w.kv_double("serve_ms", static_cast<double>(now_steady_us() - t0) / 1000.0, 2);
     w.end_object();

@@ -552,6 +552,9 @@ void test_http_and_ws_loopback() {
     assert(ls.status == 200);
     assert(ls.body.find("\"fast\"") != std::string::npos);
     assert(ls.body.find("\"perf\"") != std::string::npos);
+    assert(ls.body.find("\"dns_probe\"") != std::string::npos);
+    assert(ls.body.find("\"local_rtt_ms\"") != std::string::npos);
+    assert(ls.body.find("\"latency_samples\"") != std::string::npos);
 
     // 1b) Strict CORS preflight & API requests (same-origin allowed, cross-origin NOT reflected with credentials)
     {
@@ -3506,6 +3509,81 @@ void test_wave1_fixes() {
     std::printf("[PASS] test_wave1_fixes\n");
 }
 
+void test_dns_timeline_buckets() {
+    auto fmt_hms = [](int64_t sec) -> std::string {
+        std::time_t tt = static_cast<std::time_t>(sec);
+        struct tm lt{};
+        ::localtime_r(&tt, &lt);
+        char buf[16]{};
+        std::snprintf(buf, sizeof(buf), "%02d:%02d:%02d", lt.tm_hour, lt.tm_min, lt.tm_sec);
+        return std::string(buf);
+    };
+
+    const int64_t now_sec = 1700001000;
+    const std::string t_old = fmt_hms(now_sec - 120);
+    const std::string t_now = fmt_hms(now_sec);
+
+    std::string chunk;
+    chunk += "Nov 15 " + t_old + ".100 dnsmasq[1]: 1 192.168.1.10/1000 query[A] cached.example.com from 192.168.1.10\n";
+    chunk += "Nov 15 " + t_old + ".101 dnsmasq[1]: 1 192.168.1.10/1000 cached cached.example.com is 1.2.3.4\n";
+    chunk += "Nov 15 " + t_old + ".200 dnsmasq[1]: 2 192.168.1.10/1001 query[A] resolved.example.com from 192.168.1.10\n";
+    chunk += "Nov 15 " + t_old + ".205 dnsmasq[1]: 2 192.168.1.10/1001 forwarded resolved.example.com to 127.0.0.1#5353\n";
+    chunk += "Nov 15 " + t_old + ".220 dnsmasq[1]: 2 192.168.1.10/1001 reply resolved.example.com is 5.6.7.8\n";
+    chunk += "Nov 15 " + t_now + ".100 dnsmasq[1]: 3 192.168.1.10/1002 query[A] fwd.example.com from 192.168.1.10\n";
+    chunk += "Nov 15 " + t_now + ".105 dnsmasq[1]: 3 192.168.1.10/1002 forwarded fwd.example.com to 1.1.1.1\n";
+    chunk += "Nov 15 " + t_now + ".200 dnsmasq[1]: 4 192.168.1.10/1003 query[A] ads.example.com from 192.168.1.10\n";
+    chunk += "Nov 15 " + t_now + ".201 dnsmasq[1]: 4 192.168.1.10/1003 reply ads.example.com is 0.0.0.0\n";
+    chunk += "Nov 15 " + t_now + ".300 dnsmasq[1]: 5 192.168.1.10/1004 query[AAAA] empty.example.com from 192.168.1.10\n";
+    chunk += "Nov 15 " + t_now + ".310 dnsmasq[1]: 5 192.168.1.10/1004 reply empty.example.com is NODATA-IPv6\n";
+    chunk += "Nov 15 " + t_now + ".400 dnsmasq[1]: 6 192.168.1.10/1005 query[A] missing.example.com from 192.168.1.10\n";
+    chunk += "Nov 15 " + t_now + ".410 dnsmasq[1]: 6 192.168.1.10/1005 reply missing.example.com is NXDOMAIN\n";
+    chunk += "Nov 15 " + t_now + ".500 dnsmasq[1]: 7 192.168.1.10/1006 query[A] err.example.com from 192.168.1.10\n";
+    chunk += "Nov 15 " + t_now + ".510 dnsmasq[1]: 7 192.168.1.10/1006 reply err.example.com is SERVFAIL\n";
+    chunk += "Nov 15 " + t_now + ".600 dnsmasq[1]: 8 127.0.0.1/1007 query[A] localhost from 127.0.0.1\n";
+    chunk += "Nov 15 " + t_now + ".601 dnsmasq[1]: 8 127.0.0.1/1007 /etc/hosts localhost is 127.0.0.1\n";
+
+    sm::DnsLogCollector dns;
+    dns.ingest_lines_for_test(chunk, now_sec);
+    auto snap = dns.poll_and_snapshot(150, 25, now_sec);
+
+    assert(snap.total_queries == 7);
+    assert(snap.noise_count == 1);
+    assert(snap.timeline_buckets.size() == 24);
+
+    uint64_t sum_cached = 0, sum_resolved = 0, sum_blocked = 0, sum_nodata = 0, sum_error = 0, sum_total = 0;
+    for (const auto& b : snap.timeline_buckets) {
+        assert(b.ts > 0);
+        assert(b.time_str.size() == 8);  // bw=10s < 60 => HH:MM:SS
+        sum_cached += b.cached;
+        sum_resolved += b.resolved;
+        sum_blocked += b.blocked;
+        sum_nodata += b.nodata;
+        sum_error += b.error;
+        sum_total += b.total;
+    }
+    assert(sum_cached == 1);
+    assert(sum_resolved == 2);  // RESOLVED + FORWARDED
+    assert(sum_blocked == 1);
+    assert(sum_nodata == 1);
+    assert(sum_error == 2);     // NXDOMAIN + SERVFAIL
+    assert(sum_total == 7);
+
+    sm::JsonWriter w;
+    sm::DnsLogCollector::write_dns_json(w, snap);
+    std::string_view js = w.view();
+    assert(js.find("\"timeline_buckets\":[") != std::string_view::npos);
+    assert(js.find("\"nodata\":1") != std::string_view::npos);
+    assert(js.find("\"error\":2") != std::string_view::npos);
+    assert(js.find("\"blocked\":1") != std::string_view::npos);
+
+    // Wider span (> 24*60s) should format bucket time_str as HH:MM
+    auto snap_wide = dns.poll_and_snapshot(150, 25, now_sec + 2400);
+    assert(snap_wide.timeline_buckets.size() == 24);
+    assert(snap_wide.timeline_buckets[0].time_str.size() == 5);
+
+    std::printf("[PASS] test_dns_timeline_buckets\n");
+}
+
 }  // namespace
 
 int main() {
@@ -3529,6 +3607,7 @@ int main() {
     test_proxy_geo();
     test_proxy_geo_http_and_watchdog();
     test_wave1_fixes();
+    test_dns_timeline_buckets();
     std::printf("ALL C++ DAEMON TESTS PASSED!\n");
     return 0;
 }

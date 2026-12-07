@@ -698,9 +698,10 @@ void DnsLogCollector::ingest_lines_locked(std::string_view chunk, int64_t overri
     }
 }
 
-DnsSnapshot DnsLogCollector::poll_and_snapshot(size_t max_queries, size_t max_top_domains) {
+DnsSnapshot DnsLogCollector::poll_and_snapshot(size_t max_queries, size_t max_top_domains,
+                                              int64_t override_now_sec) {
     int64_t mono_ms = now_steady_ms();
-    int64_t wall_ms = now_wall_ms();
+    int64_t wall_ms = (override_now_sec > 0) ? (override_now_sec * 1000) : now_wall_ms();
 
     std::lock_guard<std::mutex> lk(mu_);
 
@@ -754,6 +755,8 @@ DnsSnapshot DnsLogCollector::poll_and_snapshot(size_t max_queries, size_t max_to
     std::unordered_set<std::string> unique_client_ips;
     std::vector<int> rtts;
     rtts.reserve(history_.size());
+    int64_t min_non_noise_ts = now_sec - 240;
+    bool have_non_noise_ts = false;
 
     for (auto& e : history_) {
         if (e.status == "PENDING" || e.status == "FORWARDED") {
@@ -765,6 +768,10 @@ DnsSnapshot DnsLogCollector::poll_and_snapshot(size_t max_queries, size_t max_to
         if (is_local_noise_query(e.domain, e.status)) {
             ++snap.noise_count;
             continue;
+        }
+        if (e.ts_sec > 0 && (!have_non_noise_ts || e.ts_sec < min_non_noise_ts)) {
+            min_non_noise_ts = e.ts_sec;
+            have_non_noise_ts = true;
         }
         ++snap.total_queries;
         if (e.ts_sec > 0 && (now_sec - e.ts_sec) <= 60) {
@@ -854,6 +861,53 @@ DnsSnapshot DnsLogCollector::poll_and_snapshot(size_t max_queries, size_t max_to
         snap.queries.push_back(*rit);
     }
 
+    // Build 24 timeline_buckets over active non-noise query span (min span 240s, bw >= 10s)
+    {
+        constexpr int kNumBuckets = 24;
+        int64_t span = now_sec - min_non_noise_ts;
+        if (span < 240) span = 240;
+        int64_t bw = (span + kNumBuckets - 1) / kNumBuckets;
+        if (bw < 10) bw = 10;
+        int64_t last_bts = now_sec - (now_sec % bw);
+        int64_t first_bts = last_bts - (static_cast<int64_t>(kNumBuckets - 1) * bw);
+
+        snap.timeline_buckets.resize(kNumBuckets);
+        for (int k = 0; k < kNumBuckets; ++k) {
+            int64_t bts = first_bts + static_cast<int64_t>(k) * bw;
+            std::time_t btt = static_cast<std::time_t>(bts);
+            struct tm blt{};
+            char tbuf[24]{};
+            if (::localtime_r(&btt, &blt) != nullptr) {
+                if (bw >= 60) {
+                    std::snprintf(tbuf, sizeof(tbuf), "%02d:%02d", blt.tm_hour, blt.tm_min);
+                } else {
+                    std::snprintf(tbuf, sizeof(tbuf), "%02d:%02d:%02d", blt.tm_hour, blt.tm_min, blt.tm_sec);
+                }
+            } else {
+                std::snprintf(tbuf, sizeof(tbuf), "%lld", static_cast<long long>(bts));
+            }
+            snap.timeline_buckets[k].ts = bts;
+            snap.timeline_buckets[k].time_str = tbuf;
+        }
+
+        for (const auto& e : history_) {
+            if (is_local_noise_query(e.domain, e.status)) continue;
+            int64_t ets = (e.ts_sec > 0) ? e.ts_sec : now_sec;
+            int b_idx = 0;
+            if (ets >= first_bts) {
+                int64_t off = (ets - first_bts) / bw;
+                b_idx = (off >= kNumBuckets) ? (kNumBuckets - 1) : static_cast<int>(off);
+            }
+            auto& b = snap.timeline_buckets[b_idx];
+            ++b.total;
+            if (e.status == "CACHED") ++b.cached;
+            else if (e.status == "RESOLVED" || e.status == "FORWARDED" || e.status == "PENDING") ++b.resolved;
+            else if (e.status == "BLOCKED") ++b.blocked;
+            else if (e.status == "NODATA") ++b.nodata;
+            else if (e.status == "NXDOMAIN" || e.status == "SERVFAIL" || e.status == "REFUSED" || e.status == "TIMEOUT") ++b.error;
+        }
+    }
+
     return snap;
 }
 
@@ -924,6 +978,22 @@ void DnsLogCollector::write_dns_json(JsonWriter& w, const DnsSnapshot& snap) {
         if (d.last_duration_ms >= 0) w.kv_int("last_duration_ms", d.last_duration_ms);
         else w.kv_null("last_duration_ms");
         w.kv_int("last_ts", d.last_ts_sec);
+        w.end_object();
+    }
+    w.end_array();
+
+    w.key("timeline_buckets");
+    w.begin_array();
+    for (const auto& b : snap.timeline_buckets) {
+        w.begin_object();
+        w.kv_int("ts", b.ts);
+        w.kv_string("time_str", b.time_str);
+        w.kv_uint("cached", b.cached);
+        w.kv_uint("resolved", b.resolved);
+        w.kv_uint("blocked", b.blocked);
+        w.kv_uint("nodata", b.nodata);
+        w.kv_uint("error", b.error);
+        w.kv_uint("total", b.total);
         w.end_object();
     }
     w.end_array();

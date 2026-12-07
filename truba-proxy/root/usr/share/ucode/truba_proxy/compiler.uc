@@ -2150,20 +2150,86 @@ function build(cfg, ctx) {
 	let bootstrap_ip = (g.dns_bootstrap_mode == 'custom' && length(bootstrap_list) > 0)
 		? bootstrap_list[0]
 		: (g.bootstrap_dns || '1.1.1.1');
-	let upstream_list = as_list(g.dns_servers);
-	let primary_remote_raw = length(upstream_list) > 0 ? upstream_list[0] : (g.remote_dns || 'https://cloudflare-dns.com/dns-query');
-	let primary_remote = normalize_dns_url(primary_remote_raw, dns_proto);
-	if (primary_remote == '')
-		primary_remote = 'https://cloudflare-dns.com/dns-query';
+	let raw_upstreams = as_list(g.dns_servers);
+	if (!length(raw_upstreams))
+		raw_upstreams = [g.remote_dns || 'https://cloudflare-dns.com/dns-query'];
+	let upstream_urls = [];
+	let seen_urls = {};
+	for (let i = 0; i < length(raw_upstreams); i++) {
+		let u = normalize_dns_url(raw_upstreams[i], dns_proto);
+		if (u != '' && !seen_urls[u]) {
+			seen_urls[u] = true;
+			push(upstream_urls, u);
+		}
+	}
+	if (!length(upstream_urls)) {
+		upstream_urls = ['https://cloudflare-dns.com/dns-query'];
+		seen_urls['https://cloudflare-dns.com/dns-query'] = true;
+	}
+	let dns_strategy = g.dns_list_strategy || 'parallel';
+	let fb_raw = trim('' + (g.dns_fallback_server || ''));
+	let fb_url = '';
+	if (fb_raw != '') {
+		let u = normalize_dns_url(fb_raw, dns_proto);
+		if (u != '' && !seen_urls[u])
+			fb_url = u;
+	}
+	let total_remote = length(upstream_urls) + (fb_url != '' ? 1 : 0);
+	let use_lx_group = v12 && is_lx_engine(ctx) && total_remote > 1;
+	let skip_dnsmasq = is_on(g.skip_dnsmasq, false);
+	let extra_dns_bindings = [];
+
 	let servers = [];
 	push(servers, make_dns_server('dns_bootstrap', dns_udp_url(bootstrap_ip), null, null, v12));
 	push(servers, make_dns_server('dns_local', effective_local_dns(g, ctx, W), null, 'dns_bootstrap', v12));
-	push(servers, make_dns_server('dns_remote', primary_remote, proxy_detour, 'dns_bootstrap', v12));
-	let fb_raw = trim('' + (g.dns_fallback_server || ''));
-	if (fb_raw != '') {
-		let fb_url = normalize_dns_url(fb_raw, dns_proto);
-		if (fb_url != '')
+	if (use_lx_group) {
+		let remote_tags = [];
+		for (let i = 0; i < length(upstream_urls); i++) {
+			let rtag = 'dns_remote_' + i;
+			push(servers, make_dns_server(rtag, upstream_urls[i], proxy_detour, 'dns_bootstrap', v12));
+			push(remote_tags, rtag);
+		}
+		if (fb_url != '') {
 			push(servers, make_dns_server('dns_fallback', fb_url, proxy_detour, 'dns_bootstrap', v12));
+			push(remote_tags, 'dns_fallback');
+		}
+		let grp = { type: 'group', tag: 'dns_remote', servers: remote_tags, error_ttl: '1m' };
+		if (dns_strategy == 'fallback') {
+			grp.mode = 'stable';
+		} else if (dns_strategy == 'probe') {
+			grp.mode = 'fastest';
+			grp.win_ttl = '2m';
+		} else {
+			grp.mode = 'parallel';
+		}
+		push(servers, grp);
+	} else {
+		push(servers, make_dns_server('dns_remote', upstream_urls[0], proxy_detour, 'dns_bootstrap', v12));
+		let extra_tags = [];
+		let max_upstreams = (fb_url != '') ? 3 : 4;
+		for (let i = 1; i < length(upstream_urls) && i < max_upstreams; i++) {
+			let rtag = 'dns_remote_' + i;
+			push(servers, make_dns_server(rtag, upstream_urls[i], proxy_detour, 'dns_bootstrap', v12));
+			push(extra_tags, rtag);
+		}
+		if (fb_url != '') {
+			push(servers, make_dns_server('dns_fallback', fb_url, proxy_detour, 'dns_bootstrap', v12));
+			if (1 + length(extra_tags) < 4)
+				push(extra_tags, 'dns_fallback');
+		}
+		if (length(extra_tags) > 0) {
+			if (!skip_dnsmasq) {
+				for (let i = 0; i < length(extra_tags); i++) {
+					push(extra_dns_bindings, {
+						server_tag: extra_tags[i],
+						in_tag: 'dns-in-' + (i + 1),
+						port: DNS_PORT + i + 1
+					});
+				}
+			} else {
+				push(W, 'Multi-server DNS strategy (' + dns_strategy + ') without dnsmasq (skip_dnsmasq=1) requires sing-box-lx; using primary DNS server only');
+			}
+		}
 	}
 	let ru_mode = g.dns_ru_mode || (is_on(g.exclude_ru_default, true) ? 'isp' : 'proxy');
 	if (ru_mode == 'yandex')
@@ -2318,11 +2384,21 @@ function build(cfg, ctx) {
 	let dns_proxy_sets_ok = filter_dns_rulesets(rr.dns_proxy_sets, ctx);
 	if (length(dns_proxy_sets_ok))
 		push(dns.rules, merge({ rule_set: dns_proxy_sets_ok }, proxy_dns_rule));
+	for (let i = 0; i < length(extra_dns_bindings); i++) {
+		let b = extra_dns_bindings[i];
+		push(dns.rules, { inbound: [b.in_tag], server: b.server_tag });
+	}
 	if (!length(dns.rules))
 		delete dns.rules;
 
 	// inbounds
 	let inbounds = [{ type: 'direct', tag: 'dns-in', listen: '127.0.0.1', listen_port: DNS_PORT }];
+	let dns_in_tags = ['dns-in'];
+	for (let i = 0; i < length(extra_dns_bindings); i++) {
+		let b = extra_dns_bindings[i];
+		push(inbounds, { type: 'direct', tag: b.in_tag, listen: '127.0.0.1', listen_port: b.port });
+		push(dns_in_tags, b.in_tag);
+	}
 	let update_ref = trim('' + (g.geo_update_outbound || ''));
 	let update_tag = '';
 	if (update_ref != '' && update_ref != 'direct') {
@@ -2378,7 +2454,7 @@ function build(cfg, ctx) {
 	}
 
 	// rules: DNS inbound must reach hijack-dns before everything else
-	let rules = [{ inbound: ['dns-in'], action: 'hijack-dns' }];
+	let rules = [{ inbound: dns_in_tags, action: 'hijack-dns' }];
 	if (update_tag != '')
 		push(rules, { inbound: ['internal-update-in'], action: 'route', outbound: update_tag });
 	for (let i = 0; i < length(rr.rules); i++)
@@ -2423,11 +2499,22 @@ function build(cfg, ctx) {
 	let nft = build_nft(cfg, ctx, mode, W, v6_effective, fakeip, fakeip_v4, fakeip_v6, ob);
 
 	let dns_ttl = int(g.dns_ttl || 60);
+	let dns_servers_conf = 'server=127.0.0.1#' + DNS_PORT + '\n';
+	for (let i = 0; i < length(extra_dns_bindings); i++)
+		dns_servers_conf += 'server=127.0.0.1#' + extra_dns_bindings[i].port + '\n';
+	let dns_strategy_conf = '';
+	if (length(extra_dns_bindings) > 0) {
+		if (dns_strategy == 'parallel')
+			dns_strategy_conf = 'all-servers\n';
+		else if (dns_strategy == 'fallback')
+			dns_strategy_conf = 'strict-order\n';
+	}
 	let dns_conf = '# truba_proxy split-dns (generated, RAM only)\n' +
 		'no-resolv\n' +
 		dns_conf_extra +
 		(dns_ttl > 0 ? ('max-cache-ttl=' + dns_ttl + '\n') : '') +
-		'server=127.0.0.1#' + DNS_PORT + '\n';
+		dns_strategy_conf +
+		dns_servers_conf;
 
 	return {
 		ok: length(E) == 0,

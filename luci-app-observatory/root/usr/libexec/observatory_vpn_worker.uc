@@ -1010,7 +1010,7 @@ function do_warpscout_scan(job_ctx, params) {
 
 	let use_tun_ping = parse_bool(params.tun_ping, false);
 	let ping_tgt = (params.ping_target != null && trim('' + params.ping_target) != '' && is_safe_arg_token('' + params.ping_target)) ? trim('' + params.ping_target) : '';
-	let tp_cnt = (params.tun_ping_count != null && int(params.tun_ping_count) > 0) ? int(params.tun_ping_count) : 0;
+	let tp_cnt = (params.tun_ping_count != null && int(params.tun_ping_count) > 0) ? int(params.tun_ping_count) : (use_tun_ping ? 5 : 0);
 	if (use_tun_ping || ping_tgt != '' || tp_cnt > 0)
 		push(argv, '-P');
 	if (ping_tgt != '') { push(argv, '-ping-target'); push(argv, ping_tgt); }

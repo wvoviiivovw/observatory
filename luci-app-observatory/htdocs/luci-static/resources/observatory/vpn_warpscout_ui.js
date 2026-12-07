@@ -21,8 +21,8 @@ var SCAN_PRESETS = [
 	{
 		id: 'standard',
 		label: 'Стандарт',
-		desc: 'AWG · 5 сэмплов · TUN Ping (3)',
-		apply: { proto: 'awg', samples: 5, full: false, tun_ping: true, tun_ping_count: 3, speed: false }
+		desc: 'AWG · 5 сэмплов · TUN Ping (5)',
+		apply: { proto: 'awg', samples: 5, full: false, tun_ping: true, tun_ping_count: 5, speed: false }
 	},
 	{
 		id: 'reliable',
@@ -33,14 +33,14 @@ var SCAN_PRESETS = [
 	{
 		id: 'full',
 		label: 'Полный',
-		desc: 'AWG · Полный скан (-f) · TUN Ping (3)',
-		apply: { proto: 'awg', full: true, tun_ping: true, tun_ping_count: 3, speed: false }
+		desc: 'AWG · Полный скан (-f) · TUN Ping (5)',
+		apply: { proto: 'awg', full: true, tun_ping: true, tun_ping_count: 5, speed: false }
 	},
 	{
 		id: 'masque',
 		label: 'MASQUE H3',
-		desc: 'MASQUE H3 · 5 сэмплов · TUN Ping (3)',
-		apply: { proto: 'masque', samples: 5, full: false, tun_ping: true, tun_ping_count: 3, speed: false }
+		desc: 'MASQUE H3 · 5 сэмплов · TUN Ping (5)',
+		apply: { proto: 'masque', samples: 5, full: false, tun_ping: true, tun_ping_count: 5, speed: false }
 	}
 ];
 
@@ -52,6 +52,7 @@ function createWarpscoutUi(ctx, h) {
 	state.wsExpertMode = !!state.wsExpertMode;
 	state.wsSelectedEndpoint = state.wsSelectedEndpoint || '';
 	state.wsHistoryRecordedJobs = state.wsHistoryRecordedJobs || {};
+	state.wsDismissedJobIds = state.wsDismissedJobIds || {};
 	state.wsInstall = state.wsInstall || { storage: 'flash' };
 	state.wsAccount = state.wsAccount || { proxy_url: '', relay_url: '', bind_interface: '', ipv6: false };
 	state.wsFindJunk = state.wsFindJunk || { gen_i1: 'quic', i1: '', i1_sni: '', sample: 100, threshold: 95, jt: 3, iface: '' };
@@ -62,7 +63,7 @@ function createWarpscoutUi(ctx, h) {
 		country: '', node: '', exclude_country: '', exclude_node: '', through: false, outer_endpoint: '', inner_proto: 'awg',
 		gen_i1: 'quic', i1_sni: '', i1: '', gen_junk: true, jc: 6, jmin: 10, jmax: 50,
 		padding: '16-128', rekey_after: '', rekey_timeout: '', reject_after: '', keepalive_timeout: '', max_handshakes: '', random_trailers: true, disable_cookies: false,
-		masque_sni: '', masque_attempts: 3, target: '', port: '', sweep_ports: 'none', ping_target: '', tun_ping_count: 3,
+		masque_sni: '', masque_attempts: 3, target: '', port: '', sweep_ports: 'none', ping_target: '', tun_ping_count: 5,
 		best_by: 'ping', timeout: 5, tunnel_jobs: 3, interface: ''
 	};
 	state.wsResultFilter = state.wsResultFilter || 'working';
@@ -304,13 +305,18 @@ function createWarpscoutUi(ctx, h) {
 		promise.then(function(res) {
 			var isCancelled = !!(res && res._cancelled);
 			job.result = res || {};
-			if (promise.getJobId && promise.getJobId()) job.jobId = promise.getJobId();
+			if (promise.getJobId && promise.getJobId()) job.jobId = String(promise.getJobId());
+			if (job._dismissed) {
+				if (job.jobId) state.wsDismissedJobIds[job.jobId] = true;
+				return;
+			}
 			var nextState = isCancelled ? 'cancelled' : 'done';
 			job.status = Object.assign({}, job.status, {
 				state: nextState,
 				result: res,
 				progress: isCancelled ? (job.status && job.status.progress != null ? job.status.progress : 0) : 100
 			});
+			if (state.warpscoutJobs[key] !== job) return;
 			if (key === 'scan') recordScanHistory(job, isCancelled);
 			ui.addNotification(null, E('p', {}, op + (isCancelled ? ': задача остановлена' : ': операция завершена')), isCancelled ? 'warning' : 'info');
 			h.fetchWarpscoutStatus(true);
@@ -318,12 +324,20 @@ function createWarpscoutUi(ctx, h) {
 			updateJobDom(key);
 			if (key === 'scan') updateResultsAndHero();
 			updateBarActiveJob();
+			h.refreshPanel(true);
 		}).catch(function(err) {
+			if (promise.getJobId && promise.getJobId()) job.jobId = String(promise.getJobId());
+			if (job._dismissed) {
+				if (job.jobId) state.wsDismissedJobIds[job.jobId] = true;
+				return;
+			}
 			job.error = h.errorText(err);
 			job.status = Object.assign({}, job.status, { state: 'error', error: job.error });
+			if (state.warpscoutJobs[key] !== job) return;
 			h.notifyError('Ошибка ' + op, err);
 			updateJobDom(key);
 			updateBarActiveJob();
+			h.refreshPanel(true);
 		});
 		return promise;
 	}
@@ -342,8 +356,12 @@ function createWarpscoutUi(ctx, h) {
 		h.refreshPanel(true);
 		var promise = vpn_api.runVpnJob(op, params || {}, {
 			onProgress: function(st) {
+				if (st && st.job_id) {
+					job.jobId = String(st.job_id);
+					if (job._dismissed) state.wsDismissedJobIds[job.jobId] = true;
+				}
+				if (job._dismissed || state.warpscoutJobs[key] !== job) return;
 				job.status = st || {};
-				if (st && st.job_id) job.jobId = String(st.job_id);
 				updateJobDom(key);
 				updateBarActiveJob();
 			}
@@ -356,6 +374,7 @@ function createWarpscoutUi(ctx, h) {
 		if (!active || !active.job_id) return;
 		if (active.state && active.state !== 'running') return;
 		var jid = String(active.job_id);
+		if (state.wsDismissedJobIds[jid]) return;
 		var op = String(active.op || 'warpscout-scan');
 		var key = opToJobKey(op);
 		var existing = currentJob(key);
@@ -374,8 +393,12 @@ function createWarpscoutUi(ctx, h) {
 		};
 		var promise = vpn_api.attachVpnJob(jid, {
 			onProgress: function(prog) {
+				if (prog && prog.job_id) {
+					job.jobId = String(prog.job_id);
+					if (job._dismissed) state.wsDismissedJobIds[job.jobId] = true;
+				}
+				if (job._dismissed || state.warpscoutJobs[key] !== job) return;
 				job.status = prog || {};
-				if (prog && prog.job_id) job.jobId = String(prog.job_id);
 				updateJobDom(key);
 				updateBarActiveJob();
 			}
@@ -388,6 +411,20 @@ function createWarpscoutUi(ctx, h) {
 		job.promise.cancel(signal || 'TERM').then(function(res) {
 			ui.addNotification(null, E('p', {}, res && res.signaled === false ? 'Остановка будет отправлена после запуска задачи' : 'Сигнал остановки отправлен'), 'warning');
 		}).catch(function(err) { h.notifyError('Не удалось остановить задачу', err); });
+	}
+	function resetJob(key) {
+		var job = currentJob(key);
+		if (!job) return;
+		job._dismissed = true;
+		if (job.status && job.status.state === 'running') {
+			try { cancelJob(key, key === 'scan' ? 'TERM' : 'INT'); } catch (_) {}
+		}
+		var jid = job.jobId || (job.promise && job.promise.getJobId ? job.promise.getJobId() : '') || (job.status && job.status.job_id) || '';
+		if (jid) state.wsDismissedJobIds[String(jid)] = true;
+		delete state.warpscoutJobs[key];
+		if (key === 'scan') state.wsSelectedEndpoint = '';
+		updateBarActiveJob();
+		h.refreshPanel(true);
 	}
 	function updateBarActiveJob() {
 		var pill = document.getElementById('sm-ws-bar-active-job');
@@ -518,8 +555,35 @@ function createWarpscoutUi(ctx, h) {
 		var resPayload = st.result || job.result;
 		var builtResult = resPayload ? buildJobResult(key, resPayload) : null;
 		var logText = (st.log_tail || []).join('\n');
-		var logDetails = E('details', { 'class': 'obs-ws-log-details', 'open': key === 'scan' ? null : 'open' }, [
-			E('summary', {}, [icons.svg('terminal', { size: 13, class: 'obs-inline-icon' }), 'CLI лог']),
+		var openByDefault = (key === 'find-junk' || key === 'find-sni' || key === 'register' || key === 'install' || key !== 'scan');
+		var copyLogBtn = E('button', {
+			'type': 'button',
+			'class': 'xui-btn sm ghost',
+			'style': 'margin-left:auto;',
+			'title': 'Скопировать CLI лог',
+			'click': function(ev) {
+				ev.preventDefault();
+				ev.stopPropagation();
+				var curJob = currentJob(key);
+				var tail = (curJob && curJob.status && Array.isArray(curJob.status.log_tail)) ? curJob.status.log_tail : [];
+				var txt = tail.join('\n');
+				if (!txt) {
+					var preEl = document.querySelector('#sm-ws-job-' + key + ' [data-job-log]');
+					if (preEl) txt = preEl.textContent || '';
+				}
+				if (!txt) {
+					ui.addNotification(null, E('p', {}, 'CLI лог пока пуст'), 'warning');
+					return;
+				}
+				h.copyWithNotice(txt, 'CLI лог');
+			}
+		}, [icons.svg('copy', { size: 12, class: 'obs-inline-icon' }), 'Копировать лог']);
+		var logDetails = E('details', { 'class': 'obs-ws-log-details', 'open': openByDefault ? 'open' : null }, [
+			E('summary', { 'style': 'display:flex;align-items:center;gap:6px;' }, [
+				icons.svg('terminal', { size: 13, class: 'obs-inline-icon' }),
+				E('span', {}, 'CLI лог'),
+				copyLogBtn
+			]),
 			E('pre', { 'class': 'obs-ws-log obs-mono', 'data-job-log': '' }, logText)
 		]);
 		return E('div', { 'id': 'sm-ws-job-' + key, 'class': 'obs-ws-job' }, utils.notNull([
@@ -528,7 +592,7 @@ function createWarpscoutUi(ctx, h) {
 					E('span', { 'class': 'obs-pill ' + stateCls, 'data-job-phase': '' }, st.step || st.phase || st.state || 'running'),
 					key === 'scan' ? E('span', { 'class': 'obs-pill dim obs-mono', 'data-job-found': '' }, 'Найдено: ' + rawScanEndpoints(job).length) : null
 				])),
-				E('div', { 'class': 'xui-toolbar-right' }, [
+				E('div', { 'class': 'xui-toolbar-right' }, utils.notNull([
 					E('span', { 'data-job-progress': '', 'class': 'obs-mono' }, (st.done || 0) + ' / ' + (st.total != null ? st.total : '…') + ' · ' + pct + '%'),
 					E('button', {
 						'type': 'button',
@@ -536,8 +600,19 @@ function createWarpscoutUi(ctx, h) {
 						'data-job-cancel': '',
 						'disabled': st.state !== 'running' ? 'disabled' : null,
 						'click': function() { cancelJob(key, key === 'scan' ? 'TERM' : 'INT'); }
-					}, key === 'scan' ? '■ Остановить' : 'Остановить и взять лучший (SIGINT)')
-				])
+					}, key === 'scan' ? '■ Остановить' : 'Остановить и взять лучший (SIGINT)'),
+					st.state !== 'running' ? E('button', {
+						'type': 'button',
+						'class': 'xui-btn sm primary',
+						'click': function() { runJob(key, job.op, Object.assign({}, job.params || {})); }
+					}, [icons.svg('refresh', { size: 12, class: 'obs-inline-icon' }), 'Повторить']) : null,
+					E('button', {
+						'type': 'button',
+						'class': 'xui-btn sm ghost',
+						'title': 'Сбросить задачу без перезагрузки страницы',
+						'click': function() { resetJob(key); }
+					}, [icons.svg('close', { size: 12, class: 'obs-inline-icon' }), 'Сбросить'])
+				]))
 			]),
 			E('div', { 'class': 'xui-progress', 'role': 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(pct) }, E('span', { 'style': 'width:' + pct + '%;' })),
 			logDetails,
@@ -917,7 +992,7 @@ function createWarpscoutUi(ctx, h) {
 		var proto = protoOverride || activeScanProto();
 		var masque = isMasque(proto);
 		var draft = buildGenConfParams(ep, proto, 'native');
-		var area = E('textarea', { 'class': 'obs-inp obs-mono', 'rows': '18', 'readonly': 'readonly' }, 'Генерация…');
+		var area = E('textarea', { 'class': 'obs-inp obs-mono obs-ws-export-textarea', 'rows': '18', 'readonly': 'readonly', 'style': 'width:100%;min-height:360px;box-sizing:border-box;white-space:pre;overflow:auto;' }, 'Генерация…');
 		var hint = E('div', { 'class': 'obs-px-field-hint' });
 		var current = null;
 		var formats = [['native', masque ? 'usque.json' : '.conf'], ['singbox', 'sing-box JSON'], ['mihomo', 'Mihomo YAML'], ['mihomo-json', 'Mihomo JSON']];
@@ -1578,7 +1653,7 @@ function createWarpscoutUi(ctx, h) {
 					field(qp, 'check_url', 'URL проверки', { placeholder: DEFAULT_PROBE_URL }),
 					select(qp, 'iface', 'WAN-интерфейс (-I)', wanChoices(qp.iface))
 				]),
-				E('div', { 'class': 'xui-toolbar-left' }, [
+				E('div', { 'class': 'xui-toolbar-left' }, utils.notNull([
 					E('button', {
 						'type': 'button',
 						'class': 'xui-btn primary',
@@ -1589,6 +1664,8 @@ function createWarpscoutUi(ctx, h) {
 								ui.addNotification(null, E('p', {}, 'Укажите endpoint в формате ip:port'), 'warning');
 								return;
 							}
+							var reqSeq = (qp._reqSeq || 0) + 1;
+							qp._reqSeq = reqSeq;
 							qp.busy = true;
 							qp.error = null;
 							qp.result = null;
@@ -1602,17 +1679,30 @@ function createWarpscoutUi(ctx, h) {
 								awg31: buildAwg31Obj(qp.proto),
 								masque_sni: state.wsScan.masque_sni
 							}).then(function(res) {
+								if (qp._reqSeq !== reqSeq) return;
 								qp.busy = false;
 								qp.result = res || {};
 								h.refreshPanel(true);
 							}).catch(function(err) {
+								if (qp._reqSeq !== reqSeq) return;
 								qp.busy = false;
 								qp.error = h.errorText(err);
 								h.refreshPanel(true);
 							});
 						}
-					}, [icons.svg('zap', { size: 13, class: 'obs-inline-icon' }), 'Проверить'])
-				]),
+					}, [icons.svg('zap', { size: 13, class: 'obs-inline-icon' }), 'Проверить']),
+					(qp.busy || qp.error || qp.result) ? E('button', {
+						'type': 'button',
+						'class': 'xui-btn ghost',
+						'click': function() {
+							qp._reqSeq = (qp._reqSeq || 0) + 1;
+							qp.busy = false;
+							qp.error = null;
+							qp.result = null;
+							h.refreshPanel(true);
+						}
+					}, [icons.svg('close', { size: 13, class: 'obs-inline-icon' }), 'Сбросить']) : null
+				])),
 				probeOut
 			],
 			null,

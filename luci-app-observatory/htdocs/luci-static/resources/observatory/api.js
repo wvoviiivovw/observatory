@@ -661,6 +661,82 @@ function mapDaemonWsClients(clients) {
 	return out;
 }
 
+function buildDnsTimelineBucketsFromQueries(queries, nowSec) {
+	var numBuckets = 24;
+	var nowS = (nowSec != null && isFinite(Number(nowSec)) && Number(nowSec) > 0)
+		? Math.floor(Number(nowSec))
+		: Math.floor(Date.now() / 1000);
+	var list = Array.isArray(queries) ? queries : [];
+	var nonNoise = [];
+	var minTs = nowS - 240;
+	var maxTs = 0;
+
+	for (var i = 0; i < list.length; i++) {
+		var q = list[i];
+		if (!q || q.is_local_noise || q.status === 'LOCAL') continue;
+		var qts = Number(q.ts != null ? q.ts : (q.ts_ms != null ? Number(q.ts_ms) / 1000 : 0));
+		if (!isFinite(qts) || qts <= 0) continue;
+		if (qts > 1e12) qts = qts / 1000;
+		qts = Math.floor(qts);
+		var st = String(q.status || 'FORWARDED').toUpperCase();
+		var rep = Math.max(1, Number(q.repeat_count) || 1);
+		nonNoise.push({ ts: qts, status: st, repeat: rep });
+		if (nonNoise.length === 1 || qts < minTs) minTs = qts;
+		if (qts > maxTs) maxTs = qts;
+	}
+	if (maxTs > nowS) nowS = maxTs;
+
+	var span = nowS - minTs;
+	if (span < 240) span = 240;
+	var bw = Math.floor((span + numBuckets - 1) / numBuckets);
+	if (bw < 10) bw = 10;
+	var lastBts = nowS - (nowS % bw);
+	var firstBts = lastBts - ((numBuckets - 1) * bw);
+	var pad2 = function(n) { return n < 10 ? ('0' + n) : String(n); };
+
+	var buckets = [];
+	for (var k = 0; k < numBuckets; k++) {
+		var bts = firstBts + (k * bw);
+		var d = new Date(bts * 1000);
+		var tstr = (bw >= 60)
+			? (pad2(d.getHours()) + ':' + pad2(d.getMinutes()))
+			: (pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds()));
+		buckets.push({
+			ts: bts,
+			time_str: tstr,
+			cached: 0,
+			resolved: 0,
+			blocked: 0,
+			nodata: 0,
+			error: 0,
+			total: 0
+		});
+	}
+
+	for (var j = 0; j < nonNoise.length; j++) {
+		var item = nonNoise[j];
+		var idx = Math.floor((item.ts - firstBts) / bw);
+		if (idx < 0) idx = 0;
+		if (idx >= numBuckets) idx = numBuckets - 1;
+		var b = buckets[idx];
+		var cnt = item.repeat;
+		b.total += cnt;
+		if (item.status === 'CACHED') b.cached += cnt;
+		else if (item.status === 'RESOLVED' || item.status === 'FORWARDED' || item.status === 'PENDING') b.resolved += cnt;
+		else if (item.status === 'BLOCKED') b.blocked += cnt;
+		else if (item.status === 'NODATA') b.nodata += cnt;
+		else if (item.status === 'NXDOMAIN' || item.status === 'SERVFAIL' || item.status === 'REFUSED' || item.status === 'TIMEOUT') b.error += cnt;
+	}
+	return buckets;
+}
+
+function hasTimelineBucketActivity(arr) {
+	return Array.isArray(arr) && arr.length > 0 && arr.some(function(b) {
+		return b && (Number(b.total) > 0 || Number(b.cached) > 0 || Number(b.resolved) > 0 ||
+			Number(b.blocked) > 0 || Number(b.nodata) > 0 || Number(b.error) > 0);
+	});
+}
+
 function normalizeDaemonDnsStats(dns, probe, prevStats) {
 	var prev = (prevStats && typeof prevStats === 'object') ? prevStats : {};
 	var out = Object.assign({}, prev);
@@ -714,23 +790,88 @@ function normalizeDaemonDnsStats(dns, probe, prevStats) {
 		if (dns.log_source !== undefined) out.log_source = dns.log_source || '';
 		if (dns.active_upstream !== undefined) out.active_upstream = dns.active_upstream || '';
 		if (Array.isArray(dns.upstreams)) out.upstreams = dns.upstreams;
+
+		var nowSecDns = (dns.timestamp_ms != null && Number(dns.timestamp_ms) > 0)
+			? Math.floor(Number(dns.timestamp_ms) / 1000)
+			: Math.floor(Date.now() / 1000);
+		if (hasTimelineBucketActivity(dns.timeline_buckets)) {
+			out.timeline_buckets = dns.timeline_buckets;
+		} else if (Array.isArray(dns.queries) && dns.queries.length > 0) {
+			out.timeline_buckets = buildDnsTimelineBucketsFromQueries(dns.queries, nowSecDns);
+		} else if (Array.isArray(dns.timeline_buckets) && dns.timeline_buckets.length > 0 && !hasTimelineBucketActivity(prev.timeline_buckets)) {
+			out.timeline_buckets = dns.timeline_buckets;
+		}
+
+		var prevByp = (prev.bypass && typeof prev.bypass === 'object') ? prev.bypass : {};
+		var curByp = (dns.bypass && typeof dns.bypass === 'object') ? dns.bypass : {};
+		var mergedByp = Object.assign({}, prevByp, curByp);
+		if (out.total > 0) {
+			mergedByp.dnsmasq_queries = out.total;
+			mergedByp.dnsmasq_clients = out.unique_clients;
+		}
+		out.bypass = mergedByp;
 	}
 	if (probe && typeof probe === 'object') {
 		var pRtt = (probe.probe_rtt_ms != null && Number(probe.probe_rtt_ms) >= 0) ? Number(probe.probe_rtt_ms) : null;
 		var uPing = (probe.upstream_icmp_rtt_ms != null && Number(probe.upstream_icmp_rtt_ms) >= 0) ? Number(probe.upstream_icmp_rtt_ms) : null;
+		var lRtt = (probe.local_rtt_ms != null && Number(probe.local_rtt_ms) >= 0) ? Number(probe.local_rtt_ms) : pRtt;
 		out.probe_target = probe.probe_target;
 		out.probe_upstream = probe.probe_target;
 		out.probe_domain = probe.probe_domain;
 		out.probe_ok = !!probe.probe_ok;
 		out.probe_rtt_ms = pRtt;
 		out.probe_dns_ms = pRtt;
-		out.local_rtt_ms = pRtt;
+		out.local_rtt_ms = lRtt;
 		out.upstream_target = probe.upstream_target;
 		out.upstream_ping_target = probe.upstream_target;
 		out.upstream_is_local = !!probe.upstream_is_local;
 		out.probe_upstream_is_local_proxy = !!probe.upstream_is_local;
 		out.upstream_icmp_rtt_ms = uPing;
 		out.upstream_ping_ms = uPing;
+
+		if (Array.isArray(probe.latency_samples) && probe.latency_samples.length > 0) {
+			out.latency_samples = probe.latency_samples.map(function(s) {
+				var sTsMs = (s.ts_ms != null && Number(s.ts_ms) > 0) ? Number(s.ts_ms) : ((s.ts != null && Number(s.ts) > 0) ? Number(s.ts) * 1000 : Date.now());
+				var sTs = (s.ts != null && Number(s.ts) > 0) ? Number(s.ts) : Math.floor(sTsMs / 1000);
+				var sP = (s.probe_dns_ms != null && Number(s.probe_dns_ms) >= 0) ? Number(s.probe_dns_ms) : ((s.upstream_ms != null && Number(s.upstream_ms) >= 0) ? Number(s.upstream_ms) : null);
+				var sG = (s.upstream_ping_ms != null && Number(s.upstream_ping_ms) >= 0) ? Number(s.upstream_ping_ms) : null;
+				var sL = (s.local_ms != null && Number(s.local_ms) >= 0) ? Number(s.local_ms) : sP;
+				return {
+					ts: sTs,
+					ts_ms: sTsMs,
+					time_str: s.time_str || formatUnixSecHHMMSS(sTs),
+					probe_dns_ms: sP,
+					upstream_ms: sP,
+					upstream_ping_ms: sG,
+					local_ms: sL,
+					upstream_is_local_proxy: !!(s.upstream_is_local_proxy != null ? s.upstream_is_local_proxy : probe.upstream_is_local)
+				};
+			}).slice(-24);
+		} else {
+			var hist = Array.isArray(prev.latency_samples) ? prev.latency_samples.slice(-24) : [];
+			var ptTsMs = (probe.ts_ms != null && Number(probe.ts_ms) > 0) ? Number(probe.ts_ms) : Date.now();
+			var ptTs = Math.floor(ptTsMs / 1000);
+			if (pRtt != null || uPing != null || lRtt != null || (probe.ts_ms != null && Number(probe.ts_ms) > 0)) {
+				var pt = {
+					ts: ptTs,
+					ts_ms: ptTsMs,
+					time_str: probe.time_str || formatUnixSecHHMMSS(ptTs),
+					probe_dns_ms: pRtt,
+					upstream_ms: pRtt,
+					upstream_ping_ms: uPing,
+					local_ms: lRtt,
+					upstream_is_local_proxy: !!probe.upstream_is_local
+				};
+				var lastIdx = hist.length - 1;
+				if (lastIdx >= 0 && Number(hist[lastIdx] && hist[lastIdx].ts_ms) === ptTsMs) {
+					hist[lastIdx] = pt;
+				} else if (!hist.some(function(item) { return item && Number(item.ts_ms) === ptTsMs; })) {
+					hist.push(pt);
+				}
+				if (hist.length > 24) hist = hist.slice(hist.length - 24);
+			}
+			out.latency_samples = hist;
+		}
 	}
 	return out;
 }
@@ -1712,6 +1853,7 @@ return baseclass.extend({
 	isAuthError: function() { return !!daemonState.authError; },
 	setDaemonPort: setDaemonPort,
 	isNonClientIp: isNonClientIp,
+	buildDnsTimelineBucketsFromQueries: buildDnsTimelineBucketsFromQueries,
 	normalizeDaemonDnsStats: normalizeDaemonDnsStats,
 	mapDaemonDnsQueries: mapDaemonDnsQueries,
 	mapDaemonHelloToSnapshot: mapDaemonHelloToSnapshot

@@ -51,10 +51,12 @@ private:
 
 struct DnsProbeResult {
     int64_t ts_ms{0};
+    std::string time_str;
     std::string probe_target{"127.0.0.1:53"};
     std::string probe_domain{"one.one.one.one"};
     bool probe_ok{false};
     double probe_rtt_ms{-1.0};
+    double local_rtt_ms{-1.0};
     std::string upstream_target;
     bool upstream_is_local{false};
     double upstream_icmp_rtt_ms{-1.0};
@@ -179,6 +181,7 @@ private:
     DnsProbeResult run_dns_and_icmp_probe(const std::string& active_upstream);
 
     std::string build_perf_json() const;
+    void write_dns_probe_json_locked(JsonWriter& w) const;
     std::string build_slow_json_locked(size_t unacked_alerts) const;
     std::string build_hello_json();
 
@@ -222,6 +225,7 @@ private:
     std::string slow_limits_json_{"null"};
     std::string slow_incidents_json_{"null"};
     DnsProbeResult latest_probe_;
+    std::deque<DnsProbeResult> probe_history_;
     std::string latest_slow_json_{"{}"};
 
     // Perf histograms

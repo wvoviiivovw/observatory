@@ -986,6 +986,7 @@ function setUiFont(fontId, opts) {
 			if (!opts.skipPersist) {
 				smStore.persist('uiFont', norm);
 			}
+			if (typeof applyNativeLuciFontToBar === 'function') applyNativeLuciFontToBar();
 			utils.invalidateThemeCache();
 			redrawActiveCanvasesAfterLayout();
 			return norm;
@@ -1256,12 +1257,86 @@ var luciAdminHref = (function() {
 			return '/cgi-bin/luci/admin/';
 		})();
 
+var DEFAULT_NATIVE_LUCI_FONT = '"Helvetica Neue", Helvetica, Arial, sans-serif';
 var luciHostEl = E('span', { 'class': 'obs-luci-host' }, 'OpenWrt');
-var luciClockEl = E('span', { 'id': 'obs-luci-clock', 'class': 'obs-luci-clock obs-mono' }, '--:--:--');
 var luciNavHostEl = null;
 var luciNavObserver = null;
 var luciNavOutsideClick = null;
 var luciNavEscapeKey = null;
+
+function detectNativeLuciFont() {
+			var info = {
+				fontFamily: DEFAULT_NATIVE_LUCI_FONT,
+				dropdownFontFamily: null,
+				dropdownFontSize: null,
+				dropdownLineHeight: null
+			};
+			if (typeof document === 'undefined' || typeof window === 'undefined' || !window.getComputedStyle)
+				return info;
+
+			var isOutsideWrap = function(el) {
+				if (!el) return false;
+				if (root && root.contains(el)) return false;
+				if (typeof el.closest === 'function' && el.closest('.sm-wrap')) return false;
+				return true;
+			};
+
+			var nativeHdr = detectNativeTopHeader();
+			var candidates = [
+				nativeHdr ? nativeHdr.querySelector('#topmenu > li > a') : null,
+				document.querySelector('header #topmenu > li > a'),
+				nativeHdr ? nativeHdr.querySelector('a.brand') : null,
+				document.querySelector('header a.brand'),
+				nativeHdr,
+				document.querySelector('body > header'),
+				document.querySelector('header'),
+				document.body
+			];
+			for (var i = 0; i < candidates.length; i++) {
+				var el = candidates[i];
+				if (!isOutsideWrap(el)) continue;
+				try {
+					var cs = window.getComputedStyle(el);
+					if (cs && cs.fontFamily && String(cs.fontFamily).trim()) {
+						info.fontFamily = String(cs.fontFamily).trim();
+						break;
+					}
+				} catch (e) {}
+			}
+
+			var ddCandidates = [
+				nativeHdr ? nativeHdr.querySelector('#topmenu .dropdown-menu a') : null,
+				document.querySelector('header #topmenu .dropdown-menu a')
+			];
+			for (var j = 0; j < ddCandidates.length; j++) {
+				var ddEl = ddCandidates[j];
+				if (!isOutsideWrap(ddEl)) continue;
+				try {
+					var ddCS = window.getComputedStyle(ddEl);
+					if (ddCS) {
+						if (ddCS.fontFamily && String(ddCS.fontFamily).trim())
+							info.dropdownFontFamily = String(ddCS.fontFamily).trim();
+						if (ddCS.fontSize && String(ddCS.fontSize).trim())
+							info.dropdownFontSize = String(ddCS.fontSize).trim();
+						if (ddCS.lineHeight && String(ddCS.lineHeight).trim())
+							info.dropdownLineHeight = String(ddCS.lineHeight).trim();
+						break;
+					}
+				} catch (e) {}
+			}
+			if (!info.dropdownFontFamily) info.dropdownFontFamily = info.fontFamily;
+			return info;
+		}
+
+function applyNativeLuciFontToBar() {
+			var info = detectNativeLuciFont();
+			if (luciBarEl && luciBarEl.style) {
+				try {
+					luciBarEl.style.setProperty('--obs-luci-native-font', info.fontFamily || DEFAULT_NATIVE_LUCI_FONT);
+				} catch (e) {}
+			}
+			return info;
+		}
 
 function setButtonIconLabel(btn, iconName, label) {
 			if (!btn || (btn._obsIconName === iconName && btn._obsIconLabel === label)) return;
@@ -1578,6 +1653,7 @@ function closeLuciMenus(exceptItem) {
 
 function syncLuciNavigation() {
 			if (!luciNavHostEl || typeof document === 'undefined') return false;
+			applyNativeLuciFontToBar();
 			var nativeMenu = document.querySelector('header #topmenu') || document.querySelector('#topmenu') || document.querySelector('body > header ul.nav');
 			if (nativeMenu && !root.contains(nativeMenu) && nativeMenu.children.length) {
 				var clone = prepareLuciMenu(nativeMenu.cloneNode(true));
@@ -1669,11 +1745,11 @@ var luciHomeEl = E('a', {
 				luciHostEl
 			]);
 var luciBarEl = E('div', { 'class': 'obs-luci-bar' }, [
-			luciClockEl,
 			luciHomeEl,
 			luciNavHostEl,
 			luciRightEl
 		]);
+applyNativeLuciFontToBar();
 
 var observatoryLogoSvgEl = svgEl('svg', { 'class': 'obs-brand-mark', 'viewBox': '0 0 46 46', 'aria-hidden': 'true' }, [
 			// Outer celestial horizon arc behind the dome
@@ -1760,8 +1836,8 @@ var observatoryLogoSvgEl = svgEl('svg', { 'class': 'obs-brand-mark', 'viewBox': 
 			svgEl('circle', { cx: '40.5', cy: '20.5', r: '1', style: 'fill:var(--obs-text3)' })
 		]);
 
-var headerSubTextEl = E('span', {}, 'luci-app-observatory · v2.0');
-var headerSubEl = E('div', { 'class': 'sub' }, [headerSubTextEl]);
+var brandClockEl = E('div', { 'id': 'obs-brand-clock', 'class': 'obs-brand-clock obs-mono', 'aria-label': 'Текущее время' }, '--:--:--');
+var brandDateEl = E('div', { 'class': 'sub obs-brand-date' }, '—');
 
 var hsUptimeEl = E('span', { 'class': 'v up', 'id': 'obs-hs-uptime' }, '—');
 var hsLoadEl = E('span', { 'class': 'v', 'id': 'obs-hs-load' }, '—');
@@ -1772,8 +1848,8 @@ var appHeaderEl = E('div', { 'class': 'obs-app-header', 'id': 'obs-top', 'role':
 			E('div', { 'class': 'obs-brand' }, [
 				observatoryLogoSvgEl,
 				E('div', {}, [
-					E('h1', {}, 'Observatory'),
-					headerSubEl
+					brandClockEl,
+					brandDateEl
 				])
 			]),
 			E('div', { 'class': 'obs-header-stats' }, [
@@ -1863,6 +1939,7 @@ function normalizeNavLabel(el) {
 
 function syncLuciBarNativeAlignment() {
 			if (typeof document === 'undefined' || typeof window === 'undefined') return;
+			var nativeFontInfo = applyNativeLuciFontToBar();
 			var nativeHdr = detectNativeTopHeader();
 			if (!nativeHdr || !luciBarEl || !luciBarEl.isConnected || state.obsFullscreen === false) {
 				cleanupNativeHeaderAria(nativeHdr);
@@ -1909,8 +1986,7 @@ function syncLuciBarNativeAlignment() {
 			var navLeft = navRect.left - barRect.left;
 			var navRight = navRect.right - barRect.left;
 
-			var clockRect = luciClockEl ? luciClockEl.getBoundingClientRect() : null;
-			var clockRightLocal = clockRect ? (clockRect.right - barRect.left) : 0;
+			var clockRightLocal = 0;
 			var rightRect = luciRightEl ? luciRightEl.getBoundingClientRect() : null;
 			var rightLeftLocal = rightRect ? (rightRect.left - barRect.left) : barRect.width;
 
@@ -1962,6 +2038,7 @@ function syncLuciBarNativeAlignment() {
 					luciHomeEl.style.left = homeLeftPx.toFixed(1) + 'px';
 					if (natBrandCS) {
 						luciHomeEl.style.fontFamily = natBrandCS.fontFamily;
+						if (natBrandCS.fontFamily) luciHomeEl.style.setProperty('--obs-luci-native-font', natBrandCS.fontFamily);
 						luciHomeEl.style.fontSize = natBrandCS.fontSize;
 						luciHomeEl.style.fontWeight = natBrandCS.fontWeight;
 						luciHomeEl.style.letterSpacing = natBrandCS.letterSpacing;
@@ -2018,16 +2095,62 @@ function syncLuciBarNativeAlignment() {
 					ourLi.style.flex = '0 0 auto';
 					prevNatRight = natLiRect.right;
 				}
+				var nlCS = null;
 				if (ourLink && matchedNatLink) {
-					var nlCS = window.getComputedStyle(matchedNatLink);
+					nlCS = window.getComputedStyle(matchedNatLink);
 					ourLink.style.width = '100%';
 					ourLink.style.boxSizing = 'border-box';
 					ourLink.style.paddingLeft = nlCS.paddingLeft;
 					ourLink.style.paddingRight = nlCS.paddingRight;
 					ourLink.style.fontFamily = nlCS.fontFamily;
+					if (nlCS.fontFamily) ourLink.style.setProperty('--obs-luci-native-font', nlCS.fontFamily);
 					ourLink.style.fontSize = nlCS.fontSize;
 					ourLink.style.fontWeight = nlCS.fontWeight;
 					ourLink.style.letterSpacing = nlCS.letterSpacing;
+				}
+				var ourDd = ourLi.querySelector('.dropdown-menu');
+				if (ourDd) {
+					var natDdLink = matchedNatLi.querySelector('.dropdown-menu a');
+					var natDdCS = natDdLink ? window.getComputedStyle(natDdLink) : null;
+					var ddFontFamily = (natDdCS && natDdCS.fontFamily) ||
+						(nativeFontInfo && nativeFontInfo.dropdownFontFamily) ||
+						(nlCS && nlCS.fontFamily) ||
+						(nativeFontInfo && nativeFontInfo.fontFamily) ||
+						DEFAULT_NATIVE_LUCI_FONT;
+					var ddFontSize = (natDdCS && natDdCS.fontSize) || (nativeFontInfo && nativeFontInfo.dropdownFontSize) || '';
+					var ddLineHeight = (natDdCS && natDdCS.lineHeight) || (nativeFontInfo && nativeFontInfo.dropdownLineHeight) || '';
+					if (ourDd.style) {
+						ourDd.style.fontFamily = ddFontFamily;
+						ourDd.style.setProperty('--obs-luci-native-font', ddFontFamily);
+					}
+					var ourDdLinks = ourDd.querySelectorAll('a');
+					for (var di = 0; di < ourDdLinks.length; di++) {
+						if (ourDdLinks[di] && ourDdLinks[di].style) {
+							ourDdLinks[di].style.fontFamily = ddFontFamily;
+							ourDdLinks[di].style.setProperty('--obs-luci-native-font', ddFontFamily);
+							if (ddFontSize) ourDdLinks[di].style.fontSize = ddFontSize;
+							if (ddLineHeight) ourDdLinks[di].style.lineHeight = ddLineHeight;
+						}
+					}
+				}
+			}
+			if (ourMenu) {
+				var fallbackDdFont = (nativeFontInfo && (nativeFontInfo.dropdownFontFamily || nativeFontInfo.fontFamily)) || DEFAULT_NATIVE_LUCI_FONT;
+				var allDds = ourMenu.querySelectorAll('.dropdown-menu');
+				for (var ddi = 0; ddi < allDds.length; ddi++) {
+					if (allDds[ddi].style && !allDds[ddi].style.fontFamily) {
+						allDds[ddi].style.fontFamily = fallbackDdFont;
+						allDds[ddi].style.setProperty('--obs-luci-native-font', fallbackDdFont);
+					}
+				}
+				var allDdAs = ourMenu.querySelectorAll('.dropdown-menu a');
+				for (var dai = 0; dai < allDdAs.length; dai++) {
+					if (allDdAs[dai].style && !allDdAs[dai].style.fontFamily) {
+						allDdAs[dai].style.fontFamily = fallbackDdFont;
+						allDdAs[dai].style.setProperty('--obs-luci-native-font', fallbackDdFont);
+						if (nativeFontInfo && nativeFontInfo.dropdownFontSize) allDdAs[dai].style.fontSize = nativeFontInfo.dropdownFontSize;
+						if (nativeFontInfo && nativeFontInfo.dropdownLineHeight) allDdAs[dai].style.lineHeight = nativeFontInfo.dropdownLineHeight;
+					}
 				}
 			}
 		}
@@ -2167,11 +2290,32 @@ var mainWrapEl = E('main', { 'class': 'obs-main' }, [
 
 var drawerHostEl = E('div', { 'id': 'sm-drawer-host' });
 
+function formatBrandDate(d) {
+			var p2 = function(n) { return (n < 10 ? '0' : '') + n; };
+			try {
+				var formatted = d.toLocaleDateString('ru-RU', {
+					weekday: 'short',
+					day: 'numeric',
+					month: 'long',
+					year: 'numeric'
+				});
+				if (formatted) {
+					formatted = formatted.replace(/\s*г\.?\s*$/i, '');
+					return formatted.charAt(0).toUpperCase() + formatted.slice(1);
+				}
+			} catch (e) {}
+			return p2(d.getDate()) + '.' + p2(d.getMonth() + 1) + '.' + d.getFullYear();
+		}
+
 function updateShellClock() {
-			if (!luciClockEl) return;
 			var d = new Date();
 			var p2 = function(n) { return (n < 10 ? '0' : '') + n; };
-			luciClockEl.textContent = p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds());
+			if (brandClockEl) {
+				brandClockEl.textContent = p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds());
+			}
+			if (brandDateEl) {
+				brandDateEl.textContent = formatBrandDate(d);
+			}
 		}
 updateShellClock();
 var fsCleanupObs = null;
@@ -3285,8 +3429,6 @@ function updateTopbar() {
 				var memUsedMb = memTotalMb > 0 ? Math.round(memTotalMb * memPct / 100) : 0;
 				hsMemEl.textContent = memTotalMb > 0 ? (memUsedMb + ' / ' + memTotalMb + ' МБ') : (memPct + '%');
 				hsMemEl.className = 'v ' + (memPct >= 88 ? 'crit' : (memPct >= 75 ? 'warn' : 'up'));
-
-				headerSubTextEl.textContent = 'luci-app-observatory · v2.0';
 			} else {
 				hsUptimeEl.textContent = '—';
 				hsLoadEl.textContent = '—';
@@ -4391,8 +4533,16 @@ function pollOnce(force, userInitiated) {
 							res.dns_queries = prevSnap.dns_queries;
 						if ((!Array.isArray(res.top_domains) || !res.top_domains.length) && Array.isArray(prevSnap.top_domains))
 							res.top_domains = prevSnap.top_domains;
-						if ((!res.dns_stats || !Number(res.dns_stats.total)) && prevSnap.dns_stats && (Number(prevSnap.dns_stats.total) > 0 || prevSnap.dns_stats.probe_rtt_ms != null))
-							res.dns_stats = prevSnap.dns_stats;
+						if (prevSnap.dns_stats && typeof prevSnap.dns_stats === 'object') {
+							var prevDnsHasData = Number(prevSnap.dns_stats.total) > 0 ||
+								prevSnap.dns_stats.probe_rtt_ms != null ||
+								(Array.isArray(prevSnap.dns_stats.timeline_buckets) && prevSnap.dns_stats.timeline_buckets.length > 0) ||
+								(Array.isArray(prevSnap.dns_stats.latency_samples) && prevSnap.dns_stats.latency_samples.length > 0) ||
+								hasNonZeroDnsBypass(prevSnap.dns_stats.bypass);
+							if ((!res.dns_stats || !Number(res.dns_stats.total)) && prevDnsHasData) {
+								res.dns_stats = prevSnap.dns_stats;
+							}
+						}
 					}
 					if (!includeSockets && prevSnap) {
 						if (Array.isArray(prevSnap.local_sockets))
@@ -4849,6 +4999,19 @@ if (shellActionsMedia) {
 				shellActionsMedia.addListener(onShellActionsMediaChange);
 		}
 
+		function hasNonZeroDnsBypass(byp) {
+			if (!byp || typeof byp !== 'object') return false;
+			var numKeys = ['dnsmasq_matched_conns', 'dnsmasq_clients', 'ext_dns53_conns', 'dot_doh_conns', 'dot_853_conns', 'doh_443_conns', 'doh_suspect_clients'];
+			for (var i = 0; i < numKeys.length; i++) {
+				if (Number(byp[numKeys[i]]) > 0) return true;
+			}
+			var arrKeys = ['ext_dns53_clients', 'ext_dns53_servers', 'dot_doh_clients', 'doh_servers'];
+			for (var j = 0; j < arrKeys.length; j++) {
+				if (Array.isArray(byp[arrKeys[j]]) && byp[arrKeys[j]].length > 0) return true;
+			}
+			return false;
+		}
+
 		// In-LuCI live WebSocket stream from native C++ observatory_d (:9095) with silent rpcd/HTTP fallback
 		function overlaySlowSnapshot(snap, us) {
 			var prevR = snap.router || {};
@@ -4888,8 +5051,36 @@ if (shellActionsMedia) {
 				}
 			}
 			// Never overwrite live daemon dns_stats or dns_queries with empty ubus (include_dns: false) zeros
-			if ((!snap.dns_stats || !Number(snap.dns_stats.total)) && us.dns_stats && Number(us.dns_stats.total) > 0) {
-				snap.dns_stats = Object.assign({}, us.dns_stats);
+			var prevDns = (snap.dns_stats && typeof snap.dns_stats === 'object') ? snap.dns_stats : null;
+			var nextDns = (us.dns_stats && typeof us.dns_stats === 'object') ? us.dns_stats : null;
+			if (nextDns) {
+				var prevHasTimeline = !!(prevDns && Array.isArray(prevDns.timeline_buckets) && prevDns.timeline_buckets.length > 0);
+				var prevHasLatency = !!(prevDns && Array.isArray(prevDns.latency_samples) && prevDns.latency_samples.length > 0);
+				var prevHasTotal = !!(prevDns && Number(prevDns.total) > 0);
+				var prevHasBypass = !!(prevDns && hasNonZeroDnsBypass(prevDns.bypass));
+				var nextHasTimeline = Array.isArray(nextDns.timeline_buckets) && nextDns.timeline_buckets.length > 0;
+				var nextHasLatency = Array.isArray(nextDns.latency_samples) && nextDns.latency_samples.length > 0;
+				var nextHasTotal = Number(nextDns.total) > 0;
+				var nextHasBypass = hasNonZeroDnsBypass(nextDns.bypass);
+
+				if (!prevHasTotal && !prevHasTimeline && !prevHasLatency) {
+					if (nextHasTotal || nextHasTimeline || nextHasLatency || nextHasBypass) {
+						var adoptedDns = Object.assign({}, prevDns || {}, nextDns);
+						if (prevHasBypass && !nextHasBypass) adoptedDns.bypass = prevDns.bypass;
+						snap.dns_stats = adoptedDns;
+					}
+				} else {
+					var mergedDns = (!prevHasTotal && nextHasTotal)
+						? Object.assign({}, prevDns, nextDns)
+						: Object.assign({}, prevDns);
+					if (prevHasTimeline) mergedDns.timeline_buckets = prevDns.timeline_buckets;
+					else if (nextHasTimeline) mergedDns.timeline_buckets = nextDns.timeline_buckets;
+					if (prevHasLatency) mergedDns.latency_samples = prevDns.latency_samples;
+					else if (nextHasLatency) mergedDns.latency_samples = nextDns.latency_samples;
+					if (prevHasBypass) mergedDns.bypass = prevDns.bypass;
+					else if (nextHasBypass) mergedDns.bypass = nextDns.bypass;
+					snap.dns_stats = mergedDns;
+				}
 			}
 			if ((!Array.isArray(snap.dns_queries) || !snap.dns_queries.length) && Array.isArray(us.dns_queries) && us.dns_queries.length) {
 				snap.dns_queries = us.dns_queries;
@@ -5245,7 +5436,10 @@ if (shellActionsMedia) {
 							has_subsec_timing: !!dns.has_subsec_timing,
 							log_source: dns.log_source || '',
 							active_upstream: dns.active_upstream || ''
-						});
+						},
+						(Array.isArray(dns.timeline_buckets) && dns.timeline_buckets.length) ? { timeline_buckets: dns.timeline_buckets } : {},
+						(Array.isArray(dns.latency_samples) && dns.latency_samples.length) ? { latency_samples: dns.latency_samples } : {},
+						(dns.bypass && typeof dns.bypass === 'object') ? { bypass: dns.bypass } : {});
 					if (Array.isArray(dns.upstreams))
 						snap.dns_stats.upstreams = dns.upstreams;
 					if (snap.summary) {
@@ -5295,24 +5489,25 @@ if (shellActionsMedia) {
 						hasFullUbusBase = true;
 						overlaySlowSnapshot(snap, slow.ubus_snapshot);
 					}
-					if (snap && slow.dns_probe && typeof slow.dns_probe === 'object') {
+					if (snap && (slow.dns_probe || (slow.ubus_snapshot && slow.ubus_snapshot.dns_stats))) {
+						var probeObj = (slow.dns_probe && typeof slow.dns_probe === 'object') ? slow.dns_probe : null;
 						snap.dns_stats = api.normalizeDaemonDnsStats
-							? api.normalizeDaemonDnsStats(null, slow.dns_probe, snap.dns_stats)
-							: Object.assign({}, snap.dns_stats || {}, {
-								probe_target: slow.dns_probe.probe_target,
-								probe_upstream: slow.dns_probe.probe_target,
-								probe_domain: slow.dns_probe.probe_domain,
-								probe_ok: !!slow.dns_probe.probe_ok,
-								probe_rtt_ms: slow.dns_probe.probe_rtt_ms,
-								probe_dns_ms: slow.dns_probe.probe_rtt_ms,
-								local_rtt_ms: slow.dns_probe.probe_rtt_ms,
-								upstream_target: slow.dns_probe.upstream_target,
-								upstream_ping_target: slow.dns_probe.upstream_target,
-								upstream_is_local: !!slow.dns_probe.upstream_is_local,
-								probe_upstream_is_local_proxy: !!slow.dns_probe.upstream_is_local,
-								upstream_icmp_rtt_ms: slow.dns_probe.upstream_icmp_rtt_ms,
-								upstream_ping_ms: slow.dns_probe.upstream_icmp_rtt_ms
-							});
+							? api.normalizeDaemonDnsStats(null, probeObj, snap.dns_stats)
+							: Object.assign({}, snap.dns_stats || {}, probeObj ? {
+								probe_target: probeObj.probe_target,
+								probe_upstream: probeObj.probe_target,
+								probe_domain: probeObj.probe_domain,
+								probe_ok: !!probeObj.probe_ok,
+								probe_rtt_ms: probeObj.probe_rtt_ms,
+								probe_dns_ms: probeObj.probe_rtt_ms,
+								local_rtt_ms: probeObj.probe_rtt_ms,
+								upstream_target: probeObj.upstream_target,
+								upstream_ping_target: probeObj.upstream_target,
+								upstream_is_local: !!probeObj.upstream_is_local,
+								probe_upstream_is_local_proxy: !!probeObj.upstream_is_local,
+								upstream_icmp_rtt_ms: probeObj.upstream_icmp_rtt_ms,
+								upstream_ping_ms: probeObj.upstream_icmp_rtt_ms
+							} : {});
 					}
 					if (slow.proxy && typeof slow.proxy === 'object') {
 						var liveProxyFresh = !!(ctx.lastProxyLiveSampleMs > 0 &&

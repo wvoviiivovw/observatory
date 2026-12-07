@@ -252,7 +252,10 @@ function detect_engine() {
 		with_utls: has('with_utls'),
 		with_wireguard: has('with_wireguard'),
 		xhttp: has('xhttp') || has('with_xhttp') || is_ext || is_podkop || is_lx,
-		amnezia: has('amnezia') || has('with_amnezia') || has('with_awg') || is_ext || is_podkop || is_lx
+		amnezia: has('amnezia') || has('with_amnezia') || has('with_awg') || is_ext || is_podkop || is_lx,
+		dns_group: is_lx,
+		trusttunnel: is_lx,
+		masque: is_lx || is_ext
 	};
 	return r;
 }

@@ -312,7 +312,7 @@ return baseclass.extend({
 					clientsSubEl
 				]),
 				E('div', buttonA11yAttrs({
-					'class': 'obs-kpi',
+					'class': 'obs-kpi magenta',
 					'style': 'cursor:pointer;',
 					'title': 'Открыть активные соединения'
 				}, function() { ctx.switchTab('connections'); }), [
