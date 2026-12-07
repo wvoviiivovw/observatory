@@ -284,6 +284,7 @@ return baseclass.extend({
 			setSwitchState(document.getElementById('sm-set-anim'), ctx.state.obsAnim !== false, 'Включены', 'Отключены');
 			setSwitchState(document.getElementById('sm-set-ticker'), !!ctx.state.showTicker, 'Показана', 'Скрыта');
 			setSwitchState(document.getElementById('sm-set-alerts'), ctx.state.showAlerts !== false, 'Показаны', 'Скрыты');
+			setSwitchState(document.getElementById('sm-set-notify-auto'), ctx.state.notifyAutoDismiss !== false, 'Вкл', 'Выкл');
 			setSwitchState(document.getElementById('sm-set-live'), !ctx.state.paused, 'Активны', 'На паузе');
 
 			var pollSel = document.getElementById('sm-set-poll');
@@ -704,6 +705,21 @@ return baseclass.extend({
 				}
 			});
 
+			var notifyAutoSw = makeSwitchBtn({
+				id: 'sm-set-notify-auto',
+				checked: ctx.state.notifyAutoDismiss !== false,
+				onLabel: 'Вкл',
+				offLabel: 'Выкл',
+				onChange: function(next) {
+					if (ctx.setNotifyAutoDismiss) ctx.setNotifyAutoDismiss(next);
+					else {
+						ctx.state.notifyAutoDismiss = next;
+						if (styles.setNotifyAutoDismiss) styles.setNotifyAutoDismiss(next);
+					}
+					syncBrowserPrefControls();
+				}
+			});
+
 			var sankeyScaleSel = E('select', {
 				'id': 'sm-set-sankey',
 				'class': 'obs-inp obs-set-select',
@@ -842,6 +858,11 @@ return baseclass.extend({
 					'Панель предупреждений и аномалий',
 					'Показывает верхнюю полосу активных аномалий и глобальные предупреждения (Flow Offloading, обходной DNS).',
 					alertsUiSw
+				),
+				makeSettingRow(
+					'Автоскрытие уведомлений',
+					'Автоматически скрывает баннеры уведомлений LuCI через несколько секунд (пауза при наведении курсора).',
+					notifyAutoSw
 				),
 				makeSettingRow(
 					'Масштаб диаграммы Sankey',

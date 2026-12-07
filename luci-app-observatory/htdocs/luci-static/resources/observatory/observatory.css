@@ -1088,6 +1088,7 @@
   align-items: center;
   justify-content: center;
   gap: 5px;
+  flex-shrink: 0;
   white-space: nowrap;
 }
 
@@ -2960,6 +2961,27 @@
 .sm-wrap .obs-tbl-fixed { table-layout: fixed; width: 100%; }
 .sm-wrap .obs-tbl-fixed th,
 .sm-wrap .obs-tbl-fixed td { overflow: hidden; text-overflow: ellipsis; }
+.sm-wrap .obs-tbl-fixed td.obs-tbl-actions-cell {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  padding-left: 8px;
+  padding-right: 8px;
+}
+.sm-wrap .obs-tbl-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.sm-wrap .obs-tbl-actions .obs-chip,
+.sm-wrap .obs-tbl-actions button.obs-chip {
+  padding: 2px 7px;
+  min-height: 24px;
+  font-size: var(--obs-text-xs);
+  line-height: 1.3;
+  flex: 0 0 auto;
+}
 .sm-wrap .obs-tbl-fixed td.num,
 .sm-wrap .obs-tbl-fixed td.obs-num,
 .sm-wrap .obs-tbl-fixed th.num,

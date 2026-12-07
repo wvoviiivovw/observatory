@@ -1109,8 +1109,245 @@ function copyUiAttrs(el) {
 	}
 }
 
+var _notifyAutoCtrl = null;
+
+function resolveNotificationDuration(el) {
+	if (!el || !el.classList) return 4500;
+	if (el.classList.contains('danger') || el.classList.contains('error')) return 8500;
+	if (el.classList.contains('warning')) return 6000;
+	return 4500;
+}
+
+function dismissNotificationNode(el) {
+	if (!el || !el.parentNode) return;
+	if (el.__obsAutoDismissDone) return;
+	el.__obsAutoDismissDone = true;
+
+	var removed = false;
+	var removeNode = function() {
+		if (removed) return;
+		removed = true;
+		el.removeEventListener('transitionend', onEnd);
+		el.removeEventListener('animationend', onEnd);
+		if (el.parentNode) {
+			try { el.parentNode.removeChild(el); } catch (e) {}
+		}
+	};
+	var onEnd = function(ev) {
+		if (ev && ev.target !== el) return;
+		if (el.classList && el.classList.contains('fade-out'))
+			removeNode();
+	};
+
+	el.addEventListener('transitionend', onEnd);
+	el.addEventListener('animationend', onEnd);
+	if (el.classList) {
+		el.classList.remove('fade-in');
+		el.classList.add('fade-out');
+	}
+
+	var fallbackMs = 500;
+	try {
+		if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+			var cs = window.getComputedStyle(el);
+			var animName = cs && cs.animationName ? String(cs.animationName) : 'none';
+			var trDur = cs && cs.transitionDuration ? parseFloat(cs.transitionDuration) : 0;
+			var animDur = cs && cs.animationDuration ? parseFloat(cs.animationDuration) : 0;
+			var hasAnim = animName !== 'none' && isFinite(animDur) && animDur > 0;
+			var hasTrans = isFinite(trDur) && trDur > 0;
+			if (!hasAnim && !hasTrans) {
+				el.style.transition = 'opacity 0.24s ease';
+				el.style.opacity = '0';
+				fallbackMs = 280;
+			} else {
+				var maxSec = Math.max(hasAnim ? animDur : 0, hasTrans ? trDur : 0);
+				fallbackMs = Math.max(300, Math.min(1200, Math.round(maxSec * 1000) + 120));
+			}
+		}
+	} catch (e) {}
+
+	setTimeout(removeNode, fallbackMs);
+}
+
+function installNotificationAutoDismiss(rootEl) {
+	if (_notifyAutoCtrl && typeof _notifyAutoCtrl.dispose === 'function') {
+		_notifyAutoCtrl.dispose();
+		_notifyAutoCtrl = null;
+	}
+	if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') {
+		return function() {};
+	}
+
+	var host = document.querySelector('#maincontent') || document.body;
+	if (!host) return function() {};
+
+	var disposed = false;
+	var hasBeenConnected = !!(rootEl && rootEl.isConnected);
+	var entries = [];
+
+	function dropEntry(entry) {
+		if (!entry) return;
+		if (entry.timer) {
+			clearTimeout(entry.timer);
+			entry.timer = null;
+		}
+		if (entry.cleanup) {
+			entry.cleanup();
+			entry.cleanup = null;
+		}
+		var idx = entries.indexOf(entry);
+		if (idx >= 0) entries.splice(idx, 1);
+	}
+
+	function cancelAllTimers() {
+		for (var i = entries.length - 1; i >= 0; i--) {
+			dropEntry(entries[i]);
+		}
+	}
+
+	function bindBanner(el) {
+		if (disposed || !_uiState.notifyAutoDismiss) return;
+		if (!el || el.nodeType !== 1 || !el.classList || !el.classList.contains('alert-message')) return;
+		if (el.classList.contains('fade-out') || el.classList.contains('modal')) return;
+		if (el.closest && el.closest('#modal_overlay')) return;
+		if (!el.querySelector || !el.querySelector('button.btn, button')) return;
+		if (el.__obsAutoDismissBound) return;
+		el.__obsAutoDismissBound = true;
+
+		var entry = {
+			el: el,
+			timer: null,
+			startedAt: 0,
+			remaining: resolveNotificationDuration(el),
+			paused: false,
+			cleanup: null
+		};
+
+		function startTimer() {
+			if (disposed || !_uiState.notifyAutoDismiss || entry.paused) return;
+			if (!el.parentNode || el.classList.contains('fade-out')) {
+				dropEntry(entry);
+				return;
+			}
+			if (entry.timer) clearTimeout(entry.timer);
+			entry.startedAt = Date.now();
+			entry.timer = setTimeout(function() {
+				entry.timer = null;
+				if (disposed || !_uiState.notifyAutoDismiss) {
+					dropEntry(entry);
+					return;
+				}
+				if (rootEl && hasBeenConnected && !rootEl.isConnected) {
+					dispose();
+					return;
+				}
+				dropEntry(entry);
+				dismissNotificationNode(el);
+			}, Math.max(200, entry.remaining));
+		}
+
+		function pauseTimer() {
+			if (entry.paused) return;
+			entry.paused = true;
+			if (entry.timer) {
+				clearTimeout(entry.timer);
+				entry.timer = null;
+				var elapsed = Date.now() - entry.startedAt;
+				entry.remaining = Math.max(1500, entry.remaining - Math.max(0, elapsed));
+			}
+		}
+
+		function resumeTimer(ev) {
+			if (!entry.paused) return;
+			if (ev && ev.type === 'focusout' && ev.relatedTarget && el.contains(ev.relatedTarget))
+				return;
+			entry.paused = false;
+			startTimer();
+		}
+
+		function onBannerClick(ev) {
+			var tgt = ev && ev.target;
+			if (tgt && typeof tgt.closest === 'function' && tgt.closest('button')) {
+				dropEntry(entry);
+			}
+		}
+
+		el.addEventListener('mouseenter', pauseTimer);
+		el.addEventListener('mouseleave', resumeTimer);
+		el.addEventListener('focusin', pauseTimer);
+		el.addEventListener('focusout', resumeTimer);
+		el.addEventListener('click', onBannerClick);
+
+		entry.cleanup = function() {
+			el.removeEventListener('mouseenter', pauseTimer);
+			el.removeEventListener('mouseleave', resumeTimer);
+			el.removeEventListener('focusin', pauseTimer);
+			el.removeEventListener('focusout', resumeTimer);
+			el.removeEventListener('click', onBannerClick);
+		};
+
+		entries.push(entry);
+		startTimer();
+	}
+
+	function inspectNode(node) {
+		if (!node || node.nodeType !== 1) return;
+		if (node.classList && node.classList.contains('alert-message')) {
+			bindBanner(node);
+			return;
+		}
+		if (node === rootEl || (node.classList && node.classList.contains('sm-wrap'))) return;
+		if (typeof node.querySelectorAll === 'function') {
+			var nested = node.querySelectorAll(':scope > .alert-message');
+			for (var i = 0; i < nested.length; i++) bindBanner(nested[i]);
+		}
+	}
+
+	var observer = new MutationObserver(function(mutations) {
+		if (disposed) return;
+		if (rootEl) {
+			if (rootEl.isConnected) {
+				hasBeenConnected = true;
+			} else if (hasBeenConnected) {
+				dispose();
+				return;
+			}
+		}
+		if (!_uiState.notifyAutoDismiss) return;
+		for (var i = 0; i < mutations.length; i++) {
+			var added = mutations[i].addedNodes;
+			if (!added || !added.length) continue;
+			for (var j = 0; j < added.length; j++) {
+				inspectNode(added[j]);
+			}
+		}
+	});
+
+	observer.observe(host, { childList: true });
+
+	function dispose() {
+		if (disposed) return;
+		disposed = true;
+		try { observer.disconnect(); } catch (e) {}
+		cancelAllTimers();
+		if (_notifyAutoCtrl && _notifyAutoCtrl.dispose === dispose) {
+			_notifyAutoCtrl = null;
+		}
+	}
+
+	_notifyAutoCtrl = {
+		dispose: dispose,
+		cancelAllTimers: cancelAllTimers
+	};
+
+	return dispose;
+}
+
 function setNotifyAutoDismiss(enabled) {
 	_uiState.notifyAutoDismiss = (enabled === undefined || enabled === null) ? true : Boolean(enabled);
+	if (!_uiState.notifyAutoDismiss && _notifyAutoCtrl && typeof _notifyAutoCtrl.cancelAllTimers === 'function') {
+		_notifyAutoCtrl.cancelAllTimers();
+	}
 	return _uiState.notifyAutoDismiss;
 }
 
@@ -1125,7 +1362,7 @@ function pushToast() {
 function installNotificationBridge() {
 	return {
 		pushToast: function() { return null; },
-		setAutoDismiss: function() { return true; }
+		setAutoDismiss: setNotifyAutoDismiss
 	};
 }
 
@@ -1141,7 +1378,7 @@ function injectStyles() {
 	} else {
 		href = '/luci-static/resources/observatory/observatory.css';
 	}
-	href += (href.indexOf('?') >= 0 ? '&' : '?') + 'obs=4';
+	href += (href.indexOf('?') >= 0 ? '&' : '?') + 'obs=5';
 
 	var link = document.createElement('link');
 	link.id = 'sm-native-styles';
@@ -1177,6 +1414,7 @@ return baseclass.extend({
 	copyUiAttrs: copyUiAttrs,
 	setNotifyAutoDismiss: setNotifyAutoDismiss,
 	getNotifyAutoDismiss: getNotifyAutoDismiss,
+	installNotificationAutoDismiss: installNotificationAutoDismiss,
 	pushToast: pushToast,
 	installNotificationBridge: installNotificationBridge,
 	injectStyles: injectStyles

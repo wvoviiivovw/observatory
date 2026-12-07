@@ -403,12 +403,12 @@ return baseclass.extend({
 					E('div', { 'style': 'overflow-x:auto;' }, [
 						E('table', { 'class': 'obs-tbl obs-tbl-fixed', 'style': 'table-layout:fixed;width:100%;min-width:820px;' }, [
 							E('colgroup', {}, [
-								E('col', { 'style': 'width:14%;' }),
-								E('col', { 'style': 'width:18%;' }),
-								E('col', { 'style': 'width:20%;' }),
-								E('col', { 'style': 'width:27%;' }),
+								E('col', { 'style': 'width:13%;' }),
+								E('col', { 'style': 'width:17%;' }),
+								E('col', { 'style': 'width:19%;' }),
+								E('col', { 'style': 'width:26%;' }),
 								E('col', { 'style': 'width:11%;' }),
-								E('col', { 'style': 'width:10%;' })
+								E('col', { 'style': 'width:14%;' })
 							]),
 							E('thead', {}, E('tr', {}, [
 								E('th', {}, 'Прот. / Статус'),
@@ -448,7 +448,7 @@ return baseclass.extend({
 										E('div', { 'style': 'color:var(--obs-text3);font-size:var(--obs-text-xs);font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', 'title': remAddr }, remAddr)
 									])),
 									E('td', { 'class': 'num', 'style': 'font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;' }, (s.recv_q != null ? s.recv_q : 0) + ' / ' + (s.send_q != null ? s.send_q : 0)),
-									E('td', { 'style': 'white-space:nowrap;' }, canKillSock ? ctx.renderConfirmBtn({
+									E('td', { 'class': 'obs-tbl-actions-cell' }, canKillSock ? E('div', { 'class': 'obs-tbl-actions' }, [ctx.renderConfirmBtn({
 										key: sockKey,
 										label: 'Kill',
 										btnClass: 'obs-chip danger',
@@ -462,7 +462,7 @@ return baseclass.extend({
 												ui.addNotification(null, E('p', 'Ошибка: ' + err.message), 'danger');
 											});
 										}
-									}) : E('span', { 'style': 'color:var(--obs-text3);font-size:var(--obs-text-xs);' }, '—'))
+									})]) : E('span', { 'style': 'color:var(--obs-text3);font-size:var(--obs-text-xs);' }, '—'))
 								]);
 							}) : [E('tr', {}, E('td', { 'colspan': '6', 'style': 'padding:20px;text-align:center;color:var(--obs-text3);' }, 'Сокеты по выбранному фильтру состояния или поиску не найдены'))])
 						])
@@ -507,14 +507,17 @@ return baseclass.extend({
 				}
 
 				var byTargetLbl = ctx.state.ssMode === 'by_domain' ? 'Домен / Хост' : 'Клиент';
+				var hasTrubaByDom = (ctx.state.ssMode === 'by_domain') && truba_api.isAvailableCached();
+				var actColWidth = (ctx.state.ssMode === 'by_domain') ? (hasTrubaByDom ? '296px' : '142px') : '92px';
+				var byTblMinWidth = hasTrubaByDom ? '906px' : '820px';
 				return E('div', { 'style': 'overflow-x:auto;' }, [
-					E('table', { 'class': 'obs-tbl obs-tbl-fixed', 'style': 'table-layout:fixed;width:100%;min-width:820px;' }, [
+					E('table', { 'class': 'obs-tbl obs-tbl-fixed', 'style': 'table-layout:fixed;width:100%;min-width:' + byTblMinWidth + ';' }, [
 						E('colgroup', {}, [
-							E('col', { 'style': 'width:35%;' }),
-							E('col', { 'style': 'width:9%;' }),
-							E('col', { 'style': 'width:23%;' }),
-							E('col', { 'style': 'width:19%;' }),
-							E('col', { 'style': 'width:14%;' })
+							E('col', {}),
+							E('col', { 'style': 'width:82px;' }),
+							E('col', { 'style': 'width:214px;' }),
+							E('col', { 'style': 'width:172px;' }),
+							E('col', { 'style': 'width:' + actColWidth + ';' })
 						]),
 						E('thead', {}, E('tr', {}, [
 							bySortTh('key', byTargetLbl),
@@ -556,7 +559,7 @@ return baseclass.extend({
 									E('span', { 'style': 'color:var(--obs-mint);' }, '↑ ' + utils.fmtBitsSpeed(g.tx_bps))
 								]),
 								E('td', { 'class': 'num', 'style': 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;' }, '↓ ' + utils.fmtBytes(g.rx_bytes) + ' · ↑ ' + utils.fmtBytes(g.tx_bytes)),
-								E('td', { 'style': 'white-space:nowrap;' }, E('div', { 'style': 'display:flex;gap:5px;flex-wrap:nowrap;' }, utils.notNull([
+								E('td', { 'class': 'obs-tbl-actions-cell' }, E('div', { 'class': 'obs-tbl-actions' }, utils.notNull([
 									E('button', {
 										'type': 'button',
 										'class': 'obs-chip',

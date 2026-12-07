@@ -811,6 +811,10 @@ if (styles.applyFont) styles.applyFont(savedUiFont, root);
 if (savedUiFont === 'inherit' && root && root.setAttribute) root.setAttribute('data-sm-font', 'inherit');
 if (styles.applyFontSize) styles.applyFontSize(savedUiFontSize, root);
 if (styles.applyAnim) styles.applyAnim(savedObsAnim);
+if (styles.setNotifyAutoDismiss) styles.setNotifyAutoDismiss(savedNotifyAutoDismiss);
+var disposeNotifyAutoDismiss = (typeof styles.installNotificationAutoDismiss === 'function')
+	? styles.installNotificationAutoDismiss(root)
+	: null;
 if (root && root.classList) {
 			root.classList.toggle('obs-anim-off', !savedObsAnim);
 			root.classList.toggle('obs-alerts-hidden', !savedShowAlerts);
@@ -1437,6 +1441,7 @@ if (typeof MutationObserver !== 'undefined') {
 					unmountCleanupObs = new MutationObserver(function() {
 						if (!root.isConnected) {
 							if (unsubOpenWrtTheme) { unsubOpenWrtTheme(); unsubOpenWrtTheme = null; }
+							if (disposeNotifyAutoDismiss) { disposeNotifyAutoDismiss(); disposeNotifyAutoDismiss = null; }
 							removeShellActionsMediaListener();
 							if (typeof window !== 'undefined' && window.removeEventListener && typeof onHashChange === 'function') {
 								window.removeEventListener('hashchange', onHashChange);

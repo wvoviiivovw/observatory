@@ -1772,7 +1772,7 @@ function vpn_test_interface(name, custom_url) {
 		let lat_err = '';
 		let http_code = 0;
 		let time_str = '';
-		let cm = match(lat_raw, /__OBS_CURL__:([0-9]+)[ \t]+([0-9]+(?:\.[0-9]+)?)/);
+		let cm = match(lat_raw, /__OBS_CURL__:([0-9]+)[ \t]+([0-9]+(\.[0-9]+)?)/);
 		if (cm) {
 			http_code = int(cm[1]);
 			time_str = cm[2];
