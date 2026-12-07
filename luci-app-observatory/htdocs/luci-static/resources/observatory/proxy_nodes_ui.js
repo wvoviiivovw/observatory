@@ -2015,7 +2015,7 @@ function openOutboundEditor(ctx, helpers, editOb) {
 				rows.push(formRow('Пароль', mInput('password', 'password')));
 			} else if (t === 'hysteria2') {
 				rows.push(formRow('Пароль', mInput('password', 'password')));
-				rows.push(formRow('Up / Down Mbps', E('div', { 'class': 'obs-vpn-form-grid' }, [
+				rows.push(formRow('Up / Down Mbps', E('div', { 'class': 'xui-form-grid-2' }, [
 					mInput('up_mbps', '50', { type: 'number' }),
 					mInput('down_mbps', '200', { type: 'number' })
 				])));
@@ -2026,7 +2026,7 @@ function openOutboundEditor(ctx, helpers, editOb) {
 			} else if (t === 'hysteria') {
 				rows.push(formRow('Auth String', mInput('auth_str', 'auth_str')));
 				rows.push(formRow('Протокол', mSelect('hy1_proto', ['udp', 'wechat-video', 'faketcp'])));
-				rows.push(formRow('Up / Down Mbps', E('div', { 'class': 'obs-vpn-form-grid' }, [
+				rows.push(formRow('Up / Down Mbps', E('div', { 'class': 'xui-form-grid-2' }, [
 					mInput('up_mbps', '50', { type: 'number' }),
 					mInput('down_mbps', '200', { type: 'number' })
 				])));
@@ -2065,7 +2065,7 @@ function openOutboundEditor(ctx, helpers, editOb) {
 				rows.push(formRow('Пароль', mInput('password', 'password')));
 				rows.push(formRow('SNI', mInput('sni', 'anytls.example.com')));
 				rows.push(formRow('uTLS Fingerprint', mInput('utls_fp', 'chrome')));
-				rows.push(formRow('Idle check / timeout', E('div', { 'class': 'obs-vpn-form-grid' }, [
+				rows.push(formRow('Idle check / timeout', E('div', { 'class': 'xui-form-grid-2' }, [
 					mInput('idle_check', '30s'),
 					mInput('idle_timeout', '30s')
 				])));
@@ -2089,13 +2089,13 @@ function openOutboundEditor(ctx, helpers, editOb) {
 				rows.push(formRow('MTU', mInput('wg_mtu', '1280', { type: 'number' })));
 				rows.push(formRow('AmneziaWG параметры', makeSwitchBtn({ checked: !!m.wg_awg, onChange: function(n) { m.wg_awg = n; renderProtoFields(); } })));
 				if (m.wg_awg) {
-					rows.push(formRow('Jc / Jmin / Jmax', E('div', { 'class': 'obs-ws-form-grid-4' }, [
+					rows.push(formRow('Jc / Jmin / Jmax', E('div', { 'class': 'xui-form-grid-4' }, [
 						mInput('wg_jc', '4', { type: 'number' }),
 						mInput('wg_jmin', '40', { type: 'number' }),
 						mInput('wg_jmax', '70', { type: 'number' }),
 						mInput('wg_s1', 'S1: 0', { type: 'number' })
 					])));
-					rows.push(formRow('S2 / H1 / H2 / H3 / H4', E('div', { 'class': 'obs-ws-form-grid-4' }, [
+					rows.push(formRow('S2 / H1 / H2 / H3 / H4', E('div', { 'class': 'xui-form-grid-4' }, [
 						mInput('wg_s2', '0', { type: 'number' }),
 						mInput('wg_h1', '1', { type: 'number' }),
 						mInput('wg_h2', '2', { type: 'number' }),

@@ -18,15 +18,7 @@
 					"runOutageTriage",
 					"getIncidents",
 					"getSystemPackages",
-					"getFirewallData",
-					"getVpnData",
-					"vpnExportConf",
-					"vpnParseConf",
-					"vpnGenKeypair",
-					"vpnTestInterface",
-					"warpscoutStatus",
-					"vpnGetJobStatus",
-					"warpscoutGenerateConf"
+					"getFirewallData"
 				],
 				"luci.truba_proxy": [
 					"getStatus",
@@ -90,15 +82,7 @@
 					"removeSystemPackages",
 					"toggleFirewallRule",
 					"saveFirewallZone",
-					"toggleFirewallForwarding",
-					"vpnSaveInterface",
-					"vpnDeleteInterface",
-					"vpnControlInterface",
-					"vpnTogglePeer",
-					"vpnStartJob",
-					"vpnCancelJob",
-					"warpscoutCreateInterface",
-					"warpscoutDeleteAccount"
+					"toggleFirewallForwarding"
 				],
 				"luci.truba_proxy": [
 					"saveGlobal",
