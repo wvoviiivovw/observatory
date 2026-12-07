@@ -1323,7 +1323,14 @@ var rangeChipsDef = [
 			{ id: '7d', label: '7д' }
 		];
 
-var rangeChipsWrapEl = E('div', { 'class': 'obs-range-chips obs-range-row', 'id': 'obs-range-chips', 'role': 'group', 'aria-label': 'Диапазон времени' }, rangeChipsDef.map(function(rg) {
+var rangeChipsWrapEl = E('div', {
+			'class': 'obs-range-chips obs-range-row',
+			'id': 'obs-range-chips',
+			'role': 'group',
+			'aria-label': 'Диапазон времени',
+			'hidden': state.activeTab === 'dashboard' ? null : 'hidden',
+			'style': state.activeTab === 'dashboard' ? '' : 'display:none;'
+		}, rangeChipsDef.map(function(rg) {
 			var chip = E('button', {
 				'type': 'button',
 				'class': 'obs-chip',
@@ -1334,6 +1341,12 @@ var rangeChipsWrapEl = E('div', { 'class': 'obs-range-chips obs-range-row', 'id'
 			rangeChipEls[rg.id] = chip;
 			return chip;
 		}));
+
+function syncRangeChipsVisibility() {
+			var show = state.activeTab === 'dashboard';
+			rangeChipsWrapEl.hidden = !show;
+			rangeChipsWrapEl.style.display = show ? '' : 'none';
+		}
 
 function onTabListKeyDown(ev, tabIndex) {
 			if (!ev) return;
@@ -2425,6 +2438,7 @@ function switchTab(tabId, opts) {
 			exitNativeFullscreen();
 			if (api.resetDaemonBackoff) api.resetDaemonBackoff();
 			state.activeTab = normTab;
+			syncRangeChipsVisibility();
 			Object.keys(tabEls).forEach(function(k) {
 				var selected = k === state.activeTab;
 				tabEls[k].setAttribute('aria-selected', selected ? 'true' : 'false');
