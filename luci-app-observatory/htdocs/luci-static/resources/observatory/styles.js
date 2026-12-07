@@ -1141,7 +1141,7 @@ function injectStyles() {
 	} else {
 		href = '/luci-static/resources/observatory/observatory.css';
 	}
-	href += (href.indexOf('?') >= 0 ? '&' : '?') + 'obs=2';
+	href += (href.indexOf('?') >= 0 ? '&' : '?') + 'obs=3';
 
 	var link = document.createElement('link');
 	link.id = 'sm-native-styles';

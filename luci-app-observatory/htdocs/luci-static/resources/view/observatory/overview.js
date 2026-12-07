@@ -1254,12 +1254,6 @@ helpBtn.textContent = '';
 helpBtn.appendChild(icons.svg('help', { size: 16 }));
 syncShellActions();
 
-var liveBadgeTextEl = E('span', {}, 'Live');
-var liveBadgeEl = E('span', { 'class': 'obs-live-badge', 'id': 'obs-live-badge', 'title': 'Состояние телеметрии' }, [
-			E('i', { 'aria-hidden': 'true' }),
-			liveBadgeTextEl
-		]);
-
 var hsUptimeEl = E('span', { 'class': 'v up', 'id': 'obs-hs-uptime' }, '—');
 var hsLoadEl = E('span', { 'class': 'v', 'id': 'obs-hs-load' }, '—');
 var hsWanEl = E('span', { 'class': 'v up', 'id': 'obs-hs-wan' }, '—');
@@ -1277,8 +1271,6 @@ var pageMetaEl = E('div', { 'class': 'obs-page-meta' }, [
 
 var pageHeadEl = E('div', { 'class': 'obs-page-head', 'id': 'obs-top' }, [
 			E('div', { 'class': 'obs-page-title-group' }, [
-				E('h2', { 'name': 'content' }, 'Observatory'),
-				liveBadgeEl,
 				pageMetaEl
 			]),
 			shellActionsEl
@@ -2538,18 +2530,6 @@ function updateTopbar() {
 					(state.lastUpdatedMs ? (' · обновлено ' + utils.fmtTimeClock(state.lastUpdatedMs)) : '');
 			}
 
-			if (liveBadgeEl && liveBadgeTextEl) {
-				if (state.lastError) {
-					liveBadgeEl.className = 'obs-live-badge err';
-					liveBadgeTextEl.textContent = 'Ошибка';
-				} else if (state.paused) {
-					liveBadgeEl.className = 'obs-live-badge paused';
-					liveBadgeTextEl.textContent = 'Пауза';
-				} else {
-					liveBadgeEl.className = 'obs-live-badge';
-					liveBadgeTextEl.textContent = 'Live';
-				}
-			}
 			syncPauseBtn();
 
 			var errKey = state.lastError ? ((state.authError ? '1:' : '0:') + String(state.lastError)) : '';
