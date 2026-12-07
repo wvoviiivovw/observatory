@@ -4,6 +4,8 @@ include $(TOPDIR)/rules.mk
 LUCI_TITLE:=LuCI Observatory - Dashboard, Topology, Proxy, DNS & QoS Scheduler
 LUCI_DEPENDS:=+luci-base +rpcd-mod-ucode +ucode +ucode-mod-fs +ucode-mod-uci
 LUCI_PKGARCH:=all
+# Disable legacy csstidy: it corrupts CSS3 calc(var(...)) / color-mix() and breaks modern rules
+LUCI_MINIFY_CSS:=0
 
 # Companion native daemon package (multi-arch, dynamic musl + libubus):
 #   ../observatory-daemon/Makefile (PKG_NAME:=observatory-daemon)
