@@ -164,6 +164,26 @@ SSH_BASE=(ssh -o ControlMaster=auto -o "ControlPath=${SSH_CTL}" -o ControlPersis
 # Shared remote cleanup routine (runs both on --uninstall and before clean APK install)
 write_cleanup_snippet() {
 	cat <<'CLEANUP_EOF'
+reap_wedged_truba_helpers() {
+	for _p in /proc/[0-9]*/cmdline; do
+		[ -r "$_p" ] || continue
+		_pid="${_p#/proc/}"; _pid="${_pid%%/*}"
+		[ "$_pid" = "$$" ] && continue
+		_cmd="$(tr '\000' ' ' < "$_p" 2>/dev/null || true)"
+		case "$_cmd" in
+			sh\ *|ash\ *|/bin/sh\ *|/bin/ash\ *) continue ;;
+			*"truba_proxy.uc diagnostics"*|*"sing-box"*" rule-set decompile --output /dev/stdout "*)
+				kill -9 "$_pid" 2>/dev/null || true
+				;;
+		esac
+	done
+}
+
+restart_rpcd_cleanly() {
+	reap_wedged_truba_helpers
+	/etc/init.d/rpcd restart </dev/null
+}
+
 cleanup_observatory_stack() {
 	local keep_cfg="${1:-0}"
 	local disable_dns_log="${2:-0}"
@@ -370,7 +390,7 @@ echo "==> Uninstalling Observatory & truba-proxy cleanly (apk del --purge + full
 cleanup_observatory_stack "${KEEP_CONFIG:-0}" "${DISABLE_DNS_LOG:-0}"
 
 echo "==> Restarting rpcd, uhttpd, and dnsmasq..."
-/etc/init.d/rpcd reload </dev/null || /etc/init.d/rpcd restart </dev/null
+restart_rpcd_cleanly
 /etc/init.d/uhttpd restart </dev/null 2>/dev/null || true
 /etc/init.d/dnsmasq restart </dev/null 2>/dev/null || true
 
@@ -664,11 +684,11 @@ if [ -w /proc/sys/net/netfilter/nf_conntrack_acct ]; then
 fi
 
 rm -f /tmp/luci-indexcache* /tmp/luci-modulecache/* 2>/dev/null || true
-/etc/init.d/rpcd reload </dev/null || /etc/init.d/rpcd restart </dev/null
+restart_rpcd_cleanly
 # Refresh ACLs of existing LuCI sessions: sessions created before the new
 # packages otherwise keep their old (missing) luci.truba_proxy permissions.
 if command -v ubus >/dev/null 2>&1; then
-	for OBS_SESSION_ID in $(ubus call session list 2>/dev/null | sed -n 's/.*"ubus_rpc_session"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | grep -v '^00000000000000000000000000000000$'); do
+	for OBS_SESSION_ID in $(ubus -t 3 call session list 2>/dev/null | sed -n 's/.*"ubus_rpc_session"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | grep -v '^00000000000000000000000000000000$'); do
 		if ubus -t 2 call session get "{\"ubus_rpc_session\":\"${OBS_SESSION_ID}\"}" 2>/dev/null | grep -q '"username"[[:space:]]*:[[:space:]]*"root"'; then
 			ubus -t 2 call session grant "{\"ubus_rpc_session\":\"${OBS_SESSION_ID}\",\"scope\":\"ubus\",\"objects\":[[\"luci.observatory\",\"*\"],[\"luci.truba_proxy\",\"*\"]]}" >/dev/null 2>&1 || true
 		fi

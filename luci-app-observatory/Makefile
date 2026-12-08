@@ -132,7 +132,7 @@ if [ -w /proc/sys/net/netfilter/nf_conntrack_acct ]; then
 fi
 rm -f /tmp/luci-indexcache* /tmp/luci-modulecache/* 2>/dev/null || true
 touch /tmp/.observatory_qos_clean >/dev/null 2>&1 || true
-/etc/init.d/rpcd reload >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
+/etc/init.d/rpcd restart >/dev/null 2>&1 || true
 /etc/init.d/uhttpd restart >/dev/null 2>&1 || true
 exit 0
 endef
@@ -167,7 +167,7 @@ rm -rf \
 	/etc/dnsmasq.d/observatory_block.conf \
 	/tmp/luci-indexcache* \
 	/tmp/luci-modulecache/* 2>/dev/null || true
-/etc/init.d/rpcd reload >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
+/etc/init.d/rpcd restart >/dev/null 2>&1 || true
 /etc/init.d/uhttpd restart >/dev/null 2>&1 || true
 /etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
 exit 0

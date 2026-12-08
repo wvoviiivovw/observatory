@@ -101,7 +101,19 @@ if command -v uci >/dev/null 2>&1 && [ -f /etc/config/truba_proxy ]; then
 	fi
 fi
 rm -f /tmp/luci-indexcache* /tmp/luci-modulecache/* 2>/dev/null || true
-/etc/init.d/rpcd reload >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
+for _p in /proc/[0-9]*/cmdline; do
+	[ -r "$$_p" ] || continue
+	_pid="$${_p#/proc/}"; _pid="$${_pid%%/*}"
+	[ "$$_pid" = "$$$$" ] && continue
+	_cmd="$$(tr '\000' ' ' < "$$_p" 2>/dev/null || true)"
+	case "$$_cmd" in
+		sh\ *|ash\ *|/bin/sh\ *|/bin/ash\ *) continue ;;
+		*"truba_proxy.uc diagnostics"*|*"sing-box"*" rule-set decompile --output /dev/stdout "*)
+			kill -9 "$$_pid" 2>/dev/null || true
+			;;
+	esac
+done
+/etc/init.d/rpcd restart >/dev/null 2>&1 || true
 exit 0
 endef
 
@@ -133,7 +145,7 @@ rm -rf /tmp/truba_proxy* \
 	/etc/dnsmasq.d/truba_proxy_dns.conf \
 	/tmp/luci-indexcache* \
 	/tmp/luci-modulecache/* 2>/dev/null || true
-/etc/init.d/rpcd reload >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
+/etc/init.d/rpcd restart >/dev/null 2>&1 || true
 /etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
 exit 0
 endef
