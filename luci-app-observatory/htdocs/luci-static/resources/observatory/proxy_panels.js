@@ -71,7 +71,7 @@ function drawProxyLiveChart(canvas, history, hoverIdx, animPhase) {
 	if (!canvas) return;
 	var dpr = (typeof window !== 'undefined' && window.devicePixelRatio) ? window.devicePixelRatio : 1;
 	var w = canvas.clientWidth || 560;
-	var h = canvas.clientHeight || 195;
+	var h = canvas.clientHeight || 118;
 	var targetW = Math.max(1, Math.round(w * dpr));
 	var targetH = Math.max(1, Math.round(h * dpr));
 	if (canvas.width !== targetW || canvas.height !== targetH) {
@@ -103,9 +103,9 @@ function drawProxyLiveChart(canvas, history, hoverIdx, animPhase) {
 	var hIdx = (hoverIdx !== undefined) ? hoverIdx : canvas._smProxyHoverIdx;
 	if (hoverIdx !== undefined) canvas._smProxyHoverIdx = hoverIdx;
 
-	var padL = Math.max(utils.CHART_PAD_L || 92, 92), padR = 14, padT = 22, padB = 24;
+	var padL = Math.max(utils.CHART_PAD_L || 92, 92), padR = 14, padT = 18, padB = 18;
 	var plotW = Math.max(80, w - padL - padR);
-	var plotH = Math.max(60, h - padT - padB);
+	var plotH = Math.max(46, h - padT - padB);
 
 	if (list.length < 2) {
 		canvas._smProxyGeom = {
@@ -150,8 +150,8 @@ function drawProxyLiveChart(canvas, history, hoverIdx, animPhase) {
 	c2d.font = '10.5px ' + fontMono;
 	var yTickLabels = [];
 	var maxTickW = 0;
-	for (var g = 0; g <= 4; g++) {
-		var tLbl = utils.fmtBitsSpeed(maxV * (1 - g / 4));
+	for (var g = 0; g <= 2; g++) {
+		var tLbl = utils.fmtBitsSpeed(maxV * (1 - g / 2));
 		yTickLabels.push(tLbl);
 		var tw = c2d.measureText(tLbl).width;
 		if (tw > maxTickW) maxTickW = tw;
@@ -173,8 +173,8 @@ function drawProxyLiveChart(canvas, history, hoverIdx, animPhase) {
 
 	c2d.textAlign = 'right';
 	c2d.textBaseline = 'middle';
-	for (var g2 = 0; g2 <= 4; g2++) {
-		var y = padT + (plotH * g2) / 4;
+	for (var g2 = 0; g2 <= 2; g2++) {
+		var y = padT + (plotH * g2) / 2;
 		c2d.strokeStyle = gridColor;
 		c2d.lineWidth = 1;
 		c2d.beginPath();
@@ -293,15 +293,15 @@ function drawProxyLiveChart(canvas, history, hoverIdx, animPhase) {
 	c2d.textAlign = 'left';
 	c2d.textBaseline = 'middle';
 	c2d.fillStyle = dlColor;
-	c2d.fillRect(padL + 2, 7, 10, 3);
+	c2d.fillRect(padL + 2, 5.5, 10, 3);
 	c2d.fillStyle = textColor;
 	var dlLbl = '↓ DL (RX)';
-	c2d.fillText(dlLbl, padL + 16, 8.5);
+	c2d.fillText(dlLbl, padL + 16, 7);
 	var ulX = padL + 16 + c2d.measureText(dlLbl).width + 14;
 	c2d.fillStyle = ulColor;
-	c2d.fillRect(ulX, 7, 10, 3);
+	c2d.fillRect(ulX, 5.5, 10, 3);
 	c2d.fillStyle = textColor;
-	c2d.fillText('↑ UL (TX)', ulX + 14, 8.5);
+	c2d.fillText('↑ UL (TX)', ulX + 14, 7);
 
 	// X axis timestamps (keyed to wall-clock seconds so labels glide smoothly with the curve)
 	c2d.fillStyle = textColor;
@@ -317,10 +317,10 @@ function drawProxyLiveChart(canvas, history, hoverIdx, animPhase) {
 		if (tx < padL + 22 || tx > padL + plotW - 58) continue;
 		lastDrawnSec = ptSec;
 		c2d.textAlign = 'center';
-		c2d.fillText(utils.fmtTimeClock(ptTs || Date.now()), tx, padT + plotH + 6);
+		c2d.fillText(utils.fmtTimeClock(ptTs || Date.now()), tx, padT + plotH + 4);
 	}
 	c2d.textAlign = 'right';
-	c2d.fillText(utils.fmtTimeClock(list[nPts - 1].ts_ms || Date.now()), padL + plotW, padT + plotH + 6);
+	c2d.fillText(utils.fmtTimeClock(list[nPts - 1].ts_ms || Date.now()), padL + plotW, padT + plotH + 4);
 
 	// Hover crosshair & dots
 	if (hIdx != null && hIdx >= 0 && hIdx < nPts) {

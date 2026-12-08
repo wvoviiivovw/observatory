@@ -300,6 +300,15 @@ function detect_external_singbox_running() {
 		let pid = int(p);
 		if (pid <= 1 || pid == mpid)
 			continue;
+		// Ignore short-lived helper invocations (rule-set decompile, check, version, format)
+		let cmdraw = null;
+		try { cmdraw = fs.readfile('/proc/' + pid + '/cmdline'); } catch (e) { cmdraw = null; }
+		if (cmdraw != null && cmdraw != '') {
+			let args = split(cmdraw, '\0');
+			let sub = (length(args) > 1) ? trim(args[1]) : '';
+			if (sub == 'rule-set' || sub == 'check' || sub == 'version' || sub == 'format' || sub == 'tools' || sub == 'geoip' || sub == 'geosite')
+				continue;
+		}
 		return true;
 	}
 	return false;
@@ -6103,6 +6112,10 @@ function cmd_run_job(job_id, op, args_path) {
 			res = do_update_all(params, set_step);
 		} else if (op == 'preview') {
 			res = do_preview_impl(set_step);
+		} else if (op == 'diagnostics') {
+			set_step('Анализ режима и проверка подсистем...', 15, 'diagnostics');
+			let live = !(params.live_probes === false || params.live_probes == '0' || params.live_probes == 0 || params.live_probes == 'false');
+			res = do_diagnostics_impl({ live_probes: live });
 		} else {
 			res = { ok: false, error: 'unsupported_job_op' };
 		}

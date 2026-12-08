@@ -1784,6 +1784,256 @@ std::vector<std::string> ProxyApiClient::parse_json_string_array_field(std::stri
 	return out;
 }
 
+std::unordered_map<std::string, ProxyApiClient::ClientIdentity> ProxyApiClient::load_client_lookup(
+    const ClientLookupPaths& paths) {
+	std::unordered_map<std::string, ClientIdentity> out;
+	std::unordered_map<std::string, std::string> mac_to_name;
+
+	auto is_special_mac = [](std::string_view mac) {
+		return mac.empty() || mac == "*" || mac == "00:00:00:00:00:00" || mac == "ff:ff:ff:ff:ff:ff";
+	};
+	auto is_generic_local_host = [](std::string_view h) {
+		std::string lc = to_lower_ascii(h);
+		return lc == "localhost" || lc == "ip6-localhost" || lc == "ip6-loopback";
+	};
+
+	std::string router_hn = paths.kernel_hostname.empty() ? std::string{} : read_trimmed_file(paths.kernel_hostname.c_str());
+	if (router_hn.empty()) router_hn = "OpenWrt";
+	const std::string router_label = router_hn + " (router)";
+	out["127.0.0.1"] = ClientIdentity{router_label, ""};
+	out["::1"] = ClientIdentity{router_label, ""};
+
+	// 1) /etc/config/dhcp static hosts
+	if (!paths.dhcp_config.empty()) {
+		if (auto dhcp = read_file_to_string(paths.dhcp_config, 131072)) {
+			bool in_host = false;
+			std::string cur_name;
+			std::vector<std::string> cur_ips;
+			std::vector<std::string> cur_macs;
+			auto flush = [&]() {
+				if (!in_host) return;
+				std::string primary_mac;
+				for (const auto& m : cur_macs) {
+					std::string lm = to_lower_ascii(trim_sv(m));
+					if (is_special_mac(lm)) continue;
+					if (primary_mac.empty()) primary_mac = lm;
+					if (!cur_name.empty()) mac_to_name[lm] = cur_name;
+				}
+				for (const auto& raw_ip : cur_ips) {
+					std::string_view ip_sv = trim_sv(raw_ip);
+					if (ip_sv.empty() || !is_valid_ip(ip_sv)) continue;
+					std::string nip = normalize_ip(ip_sv);
+					if (nip.empty()) continue;
+					auto& rec = out[nip];
+					if (!cur_name.empty() && rec.name.empty()) rec.name = cur_name;
+					if (!primary_mac.empty() && rec.mac.empty()) rec.mac = primary_mac;
+				}
+				cur_name.clear();
+				cur_ips.clear();
+				cur_macs.clear();
+			};
+			size_t pos = 0;
+			while (pos < dhcp->size()) {
+				size_t eol = dhcp->find('\n', pos);
+				if (eol == std::string::npos) eol = dhcp->size();
+				std::string_view line = trim_sv(strip_uci_comment(std::string_view(*dhcp).substr(pos, eol - pos)));
+				pos = eol + 1;
+				if (line.empty()) continue;
+				if (line.starts_with("config ")) {
+					flush();
+					in_host = (line.find("host") != std::string_view::npos);
+					continue;
+				}
+				if (!in_host) continue;
+				if (line.starts_with("option ") || line.starts_with("option\t")) {
+					std::string_view k;
+					std::string v = extract_uci_opt_val(line, k);
+					if (k == "name" && !v.empty()) cur_name = std::move(v);
+					else if (k == "ip" && !v.empty()) cur_ips.push_back(std::move(v));
+					else if (k == "mac" && !v.empty()) cur_macs.push_back(std::move(v));
+				} else if (line.starts_with("list ") || line.starts_with("list\t")) {
+					std::string_view rest = trim_sv(line.substr(4));
+					size_t sp = rest.find_first_of(" \t");
+					if (sp != std::string_view::npos) {
+						std::string_view k = unquote_sv(trim_sv(rest.substr(0, sp)));
+						std::string v(unquote_sv(trim_sv(rest.substr(sp + 1))));
+						if (k == "ip" && !v.empty()) cur_ips.push_back(std::move(v));
+						else if (k == "mac" && !v.empty()) cur_macs.push_back(std::move(v));
+					}
+				}
+			}
+			flush();
+		}
+	}
+
+	// 2) /tmp/dhcp.leases: "<expiry> <mac> <ip> <hostname> <clientid>"
+	if (!paths.dhcp_leases.empty()) {
+		if (auto leases = read_file_to_string(paths.dhcp_leases, 262144)) {
+			size_t pos = 0;
+			while (pos < leases->size()) {
+				size_t eol = leases->find('\n', pos);
+				if (eol == std::string::npos) eol = leases->size();
+				std::string_view line = trim_sv(std::string_view(*leases).substr(pos, eol - pos));
+				pos = eol + 1;
+				if (line.empty()) continue;
+				std::string_view cols[4];
+				int ncol = 0;
+				size_t p = 0;
+				while (p < line.size() && ncol < 4) {
+					while (p < line.size() && (line[p] == ' ' || line[p] == '\t')) ++p;
+					if (p >= line.size()) break;
+					size_t q = p;
+					while (q < line.size() && line[q] != ' ' && line[q] != '\t') ++q;
+					cols[ncol++] = line.substr(p, q - p);
+					p = q;
+				}
+				if (ncol < 4) continue;
+				std::string mac = to_lower_ascii(cols[1]);
+				std::string_view ip_sv = cols[2];
+				std::string host = (cols[3] == "*") ? "" : std::string(cols[3]);
+				if (!is_special_mac(mac) && !host.empty()) mac_to_name[mac] = host;
+				if (!is_valid_ip(ip_sv)) continue;
+				std::string nip = normalize_ip(ip_sv);
+				if (nip.empty()) continue;
+				auto& rec = out[nip];
+				if (!is_special_mac(mac)) rec.mac = mac;
+				if (!host.empty()) rec.name = host;
+			}
+		}
+	}
+
+	// 3) /tmp/hosts/odhcpd: "<ip> <hostname>"
+	if (!paths.odhcpd_hosts.empty()) {
+		if (auto odh = read_file_to_string(paths.odhcpd_hosts, 131072)) {
+			size_t pos = 0;
+			while (pos < odh->size()) {
+				size_t eol = odh->find('\n', pos);
+				if (eol == std::string::npos) eol = odh->size();
+				std::string_view line = trim_sv(strip_uci_comment(std::string_view(*odh).substr(pos, eol - pos)));
+				pos = eol + 1;
+				if (line.empty()) continue;
+				size_t p = 0;
+				while (p < line.size() && (line[p] == ' ' || line[p] == '\t')) ++p;
+				size_t q = p;
+				while (q < line.size() && line[q] != ' ' && line[q] != '\t') ++q;
+				if (q <= p) continue;
+				std::string_view ip_sv = line.substr(p, q - p);
+				size_t h1 = q;
+				while (h1 < line.size() && (line[h1] == ' ' || line[h1] == '\t')) ++h1;
+				size_t h2 = h1;
+				while (h2 < line.size() && line[h2] != ' ' && line[h2] != '\t') ++h2;
+				if (h2 <= h1 || !is_valid_ip(ip_sv)) continue;
+				std::string_view host = line.substr(h1, h2 - h1);
+				if (host == "*") continue;
+				std::string nip = normalize_ip(ip_sv);
+				if (!nip.empty()) {
+					auto& rec = out[nip];
+					if (rec.name.empty()) rec.name = std::string(host);
+				}
+			}
+		}
+	}
+
+	// 4) /etc/hosts fallback (skip generic localhost aliases)
+	if (!paths.etc_hosts.empty()) {
+		if (auto eh = read_file_to_string(paths.etc_hosts, 65536)) {
+			size_t pos = 0;
+			while (pos < eh->size()) {
+				size_t eol = eh->find('\n', pos);
+				if (eol == std::string::npos) eol = eh->size();
+				std::string_view line = trim_sv(strip_uci_comment(std::string_view(*eh).substr(pos, eol - pos)));
+				pos = eol + 1;
+				if (line.empty()) continue;
+				size_t p = 0;
+				while (p < line.size() && (line[p] == ' ' || line[p] == '\t')) ++p;
+				size_t q = p;
+				while (q < line.size() && line[q] != ' ' && line[q] != '\t') ++q;
+				if (q <= p) continue;
+				std::string_view ip_sv = line.substr(p, q - p);
+				if (!is_valid_ip(ip_sv)) continue;
+				std::string nip = normalize_ip(ip_sv);
+				if (nip.empty()) continue;
+				size_t cur = q;
+				while (cur < line.size()) {
+					while (cur < line.size() && (line[cur] == ' ' || line[cur] == '\t')) ++cur;
+					if (cur >= line.size()) break;
+					size_t end = cur;
+					while (end < line.size() && line[end] != ' ' && line[end] != '\t') ++end;
+					std::string_view host = line.substr(cur, end - cur);
+					cur = end;
+					if (!host.empty() && !is_generic_local_host(host)) {
+						auto& rec = out[nip];
+						if (rec.name.empty()) rec.name = std::string(host);
+						break;
+					}
+				}
+			}
+		}
+	}
+
+	// 5) /proc/net/arp: "<ip> 0x1 <flags> <mac> * <dev>" -> fill MAC & resolve MAC->name
+	if (!paths.proc_arp.empty()) {
+		if (auto arp = read_file_to_string(paths.proc_arp, 131072)) {
+			size_t pos = 0;
+			bool first = true;
+			while (pos < arp->size()) {
+				size_t eol = arp->find('\n', pos);
+				if (eol == std::string::npos) eol = arp->size();
+				std::string_view line = trim_sv(std::string_view(*arp).substr(pos, eol - pos));
+				pos = eol + 1;
+				if (first) {
+					first = false;
+					continue;
+				}
+				if (line.empty()) continue;
+				std::string_view cols[6];
+				int ncol = 0;
+				size_t p = 0;
+				while (p < line.size() && ncol < 6) {
+					while (p < line.size() && (line[p] == ' ' || line[p] == '\t')) ++p;
+					if (p >= line.size()) break;
+					size_t q = p;
+					while (q < line.size() && line[q] != ' ' && line[q] != '\t') ++q;
+					cols[ncol++] = line.substr(p, q - p);
+					p = q;
+				}
+				if (ncol < 4 || !is_valid_ip(cols[0])) continue;
+				std::string_view flags = cols[2];
+				std::string mac = to_lower_ascii(cols[3]);
+				std::string_view dev = (ncol >= 6 && !cols[5].empty() && cols[5] != "*") ? cols[5] : std::string_view{};
+				if (flags == "0x0" || is_special_mac(mac) || dev == "lo") continue;
+				std::string nip = normalize_ip(cols[0]);
+				if (nip.empty()) continue;
+				auto& rec = out[nip];
+				if (rec.mac.empty()) rec.mac = mac;
+				if (rec.name.empty()) {
+					auto mit = mac_to_name.find(mac);
+					if (mit != mac_to_name.end()) rec.name = mit->second;
+				}
+			}
+		}
+	}
+
+	return out;
+}
+
+std::unordered_map<std::string, ProxyApiClient::ClientIdentity> ProxyApiClient::get_client_lookup_cached() {
+	const int64_t now_ms = now_steady_ms();
+	{
+		std::lock_guard<std::mutex> lk(mu_);
+		if (last_cli_lookup_ms_ > 0 && (now_ms - last_cli_lookup_ms_) < 2500) {
+			return cli_lookup_cache_;
+		}
+	}
+	auto loaded = load_client_lookup(ClientLookupPaths{});
+	{
+		std::lock_guard<std::mutex> lk(mu_);
+		cli_lookup_cache_ = loaded;
+		last_cli_lookup_ms_ = now_ms;
+	}
+	return loaded;
+}
+
 std::string ProxyApiClient::get_proxy_data_json(bool* ok_out) {
 	if (!monitoring_enabled()) {
 		if (ok_out) *ok_out = false;
@@ -1953,6 +2203,8 @@ std::string ProxyApiClient::get_proxy_data_json(bool* ok_out) {
 		std::string id;
 		std::string src_ip;
 		std::string src_port;
+		std::string client_name;
+		std::string client_mac;
 		std::string dst_ip;
 		std::string dst_port;
 		std::string host;
@@ -1974,6 +2226,7 @@ std::string ProxyApiClient::get_proxy_data_json(bool* ok_out) {
 	struct ClientAcc {
 		std::string ip;
 		std::string name;
+		std::string mac;
 		uint64_t active_conns{0};
 		double dl_bps{0.0};
 		double ul_bps{0.0};
@@ -2002,6 +2255,7 @@ std::string ProxyApiClient::get_proxy_data_json(bool* ok_out) {
 	std::unordered_map<std::string, BucketAcc> rule_map;
 
 	if (auth_ok && conn_resp.ok()) {
+		const auto cli_lookup = get_client_lookup_cached();
 		JsonVal cj;
 		if (parse_json(conn_resp.body, cj) && cj.kind == JsonVal::Kind::Object) {
 			if (const JsonVal* dv = cj.get("downloadTotal")) total_dl = dv->as_u64(0);
@@ -2092,10 +2346,26 @@ std::string ProxyApiClient::get_proxy_data_json(bool* ok_out) {
 					const std::string ob_key = !co.final_node.empty() ? co.final_node
 					                         : (!co.outbound.empty() ? co.outbound : std::string("DIRECT"));
 					const std::string c_key = !co.src_ip.empty() ? co.src_ip : std::string("unknown");
+					std::string c_name = c_key;
+					std::string c_mac;
+					if (!co.src_ip.empty() && is_valid_ip(co.src_ip)) {
+						std::string nip = normalize_ip(co.src_ip);
+						auto cit = cli_lookup.find(nip);
+						if (cit != cli_lookup.end()) {
+							if (!cit->second.name.empty()) c_name = cit->second.name;
+							if (!cit->second.mac.empty()) c_mac = cit->second.mac;
+						}
+					}
+					co.client_name = c_name;
+					co.client_mac = c_mac;
 					auto& ca = cli_map[c_key];
 					if (ca.ip.empty()) {
 						ca.ip = c_key;
-						ca.name = c_key;
+						ca.name = c_name;
+						ca.mac = c_mac;
+					} else {
+						if ((ca.name.empty() || ca.name == ca.ip) && c_name != c_key) ca.name = c_name;
+						if (ca.mac.empty() && !c_mac.empty()) ca.mac = c_mac;
 					}
 					++ca.active_conns;
 					ca.dl_bytes += co.dl_bytes;
@@ -2224,8 +2494,8 @@ std::string ProxyApiClient::get_proxy_data_json(bool* ok_out) {
 		w.kv_string("id", c.id);
 		w.kv_string("src_ip", c.src_ip);
 		w.kv_string("src_port", c.src_port);
-		w.kv_string("client_name", c.src_ip.empty() ? "unknown" : c.src_ip);
-		w.kv_string("client_mac", "");
+		w.kv_string("client_name", c.client_name.empty() ? (c.src_ip.empty() ? "unknown" : c.src_ip) : c.client_name);
+		w.kv_string("client_mac", c.client_mac);
 		w.kv_string("dst_ip", c.dst_ip);
 		w.kv_string("dst_port", c.dst_port);
 		w.kv_string("host", c.host);
@@ -2266,7 +2536,7 @@ std::string ProxyApiClient::get_proxy_data_json(bool* ok_out) {
 		w.begin_object();
 		w.kv_string("ip", ca.ip);
 		w.kv_string("name", ca.name);
-		w.kv_string("mac", "");
+		w.kv_string("mac", ca.mac);
 		w.kv_uint("active_conns", ca.active_conns);
 		w.kv_double("dl_bps", ca.dl_bps, 1);
 		w.kv_double("ul_bps", ca.ul_bps, 1);

@@ -79,7 +79,21 @@ public:
 	std::string test_delay_json(std::string_view name, std::string_view test_url, int timeout_ms);
 	std::string close_conn_json(std::string_view id);
 
+	struct ClientIdentity {
+		std::string name;
+		std::string mac;
+	};
+	struct ClientLookupPaths {
+		std::string dhcp_leases{"/tmp/dhcp.leases"};
+		std::string dhcp_config{"/etc/config/dhcp"};
+		std::string odhcpd_hosts{"/tmp/hosts/odhcpd"};
+		std::string etc_hosts{"/etc/hosts"};
+		std::string proc_arp{"/proc/net/arp"};
+		std::string kernel_hostname{"/proc/sys/kernel/hostname"};
+	};
+
 	// Utilities shared with collector / unit tests
+	static std::unordered_map<std::string, ClientIdentity> load_client_lookup(const ClientLookupPaths& paths);
 	static std::vector<std::string> parse_json_string_array_field(std::string_view json_body, std::string_view key);
 	static bool match_cidr_v4(std::string_view ip, std::string_view cidr) noexcept;
 	static bool match_cidr_v6(std::string_view ip, std::string_view cidr) noexcept;
@@ -96,6 +110,7 @@ private:
 	};
 
 	Endpoint resolve_endpoint();
+	std::unordered_map<std::string, ClientIdentity> get_client_lookup_cached();
 	void invalidate_discovery();
 	HttpLocalResponse request_clash(const Endpoint& ep, std::string_view method,
 	                                std::string_view path, std::string_view json_body,
@@ -141,6 +156,9 @@ private:
 	uint64_t prev_data_ul_{0};
 	int64_t prev_data_ts_ms_{0};
 	std::unordered_map<std::string, PrevConnBytes> prev_conns_;
+
+	int64_t last_cli_lookup_ms_{0};
+	std::unordered_map<std::string, ClientIdentity> cli_lookup_cache_;
 
 	std::deque<ProxyLogEntry> log_ring_;
 };

@@ -911,7 +911,10 @@ return baseclass.extend({
 		return callSyncSchedulesRpc(!!force);
 	},
 	runDiagnostics: function(liveProbes) {
-		return callRunDiagnosticsRpc(liveProbes === false ? false : true);
+		var live = (liveProbes !== false);
+		return runAsyncJob('diagnostics', { live_probes: live }, function() {
+			return callRunDiagnosticsRpc(live);
+		}, { pollIntervalMs: 400, timeoutMs: 120000 });
 	},
 	exportOutbounds: callExportOutboundsRpc,
 	importOutbounds: function(payload) {

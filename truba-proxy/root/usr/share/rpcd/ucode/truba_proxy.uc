@@ -38,7 +38,7 @@ const CLI = '/usr/libexec/truba_proxy.uc';
 const CATALOG_PATH = '/usr/share/truba-proxy/rulesets_catalog.json';
 const JOBS_DIR = '/tmp/truba_proxy/jobs';
 const CONFLICT_ALLOWLIST = ['podkop', 'homeproxy', 'openclash', 'nikki', 'passwall', 'tachyon', 'sing-box'];
-const JOB_OP_ALLOWLIST = ['apply', 'restart', 'stop', 'restore', 'test-dns', 'update-rulesets', 'update-geo', 'update-subs', 'update-all', 'preview'];
+const JOB_OP_ALLOWLIST = ['apply', 'restart', 'stop', 'restore', 'test-dns', 'update-rulesets', 'update-geo', 'update-subs', 'update-all', 'preview', 'diagnostics'];
 const DNS_PROTO_ALLOWLIST = ['doh', 'h3', 'dot', 'doq', 'udp', 'tcp'];
 let job_seq = 0;
 
@@ -728,6 +728,9 @@ const methods = {
 						return { ok: false, error: 'invalid_update_all_flag', field: key };
 				}
 				params = clean;
+			} else if (op == 'diagnostics') {
+				let live = !(params.live_probes === false || params.live_probes == 0 || params.live_probes == '0' || params.live_probes == 'false');
+				params = { live_probes: live };
 			} else {
 				params = {};
 			}

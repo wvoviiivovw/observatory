@@ -1901,6 +1901,7 @@ return baseclass.extend({
 						isBlock: false,
 						isGlobal: false,
 						isGroup: true,
+						isSubscription: true,
 						groupMode: s.group_mode || 'urltest',
 						enabled: s.enabled !== '0' && s.enabled !== false,
 						configFound: true
@@ -2097,35 +2098,64 @@ return baseclass.extend({
 				renderSubTabPanel();
 		}
 
-		function runProxyDelayTest(targetName) {
+		function runProxyDelayTest(targetName, opts) {
+			var options = opts || {};
 			if (!isClashMonitoringEnabled()) {
 				ui.addNotification(null, E('p', 'Мониторинг Clash API отключён'), 'info');
-				return;
+				return Promise.resolve(null);
 			}
-			if (!targetName || ctx.state.proxyDelaysTesting[targetName]) return;
-			var dispLabel = resolveProxyNodeMeta(targetName).name;
+			if (!targetName || ctx.state.proxyDelaysTesting[targetName]) return Promise.resolve(null);
 			ctx.state.proxyDelaysTesting[targetName] = true;
 			refreshAfterDelayUpdate();
-			api.callTestProxyDelay(targetName, 'https://www.gstatic.com/generate_204', 3000).then(function(res) {
+			return api.callTestProxyDelay(targetName, 'https://www.gstatic.com/generate_204', 3000).then(function(res) {
 				delete ctx.state.proxyDelaysTesting[targetName];
-				if (!ctx.root.isConnected) return;
+				if (!ctx.root.isConnected) return res;
 				if (!ctx.state.proxyData) ctx.state.proxyData = {};
 				if (!ctx.state.proxyData.nodes_delay) ctx.state.proxyData.nodes_delay = {};
 				if (res && res.status === 'ok' && res.delay != null && Number(res.delay) > 0) {
 					ctx.state.proxyData.nodes_delay[targetName] = Number(res.delay);
-					ui.addNotification(null, E('p', dispLabel + ': ' + Math.round(Number(res.delay)) + ' мс'), 'info');
-					refreshAfterDelayUpdate();
-					fetchProxyData(true);
 				} else {
 					ctx.state.proxyData.nodes_delay[targetName] = 0;
-					ui.addNotification(null, E('p', (res && res.message) || ('Таймаут замера задержки для ' + dispLabel)), 'warning');
-					refreshAfterDelayUpdate();
 				}
-			}).catch(function(err) {
-				delete ctx.state.proxyDelaysTesting[targetName];
-				if (!ctx.root.isConnected) return;
-				ui.addNotification(null, E('p', 'Ошибка теста задержки: ' + (err ? err.message : '')), 'danger');
 				refreshAfterDelayUpdate();
+				if (!options.skipFetch) fetchProxyData(true);
+				return res;
+			}).catch(function() {
+				delete ctx.state.proxyDelaysTesting[targetName];
+				if (!ctx.root.isConnected) return null;
+				if (!ctx.state.proxyData) ctx.state.proxyData = {};
+				if (!ctx.state.proxyData.nodes_delay) ctx.state.proxyData.nodes_delay = {};
+				ctx.state.proxyData.nodes_delay[targetName] = 0;
+				refreshAfterDelayUpdate();
+				return null;
+			});
+		}
+
+		function runBatchProxyDelayTests(tags) {
+			if (!isClashMonitoringEnabled()) {
+				ui.addNotification(null, E('p', 'Мониторинг Clash API отключён'), 'info');
+				return;
+			}
+			var queue = [];
+			var seen = {};
+			(Array.isArray(tags) ? tags : []).forEach(function(t) {
+				var tag = String(t || '').trim();
+				if (!tag || seen[tag] || ctx.state.proxyDelaysTesting[tag]) return;
+				seen[tag] = true;
+				queue.push(tag);
+			});
+			if (!queue.length) return;
+			var idx = 0;
+			var workers = [];
+			var concurrency = Math.min(5, queue.length);
+			function next() {
+				if (idx >= queue.length || !ctx.root.isConnected) return Promise.resolve();
+				var tag = queue[idx++];
+				return runProxyDelayTest(tag, { skipFetch: true }).then(next, next);
+			}
+			for (var w = 0; w < concurrency; w++) workers.push(next());
+			Promise.all(workers).then(function() {
+				if (ctx.root.isConnected) fetchProxyData(true);
 			});
 		}
 
@@ -2133,12 +2163,37 @@ return baseclass.extend({
 			var map = {};
 			var snapClients = (ctx.state.snapshot && ctx.state.snapshot.clients) || [];
 			snapClients.forEach(function(cl) {
-				if (cl && cl.ip && cl.hostname) map[cl.ip] = cl.hostname;
+				if (!cl) return;
+				var cname = String(cl.hostname || cl.name || cl.host || '').trim();
+				if (!cname || cname === 'unknown') return;
+				if (cl.ip && cname !== cl.ip) map[cl.ip] = cname;
+				if (Array.isArray(cl.ips)) {
+					cl.ips.forEach(function(altIp) {
+						if (altIp && cname !== altIp && !map[altIp]) map[altIp] = cname;
+					});
+				}
+			});
+			((data && data.connections) || []).forEach(function(conn) {
+				if (!conn || !conn.src_ip) return;
+				var cn = String(conn.client_name || '').trim();
+				if (cn && cn !== conn.src_ip && cn !== 'unknown' && !map[conn.src_ip])
+					map[conn.src_ip] = cn;
 			});
 			((data && data.by_client) || []).forEach(function(bc) {
-				if (bc && bc.ip && bc.name) map[bc.ip] = bc.name;
+				if (!bc || !bc.ip) return;
+				var bn = String(bc.name || '').trim();
+				if (bn && bn !== bc.ip && bn !== 'unknown')
+					map[bc.ip] = bn;
 			});
 			return map;
+		}
+
+		function resolveConnClientName(conn, clientNameByIp) {
+			if (!conn) return '';
+			var ip = String(conn.src_ip || '').trim();
+			var raw = String(conn.client_name || '').trim();
+			if (raw && raw !== ip && raw !== 'unknown') return raw;
+			return (ip && clientNameByIp && clientNameByIp[ip]) ? clientNameByIp[ip] : '';
 		}
 
 		function runMaintenanceAction(action, label, btnEl) {
@@ -2807,6 +2862,80 @@ return baseclass.extend({
 				if (item && item.name) statsByTag[item.name] = item;
 			});
 
+			var cfgOutbounds = Array.isArray(cfg.outbounds) ? cfg.outbounds : [];
+			var standaloneOutboundTags = {};
+			var explicitGroupTags = {};
+			cfgOutbounds.forEach(function(o) {
+				if (!o || o.enabled === '0' || o.enabled === false) return;
+				var oid = String(o.id || o['.name'] || '').trim();
+				if (!oid || o.type === 'block') return;
+				var ot = String(o.type || '').toLowerCase();
+				if (ot === 'selector' || ot === 'urltest') {
+					explicitGroupTags[oid] = true;
+				} else {
+					standaloneOutboundTags[oid] = true;
+				}
+			});
+
+			var cfgSubs = Array.isArray(cfg.subscriptions) ? cfg.subscriptions : [];
+			var subByTag = {};
+			cfgSubs.forEach(function(s) {
+				if (!s || s.enabled === '0' || s.enabled === false) return;
+				var sid = String(s.id || s['.name'] || '').trim();
+				if (sid) subByTag[sid] = s;
+			});
+
+			var groupByName = {};
+			groups.forEach(function(grp) {
+				if (!grp || !grp.name) return;
+				groupByName[grp.name] = grp;
+			});
+
+			// Ownership mapping: link child nodes from subscriptions/groups inside their parent container
+			// so dynamic subscription nodes (e.g. without_white_list under anasma) render INSIDE the subscription.
+			var subOwnerOf = {};
+			var containerChildTags = {};
+			function assignChildrenForContainer(containerTag) {
+				var grp = groupByName[containerTag];
+				if (!grp) return;
+				var list = [];
+				var seenLocal = {};
+				if (Array.isArray(grp.all)) {
+					grp.all.forEach(function(n) {
+						var nt = String(n || '').trim();
+						if (!nt || seenLocal[nt] || nt.toLowerCase() === 'global') return;
+						seenLocal[nt] = true;
+						list.push(nt);
+					});
+				}
+				if (grp.now) {
+					var nw = String(grp.now).trim();
+					if (nw && !seenLocal[nw] && nw.toLowerCase() !== 'global') {
+						seenLocal[nw] = true;
+						list.unshift(nw);
+					}
+				}
+				containerChildTags[containerTag] = list;
+				list.forEach(function(nt) {
+					var lc = nt.toLowerCase();
+					if (lc === 'direct' || lc === 'block' || lc === 'reject') return;
+					if (subByTag[nt] || explicitGroupTags[nt] || standaloneOutboundTags[nt] || /^iface_/.test(nt)) return;
+					if (!subOwnerOf[nt] || (grp.now === nt && subByTag[containerTag])) {
+						subOwnerOf[nt] = containerTag;
+					}
+				});
+			}
+			cfgSubs.forEach(function(s) {
+				if (!s || s.enabled === '0' || s.enabled === false) return;
+				var sid = String(s.id || s['.name'] || '').trim();
+				if (sid) assignChildrenForContainer(sid);
+			});
+			groups.forEach(function(grp) {
+				if (!grp || !grp.name) return;
+				if (String(grp.name).toLowerCase() === 'global') return;
+				if (!subByTag[grp.name]) assignChildrenForContainer(grp.name);
+			});
+
 			var nodeOrder = [];
 			var seenTags = {};
 			function registerTag(t) {
@@ -2816,25 +2945,30 @@ return baseclass.extend({
 				nodeOrder.push(tag);
 			}
 
-			var cfgOutbounds = Array.isArray(cfg.outbounds) ? cfg.outbounds : [];
 			cfgOutbounds.forEach(function(o) {
 				if (!o || o.enabled === '0' || o.enabled === false) return;
 				if (o.type === 'block') return;
 				registerTag(o.id || o['.name']);
 			});
-			var cfgSubs = Array.isArray(cfg.subscriptions) ? cfg.subscriptions : [];
 			cfgSubs.forEach(function(s) {
 				if (!s || s.enabled === '0' || s.enabled === false) return;
 				registerTag(s.id || s['.name']);
 			});
+			groups.forEach(function(grp) {
+				if (!grp || !grp.name) return;
+				if (String(grp.name).toLowerCase() === 'global') return;
+				registerTag(grp.name);
+			});
 			byOut.forEach(function(item) {
-				if (item && item.name) registerTag(item.name);
+				if (item && item.name && !subOwnerOf[item.name]) registerTag(item.name);
 			});
 			groups.forEach(function(grp) {
 				if (!grp) return;
-				if (grp.now) registerTag(grp.now);
+				if (grp.now && !subOwnerOf[grp.now]) registerTag(grp.now);
 				if (Array.isArray(grp.all)) {
-					grp.all.forEach(function(n) { registerTag(n); });
+					grp.all.forEach(function(n) {
+						if (n && !subOwnerOf[n]) registerTag(n);
+					});
 				}
 			});
 
@@ -2844,7 +2978,21 @@ return baseclass.extend({
 			});
 
 			var testableTags = [];
-			var nodeEntries = nodeOrder.map(function(tag) {
+			var seenTestable = {};
+			function addTestableTag(tag, meta) {
+				if (!tag || seenTestable[tag]) return;
+				if (!meta) meta = resolveProxyNodeMeta(tag);
+				if (meta.isDirect || meta.isBlock || meta.isGlobal) return;
+				var children = containerChildTags[tag];
+				if (meta.isGroup && Array.isArray(children) && children.length) {
+					children.forEach(function(ct) { addTestableTag(ct, resolveProxyNodeMeta(ct)); });
+					return;
+				}
+				seenTestable[tag] = true;
+				testableTags.push(tag);
+			}
+
+			function buildNodeStats(tag) {
 				var meta = resolveProxyNodeMeta(tag);
 				var st = statsByTag[tag] || null;
 				var actConns = st ? (Number(st.active_conns) || 0) : 0;
@@ -2858,8 +3006,6 @@ return baseclass.extend({
 				var delayMeta = getProxyDelayMeta(delayVal, isTesting);
 				var isTimeout = !isTesting && delayVal !== undefined && delayVal !== '' && Number(delayVal) <= 0;
 				var isReady = !isTesting && delayVal !== undefined && Number(delayVal) > 0;
-				var canTest = !meta.isDirect && !meta.isBlock;
-				if (canTest) testableTags.push(tag);
 				return {
 					tag: tag,
 					meta: meta,
@@ -2874,9 +3020,65 @@ return baseclass.extend({
 					isTesting: isTesting,
 					delayMeta: delayMeta,
 					isTimeout: isTimeout,
-					isReady: isReady,
-					canTest: canTest
+					isReady: isReady
 				};
+			}
+
+			var nodeEntries = nodeOrder.map(function(tag) {
+				var entry = buildNodeStats(tag);
+				addTestableTag(tag, entry.meta);
+				if (entry.meta.isGroup && containerChildTags[tag]) {
+					var grp = groupByName[tag];
+					var cTags = containerChildTags[tag];
+					var seenAgg = {};
+					seenAgg[tag] = true;
+					var childEntries = [];
+					var bestChildDelay = null;
+					var anyChildTesting = false;
+					var anyChildTimeout = false;
+					cTags.forEach(function(ct) {
+						var ce = buildNodeStats(ct);
+						childEntries.push(ce);
+						if (!seenAgg[ct]) {
+							seenAgg[ct] = true;
+							entry.actConns += ce.actConns;
+							entry.dlBps += ce.dlBps;
+							entry.ulBps += ce.ulBps;
+							entry.dlBytes += ce.dlBytes;
+							entry.ulBytes += ce.ulBytes;
+						}
+						if (ce.isTesting) anyChildTesting = true;
+						if (ce.isReady && (bestChildDelay == null || Number(ce.delayVal) < bestChildDelay)) {
+							bestChildDelay = Number(ce.delayVal);
+						} else if (ce.isTimeout) {
+							anyChildTimeout = true;
+						}
+					});
+					entry.childEntries = childEntries;
+					entry.groupInfo = grp || null;
+					entry.hasTraffic = entry.actConns > 0 || (entry.dlBps + entry.ulBps) > 0;
+					var activeChild = (grp && grp.now) ? childEntries.find(function(ce) { return ce.tag === grp.now; }) : null;
+					if (activeChild && (activeChild.isTesting || activeChild.delayMeta)) {
+						entry.delayVal = activeChild.delayVal;
+						entry.isTesting = activeChild.isTesting;
+						entry.delayMeta = activeChild.delayMeta;
+						entry.isTimeout = activeChild.isTimeout;
+						entry.isReady = activeChild.isReady;
+					} else if (!entry.delayMeta && !entry.isTesting) {
+						if (anyChildTesting) {
+							entry.isTesting = true;
+							entry.delayMeta = getProxyDelayMeta(null, true);
+						} else if (bestChildDelay != null) {
+							entry.delayVal = bestChildDelay;
+							entry.isReady = true;
+							entry.delayMeta = getProxyDelayMeta(bestChildDelay, false);
+						} else if (anyChildTimeout) {
+							entry.isTimeout = true;
+							entry.delayMeta = getProxyDelayMeta(0, false);
+						}
+					}
+				}
+				return entry;
 			});
 
 			nodeEntries.sort(function(a, b) {
@@ -2896,13 +3098,86 @@ return baseclass.extend({
 				'type': 'button',
 				'class': 'xui-btn sm ghost',
 				'disabled': anyTesting ? 'disabled' : null,
-				'title': 'Проверить задержку всех прокси-узлов',
+				'title': 'Проверить задержку всех прокси-узлов (результаты появятся рядом с секциями)',
 				'click': function() {
-					testableTags.forEach(function(t) { runProxyDelayTest(t); });
+					runBatchProxyDelayTests(testableTags);
 				}
 			}, anyTesting
 				? [icons.svg('spinner', { size: 12, class: 'obs-inline-icon obs-icon-spin' }), 'Проверка...']
 				: [icons.svg('zap', { size: 12, class: 'obs-inline-icon' }), 'Проверить все']) : null;
+
+			function buildSectionPingBadge(list) {
+				var tags = [];
+				var seenSec = {};
+				(list || []).forEach(function(n) {
+					if (Array.isArray(n.childEntries) && n.childEntries.length) {
+						n.childEntries.forEach(function(ce) {
+							if (ce.tag && !seenSec[ce.tag] && !ce.meta.isDirect && !ce.meta.isBlock) {
+								seenSec[ce.tag] = true;
+								tags.push(ce.tag);
+							}
+						});
+					} else if (n.tag && !seenSec[n.tag] && !n.meta.isDirect && !n.meta.isBlock) {
+						seenSec[n.tag] = true;
+						tags.push(n.tag);
+					}
+				});
+				if (!tags.length) return null;
+				var testingCnt = 0;
+				var readyDelays = [];
+				var timeoutCnt = 0;
+				tags.forEach(function(t) {
+					if (ctx.state.proxyDelaysTesting[t]) {
+						testingCnt++;
+					} else {
+						var dv = nodesDelay[t];
+						if (dv !== undefined && dv !== '') {
+							if (Number(dv) > 0) readyDelays.push(Number(dv));
+							else timeoutCnt++;
+						}
+					}
+				});
+				if (testingCnt > 0) {
+					var done = readyDelays.length + timeoutCnt;
+					return E('span', { 'class': 'xui-tag warn' },
+						tags.length > 1 ? ('Пинг: ' + done + '/' + tags.length + '…') : 'Тест…');
+				}
+				if (readyDelays.length > 0) {
+					var minMs = Math.min.apply(null, readyDelays);
+					var dm = getProxyDelayMeta(minMs, false);
+					var lbl = tags.length === 1 ? dm.text : ('Пинг: от ' + dm.text);
+					return E('span', {
+						'class': 'xui-tag ' + (dm ? dm.tagCls : 'direct'),
+						'title': 'Результаты замера секции (' + readyDelays.length + '/' + tags.length + ' доступно)'
+					}, lbl);
+				}
+				if (timeoutCnt > 0) {
+					return E('span', { 'class': 'xui-tag block' }, 'Пинг: таймаут');
+				}
+				return null;
+			}
+
+			function formatCompactRates(n) {
+				if (n.dlBps > 0 || n.ulBps > 0) {
+					return E('span', { 'class': 'xui-dash-node-rates' }, [
+						E('span', { 'class': 'sm-text-rx' }, '↓ ' + utils.fmtBitsSpeed(n.dlBps)),
+						E('span', { 'class': 'sm-text-muted' }, '·'),
+						E('span', { 'class': 'sm-text-tx' }, '↑ ' + utils.fmtBitsSpeed(n.ulBps))
+					]);
+				}
+				if (n.dlBytes > 0 || n.ulBytes > 0) {
+					return E('span', { 'class': 'xui-dash-node-rates sm-text-muted' },
+						'↓ ' + utils.fmtBytes(n.dlBytes) + ' · ↑ ' + utils.fmtBytes(n.ulBytes));
+				}
+				return E('span', { 'class': 'xui-dash-node-rates sm-text-muted' }, 'Ожидание');
+			}
+
+			function buildDelayTag(delayMeta, isTesting) {
+				if (isTesting) return E('span', { 'class': 'xui-tag warn' }, 'Тест…');
+				if (!delayMeta) return null;
+				if (delayMeta.text === 'таймаут') return E('span', { 'class': 'xui-tag block' }, 'таймаут');
+				return E('span', { 'class': 'xui-tag addr ' + (delayMeta.tagCls || 'muted') }, delayMeta.text);
+			}
 
 			function renderNodeCard(n) {
 				var isFiltered = ctx.state.proxyOutboundFilter === n.tag;
@@ -2910,16 +3185,16 @@ return baseclass.extend({
 				var statusBadge;
 				if (n.isTesting) {
 					dotCls += ' warn';
-					statusBadge = E('span', { 'class': 'xui-tag warn' }, 'Тест…');
+					statusBadge = null;
 				} else if (n.isTimeout) {
 					dotCls += ' err';
-					statusBadge = E('span', { 'class': 'xui-tag block' }, 'Таймаут');
+					statusBadge = null;
 				} else if (n.hasTraffic) {
 					dotCls += ' working';
-					statusBadge = E('span', { 'class': 'xui-tag direct' }, 'Работает · ' + n.actConns + ' сес.');
+					statusBadge = E('span', { 'class': 'xui-tag direct' }, 'Работает · ' + n.actConns);
 				} else if (n.isReady) {
 					dotCls += ' ok';
-					statusBadge = E('span', { 'class': 'xui-tag ' + (n.delayMeta ? n.delayMeta.tagCls : 'direct') }, 'Готов · ' + n.delayMeta.text);
+					statusBadge = E('span', { 'class': 'xui-tag direct' }, 'Готов');
 				} else if (n.meta.isDirect) {
 					dotCls += ' ok';
 					statusBadge = E('span', { 'class': 'xui-tag muted' }, 'Прямой');
@@ -2927,27 +3202,11 @@ return baseclass.extend({
 					statusBadge = E('span', { 'class': 'xui-tag muted' }, 'Ожидание');
 				}
 
-				var delayChip = (n.hasTraffic && n.delayMeta && !n.isTesting)
-					? E('span', { 'class': 'xui-tag addr ' + (n.delayMeta.tagCls || 'muted') }, n.delayMeta.text)
-					: null;
-
+				var delayChip = buildDelayTag(n.delayMeta, n.isTesting);
 				var cardCls = 'xui-dash-node is-clickable'
 					+ (n.hasTraffic ? ' is-working' : '')
 					+ (n.isTimeout ? ' is-error' : '')
 					+ (isFiltered ? ' is-selected' : '');
-
-				var leftFoot;
-				if (n.dlBps > 0 || n.ulBps > 0) {
-					leftFoot = E('span', {}, [
-						E('span', { 'class': 'sm-text-rx' }, '↓ ' + utils.fmtBitsSpeed(n.dlBps)),
-						' · ',
-						E('span', { 'class': 'sm-text-tx' }, '↑ ' + utils.fmtBitsSpeed(n.ulBps))
-					]);
-				} else if (n.dlBytes > 0 || n.ulBytes > 0) {
-					leftFoot = E('span', { 'class': 'sm-text-muted' }, '↓ ' + utils.fmtBytes(n.dlBytes) + ' · ↑ ' + utils.fmtBytes(n.ulBytes));
-				} else {
-					leftFoot = E('span', { 'class': 'sm-text-muted' }, 'Нет активного трафика');
-				}
 
 				return E('div', {
 					'role': 'button',
@@ -2974,19 +3233,155 @@ return baseclass.extend({
 							E('span', { 'class': 'xui-dash-node-name' }, n.meta.name)
 						]),
 						E('div', { 'class': 'xui-dash-tags' }, utils.notNull([
+							delayChip,
 							n.meta.hasRawJson ? E('span', { 'class': 'xui-tag attr', 'title': 'Настроено через JSON (sing-box)' }, 'JSON') : null,
 							E('span', { 'class': 'xui-tag ' + n.meta.protoCls }, n.meta.proto)
 						]))
 					]),
 					E('div', { 'class': 'xui-dash-node-sub', 'title': n.meta.sub }, n.meta.sub),
 					E('div', { 'class': 'xui-dash-node-foot' }, [
-						leftFoot,
-						E('div', { 'class': 'xui-dash-tags' }, utils.notNull([
-							delayChip,
-							statusBadge
-						]))
+						formatCompactRates(n),
+						E('div', { 'class': 'xui-dash-tags' }, utils.notNull([statusBadge]))
 					])
 				]);
+			}
+
+			function renderSubscriptionCard(n) {
+				var grp = n.groupInfo || null;
+				var gName = (grp && grp.name) ? grp.name : n.tag;
+				var gNow = (grp && grp.now) ? grp.now : '';
+				var gType = String((grp && grp.type) || n.meta.groupMode || '').toLowerCase();
+				var isSelector = (gType === 'selector');
+				var modeLabel = isSelector ? 'Selector' : (gType === 'urltest' ? 'URLTest' : '');
+				var children = Array.isArray(n.childEntries) ? n.childEntries : [];
+				var isFiltered = (ctx.state.proxyOutboundFilter === n.tag) || (gNow && ctx.state.proxyOutboundFilter === gNow);
+
+				var dotCls = 'xui-dash-dot';
+				if (n.isTesting) dotCls += ' warn';
+				else if (n.isTimeout && !n.hasTraffic) dotCls += ' err';
+				else if (n.hasTraffic) dotCls += ' working';
+				else if (n.isReady) dotCls += ' ok';
+
+				var statusBadge = n.hasTraffic
+					? E('span', { 'class': 'xui-tag direct' }, 'Работает · ' + n.actConns)
+					: (n.isReady
+						? E('span', { 'class': 'xui-tag direct' }, 'Готов')
+						: (n.isTimeout ? null : E('span', { 'class': 'xui-tag muted' }, 'Ожидание')));
+				var delayBadge = buildDelayTag(n.delayMeta, n.isTesting);
+
+				var isExpanded = !!ctx.state.proxyGroupExpanded[gName];
+				var isLarge = children.length > 12;
+				var visibleChildren = children;
+				if (isLarge && !isExpanded) {
+					visibleChildren = children.slice(0, 12);
+					if (gNow) {
+						var hasActiveInSlice = visibleChildren.some(function(ce) { return ce.tag === gNow; });
+						if (!hasActiveInSlice) {
+							var activeCe = children.find(function(ce) { return ce.tag === gNow; });
+							if (activeCe) visibleChildren[visibleChildren.length - 1] = activeCe;
+						}
+					}
+				}
+				var toggleBtn = isLarge ? E('button', {
+					'type': 'button',
+					'class': 'xui-btn sm ghost',
+					'style': 'padding:2px 7px;min-height:22px;font-size:11px;',
+					'click': function(ev) {
+						if (ev && ev.stopPropagation) ev.stopPropagation();
+						ctx.state.proxyGroupExpanded[gName] = !isExpanded;
+						updateProxyGroupsInPlace(ctx.contentEl, ctx.state.proxyData);
+					}
+				}, isExpanded ? 'Свернуть' : ('+' + (children.length - visibleChildren.length))) : null;
+
+				var cardCls = 'xui-dash-subcard'
+					+ (n.hasTraffic ? ' is-working' : '')
+					+ (isFiltered ? ' is-selected' : '');
+
+				var childNodesEl = children.length ? E('div', {
+					'class': 'xui-dash-subnodes',
+					'data-proxy-group': gName,
+					'data-proxy-scrollable': (isExpanded && isLarge) ? '1' : '0'
+				}, visibleChildren.map(function(ce) {
+					var isCur = (ce.tag === gNow);
+					var isChildFiltered = (ctx.state.proxyOutboundFilter === ce.tag);
+					var cDot = 'xui-dash-dot';
+					if (ce.isTesting) cDot += ' warn';
+					else if (ce.isTimeout) cDot += ' err';
+					else if (ce.hasTraffic) cDot += ' working';
+					else if (ce.isReady || isCur) cDot += ' ok';
+					var cDelayBadge = buildDelayTag(ce.delayMeta, ce.isTesting);
+					var cInfoParts = [];
+					if (ce.actConns > 0) cInfoParts.push(ce.actConns + ' сес.');
+					if (ce.dlBps > 0 || ce.ulBps > 0) {
+						if (ce.dlBps > 0) cInfoParts.push('↓ ' + utils.fmtBitsSpeed(ce.dlBps));
+						if (ce.ulBps > 0) cInfoParts.push('↑ ' + utils.fmtBitsSpeed(ce.ulBps));
+					}
+					var chipTitle = isSelector
+						? (isCur ? ('Активный узел · нажмите для фильтрации «' + ce.meta.name + '»') : ('Переключить «' + n.meta.name + '» → «' + ce.meta.name + '»'))
+						: ('Нажмите для фильтрации соединений «' + ce.meta.name + '»');
+
+					return E('button', {
+						'type': 'button',
+						'class': 'xui-dash-subnode' + (isCur ? ' is-active' : '') + (isChildFiltered ? ' is-filtered' : '') + (ce.isTimeout ? ' is-error' : ''),
+						'aria-pressed': isCur ? 'true' : 'false',
+						'title': chipTitle,
+						'click': function(ev) {
+							if (ev && ev.stopPropagation) ev.stopPropagation();
+							if (isSelector && !isCur) {
+								api.callSelectProxyNode(gName, ce.tag).then(function(res) {
+									if (!ctx.root.isConnected) return;
+									if (res && res.status === 'error') {
+										ui.addNotification(null, E('p', res.message || ('Не удалось выбрать ' + ce.meta.name)), 'warning');
+									} else if (grp) {
+										grp.now = ce.tag;
+									}
+									fetchProxyData(true);
+								}).catch(function(err) {
+									ui.addNotification(null, E('p', 'Ошибка выбора узла: ' + (err ? err.message : '')), 'danger');
+								});
+							} else {
+								ctx.state.proxyOutboundFilter = isChildFiltered ? '' : ce.tag;
+								refreshProxyConnsOnly();
+								updateProxyGroupsInPlace(ctx.contentEl, ctx.state.proxyData);
+							}
+						}
+					}, utils.notNull([
+						isCur && isSelector ? icons.svg('check', { size: 11, class: 'obs-inline-icon' }) : E('span', { 'class': cDot, 'style': 'margin:0;', 'aria-hidden': 'true' }),
+						E('span', { 'class': 'xui-dash-subnode-name' }, ce.meta.shortName || ce.meta.name),
+						cInfoParts.length ? E('span', { 'class': 'xui-dash-subnode-meta' }, cInfoParts.join(' · ')) : null,
+						cDelayBadge
+					]));
+				})) : null;
+
+				return E('div', { 'class': cardCls }, utils.notNull([
+					E('div', { 'class': 'xui-dash-subcard-head' }, [
+						E('div', {
+							'class': 'xui-dash-subcard-left',
+							'role': 'button',
+							'tabindex': '0',
+							'title': 'Нажмите для фильтрации соединений «' + n.meta.name + '»',
+							'click': function() {
+								var filterKey = n.tag;
+								ctx.state.proxyOutboundFilter = (ctx.state.proxyOutboundFilter === filterKey) ? '' : filterKey;
+								refreshProxyConnsOnly();
+								updateProxyGroupsInPlace(ctx.contentEl, ctx.state.proxyData);
+							}
+						}, utils.notNull([
+							E('span', { 'class': dotCls, 'style': 'margin:0;', 'aria-hidden': 'true' }),
+							E('strong', { 'style': 'font-size:var(--xui-text-sm);font-weight:600;color:var(--obs-text);' }, n.meta.name),
+							E('span', { 'class': 'xui-tag ' + n.meta.protoCls }, n.meta.proto),
+							modeLabel ? E('span', { 'class': 'xui-tag count' }, modeLabel) : null,
+							children.length ? E('span', { 'class': 'xui-tag muted' }, String(children.length) + ' узл.') : null
+						])),
+						E('div', { 'class': 'xui-dash-subcard-right' }, utils.notNull([
+							formatCompactRates(n),
+							delayBadge,
+							statusBadge,
+							toggleBtn
+						]))
+					]),
+					childNodesEl
+				]));
 			}
 
 			var domainDefs = [
@@ -3005,94 +3400,20 @@ return baseclass.extend({
 				var list = domainBuckets[def.key];
 				if (!list || !list.length) return;
 				var domWorking = list.filter(function(n) { return n.hasTraffic || n.isReady; }).length;
+				var secPingBadge = buildSectionPingBadge(list);
+				var bodyEl = (def.key === 'subscription')
+					? E('div', { 'class': 'xui-dash-subcards' }, list.map(renderSubscriptionCard))
+					: E('div', { 'class': 'xui-dash-nodes-grid' }, list.map(renderNodeCard));
 				domainSections.push(E('div', { 'class': 'xui-dash-domain-sec' }, [
 					E('div', { 'class': 'xui-dash-domain-head' }, [
 						E('span', { 'class': 'xui-dash-domain-title' }, def.title),
-						E('span', { 'class': 'xui-tag ' + (domWorking > 0 ? 'direct' : 'muted') }, 'Активно: ' + domWorking + ' / ' + list.length)
+						E('div', { 'class': 'xui-dash-tags' }, utils.notNull([
+							secPingBadge,
+							E('span', { 'class': 'xui-tag ' + (domWorking > 0 ? 'direct' : 'muted') }, 'Активно: ' + domWorking + ' / ' + list.length)
+						]))
 					]),
-					E('div', { 'class': 'xui-dash-nodes-grid' }, list.map(renderNodeCard))
+					bodyEl
 				]));
-			});
-
-			// Interactive Selector groups (exclude non-selector fallback GLOBAL to avoid noise)
-			var selectorGroups = groups.filter(function(grp) {
-				if (!grp || !Array.isArray(grp.all) || grp.all.length < 2) return false;
-				var gType = String(grp.type || '').toLowerCase();
-				if (gType !== 'selector') return false;
-				if (String(grp.name || '').toLowerCase() === 'global' && grp.all.length <= 2) return false;
-				return true;
-			});
-
-			var selectorSections = selectorGroups.map(function(grp) {
-				var gName = grp.name || 'Proxy';
-				var gMeta = resolveProxyNodeMeta(gName);
-				var gNow = grp.now || '';
-				var gNowMeta = resolveProxyNodeMeta(gNow);
-				var allNodes = Array.isArray(grp.all) ? grp.all : [];
-				var isExpanded = !!ctx.state.proxyGroupExpanded[gName];
-				var isLarge = allNodes.length > 18;
-				var visibleNodes = allNodes;
-				if (isLarge && !isExpanded) {
-					visibleNodes = allNodes.slice(0, 18);
-					if (gNow && visibleNodes.indexOf(gNow) < 0 && allNodes.indexOf(gNow) >= 0) {
-						visibleNodes[visibleNodes.length - 1] = gNow;
-					}
-				}
-				var toggleBtn = isLarge ? E('button', {
-					'type': 'button',
-					'class': 'xui-btn sm ghost',
-					'click': function() {
-						ctx.state.proxyGroupExpanded[gName] = !isExpanded;
-						updateProxyGroupsInPlace(ctx.contentEl, ctx.state.proxyData);
-					}
-				}, isExpanded ? 'Свернуть' : ('Показать все (' + allNodes.length + ')')) : null;
-
-				var chips = visibleNodes.map(function(nodeTag) {
-					var isCur = nodeTag === gNow;
-					var nm = resolveProxyNodeMeta(nodeTag);
-					var dm = getProxyDelayMeta(nodesDelay[nodeTag], !!ctx.state.proxyDelaysTesting[nodeTag]);
-					return E('button', {
-						'type': 'button',
-						'class': 'xui-chip' + (isCur ? ' active' : ''),
-						'aria-pressed': isCur ? 'true' : 'false',
-						'title': isCur ? ('Выбран: ' + nm.name) : ('Переключить «' + gMeta.name + '» → «' + nm.name + '»'),
-						'click': function() {
-							if (isCur) return;
-							api.callSelectProxyNode(gName, nodeTag).then(function(res) {
-								if (!ctx.root.isConnected) return;
-								if (res && res.status === 'error') {
-									ui.addNotification(null, E('p', res.message || ('Не удалось выбрать ' + nm.name)), 'warning');
-								} else {
-									grp.now = nodeTag;
-									ui.addNotification(null, E('p', gMeta.name + ' → ' + nm.name), 'info');
-								}
-								fetchProxyData(true);
-							}).catch(function(err) {
-								ui.addNotification(null, E('p', 'Ошибка выбора узла: ' + (err ? err.message : '')), 'danger');
-							});
-						}
-					}, utils.notNull([
-						isCur ? icons.svg('check', { size: 12, class: 'obs-inline-icon' }) : null,
-						E('span', {}, utils.middleTruncate(nm.shortName, 26)),
-						dm ? E('span', { 'class': 'xui-tag addr ' + (dm.tagCls || 'muted') }, dm.text) : null
-					]));
-				});
-
-				return E('div', { 'class': 'xui-dash-group-section' }, [
-					E('div', { 'class': 'xui-dash-group-bar' }, utils.notNull([
-						E('div', { 'class': 'xui-dash-head-left' }, utils.notNull([
-							E('strong', { 'style': 'font-size:var(--xui-text-sm);font-weight:600;color:var(--obs-text);' }, 'Переключатель: ' + gMeta.name),
-							E('span', { 'class': 'xui-tag balancer' }, 'Selector'),
-							gNow ? E('span', { 'class': 'xui-tag direct' }, 'Активен: ' + utils.middleTruncate(gNowMeta.shortName, 22)) : null
-						])),
-						toggleBtn
-					])),
-					E('div', {
-						'data-proxy-group': gName,
-						'data-proxy-scrollable': (isExpanded && isLarge) ? '1' : '0',
-						'class': 'xui-dash-tags'
-					}, chips)
-				]);
 			});
 
 			var needSpecial = [];
@@ -3116,7 +3437,7 @@ return baseclass.extend({
 				var missingLx = (needSpecial.indexOf('trusttunnel') >= 0 && !isLx && !feats.trusttunnel) ||
 					((needSpecial.indexOf('masque') >= 0 || needSpecial.indexOf('AWG') >= 0) && !isLx && !isExt && !feats.masque && !feats.amnezia);
 				if (eng.found && missingLx) {
-					engineHintEl = E('div', { 'class': 'xui-alert warn', 'style': 'margin-bottom:10px;justify-content:space-between;flex-wrap:wrap;gap:8px;' }, [
+					engineHintEl = E('div', { 'class': 'xui-alert warn', 'style': 'margin-bottom:8px;justify-content:space-between;flex-wrap:wrap;gap:8px;' }, [
 						E('span', {}, 'Узлы (' + needSpecial.join(' / ') + ') требуют движок sing-box-lx (поддерживает masque / trusttunnel / AWG). Текущий движок: ' + (eng.engine_variant || 'sing-box') + '.'),
 						E('button', { 'type': 'button', 'class': 'xui-btn sm', 'click': openProxyCore }, 'Настройки ядра')
 					]);
@@ -3130,7 +3451,6 @@ return baseclass.extend({
 			} else {
 				bodyChildren.push(E('div', { 'class': 'xui-dash-empty' }, 'Нет настроенных прокси-узлов. Добавьте сервер или подписку во вкладке «Outbounds».'));
 			}
-			selectorSections.forEach(function(sec) { bodyChildren.push(sec); });
 
 			return E('div', { 'class': 'xui-card' }, [
 				E('div', { 'class': 'xui-card-head' }, [
@@ -3141,7 +3461,7 @@ return baseclass.extend({
 					]),
 					E('div', { 'class': 'xui-dash-head-right' }, utils.notNull([testAllBtn]))
 				]),
-				E('div', { 'class': 'xui-card-body', 'style': 'display:flex;flex-direction:column;gap:12px;' }, bodyChildren)
+				E('div', { 'class': 'xui-card-body', 'style': 'display:flex;flex-direction:column;gap:8px;' }, bodyChildren)
 			]);
 		}
 
@@ -3217,12 +3537,16 @@ return baseclass.extend({
 
 			var clientsListEl = byClient.length ? E('div', { 'class': 'xui-dash-list' }, byClient.slice(0, 12).map(function(cl) {
 				var ip = cl.ip || '';
-				var dispName = cl.name || clientNameByIp[ip] || ip || '—';
+				var rawCliName = String(cl.name || '').trim();
+				var resolvedHost = (rawCliName && rawCliName !== ip && rawCliName !== 'unknown')
+					? rawCliName
+					: (clientNameByIp[ip] || '');
+				var dispName = resolvedHost || ip || '—';
 				var active = !!ip && ctx.state.proxyClientFilter === ip;
 				var outMeta = cl.top_outbound ? resolveProxyNodeMeta(cl.top_outbound) : null;
 				return E('div', {
 					'class': 'xui-dash-row' + (active ? ' is-active' : ''),
-					'title': 'Нажмите для фильтрации соединений клиента ' + dispName,
+					'title': 'Нажмите для фильтрации соединений клиента ' + dispName + (ip && dispName !== ip ? (' (' + ip + ')') : ''),
 					'click': function() {
 						if (!ip) return;
 						ctx.state.proxyClientFilter = active ? '' : ip;
@@ -3231,7 +3555,7 @@ return baseclass.extend({
 				}, [
 					E('div', { 'class': 'xui-dash-row-line' }, [
 						E('div', { 'class': 'xui-dash-row-left' }, utils.notNull([
-							E('span', { 'class': 'xui-dash-row-title' }, utils.middleTruncate(dispName, 22)),
+							E('span', { 'class': 'xui-dash-row-title' }, utils.middleTruncate(dispName, 26)),
 							(ip && dispName !== ip) ? E('span', { 'class': 'xui-dash-row-meta' }, ip) : null
 						])),
 						E('div', { 'class': 'xui-dash-row-right' }, utils.notNull([
@@ -3314,7 +3638,7 @@ return baseclass.extend({
 				if (ctx.state.proxyRuleFilter && !matchesProxyRuleFilter(c, ctx.state.proxyRuleFilter))
 					return false;
 				if (qLocal !== '' || qGlobal !== '') {
-					var cName = c.client_name || clientNameByIp[c.src_ip] || '';
+					var cName = resolveConnClientName(c, clientNameByIp);
 					var humanChain = formatHumanChain(c.chains, c.final_node || c.outbound);
 					var humanRule = formatProxyRuleShort(formatProxyConnRule(c));
 					var hay = [
@@ -3333,8 +3657,8 @@ return baseclass.extend({
 			var dir = ctx.state.proxySortDir === 'asc' ? 1 : -1;
 			filtered.sort(function(a, b) {
 				if (col === 'client') {
-					var an = a.client_name || clientNameByIp[a.src_ip] || a.src_ip || '';
-					var bn = b.client_name || clientNameByIp[b.src_ip] || b.src_ip || '';
+					var an = resolveConnClientName(a, clientNameByIp) || a.src_ip || '';
+					var bn = resolveConnClientName(b, clientNameByIp) || b.src_ip || '';
 					return dir * String(an).localeCompare(String(bn));
 				}
 				if (col === 'host') {
@@ -3502,7 +3826,7 @@ return baseclass.extend({
 			var rows = [];
 			if (list.length) {
 				list.forEach(function(c) {
-					var cName = c.client_name || clientNameByIp[c.src_ip] || '';
+					var cName = resolveConnClientName(c, clientNameByIp);
 					var hostRaw = c.host || c.sniff_host || c.dst_ip || '';
 					var hostMain = hostRaw || '—';
 					var dstSub = (c.dst_ip || '—') + (c.dst_port != null && c.dst_port !== '' ? (':' + c.dst_port) : '');
@@ -4128,7 +4452,7 @@ return baseclass.extend({
 				});
 			}
 
-			var liveChartPanel = E('div', { 'id': 'sm-proxy-live-chart-panel', 'class': 'xui-card' }, [
+			var liveChartPanel = E('div', { 'id': 'sm-proxy-live-chart-panel', 'class': 'xui-card obs-px-live-card' }, [
 				E('div', { 'class': 'xui-card-head' }, [
 					E('div', { 'class': 'xui-dash-head-left' }, [
 						E('span', {}, 'Трафик в реальном времени')

@@ -3328,6 +3328,64 @@ void test_wave1_fixes() {
         check_dis(pcli.close_conn_json("c1"));
         check_dis(pcli.get_logs_json("info", 50));
         assert(mock_hits.load() == hits_before_dis);
+
+        // Client hostname lookup (DHCP leases + static UCI hosts + odhcpd + /etc/hosts + ARP MAC fallback)
+        {
+            std::string dir = "/tmp/sm_cli_lookup_" + std::to_string(::getpid());
+            ::mkdir(dir.c_str(), 0755);
+            auto write_txt = [](const std::string& p, const std::string& body) {
+                FILE* f = std::fopen(p.c_str(), "w");
+                assert(f != nullptr);
+                std::fwrite(body.data(), 1, body.size(), f);
+                std::fclose(f);
+            };
+            sm::ProxyApiClient::ClientLookupPaths paths;
+            paths.kernel_hostname = dir + "/hostname";
+            paths.dhcp_config = dir + "/dhcp";
+            paths.dhcp_leases = dir + "/dhcp.leases";
+            paths.odhcpd_hosts = dir + "/odhcpd";
+            paths.etc_hosts = dir + "/hosts";
+            paths.proc_arp = dir + "/arp";
+
+            write_txt(paths.kernel_hostname, "MyRouter\n");
+            write_txt(paths.dhcp_config,
+                      "config host\n"
+                      "\toption name 'NasServer'\n"
+                      "\toption mac 'aa:bb:cc:dd:ee:01'\n"
+                      "\toption ip '192.168.1.107'\n"
+                      "config host\n"
+                      "\toption name 'TvBox'\n"
+                      "\tlist mac 'aa:bb:cc:dd:ee:02'\n");
+            write_txt(paths.dhcp_leases,
+                      "1799999999 aa:bb:cc:dd:ee:03 192.168.1.161 MacBook-Pro *\n"
+                      "1799999999 aa:bb:cc:dd:ee:04 192.168.1.128 * 01:aa:bb:cc:dd:ee:04\n");
+            write_txt(paths.odhcpd_hosts,
+                      "# odhcpd\n"
+                      "fd00::128 PixelPhone\n");
+            write_txt(paths.etc_hosts,
+                      "127.0.0.1 localhost\n"
+                      "192.168.1.144 StaticHost\n");
+            write_txt(paths.proc_arp,
+                      "IP address       HW type     Flags       HW address            Mask     Device\n"
+                      "192.168.1.178    0x1         0x2         AA:BB:CC:DD:EE:02     *        br-lan\n");
+
+            auto cmap = sm::ProxyApiClient::load_client_lookup(paths);
+            assert(cmap["127.0.0.1"].name == "MyRouter (router)");
+            assert(cmap["192.168.1.107"].name == "NasServer");
+            assert(cmap["192.168.1.161"].name == "MacBook-Pro");
+            assert(cmap["192.168.1.161"].mac == "aa:bb:cc:dd:ee:03");
+            assert(cmap["fd00::128"].name == "PixelPhone");
+            assert(cmap["192.168.1.144"].name == "StaticHost");
+            assert(cmap["192.168.1.178"].name == "TvBox");
+
+            ::unlink(paths.kernel_hostname.c_str());
+            ::unlink(paths.dhcp_config.c_str());
+            ::unlink(paths.dhcp_leases.c_str());
+            ::unlink(paths.odhcpd_hosts.c_str());
+            ::unlink(paths.etc_hosts.c_str());
+            ::unlink(paths.proc_arp.c_str());
+            ::rmdir(dir.c_str());
+        }
     }
 
     // 3) CollectorEngine: slow_proxy_json_ updates (no 503 warming_up & refreshes on config change),

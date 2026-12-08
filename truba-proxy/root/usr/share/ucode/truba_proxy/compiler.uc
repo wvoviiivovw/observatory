@@ -716,7 +716,7 @@ function ruleset_has_ip(tag, ctx) {
 	let sb = singbox_bin(ctx);
 	if (!sb)
 		return false;
-	let rc = run_cmd_status(sh_quote(sb) + ' rule-set decompile --output /dev/stdout ' + sh_quote(info.path) + ' 2>/dev/null | grep -qE \'"(ip_cidr|source_ip_cidr)"\'');
+	let rc = run_cmd_status(sh_quote(sb) + ' rule-set decompile --output /dev/stdout ' + sh_quote(info.path) + ' 2>/dev/null | grep -E \'"(ip_cidr|source_ip_cidr)"\' >/dev/null 2>&1');
 	let has_ip = (rc == 0);
 	try { fs.writefile(meta_path, stamp + '=' + (has_ip ? '1' : '0') + '\n'); } catch (e) {}
 	return has_ip;
@@ -830,7 +830,7 @@ function rs_extract_inline_array(field, inner, mode, cap, state) {
 	}
 }
 
-function rs_extract_from_stream(fp, mode, cap, state) {
+function rs_extract_from_stream(fp, mode, cap, state, drain_on_stop) {
 	if (!fp)
 		return;
 	let want = (mode == 'cidrs')
@@ -938,6 +938,15 @@ function rs_extract_from_stream(fp, mode, cap, state) {
 	}
 	if (!state.stopped && buf != '')
 		process_line(buf);
+	// If reading from a pipe (e.g. Go sing-box --output /dev/stdout which opens fd with O_RDWR),
+	// drain remaining bytes to EOF before pclose() so the child never deadlocks on a full pipe buffer.
+	if (drain_on_stop && state.stopped) {
+		while (true) {
+			let tail_chunk = fp.read(65536);
+			if (tail_chunk == null || length(tail_chunk) == 0)
+				break;
+		}
+	}
 	let close_rc = 0;
 	try {
 		let cr = fp.close();
@@ -1033,34 +1042,32 @@ function rs_extract_from_path(tag, path, fmt, ctx, mode, cap) {
 			extract_failed = true;
 			fail_detail = 'бинарник sing-box не найден';
 		} else {
-			let pipe = null;
-			try { pipe = fs.popen(sh_quote(sb) + ' rule-set decompile --output /dev/stdout ' + sh_quote(path) + ' 2>/dev/null', 'r'); } catch (e) { pipe = null; }
-			let rc = 1;
-			if (pipe) {
-				rc = rs_extract_from_stream(pipe, mode, cap, state);
-			}
-			if (!pipe || (rc != 0 && !state.stopped)) {
-				// Fallback for sing-box variants/environments where --output /dev/stdout is rejected
-				let free_kb = free_kb_for_dir(RS_DIR);
-				if (free_kb < 0 || free_kb >= 4096) {
-					ensure_dir(RS_DIR);
-					let tmp_dec = RS_DIR + '/.dec_' + sanitize_tag_part(tag) + '_' + time() + '.json';
-					let dr = run_cmd_capture(sh_quote(sb) + ' rule-set decompile --output ' + sh_quote(tmp_dec) + ' ' + sh_quote(path) + ' 2>&1');
-					if (dr.rc == 0 && fs.access(tmp_dec, 'r')) {
-						state = make_state();
-						if (!extract_file(tmp_dec, state)) {
-							extract_failed = true;
-							fail_detail = 'ошибка чтения распакованного JSON';
-						}
-					} else {
+			let free_kb = free_kb_for_dir(RS_DIR);
+			if (free_kb < 0 || free_kb >= 4096) {
+				ensure_dir(RS_DIR);
+				let tmp_dec = RS_DIR + '/.dec_' + sanitize_tag_part(tag) + '_' + time() + '_' + djb2_hex('' + path) + '.json';
+				let dr = run_cmd_capture(sh_quote(sb) + ' rule-set decompile --output ' + sh_quote(tmp_dec) + ' ' + sh_quote(path) + ' 2>&1');
+				if (dr.rc == 0 && fs.access(tmp_dec, 'r')) {
+					if (!extract_file(tmp_dec, state)) {
 						extract_failed = true;
-						let raw_err = trim(dr.out || '');
-						fail_detail = raw_err != '' ? substr(raw_err, 0, 180) : ('sing-box rule-set decompile exit=' + dr.rc);
+						fail_detail = 'ошибка чтения распакованного JSON';
 					}
-					try { fs.unlink(tmp_dec); } catch (e) {}
 				} else {
 					extract_failed = true;
-					fail_detail = 'decompile через /dev/stdout завершился с кодом ' + rc + ', а в /tmp мало места (' + free_kb + ' КБ)';
+					let raw_err = trim(dr.out || '');
+					fail_detail = raw_err != '' ? substr(raw_err, 0, 180) : ('sing-box rule-set decompile exit=' + dr.rc);
+				}
+				try { fs.unlink(tmp_dec); } catch (e) {}
+			} else {
+				let pipe = null;
+				try { pipe = fs.popen(sh_quote(sb) + ' rule-set decompile --output /dev/stdout ' + sh_quote(path) + ' 2>/dev/null', 'r'); } catch (e) { pipe = null; }
+				let rc = 1;
+				if (pipe) {
+					rc = rs_extract_from_stream(pipe, mode, cap, state, true);
+				}
+				if (!pipe || (rc != 0 && !state.stopped)) {
+					extract_failed = true;
+					fail_detail = 'decompile через /dev/stdout завершился с кодом ' + rc + ' (в /tmp мало места: ' + free_kb + ' КБ)';
 				}
 			}
 		}
