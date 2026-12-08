@@ -295,6 +295,35 @@ var callClearPanelLogsRpc = rpc.declare({
 	method: 'clearPanelLogs'
 });
 
+var callGetScheduleStatusRpc = rpc.declare({
+	object: 'luci.truba_proxy',
+	method: 'getScheduleStatus'
+});
+
+var callSaveScheduleRuleRpc = rpc.declare({
+	object: 'luci.truba_proxy',
+	method: 'saveScheduleRule',
+	params: ['schedule_rule']
+});
+
+var callDeleteScheduleRuleRpc = rpc.declare({
+	object: 'luci.truba_proxy',
+	method: 'deleteScheduleRule',
+	params: ['id']
+});
+
+var callSyncSchedulesRpc = rpc.declare({
+	object: 'luci.truba_proxy',
+	method: 'syncSchedules',
+	params: ['force']
+});
+
+var callRunDiagnosticsRpc = rpc.declare({
+	object: 'luci.truba_proxy',
+	method: 'runDiagnostics',
+	params: ['live_probes']
+});
+
 var _detectCache = null;
 var _detectPromise = null;
 var _lastStatus = null;
@@ -871,6 +900,19 @@ return baseclass.extend({
 		return runTrackedAction('stop-proxy', opts);
 	},
 	getSystemInterfaces: callGetSystemInterfacesRpc,
+	getScheduleStatus: callGetScheduleStatusRpc,
+	saveScheduleRule: function(scheduleRule) {
+		return callSaveScheduleRuleRpc(scheduleRule || {});
+	},
+	deleteScheduleRule: function(id) {
+		return callDeleteScheduleRuleRpc(String(id || ''));
+	},
+	syncSchedules: function(force) {
+		return callSyncSchedulesRpc(!!force);
+	},
+	runDiagnostics: function(liveProbes) {
+		return callRunDiagnosticsRpc(liveProbes === false ? false : true);
+	},
 	exportOutbounds: callExportOutboundsRpc,
 	importOutbounds: function(payload) {
 		var str = (typeof payload === 'string') ? payload : JSON.stringify(payload || {});

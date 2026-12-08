@@ -684,10 +684,6 @@ function buildInspectorContent() {
 				'type': 'button', 'class': 'sm-btn sm',
 				'click': function() { ctx.state.filterClientIp = node.ip; ctx.updateContextBar(); ctx.switchTab('connections'); }
 			}, 'Фильтровать в Connections'));
-			btns.push(E('button', {
-				'type': 'button', 'class': 'sm-btn sm',
-				'click': function() { ctx.prefillClientLimit(meta.client || { ip: node.ip, hostname: node.label }); }
-			}, 'Задать лимит'));
 		} else if (node.kind === 'domain' && node.key && !meta.isOtherBucket) {
 			var domRaw = String(node.key).replace(/\s*\[.*\]$/, '');
 			btns.push(E('button', {
@@ -698,12 +694,6 @@ function buildInspectorContent() {
 				'type': 'button', 'class': 'sm-btn sm',
 				'click': function() { ctx.state.filterDomain = domRaw; ctx.updateContextBar(); ctx.switchTab('connections'); }
 			}, 'Фильтровать в Connections'));
-			if (domRaw.indexOf('.') > 0 && !/^\d+\.\d+\.\d+\.\d+$/.test(domRaw) && domRaw.indexOf(':') < 0) {
-				btns.push(E('button', {
-					'type': 'button', 'class': 'sm-btn danger sm',
-					'click': function() { ctx.prefillBlockDomain(domRaw); }
-				}, 'Блокировать домен'));
-			}
 		} else if ((node.kind === 'wan' || node.kind === 'vpn' || node.kind === 'vpn_cloud' || node.kind === 'gateway' || node.kind === 'chassis_port') && node.dev && !meta.isRouterSelf) {
 			btns.push(E('button', {
 				'type': 'button', 'class': 'sm-btn primary sm',

@@ -1903,7 +1903,6 @@
 				clash_secret_set: true,
 				clash_monitor_enabled: '1',
 				monitoring_enabled: true,
-				qos_engine: 'auto',
 				alerts_enabled: true,
 				alert_syslog: true,
 				alert_webhook_url: '',
@@ -1926,7 +1925,6 @@
 				return /^\/(tmp|etc|mnt|overlay)\/[a-zA-Z0-9._\/-]+$/.test(p);
 			}
 
-			var ruleSeq = 3;
 			var ifaces = [
 				{ name: 'eth1', logical: 'wan, wan6', ips: ['5.227.60.72/22'], state: 'up', carrier: 1, kind: 'wan', role: 'wan', wg_role: null, is_dsa_conduit: false, dsa_slaves: [], zone: 'wan', proto: 'dhcp', master: null, is_bridge: false, br_ports: [], speed_mbps: 1000, duplex: 'full', mtu: 1500, mac: 'aa:bb:cc:dd:ee:01', rx_bps: 4320000, tx_bps: 720000, rx_pps: 3820, tx_pps: 980, rx_bytes: 29450200100, tx_bytes: 3914010000, rx_packets: 24502100, tx_packets: 11120300, rx_errors: 0, tx_errors: 0, hw_errors: 0, rx_drops: 2425419, tx_drops: 12, err_delta: 0, hw_err_delta: 0, drop_delta: 30, err_rate: 0, drop_rate: 15.0 },
 				{ name: 'awg0', logical: 'awg_vpn', ips: ['10.8.1.2/32'], state: 'up', carrier: 1, kind: 'vpn', role: 'vpn_uplink', wg_role: 'uplink', is_dsa_conduit: false, dsa_slaves: [], zone: 'vpn', proto: 'amneziawg', master: null, is_bridge: false, br_ports: [], speed_mbps: 0, duplex: null, mtu: 1420, mac: '', rx_bps: 1580000, tx_bps: 245000, rx_pps: 1450, tx_pps: 420, rx_bytes: 1450200000, tx_bytes: 412000000, rx_packets: 1820000, tx_packets: 780000, rx_errors: 0, tx_errors: 0, hw_errors: 0, rx_drops: 0, tx_drops: 0, err_delta: 0, hw_err_delta: 0, drop_delta: 0, err_rate: 0, drop_rate: 0 },
@@ -2518,164 +2516,6 @@
 					upstream_counts: upCounts,
 					top_clients: topClients,
 					ip_map_size: 42
-				};
-			}
-
-			var rules = [
-				{
-					id: 'cfg01a2b3',
-					name: 'Galaxy Tab Night Limit',
-					enabled: true,
-					rule_type: 'speed',
-					target: '192.168.1.151',
-					resolved_ips: ['192.168.1.151'],
-					dl_kbps: 15000,
-					ul_kbps: 4000,
-					domains: '',
-					ports: '',
-					proto: 'any',
-					block_doh: false,
-					schedule_enabled: true,
-					days: 'mon,tue,wed,thu,fri,sat,sun',
-					start_time: '23:00',
-					end_time: '07:00',
-					active_now: false,
-					status_reason: 'outside_schedule',
-					counter_name: 'cnt_cfg01a2b3',
-					hits_pkts: 48210,
-					hits_bytes: 54120960,
-					domain_ips_count: 0
-				},
-				{
-					id: 'cfg02b3c4',
-					name: 'Guest Social & Short-Video Block',
-					enabled: true,
-					rule_type: 'block_domains',
-					target: '192.168.2.0/24',
-					resolved_ips: ['192.168.2.0/24'],
-					dl_kbps: 0,
-					ul_kbps: 0,
-					domains: 'tiktok.com, byteoversea.com, doubleclick.net, ads.youtube.com',
-					ports: '',
-					proto: 'any',
-					block_doh: false,
-					schedule_enabled: false,
-					days: '',
-					start_time: '',
-					end_time: '',
-					active_now: true,
-					status_reason: 'always_active',
-					counter_name: 'cnt_cfg02b3c4',
-					hits_pkts: 1942,
-					hits_bytes: 318464,
-					domain_ips_count: 14
-				},
-				{
-					id: 'cfg03c4d5',
-					name: 'IoT Enforce Local DNS (Block DoH)',
-					enabled: true,
-					rule_type: 'block_doh',
-					target: '192.168.3.0/24',
-					resolved_ips: ['192.168.3.0/24'],
-					dl_kbps: 0,
-					ul_kbps: 0,
-					domains: '',
-					ports: '443,853',
-					proto: 'tcpudp',
-					block_doh: true,
-					schedule_enabled: false,
-					days: '',
-					start_time: '',
-					end_time: '',
-					active_now: true,
-					status_reason: 'always_active',
-					counter_name: 'cnt_cfg03c4d5',
-					hits_pkts: 814,
-					hits_bytes: 109056,
-					domain_ips_count: 28
-				}
-			];
-
-			function isScheduleWindowActive(r, nowD) {
-				if (!r.schedule_enabled) return true;
-				var wdays = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
-				var today = wdays[nowD.getDay()];
-				var daysList = String(r.days || '').toLowerCase().split(',').map(function(s) { return s.trim(); }).filter(Boolean);
-				if (daysList.length > 0 && daysList.indexOf(today) === -1) return false;
-				var parseMin = function(str) {
-					var m = /^(\d{1,2}):(\d{2})$/.exec(String(str || '').trim());
-					if (!m) return null;
-					return parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
-				};
-				var startMin = parseMin(r.start_time);
-				var endMin = parseMin(r.end_time);
-				if (startMin == null || endMin == null) return true;
-				var curMin = nowD.getHours() * 60 + nowD.getMinutes();
-				if (startMin === endMin) return true;
-				if (startMin < endMin) return curMin >= startMin && curMin < endMin;
-				return curMin >= startMin || curMin < endMin;
-			}
-
-			function buildLimitsPayload() {
-				var activeSpeed = 0;
-				var activeNft = 0;
-				var hasSched = false;
-				var blockedDomainCount = 0;
-				var nftsetDomainCount = 0;
-				var nowD = new Date();
-				var wdays = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
-				var pad = function(n) { return n < 10 ? '0' + n : String(n); };
-				rules.forEach(function(r) {
-					if (!r.counter_name) r.counter_name = 'cnt_' + r.id;
-					if (typeof r.hits_pkts !== 'number') r.hits_pkts = 0;
-					if (typeof r.hits_bytes !== 'number') r.hits_bytes = 0;
-					var doms = String(r.domains || '').split(/[\s,]+/).filter(Boolean);
-					if (!r.enabled) {
-						r.active_now = false;
-						r.status_reason = 'disabled';
-					} else if (r.schedule_enabled) {
-						hasSched = true;
-						if (isScheduleWindowActive(r, nowD)) {
-							r.active_now = true;
-							r.status_reason = 'scheduled_active';
-						} else {
-							r.active_now = false;
-							r.status_reason = 'outside_schedule';
-						}
-					} else {
-						r.active_now = true;
-						r.status_reason = 'always_active';
-					}
-					if (r.active_now) {
-						if ((r.rule_type || 'speed') === 'speed') {
-							activeSpeed++;
-						} else {
-							activeNft++;
-							if (r.rule_type === 'block_domains') {
-								blockedDomainCount += doms.length;
-								nftsetDomainCount += doms.length;
-							} else if (r.rule_type === 'block_doh') {
-								nftsetDomainCount += 12;
-							}
-						}
-					}
-				});
-				return {
-					ok: true,
-					applied_count: activeSpeed * 2,
-					applied_nft_count: activeNft,
-					dnsmasq_blocked_domains: blockedDomainCount,
-					nftset_domains_count: nftsetDomainCount,
-					rules: JSON.parse(JSON.stringify(rules)),
-					has_nft: true,
-					has_conntrack: true,
-					has_tc: true,
-					has_dnsmasq_nftset: true,
-					error: null,
-					flow_offloading: !!status.flow_offloading,
-					cron_active: hasSched,
-					router_time: pad(nowD.getHours()) + ':' + pad(nowD.getMinutes()),
-					router_day: wdays[nowD.getDay()]
 				};
 			}
 
@@ -3600,17 +3440,12 @@
 			}
 
 			var mockPkgGroups = [
-				{ id: 'qos_tc', title: 'QoS шейпинг (tc HTB / CAKE)' },
 				{ id: 'topo_l2', title: 'Топология и диагностика' },
 				{ id: 'dns_full', title: 'Расширенный DNS' },
 				{ id: 'proxy_core', title: 'Прокси-оркестратор (truba-proxy / sing-box)' },
 				{ id: 'vpn_core', title: 'VPN-туннели (WireGuard / AmneziaWG / OpenVPN)' }
 			];
 			var mockPkgComponents = [
-				{ pkg: 'tc-tiny', alt_pkgs: ['tc-full', 'tc-bpf'], group: 'qos_tc', group_title: 'QoS шейпинг (tc HTB / CAKE)', title: 'Утилита tc (iproute2)', desc: 'Нужна для плавного шейпинга скорости (tc HTB) вместо резкого nftables policing', installed: true, installed_pkg: 'tc-tiny', runtime_ok: true, runtime_detail: 'Найден: /usr/sbin/tc', missing_kmods: [], one_click_safe: true, removable: true },
-				{ pkg: 'kmod-sched-core', alt_pkgs: [], group: 'qos_tc', group_title: 'QoS шейпинг (tc HTB / CAKE)', title: 'Модули ядра HTB / cls_fw', desc: 'Устраняет предупреждение Missing kernel/tc support: sch_htb, cls_fw', installed: true, installed_pkg: 'kmod-sched-core', runtime_ok: true, runtime_detail: 'Модули доступны: sch_htb, cls_fw', missing_kmods: [], one_click_safe: true, removable: true },
-				{ pkg: 'kmod-ifb', alt_pkgs: [], group: 'qos_tc', group_title: 'QoS шейпинг (tc HTB / CAKE)', title: 'Модуль IFB (Download-шейпинг)', desc: 'Позволяет ограничивать входящий трафик (Download) через tc HTB', installed: true, installed_pkg: 'kmod-ifb', runtime_ok: true, runtime_detail: 'Модуль доступен: ifb', missing_kmods: [], one_click_safe: true, removable: true },
-				{ pkg: 'kmod-sched-cake', alt_pkgs: [], group: 'qos_tc', group_title: 'QoS шейпинг (tc HTB / CAKE)', title: 'Очередь CAKE (анти-буферблоат)', desc: 'Современная AQM-очередь для снижения пинга под нагрузкой (опционально)', installed: false, installed_pkg: null, runtime_ok: false, runtime_detail: 'Отсутствует модуль: sch_cake', missing_kmods: ['sch_cake'], one_click_safe: true, removable: true },
 				{ pkg: 'ip-bridge', alt_pkgs: [], group: 'topo_l2', group_title: 'Топология и диагностика', title: 'Утилита bridge (FDB таблица)', desc: 'Определяет точные физические LAN-порты устройств в Топологии (lan1..lan4)', installed: true, installed_pkg: 'ip-bridge', runtime_ok: true, runtime_detail: 'Найден: /sbin/bridge', missing_kmods: [], one_click_safe: true, removable: true },
 				{ pkg: 'ss', alt_pkgs: [], group: 'topo_l2', group_title: 'Топология и диагностика', title: 'Утилита ss (сокеты)', desc: 'Быстрая диагностика локальных сокетов и процессов маршрутизатора', installed: true, installed_pkg: 'ss', runtime_ok: true, runtime_detail: 'Найден: /usr/sbin/ss', missing_kmods: [], one_click_safe: true, removable: true },
 				{ pkg: 'conntrack', alt_pkgs: [], group: 'topo_l2', group_title: 'Топология и диагностика', title: 'Утилита conntrack CLI', desc: 'Позволяет принудительно разрывать активные соединения из таблицы', installed: true, installed_pkg: 'conntrack', runtime_ok: true, runtime_detail: 'Найден: /usr/sbin/conntrack', missing_kmods: [], one_click_safe: true, removable: true },
@@ -3646,9 +3481,6 @@
 						components: comps.filter(function(c) { return c.group === g.id; })
 					};
 				});
-				var tcComp = comps.filter(function(c) { return c.pkg === 'tc-tiny'; })[0];
-				var schedComp = comps.filter(function(c) { return c.pkg === 'kmod-sched-core'; })[0];
-				var qosReady = !!(tcComp && tcComp.runtime_ok && schedComp && schedComp.runtime_ok);
 				return {
 					ok: true,
 					schema_version: 2,
@@ -3657,8 +3489,6 @@
 					kver: '6.12.74',
 					flash_free_kb: 98304,
 					flash_total_kb: 262144,
-					qos_ready: qosReady,
-					qos_status: { qos_engine_configured: 'auto', qos_engine_active: qosReady ? 'tc_htb' : 'nft_police', qos_fallback_reason: null, has_tc: !!(tcComp && tcComp.runtime_ok), has_htb: !!(schedComp && schedComp.runtime_ok), has_fq_codel: true, has_cake: false, has_cls_fw: !!(schedComp && schedComp.runtime_ok) },
 					groups: groups,
 					components: comps
 				};
@@ -4023,7 +3853,7 @@
 							clashStatus.api_url = clashUrl || 'http://127.0.0.1:9090';
 							msgs.push('clash_api_url=' + (clashUrl || 'auto'));
 						}
-						if (args.length >= 17 && args[16] === true) {
+						if (args.length >= 16 && args[15] === true) {
 							status.clash_secret_set = false;
 							observatoryConfig.clash_secret_set = false;
 							msgs.push('clash_secret=cleared');
@@ -4032,11 +3862,8 @@
 							observatoryConfig.clash_secret_set = true;
 							msgs.push('clash_secret=updated');
 						}
-						if (args.length >= 8 && args[7] != null && String(args[7]).trim() !== '') {
-							observatoryConfig.qos_engine = String(args[7]);
-						}
-						if (args.length >= 18 && args[17] != null) {
-							var monitorEnabled = previewFlagEnabled(args[17]);
+						if (args.length >= 17 && args[16] != null) {
+							var monitorEnabled = previewFlagEnabled(args[16]);
 							observatoryConfig.clash_monitor_enabled = monitorEnabled ? '1' : '0';
 							observatoryConfig.monitoring_enabled = monitorEnabled;
 							clashStatus.monitoring_enabled = monitorEnabled;
@@ -4066,62 +3893,6 @@
 					if (method === 'clearDnsCache') {
 						dnsQueries = [];
 						return Promise.resolve({ ok: true, message: 'In-memory DNS monitor history cleared' });
-					}
-					if (method === 'getLimits' || method === 'applyLimitsNow') {
-						return Promise.resolve(buildLimitsPayload());
-					}
-					if (method === 'saveLimitRule') {
-						var rawId = args[0] != null ? String(args[0]).trim() : '';
-						var id = rawId !== '' ? rawId : ('rule_' + (++ruleSeq) + '_' + Date.now().toString(36));
-						var enabledFlag = args[2] !== false && args[2] !== 0 && args[2] !== '0';
-						var ruleType = String(args[3] || 'speed').trim() || 'speed';
-						var targetStr = String(args[4] || '').trim();
-						var dlKbps = Number(args[5]) || 0;
-						var ulKbps = Number(args[6]) || 0;
-						var domainsStr = String(args[7] || '').trim();
-						var portsStr = String(args[8] || '').trim();
-						var protoStr = String(args[9] || 'any').trim() || 'any';
-						var blockDohFlag = !!args[10] || ruleType === 'block_doh';
-						var schedFlag = !!args[11];
-						var daysStr = String(args[12] || 'mon,tue,wed,thu,fri,sat,sun').trim() || 'mon,tue,wed,thu,fri,sat,sun';
-						var startStr = String(args[13] || '22:00').trim() || '22:00';
-						var endStr = String(args[14] || '07:00').trim() || '07:00';
-
-						var existingIdx = rules.findIndex(function(r) { return r.id === id; });
-						var existing = existingIdx >= 0 ? rules[existingIdx] : null;
-						var resolvedList = targetStr ? targetStr.split(/[\s,]+/).filter(Boolean) : [];
-						var domList = domainsStr ? domainsStr.split(/[\s,]+/).filter(Boolean) : [];
-						var item = {
-							id: id,
-							name: (args[1] && String(args[1]).trim()) ? String(args[1]).trim() : (targetStr || ruleType),
-							enabled: enabledFlag,
-							rule_type: ruleType,
-							target: targetStr,
-							resolved_ips: resolvedList,
-							dl_kbps: dlKbps,
-							ul_kbps: ulKbps,
-							domains: domainsStr,
-							ports: portsStr,
-							proto: protoStr,
-							block_doh: blockDohFlag,
-							schedule_enabled: schedFlag,
-							days: daysStr,
-							start_time: startStr,
-							end_time: endStr,
-							active_now: enabledFlag,
-							status_reason: enabledFlag ? (schedFlag ? 'scheduled_active' : 'always_active') : 'disabled',
-							counter_name: (existing && existing.counter_name) || ('cnt_' + id),
-							hits_pkts: (existing && typeof existing.hits_pkts === 'number') ? existing.hits_pkts : 0,
-							hits_bytes: (existing && typeof existing.hits_bytes === 'number') ? existing.hits_bytes : 0,
-							domain_ips_count: domList.length
-						};
-						if (existingIdx >= 0) rules[existingIdx] = item;
-						else rules.push(item);
-						return Promise.resolve({ ok: true, id: id, message: 'Rule saved and QoS applied (preview)', limits: buildLimitsPayload() });
-					}
-					if (method === 'deleteLimitRule') {
-						rules = rules.filter(function(r) { return r.id !== args[0]; });
-						return Promise.resolve({ ok: true, message: 'Rule deleted (preview)', limits: buildLimitsPayload() });
 					}
 					if (method === 'getProxyData') {
 						return Promise.resolve(buildProxyDataPayload());

@@ -568,12 +568,6 @@ return baseclass.extend({
 											else ctx.setClientFilter(g.clientIp);
 										}
 									}, 'Потоки'),
-									ctx.state.ssMode === 'by_domain' ? E('button', {
-										'type': 'button',
-										'class': 'obs-chip danger',
-										'aria-pressed': 'true',
-										'click': function() { ctx.prefillBlockDomain(g.domain, 'all'); }
-									}, 'Блок') : null,
 									(ctx.state.ssMode === 'by_domain' && truba_api.isAvailableCached() && isValidRoutableDomain(g.domain)) ? E('button', {
 										'type': 'button',
 										'class': 'obs-chip',
@@ -806,12 +800,6 @@ return baseclass.extend({
 												'class': 'obs-chip',
 												'click': function() { ctx.openEntityDrawer('domain', c.domain, c.domain, { domain: c.domain }); }
 											}, 'Инспектор домена') : null,
-											c.domain ? E('button', {
-												'type': 'button',
-												'class': 'obs-chip danger',
-												'aria-pressed': 'true',
-												'click': function() { ctx.prefillBlockDomain(c.domain, 'all'); }
-											}, 'Заблокировать домен') : null,
 											c.domain ? E('button', {
 												'type': 'button',
 												'class': 'obs-chip',

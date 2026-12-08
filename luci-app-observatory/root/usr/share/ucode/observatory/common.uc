@@ -984,6 +984,252 @@ function calc_cpu_pct(cur, prev) {
 	return round1(pct);
 }
 
+function parse_cpu_stat_cols(cols) {
+	let user = (length(cols) > 1 && match(cols[1], /^[0-9]+$/)) ? int(cols[1]) : 0;
+	let nice = (length(cols) > 2 && match(cols[2], /^[0-9]+$/)) ? int(cols[2]) : 0;
+	let sys = (length(cols) > 3 && match(cols[3], /^[0-9]+$/)) ? int(cols[3]) : 0;
+	let idle = (length(cols) > 4 && match(cols[4], /^[0-9]+$/)) ? int(cols[4]) : 0;
+	let iowait = (length(cols) > 5 && match(cols[5], /^[0-9]+$/)) ? int(cols[5]) : 0;
+	let irq = (length(cols) > 6 && match(cols[6], /^[0-9]+$/)) ? int(cols[6]) : 0;
+	let softirq = (length(cols) > 7 && match(cols[7], /^[0-9]+$/)) ? int(cols[7]) : 0;
+	let steal = (length(cols) > 8 && match(cols[8], /^[0-9]+$/)) ? int(cols[8]) : 0;
+	let sum = user + nice + sys + idle + iowait + irq + softirq + steal;
+	return {
+		user: user,
+		nice: nice,
+		sys: sys,
+		idle: idle,
+		iowait: iowait,
+		irq: irq,
+		softirq: softirq,
+		steal: steal,
+		sum: sum
+	};
+}
+
+function read_cpu_detail() {
+	let raw = fs.readfile('/proc/stat');
+	if (!raw)
+		return null;
+	let lines = split(raw, '\n');
+	let total = null;
+	let cores = {};
+	for (let i = 0; i < length(lines); i++) {
+		let line = trim(lines[i]);
+		if (substr(line, 0, 3) != 'cpu')
+			continue;
+		let cols = split(line, /[ \t]+/);
+		if (length(cols) < 5)
+			continue;
+		if (cols[0] == 'cpu') {
+			total = parse_cpu_stat_cols(cols);
+		} else {
+			let cm = match(cols[0], /^cpu([0-9]+)$/);
+			if (cm)
+				cores[cm[1]] = parse_cpu_stat_cols(cols);
+		}
+	}
+	if (!total || total.sum <= 0)
+		return null;
+	return { total: total, cores: cores };
+}
+
+function clamp_pct1(v) {
+	if (v < 0.0) v = 0.0;
+	if (v > 100.0) v = 100.0;
+	return round1(v);
+}
+
+function calc_cpu_detail(prev, cur) {
+	let core_keys = (cur && type(cur.cores) == 'object') ? keys(cur.cores) : [];
+	sort(core_keys, function(a, b) { return int(a) - int(b); });
+	let core_cnt = (length(core_keys) > 0) ? length(core_keys) : 1;
+
+	if (!cur || !cur.total || !prev || !prev.total || cur.total.sum <= prev.total.sum) {
+		let zero_cores = [];
+		for (let i = 0; i < length(core_keys); i++)
+			push(zero_cores, { id: int(core_keys[i]), busy_pct: 0.0, softirq_pct: 0.0 });
+		return {
+			cores: core_cnt,
+			busy_pct: 0.0,
+			usr_pct: 0.0,
+			sys_pct: 0.0,
+			softirq_pct: 0.0,
+			irq_pct: 0.0,
+			iowait_pct: 0.0,
+			max_core_busy_pct: 0.0,
+			max_core_idx: 0,
+			per_core: zero_cores
+		};
+	}
+
+	let ct = cur.total;
+	let pt = prev.total;
+	let dt = ct.sum - pt.sum;
+	let d_user = ((ct.user - pt.user) > 0 ? (ct.user - pt.user) : 0) + ((ct.nice - pt.nice) > 0 ? (ct.nice - pt.nice) : 0);
+	let d_sys = (ct.sys >= pt.sys) ? (ct.sys - pt.sys) : 0;
+	let d_idle = (ct.idle >= pt.idle) ? (ct.idle - pt.idle) : 0;
+	let d_iowait = (ct.iowait >= pt.iowait) ? (ct.iowait - pt.iowait) : 0;
+	let d_irq = (ct.irq >= pt.irq) ? (ct.irq - pt.irq) : 0;
+	let d_softirq = (ct.softirq >= pt.softirq) ? (ct.softirq - pt.softirq) : 0;
+
+	let busy_ticks = dt - d_idle - d_iowait;
+	if (busy_ticks < 0) busy_ticks = 0;
+	if (busy_ticks > dt) busy_ticks = dt;
+
+	let busy_pct = clamp_pct1((busy_ticks * 100.0) / dt);
+	let usr_pct = clamp_pct1((d_user * 100.0) / dt);
+	let sys_pct = clamp_pct1((d_sys * 100.0) / dt);
+	let softirq_pct = clamp_pct1((d_softirq * 100.0) / dt);
+	let irq_pct = clamp_pct1((d_irq * 100.0) / dt);
+	let iowait_pct = clamp_pct1((d_iowait * 100.0) / dt);
+
+	let per_core = [];
+	let max_busy = -1.0;
+	let max_idx = 0;
+	let p_cores = (type(prev.cores) == 'object') ? prev.cores : {};
+
+	for (let i = 0; i < length(core_keys); i++) {
+		let ck = core_keys[i];
+		let cid = int(ck);
+		let cc = cur.cores[ck];
+		let pc = exists(p_cores, ck) ? p_cores[ck] : null;
+		let c_busy = 0.0;
+		let c_siq = 0.0;
+		if (cc && pc && cc.sum > pc.sum) {
+			let c_dt = cc.sum - pc.sum;
+			let cd_idle = (cc.idle >= pc.idle) ? (cc.idle - pc.idle) : 0;
+			let cd_iow = (cc.iowait >= pc.iowait) ? (cc.iowait - pc.iowait) : 0;
+			let cd_siq = (cc.softirq >= pc.softirq) ? (cc.softirq - pc.softirq) : 0;
+			let cb_ticks = c_dt - cd_idle - cd_iow;
+			if (cb_ticks < 0) cb_ticks = 0;
+			if (cb_ticks > c_dt) cb_ticks = c_dt;
+			c_busy = clamp_pct1((cb_ticks * 100.0) / c_dt);
+			c_siq = clamp_pct1((cd_siq * 100.0) / c_dt);
+		}
+		if (c_busy > max_busy) {
+			max_busy = c_busy;
+			max_idx = cid;
+		}
+		push(per_core, {
+			id: cid,
+			busy_pct: c_busy,
+			softirq_pct: c_siq
+		});
+	}
+	if (max_busy < 0.0) {
+		max_busy = busy_pct;
+		max_idx = 0;
+	}
+
+	return {
+		cores: core_cnt,
+		busy_pct: busy_pct,
+		usr_pct: usr_pct,
+		sys_pct: sys_pct,
+		softirq_pct: softirq_pct,
+		irq_pct: irq_pct,
+		iowait_pct: iowait_pct,
+		max_core_busy_pct: max_busy,
+		max_core_idx: max_idx,
+		per_core: per_core
+	};
+}
+
+function u32_wrap_delta(cur, prev) {
+	let c = cur & 0xffffffff;
+	let p = prev & 0xffffffff;
+	return (c >= p) ? (c - p) : ((4294967296 - p) + c);
+}
+
+function read_softnet_stats() {
+	let now_t = now_ms();
+	if (S.prev_softnet && S.prev_softnet.last_result && S.prev_softnet.ts_ms > 0 &&
+		(now_t - S.prev_softnet.ts_ms) >= 0 && (now_t - S.prev_softnet.ts_ms) < 50) {
+		return S.prev_softnet.last_result;
+	}
+	let raw = fs.readfile('/proc/net/softnet_stat');
+	let zero_res = {
+		processed_total: 0,
+		dropped_total: 0,
+		time_squeeze_total: 0,
+		processed_delta: 0,
+		dropped_delta: 0,
+		time_squeeze_delta: 0,
+		dropped_rate: 0.0,
+		time_squeeze_rate: 0.0
+	};
+	if (!raw)
+		return zero_res;
+
+	let lines = split(raw, '\n');
+	let cur_cpus = [];
+	let raw_proc_sum = 0;
+	let raw_drop_sum = 0;
+	let raw_squeeze_sum = 0;
+	for (let i = 0; i < length(lines); i++) {
+		let ln = trim(lines[i]);
+		if (ln == '')
+			continue;
+		let cols = split(ln, /[ \t]+/);
+		if (length(cols) < 3)
+			continue;
+		let p_val = hex(cols[0]) & 0xffffffff;
+		let d_val = hex(cols[1]) & 0xffffffff;
+		let s_val = hex(cols[2]) & 0xffffffff;
+		push(cur_cpus, { processed: p_val, dropped: d_val, time_squeeze: s_val });
+		raw_proc_sum += p_val;
+		raw_drop_sum += d_val;
+		raw_squeeze_sum += s_val;
+	}
+	if (length(cur_cpus) == 0)
+		return zero_res;
+
+	let proc_d = 0;
+	let drop_d = 0;
+	let squeeze_d = 0;
+	let proc_tot = raw_proc_sum;
+	let drop_tot = raw_drop_sum;
+	let squeeze_tot = raw_squeeze_sum;
+	let drop_rate = 0.0;
+	let squeeze_rate = 0.0;
+
+	if (S.prev_softnet && type(S.prev_softnet.cpus) == 'array' && length(S.prev_softnet.cpus) == length(cur_cpus)) {
+		let prev_cpus = S.prev_softnet.cpus;
+		for (let i = 0; i < length(cur_cpus); i++) {
+			proc_d += u32_wrap_delta(cur_cpus[i].processed, prev_cpus[i].processed);
+			drop_d += u32_wrap_delta(cur_cpus[i].dropped, prev_cpus[i].dropped);
+			squeeze_d += u32_wrap_delta(cur_cpus[i].time_squeeze, prev_cpus[i].time_squeeze);
+		}
+		proc_tot = (S.prev_softnet.totals ? S.prev_softnet.totals.processed : raw_proc_sum) + proc_d;
+		drop_tot = (S.prev_softnet.totals ? S.prev_softnet.totals.dropped : raw_drop_sum) + drop_d;
+		squeeze_tot = (S.prev_softnet.totals ? S.prev_softnet.totals.time_squeeze : raw_squeeze_sum) + squeeze_d;
+		let dt_sec = (S.prev_softnet.ts_ms > 0) ? ((now_t - S.prev_softnet.ts_ms) / 1000.0) : 0.0;
+		if (dt_sec > 0.05) {
+			drop_rate = round1(drop_d / dt_sec);
+			squeeze_rate = round1(squeeze_d / dt_sec);
+		}
+	}
+
+	let res = {
+		processed_total: proc_tot,
+		dropped_total: drop_tot,
+		time_squeeze_total: squeeze_tot,
+		processed_delta: proc_d,
+		dropped_delta: drop_d,
+		time_squeeze_delta: squeeze_d,
+		dropped_rate: drop_rate,
+		time_squeeze_rate: squeeze_rate
+	};
+	S.prev_softnet = {
+		ts_ms: now_t,
+		cpus: cur_cpus,
+		totals: { processed: proc_tot, dropped: drop_tot, time_squeeze: squeeze_tot },
+		last_result: res
+	};
+	return res;
+}
+
 function read_basic_sys_metrics() {
 	let uptime_raw = read_trimmed('/proc/uptime');
 	let uptime = 0;
@@ -1167,4 +1413,4 @@ function get_ip_client_lookup() {
 	return map;
 }
 
-export { now_ms, read_trimmed, find_bin, run_cmd, ensure_uci_file, uci_err_msg, is_valid_ipv4, is_valid_ipv6, is_valid_ip, is_valid_mac, is_valid_cidr, is_valid_ifname, normalize_domains_list, normalize_ports_list, is_private_ip, round1, round2, parse_float_2, is_multicast_or_bcast, is_doh_domain, freq_to_channel, read_sysfs_phy, is_neigh_alive, parse_nud_state, split_host_port, validate_history_path, parent_dirname, ensure_acct_enabled, service_label, strip_dot, normalize_ip, lookup_map_ip, decode_hex_ipv4, sh_single_quote, sh_quote, get_uptime_ms, decode_hex_ipv6, uci_get_safe, read_observatory_proxy_settings, get_local_ips_cached, get_router_hostname_lc, is_router_self_hostname, url_encode_component, parse_json_relaxed, parse_ipv4_octets, parse_ipv6_words, ip_in_cidr, ip_in_cidrs, is_fake_ip_addr, is_loopback_ip, is_self_ip, get_active_dnsmasq_conf_dirs, read_small_conf, read_cpu_stat, calc_cpu_pct, read_basic_sys_metrics, classify_iface_kind, compute_iface_role, get_ip_client_lookup };
+export { now_ms, read_trimmed, find_bin, run_cmd, ensure_uci_file, uci_err_msg, is_valid_ipv4, is_valid_ipv6, is_valid_ip, is_valid_mac, is_valid_cidr, is_valid_ifname, normalize_domains_list, normalize_ports_list, is_private_ip, round1, round2, parse_float_2, is_multicast_or_bcast, is_doh_domain, freq_to_channel, read_sysfs_phy, is_neigh_alive, parse_nud_state, split_host_port, validate_history_path, parent_dirname, ensure_acct_enabled, service_label, strip_dot, normalize_ip, lookup_map_ip, decode_hex_ipv4, sh_single_quote, sh_quote, get_uptime_ms, decode_hex_ipv6, uci_get_safe, read_observatory_proxy_settings, get_local_ips_cached, get_router_hostname_lc, is_router_self_hostname, url_encode_component, parse_json_relaxed, parse_ipv4_octets, parse_ipv6_words, ip_in_cidr, ip_in_cidrs, is_fake_ip_addr, is_loopback_ip, is_self_ip, get_active_dnsmasq_conf_dirs, read_small_conf, read_cpu_stat, calc_cpu_pct, read_cpu_detail, calc_cpu_detail, read_softnet_stats, read_basic_sys_metrics, classify_iface_kind, compute_iface_role, get_ip_client_lookup };

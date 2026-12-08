@@ -900,4 +900,119 @@ function read_engine_logs(max_lines) {
 	return matched;
 }
 
-export { now_ms, find_bin, run_cmd, run_cmd_status, run_cmd_capture, sh_quote, read_trimmed, is_valid_ipv4, is_valid_ipv6, is_valid_ip, is_valid_cidr, is_valid_mac, is_valid_ifname, normalize_domain_token, normalize_domains_list, normalize_ports_spec, content_unchanged, write_if_changed, ensure_dir, free_kb_for_dir, is_file_up_to_date, copy_file_stream_atomic, stage_file_to_ram, persist_file_from_ram, read_memtotal_kb, is_low_ram_effective, resolve_effective_gomemlimit, url_decode, url_decode_plus, base64_decode, http_fetch_detailed, expand_mirror_urls, PANEL_LOG_PATH, ACTIVE_OP_PATH, format_log_time, panel_log, read_panel_logs, clear_panel_logs, write_active_op, clear_active_op, read_active_op, read_engine_logs };
+// ---------- router clock & proxy access schedules ----------
+
+const DOW_KEYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+
+function get_router_clock() {
+	let tz = read_trimmed('/etc/TZ') || '';
+	let date_bin = find_bin(['/bin/date', '/usr/bin/date']) || '/bin/date';
+	let cmd = (tz != '' ? ('TZ=' + sh_quote(tz) + ' ') : '') + sh_quote(date_bin) + ' "+%Y %m %d %H %M %w" 2>/dev/null';
+	let out = trim(run_cmd(cmd) || '');
+	let m = match(out, /^([0-9]{4}) ([0-9]{2}) ([0-9]{2}) ([0-9]{2}) ([0-9]{2}) ([0-6])$/);
+	let year = 0, month = 0, day = 0, hour = 0, min = 0, dow = 0;
+	if (m) {
+		year = int(m[1], 10);
+		month = int(m[2], 10);
+		day = int(m[3], 10);
+		hour = int(m[4], 10);
+		min = int(m[5], 10);
+		dow = int(m[6], 10);
+	} else {
+		let lt = null;
+		try { lt = localtime(int(time())); } catch (e) { lt = null; }
+		if (type(lt) == 'object') {
+			year = int(lt.year || 0);
+			month = int(lt.mon || 0);
+			day = int(lt.mday || 0);
+			hour = int(lt.hour || 0);
+			min = int(lt.min || 0);
+			dow = int(lt.wday || 0) % 7;
+		}
+	}
+	if (dow < 0 || dow > 6)
+		dow = 0;
+	return {
+		year: year,
+		month: month,
+		day: day,
+		hour: hour,
+		min: min,
+		cur_min: hour * 60 + min,
+		dow: dow,
+		day_key: DOW_KEYS[dow],
+		hhmm: sprintf('%02d:%02d', hour, min),
+		tz: tz
+	};
+}
+
+function parse_hhmm_min(s) {
+	if (type(s) != 'string')
+		return -1;
+	let m = match(trim(s), /^([01][0-9]|2[0-3]):([0-5][0-9])$/);
+	if (!m)
+		return -1;
+	return int(m[1], 10) * 60 + int(m[2], 10);
+}
+
+function parse_days_set(raw) {
+	let all_days = { sun: true, mon: true, tue: true, wed: true, thu: true, fri: true, sat: true };
+	let items = [];
+	if (type(raw) == 'array')
+		items = raw;
+	else if (type(raw) == 'string')
+		items = split(replace(replace(replace(raw, '\n', ' '), ',', ' '), '\t', ' '), ' ');
+	let set = {};
+	let count = 0;
+	for (let i = 0; i < length(items); i++) {
+		let d = lc(trim('' + (items[i] || '')));
+		if (d == '')
+			continue;
+		if (d == 'all' || d == '*')
+			return all_days;
+		if (all_days[d]) {
+			set[d] = true;
+			count++;
+		}
+	}
+	return count > 0 ? set : all_days;
+}
+
+function eval_schedule_rule(rule, clock) {
+	let clk = (type(clock) == 'object') ? clock : get_router_clock();
+	let enabled = (rule != null && rule.enabled != '0' && rule.enabled !== false && rule.enabled !== 0);
+	let start_min = parse_hhmm_min(rule ? rule.start_time : '');
+	let end_min = parse_hhmm_min(rule ? rule.end_time : '');
+	if (start_min < 0 || end_min < 0 || start_min == end_min) {
+		return {
+			enabled: enabled,
+			in_window: false,
+			active: false,
+			state: !enabled ? 'disabled' : 'waiting'
+		};
+	}
+	let days = parse_days_set(rule.days);
+	let dow = int(clk.dow || 0);
+	if (dow < 0 || dow > 6)
+		dow = 0;
+	let day_key = clk.day_key || DOW_KEYS[dow];
+	let prev_day_key = DOW_KEYS[(dow + 6) % 7];
+	let cur_min = (clk.cur_min != null) ? int(clk.cur_min) : (int(clk.hour || 0) * 60 + int(clk.min || 0));
+	let in_window = false;
+	if (start_min < end_min) {
+		in_window = (days[day_key] == true) && (cur_min >= start_min && cur_min < end_min);
+	} else {
+		in_window = ((days[day_key] == true) && (cur_min >= start_min)) ||
+			((days[prev_day_key] == true) && (cur_min < end_min));
+	}
+	let restriction_active = (rule && rule.mode == 'allow_only_in_window') ? !in_window : in_window;
+	let active = enabled && restriction_active;
+	return {
+		enabled: enabled,
+		in_window: in_window,
+		active: active,
+		state: !enabled ? 'disabled' : (restriction_active ? 'active' : 'waiting')
+	};
+}
+
+export { now_ms, find_bin, run_cmd, run_cmd_status, run_cmd_capture, sh_quote, read_trimmed, is_valid_ipv4, is_valid_ipv6, is_valid_ip, is_valid_cidr, is_valid_mac, is_valid_ifname, normalize_domain_token, normalize_domains_list, normalize_ports_spec, content_unchanged, write_if_changed, ensure_dir, free_kb_for_dir, is_file_up_to_date, copy_file_stream_atomic, stage_file_to_ram, persist_file_from_ram, read_memtotal_kb, is_low_ram_effective, resolve_effective_gomemlimit, url_decode, url_decode_plus, base64_decode, http_fetch_detailed, expand_mirror_urls, PANEL_LOG_PATH, ACTIVE_OP_PATH, format_log_time, panel_log, read_panel_logs, clear_panel_logs, write_active_op, clear_active_op, read_active_op, read_engine_logs, DOW_KEYS, get_router_clock, eval_schedule_rule };

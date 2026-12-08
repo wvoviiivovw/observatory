@@ -139,70 +139,9 @@ function createClientsTab(ctx) {
 		return c.port || c.dev || c.master || 'LAN';
 	}
 
-	function ruleMatchesClient(r, c) {
-		if (!r || !c || !r.target) return false;
-		var t = String(r.target).trim().toLowerCase();
-		if (!t || t === 'all' || t === '*') return false;
-		var cip = c.ip ? String(c.ip).trim().toLowerCase() : '';
-		var cmac = c.mac ? String(c.mac).trim().toLowerCase() : '';
-		if (cip && t === cip) return true;
-		if (cmac && t === cmac) return true;
-		if (cip && Array.isArray(r.resolved_ips)) {
-			for (var i = 0; i < r.resolved_ips.length; i++) {
-				if (String(r.resolved_ips[i] || '').trim().toLowerCase() === cip) return true;
-			}
-		}
-		if (cip && t.indexOf('/') >= 0 && utils.ipMatchesSubnet && utils.ipMatchesSubnet(cip, t))
-			return true;
-		return false;
-	}
-
-	function getClientQosMeta(c) {
-		var lim = state.limitsData;
-		var rules = (lim && Array.isArray(lim.rules)) ? lim.rules : [];
-		if (!rules.length || !c) return { limitLabel: '', limitTitle: '', blocked: !!c.blocked };
-
-		var limitKbps = 0;
-		var limitName = '';
-		var blocked = !!c.blocked;
-		for (var i = 0; i < rules.length; i++) {
-			var r = rules[i];
-			if (!r || r.enabled === false) continue;
-			if (!ruleMatchesClient(r, c)) continue;
-			var rt = r.rule_type || 'speed';
-			if (rt === 'speed' && r.active_now !== false) {
-				var dl = Number(r.dl_kbps) || 0;
-				var ul = Number(r.ul_kbps) || 0;
-				var val = dl > 0 ? dl : ul;
-				if (val > 0 && (limitKbps === 0 || val < limitKbps)) {
-					limitKbps = val;
-					limitName = r.name || '';
-				}
-			} else if (rt === 'block_internet' && r.active_now !== false) {
-				blocked = true;
-			}
-		}
-
-		var limitLabel = '';
-		if (limitKbps > 0) {
-			if (limitKbps >= 1000) {
-				var mVal = Math.round((limitKbps / 1000) * 10) / 10;
-				limitLabel = String(mVal).replace(/\.0$/, '') + 'M';
-			} else {
-				limitLabel = Math.round(limitKbps) + 'K';
-			}
-		}
-
-		return {
-			limitLabel: limitLabel,
-			limitTitle: limitLabel ? ('Лимит скорости' + (limitName ? (': ' + limitName) : '') + ' (' + limitLabel + ')') : '',
-			blocked: blocked
-		};
-	}
-
-	function getClientStatusMeta(c, qosMeta) {
+	function getClientStatusMeta(c) {
 		if (!c) return { cls: 'dim', label: 'away' };
-		if ((qosMeta && qosMeta.blocked) || c.blocked)
+		if (c.blocked)
 			return { cls: 'crit', label: 'blocked' };
 		var active = isClientActive(c);
 		if (c.online === false) return { cls: 'dim', label: 'away' };
@@ -299,8 +238,7 @@ function createClientsTab(ctx) {
 				? (' · ' + Math.round(Number(c.wifi.retry_pct)) + '%')
 				: '';
 
-			var qosMeta = getClientQosMeta(c);
-			var st = getClientStatusMeta(c, qosMeta);
+			var st = getClientStatusMeta(c);
 			var conns = Number(c.active_conns != null ? c.active_conns : (c.conn_count || 0)) || 0;
 			var rxBps = Number(c.rx_bps) || 0;
 			var txBps = Number(c.tx_bps) || 0;
@@ -322,13 +260,6 @@ function createClientsTab(ctx) {
 			}
 
 			var statusBadges = [E('span', { 'class': 'obs-pill ' + st.cls }, st.label)];
-			if (qosMeta.limitLabel) {
-				statusBadges.push(E('span', {
-					'class': 'obs-pill dim',
-					'style': 'margin-left:5px;',
-					'title': qosMeta.limitTitle
-				}, qosMeta.limitLabel));
-			}
 			var trubaMeta = getClientTrubaPolicyMeta(c);
 			if (trubaMeta) {
 				statusBadges.push(E('span', {
@@ -411,10 +342,6 @@ function createClientsTab(ctx) {
 
 	function buildClientsTab() {
 		if (!state.clientsFilter) state.clientsFilter = 'all';
-		if (!state.limitsData && ctx.fetchLimits && !ctx.limitsSoftFetched) {
-			ctx.limitsSoftFetched = true;
-			setTimeout(function() { ctx.fetchLimits(); }, 0);
-		}
 		setTimeout(function() { ensureTrubaLoaded(); }, 0);
 
 		var snap = state.snapshot || {};

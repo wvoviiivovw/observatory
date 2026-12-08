@@ -3,6 +3,7 @@
 #include "../src/common.hpp"
 #include "../src/conntrack.hpp"
 #include "../src/ctnetlink.hpp"
+#include "../src/data_plane.hpp"
 #include "../src/dns_log.hpp"
 #include "../src/ebpf_reader.hpp"
 #include "../src/history_store.hpp"
@@ -3584,6 +3585,404 @@ void test_dns_timeline_buckets() {
     std::printf("[PASS] test_dns_timeline_buckets\n");
 }
 
+void test_data_plane_health() {
+    // 1) parse_proc_stat_detailed() + compute_cpu_breakdown() (multi-core + sparse hotplug core IDs)
+    const char* stat_t1 =
+        "cpu  1000 100 500 5000 200 50 150 0 0 0\n"
+        "cpu0 300 20 100 2000 50 10 20 0 0 0\n"
+        "cpu2 500 50 250 1500 100 30 100 0 0 0\n"
+        "cpu5 200 30 150 1500 50 10 30 0 0 0\n"
+        "intr 123456\n";
+    // Deltas:
+    // total: user+150, nice+50 (usr=200), sys+100, idle+450, iowait+50, irq+20, softirq+180 => dt=1000
+    // busy = (1000 - 500)/1000 = 50.0%, usr=20%, sys=10%, iowait=5%, irq=2%, softirq=18%
+    // cpu0: user+20, sys+10, idle+70 => dt=100, busy=30%, softirq=0%
+    // cpu2: user+20, sys+20, idle+10, softirq+50 => dt=100, busy=90%, softirq=50% (max core idx=2)
+    // cpu5: user+10, idle+90 => dt=100, busy=10%, softirq=0%
+    const char* stat_t2 =
+        "cpu  1150 150 600 5450 250 70 330 0 0 0\n"
+        "cpu0 320 20 110 2070 50 10 20 0 0 0\n"
+        "cpu2 520 50 270 1510 100 30 150 0 0 0\n"
+        "cpu5 210 30 150 1590 50 10 30 0 0 0\n";
+
+    sm::CpuTickSnapshot tot1, tot2;
+    std::vector<sm::CpuTickSnapshot> cores1, cores2;
+    assert(sm::parse_proc_stat_detailed(stat_t1, tot1, cores1));
+    assert(sm::parse_proc_stat_detailed(stat_t2, tot2, cores2));
+    assert(cores1.size() == 3);
+    assert(cores1[0].id == 0 && cores1[1].id == 2 && cores1[2].id == 5);
+
+    sm::CpuBreakdown cbd = sm::compute_cpu_breakdown(tot1, cores1, tot2, cores2);
+    assert(cbd.cores == 3);
+    assert(std::fabs(cbd.busy_pct - 50.0) < 0.05);
+    assert(std::fabs(cbd.usr_pct - 20.0) < 0.05);
+    assert(std::fabs(cbd.sys_pct - 10.0) < 0.05);
+    assert(std::fabs(cbd.iowait_pct - 5.0) < 0.05);
+    assert(std::fabs(cbd.irq_pct - 2.0) < 0.05);
+    assert(std::fabs(cbd.softirq_pct - 18.0) < 0.05);
+    assert(cbd.per_core.size() == 3);
+    assert(cbd.max_core_idx == 2);
+    assert(std::fabs(cbd.max_core_busy_pct - 90.0) < 0.05);
+    assert(cbd.per_core[1].id == 2);
+    assert(std::fabs(cbd.per_core[1].softirq_pct - 50.0) < 0.05);
+
+    // 2) parse_proc_pid_stat() (spaces & nested parens in comm), network process matcher, PID reuse guard
+    sm::ProcPidSample ps;
+    const char* stat_nested =
+        "421 (napi/eth0 (1)) S 2 0 0 0 -1 69238880 0 0 0 0 120 80 0 0 20 0 1 0 987654 0 0 18446744073709551615\n";
+    assert(sm::parse_proc_pid_stat(stat_nested, ps));
+    assert(ps.pid == 421);
+    assert(ps.comm == "napi/eth0 (1)");
+    assert(ps.utime == 120);
+    assert(ps.stime == 80);
+    assert(ps.starttime == 987654);
+
+    assert(sm::is_network_process_comm("sing-box"));
+    assert(sm::is_network_process_comm("SING-BOX"));
+    assert(sm::is_network_process_comm("sing-box-extend"));
+    assert(sm::is_network_process_comm("sing-box-tiny"));
+    assert(sm::is_network_process_comm("podkop-engine"));
+    assert(sm::is_network_process_comm("xray"));
+    assert(sm::is_network_process_comm("mihomo"));
+    assert(sm::is_network_process_comm("clash-meta"));
+    assert(sm::is_network_process_comm("hysteria"));
+    assert(sm::is_network_process_comm("v2ray"));
+    assert(sm::is_network_process_comm("ksoftirqd/0"));
+    assert(sm::is_network_process_comm("napi/eth0 (1)"));
+    assert(sm::is_network_process_comm("wg-crypt-wg0"));
+    assert(sm::is_network_process_comm("awg-crypt-awg0"));
+    assert(sm::is_network_process_comm("wg0"));
+    assert(sm::is_network_process_comm("awg"));
+    assert(sm::is_network_process_comm("openvpn"));
+    assert(sm::is_network_process_comm("tailscaled"));
+    assert(sm::is_network_process_comm("zerotier-one"));
+    assert(sm::is_network_process_comm("pppd"));
+    assert(sm::is_network_process_comm("tun0"));
+    assert(sm::is_network_process_comm("dnsmasq"));
+    assert(sm::is_network_process_comm("observatory_d"));
+    assert(!sm::is_network_process_comm("wget"));
+    assert(!sm::is_network_process_comm("bash"));
+    assert(!sm::is_network_process_comm("uhttpd"));
+
+    sm::NetProcTracker npt;
+    // t = 1000ms (clk_tck = 100, 4 cores)
+    std::vector<sm::ProcPidSample> batch1 = {
+        {100, "sing-box", 500, 100, 1111},
+        {101, "ksoftirqd/0", 100, 200, 2222},
+        {102, "wg-crypt-wg0", 10, 10, 3333},
+        {103, "bash", 1000, 1000, 4444},
+    };
+    auto r1 = npt.update(batch1, 1000, 4, 100);
+    assert(r1.size() == 3);  // bash filtered out
+    assert(r1[0].cpu_pct == 0.0);
+
+    // t = 2000ms (dt = 1.0s => 100 ticks per 1 core):
+    // sing-box: +80 ticks => 80% of 1 core, 20% of 4-core total
+    // ksoftirqd/0: +40 ticks => 40% of 1 core, 10% total
+    // pid 102 REUSED with different starttime (9999 != 3333) and huge utime => must NOT spike (0.0%)!
+    std::vector<sm::ProcPidSample> batch2 = {
+        {100, "sing-box", 560, 120, 1111},
+        {101, "ksoftirqd/0", 110, 230, 2222},
+        {102, "dnsmasq", 99999, 99999, 9999},
+    };
+    auto r2 = npt.update(batch2, 2000, 4, 100);
+    assert(r2.size() == 3);
+    assert(r2[0].name == "sing-box");
+    assert(std::fabs(r2[0].cpu_pct - 80.0) < 0.05);
+    assert(std::fabs(r2[0].cpu_total_pct - 20.0) < 0.05);
+    assert(r2[1].name == "ksoftirqd/0");
+    assert(std::fabs(r2[1].cpu_pct - 40.0) < 0.05);
+    assert(std::fabs(r2[1].cpu_total_pct - 10.0) < 0.05);
+    assert(r2[2].name == "dnsmasq");
+    assert(r2[2].cpu_pct == 0.0);  // PID reuse guarded!
+
+    // Verify top-8 cap
+    std::vector<sm::ProcPidSample> batch_many;
+    for (int i = 0; i < 12; ++i) {
+        batch_many.push_back({200 + i, "ksoftirqd/" + std::to_string(i), 0, 0, 5000});
+    }
+    auto rm1 = npt.update(batch_many, 3000, 4, 100);
+    assert(rm1.size() == 8);
+
+    // 3) parse_proc_softnet_stat() + 32-bit wrap-around subtraction
+    const char* sn1_txt =
+        "fffffff0 00000002 fffffffe 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000\n"
+        "00000100 ffffffff 00000005 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000\n";
+    const char* sn2_txt =
+        "00000010 00000005 00000002 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000\n"
+        "00000150 00000001 00000007 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000\n";
+    auto sn1 = sm::parse_proc_softnet_stat(sn1_txt);
+    auto sn2 = sm::parse_proc_softnet_stat(sn2_txt);
+    assert(sn1.size() == 2 && sn2.size() == 2);
+    assert(sn1[0].processed == 0xfffffff0u);
+    assert(sn2[0].processed == 0x00000010u);
+
+    sm::SoftnetTracker snt;
+    auto st1 = snt.update(sn1, 0.0);
+    assert(st1.processed_delta == 0);
+    assert(st1.processed_total == (0xfffffff0ull + 0x100ull));
+    // Short dt (< 0.05s) must return cached without advancing baseline
+    auto st_short = snt.update(sn2, 0.02);
+    assert(st_short.processed_delta == 0);
+    // Normal dt = 2.0s:
+    // cpu0: processed 0xfffffff0->0x10 = +0x20 (32), dropped 2->5 = +3, squeeze 0xfffffffe->2 = +4
+    // cpu1: processed 0x100->0x150 = +0x50 (80), dropped 0xffffffff->1 = +2, squeeze 5->7 = +2
+    auto st2 = snt.update(sn2, 2.0);
+    assert(st2.processed_delta == 112);
+    assert(st2.dropped_delta == 5);
+    assert(st2.time_squeeze_delta == 6);
+    assert(st2.processed_total == (0xfffffff0ull + 0x100ull + 112ull));
+    assert(std::fabs(st2.dropped_rate - 2.5) < 0.01);
+    assert(std::fabs(st2.time_squeeze_rate - 3.0) < 0.01);
+
+    // 4) parse_truba_nft_counters_json() + FastPathTracker (deltas, ratios, reset safety, missing table)
+    const char* nft_j1 = R"({
+        "nftables": [
+            {"metainfo": {"version": "1.0.9", "json_schema_version": 1}},
+            {"counter": {"family": "inet", "name": "cnt_proxy_new", "table": "truba_proxy", "packets": 100, "bytes": 6000}},
+            {"counter": {"family": "inet", "name": "cnt_proxy_pkts", "table": "truba_proxy", "packets": 1000, "bytes": 1000000}},
+            {"counter": {"family": "inet", "name": "cnt_proxy_output", "table": "truba_proxy", "packets": 200, "bytes": 200000}},
+            {"counter": {"family": "inet", "name": "cnt_fastpath_new", "table": "truba_proxy", "packets": 500, "bytes": 30000}},
+            {"counter": {"family": "inet", "name": "cnt_fastpath_pkts", "table": "truba_proxy", "packets": 5000, "bytes": 5000000}},
+            {"counter": {"family": "inet", "name": "cnt_fastpath_bypass", "table": "truba_proxy", "packets": 1000, "bytes": 1000000}},
+            {"counter": {"family": "inet", "name": "cnt_hit_fakeip", "table": "truba_proxy", "packets": 80, "bytes": 4800}},
+            {"counter": {"family": "inet", "name": "cnt_hit_cidr", "table": "truba_proxy", "packets": 12, "bytes": 720}},
+            {"counter": {"family": "inet", "name": "cnt_hit_dyn", "table": "truba_proxy", "packets": 5, "bytes": 300}},
+            {"counter": {"family": "inet", "name": "cnt_hit_client", "table": "truba_proxy", "packets": 2, "bytes": 120}},
+            {"counter": {"family": "inet", "name": "cnt_hit_port", "table": "truba_proxy", "packets": 1, "bytes": 60}},
+            {"counter": {"family": "inet", "name": "cnt_sched_block", "table": "truba_proxy", "packets": 3, "bytes": 180}}
+        ]
+    })";
+    const char* nft_j2 = R"({
+        "nftables": [
+            {"metainfo": {"version": "1.0.9", "json_schema_version": 1}},
+            {"counter": {"family": "inet", "name": "cnt_proxy_new", "table": "truba_proxy", "packets": 125, "bytes": 7500}},
+            {"counter": {"family": "inet", "name": "cnt_proxy_pkts", "table": "truba_proxy", "packets": 1400, "bytes": 1800000}},
+            {"counter": {"family": "inet", "name": "cnt_proxy_output", "table": "truba_proxy", "packets": 300, "bytes": 400000}},
+            {"counter": {"family": "inet", "name": "cnt_fastpath_new", "table": "truba_proxy", "packets": 620, "bytes": 37200}},
+            {"counter": {"family": "inet", "name": "cnt_fastpath_pkts", "table": "truba_proxy", "packets": 8000, "bytes": 11000000}},
+            {"counter": {"family": "inet", "name": "cnt_fastpath_bypass", "table": "truba_proxy", "packets": 1500, "bytes": 2000000}},
+            {"counter": {"family": "inet", "name": "cnt_hit_fakeip", "table": "truba_proxy", "packets": 100, "bytes": 6000}},
+            {"counter": {"family": "inet", "name": "cnt_hit_cidr", "table": "truba_proxy", "packets": 15, "bytes": 900}},
+            {"counter": {"family": "inet", "name": "cnt_hit_dyn", "table": "truba_proxy", "packets": 9, "bytes": 540}},
+            {"counter": {"family": "inet", "name": "cnt_hit_client", "table": "truba_proxy", "packets": 4, "bytes": 240}},
+            {"counter": {"family": "inet", "name": "cnt_hit_port", "table": "truba_proxy", "packets": 2, "bytes": 120}},
+            {"counter": {"family": "inet", "name": "cnt_sched_block", "table": "truba_proxy", "packets": 7, "bytes": 420}}
+        ]
+    })";
+    // Simulate nft table reload (counters drop below previous values)
+    const char* nft_j3_reload = R"({
+        "nftables": [
+            {"counter": {"family": "inet", "name": "cnt_proxy_new", "table": "truba_proxy", "packets": 10, "bytes": 600}},
+            {"counter": {"family": "inet", "name": "cnt_proxy_pkts", "table": "truba_proxy", "packets": 50, "bytes": 25000}},
+            {"counter": {"family": "inet", "name": "cnt_proxy_output", "table": "truba_proxy", "packets": 10, "bytes": 5000}},
+            {"counter": {"family": "inet", "name": "cnt_fastpath_new", "table": "truba_proxy", "packets": 40, "bytes": 2400}},
+            {"counter": {"family": "inet", "name": "cnt_fastpath_pkts", "table": "truba_proxy", "packets": 300, "bytes": 60000}},
+            {"counter": {"family": "inet", "name": "cnt_fastpath_bypass", "table": "truba_proxy", "packets": 50, "bytes": 10000}}
+        ]
+    })";
+
+    sm::TrubaNftCounters nc1, nc2, nc3, nc_empty;
+    assert(sm::parse_truba_nft_counters_json(nft_j1, nc1));
+    assert(sm::parse_truba_nft_counters_json(nft_j2, nc2));
+    assert(sm::parse_truba_nft_counters_json(nft_j3_reload, nc3));
+    assert(!sm::parse_truba_nft_counters_json(R"({"nftables":[{"metainfo":{"version":"1.0.9"}}]})", nc_empty));
+    assert(!sm::parse_truba_nft_counters_json("", nc_empty));
+
+    // 5) parse_uci_truba_dataplane_meta() + parse_truba_net_json()
+    const char* uci_txt =
+        "# truba config\n"
+        "config main 'settings'\n"
+        "\toption mode 'managed'\n"
+        "\toption enabled '1'\n"
+        "\toption intercept_mode 'tproxy'\n"
+        "\toption intercept_scope 'selective' # fast path\n"
+        "\toption dns_mode 'fakeip'\n"
+        "config section 'other'\n"
+        "\toption enabled '0'\n"
+        "\toption intercept_scope 'all'\n";
+    auto uci_meta = sm::parse_uci_truba_dataplane_meta(uci_txt);
+    assert(uci_meta.mode == "managed");
+    assert(uci_meta.enabled);
+    assert(uci_meta.truba_active);
+    assert(uci_meta.intercept_mode == "tproxy");
+    assert(uci_meta.intercept_scope == "selective");
+    assert(uci_meta.dns_mode == "fakeip");
+
+    auto net_meta = sm::parse_truba_net_json(R"({"mode":"tproxy","effective_scope":"selective","dns_mode":"fakeip","fakeip":true})");
+    assert(net_meta.present);
+    assert(net_meta.effective_scope == "selective");
+    assert(net_meta.dns_mode == "fakeip");
+
+    sm::FastPathTracker fpt;
+    auto fp1 = fpt.update(nc1, uci_meta, net_meta, 50000000ull);
+    assert(fp1.available && fp1.truba_active);
+    assert(fp1.tproxy_bytes_delta == 0 && fp1.fastpath_bytes_delta == 0);
+    assert(fp1.hits.fakeip == 80 && fp1.hits.sched_block == 3);
+
+    // Interval 2:
+    // tproxy_bytes = (1800000-1000000) + (400000-200000) = 1,000,000
+    // fastpath_bytes = (11000000-5000000) + (2000000-1000000) = 7,000,000
+    // wan_bytes_delta = 10,000,000 => tproxy_vs_wan_pct = 10.0%
+    // fastpath_pct = 7M / 8M * 100 = 87.5%, tproxy_pct = 12.5%
+    auto fp2 = fpt.update(nc2, uci_meta, net_meta, 60000000ull);
+    assert(fp2.available);
+    assert(fp2.tproxy_bytes_delta == 1000000ull);
+    assert(fp2.fastpath_bytes_delta == 7000000ull);
+    assert(fp2.wan_bytes_delta == 10000000ull);
+    assert(fp2.tproxy_pkts_delta == 500ull);
+    assert(fp2.fastpath_pkts_delta == 3500ull);
+    assert(fp2.proxy_new_delta == 25ull);
+    assert(fp2.fastpath_new_delta == 120ull);
+    assert(std::fabs(fp2.fastpath_pct - 87.5) < 0.05);
+    assert(std::fabs(fp2.tproxy_pct - 12.5) < 0.05);
+    assert(std::fabs(fp2.tproxy_vs_wan_pct - 10.0) < 0.05);
+    assert(fp2.hits.fakeip == 100 && fp2.hits.cidr == 15 && fp2.hits.dyn == 9 &&
+           fp2.hits.client == 4 && fp2.hits.port == 2 && fp2.hits.sched_block == 7);
+
+    // Interval 3 (counter reset after nft reload — must NOT underflow):
+    // tproxy_bytes = 25000 + 5000 = 30000, fastpath_bytes = 60000 + 10000 = 70000 => 70% / 30%
+    auto fp3 = fpt.update(nc3, uci_meta, net_meta, 60200000ull);
+    assert(fp3.available);
+    assert(fp3.tproxy_bytes_delta == 30000ull);
+    assert(fp3.fastpath_bytes_delta == 70000ull);
+    assert(fp3.proxy_new_delta == 10ull);
+    assert(fp3.fastpath_new_delta == 40ull);
+    assert(std::fabs(fp3.fastpath_pct - 70.0) < 0.05);
+    assert(std::fabs(fp3.tproxy_pct - 30.0) < 0.05);
+    assert(std::fabs(fp3.tproxy_vs_wan_pct - 15.0) < 0.05);
+
+    // Interval 4: zero nft byte deltas + non-zero WAN bytes => fallback to tproxy_vs_wan_pct (0% / 100%)
+    auto fp4 = fpt.update(nc3, uci_meta, net_meta, 60300000ull);
+    assert(fp4.available);
+    assert(fp4.tproxy_bytes_delta == 0 && fp4.fastpath_bytes_delta == 0 && fp4.wan_bytes_delta == 100000ull);
+    assert(std::fabs(fp4.tproxy_pct - 0.0) < 0.05);
+    assert(std::fabs(fp4.fastpath_pct - 100.0) < 0.05);
+
+    // Interval 5: all deltas zero => 0% / 0%
+    auto fp5 = fpt.update(nc3, uci_meta, net_meta, 60300000ull);
+    assert(fp5.available);
+    assert(fp5.fastpath_pct == 0.0 && fp5.tproxy_pct == 0.0);
+
+    // Missing table => available=false, zero ratios (WAN delta still tracked)
+    auto fp_missing = fpt.update(std::nullopt, uci_meta, net_meta, 60400000ull);
+    assert(!fp_missing.available);
+    assert(fp_missing.wan_bytes_delta == 100000ull);
+    assert(fp_missing.fastpath_pct == 0.0 && fp_missing.tproxy_pct == 0.0);
+
+    // 6) Diagnostic hints generation
+    sm::DataPlaneHealth dp_warn;
+    dp_warn.cpu.cores = 4;
+    dp_warn.cpu.max_core_busy_pct = 92.0;
+    dp_warn.cpu.max_core_idx = 1;
+    dp_warn.cpu.softirq_pct = 48.0;
+    dp_warn.softnet.dropped_delta = 3;
+    dp_warn.softnet.dropped_total = 15;
+    dp_warn.softnet.time_squeeze_delta = 4;
+    dp_warn.softnet.time_squeeze_rate = 4.0;
+    dp_warn.top_net_procs = {{1420, "sing-box", 78.5, 19.6}};
+    dp_warn.fastpath.truba_active = true;
+    dp_warn.fastpath.intercept_scope = "all";
+    dp_warn.fastpath.effective_scope = "all";
+    auto hints = sm::compute_data_plane_hints(dp_warn);
+    assert(hints.size() == 4);
+    bool got_drop = false, got_squeeze = false, got_sb = false, got_sirq = false;
+    for (const auto& h : hints) {
+        if (h.id == "softnet_dropped") { got_drop = true; assert(h.severity == "err"); }
+        if (h.id == "softnet_squeeze") { got_squeeze = true; assert(h.severity == "warn"); }
+        if (h.id == "singbox_high_cpu_all") {
+            got_sb = true;
+            assert(h.detail.find("Selective (Fast Path)") != std::string::npos);
+        }
+        if (h.id == "softirq_saturation") { got_sirq = true; }
+    }
+    assert(got_drop && got_squeeze && got_sb && got_sirq);
+
+    // all_fallback should recommend FakeIP as well
+    dp_warn.fastpath.intercept_scope = "selective";
+    dp_warn.fastpath.effective_scope = "all_fallback";
+    auto hints_fb = sm::compute_data_plane_hints(dp_warn);
+    bool got_fb_fakeip = false;
+    for (const auto& h : hints_fb) {
+        if (h.id == "singbox_high_cpu_all" &&
+            h.detail.find("FakeIP") != std::string::npos &&
+            h.detail.find("Selective (Fast Path)") != std::string::npos) {
+            got_fb_fakeip = true;
+        }
+    }
+    assert(got_fb_fakeip);
+
+    // Healthy state produces zero hints
+    sm::DataPlaneHealth dp_ok;
+    dp_ok.cpu.cores = 4;
+    dp_ok.cpu.max_core_busy_pct = 20.0;
+    dp_ok.cpu.softirq_pct = 5.0;
+    dp_ok.top_net_procs = {{1420, "sing-box", 85.0, 21.2}};
+    dp_ok.fastpath.truba_active = true;
+    dp_ok.fastpath.intercept_scope = "selective";
+    dp_ok.fastpath.effective_scope = "selective";
+    assert(sm::compute_data_plane_hints(dp_ok).empty());
+
+    // 7) JSON serialization check in write_fast_json()
+    sm::FastSnapshot fsnap;
+    fsnap.ts_ms = 1700000000000LL;
+    fsnap.data_plane.cpu = cbd;
+    fsnap.data_plane.softnet = st2;
+    fsnap.data_plane.top_net_procs = r2;
+    fsnap.data_plane.fastpath = fp2;
+    fsnap.data_plane.hints = hints;
+
+    sm::JsonWriter w;
+    sm::ProcNetCollector::write_fast_json(w, fsnap, false, nullptr);
+    std::string_view js = w.view();
+    assert(js.find("\"data_plane\":{") != std::string_view::npos);
+    assert(js.find("\"per_core\":[") != std::string_view::npos);
+    assert(js.find("\"max_core_idx\":2") != std::string_view::npos);
+    assert(js.find("\"softnet\":{") != std::string_view::npos);
+    assert(js.find("\"dropped_delta\":5") != std::string_view::npos);
+    assert(js.find("\"top_net_procs\":[") != std::string_view::npos);
+    assert(js.find("\"name\":\"sing-box\"") != std::string_view::npos);
+    assert(js.find("\"fastpath\":{") != std::string_view::npos);
+    assert(js.find("\"fastpath_pct\":87.5") != std::string_view::npos);
+    assert(js.find("\"hits\":{\"fakeip\":100,\"cidr\":15,\"dyn\":9,\"client\":4,\"port\":2,\"sched_block\":7}") != std::string_view::npos);
+    assert(js.find("\"hints\":[") != std::string_view::npos);
+    assert(js.find("\"id\":\"singbox_high_cpu_all\"") != std::string_view::npos);
+
+    // 8) Live HTTP verification: /api/luci/fast includes data_plane; QoS /api/luci/limits & RPCs are removed
+    sm::HttpWsServer srv("127.0.0.1", 0);
+    sm::CollectorEngine eng(srv);
+    eng.set_require_auth(false);
+    eng.set_poll_ms(250);
+    assert(srv.start());
+    uint16_t port = srv.bound_port();
+    assert(port != 0);
+    eng.start();
+    std::thread srv_thread([&]() { srv.run_loop(); });
+
+    auto lf = sm::http_local_request("127.0.0.1", port, "GET", "/api/luci/fast", "", "", 1500);
+    assert(lf.status == 200);
+    assert(lf.body.find("\"data_plane\":{") != std::string::npos);
+    assert(lf.body.find("\"softnet\":{") != std::string::npos);
+    assert(lf.body.find("\"fastpath\":{") != std::string::npos);
+    assert(lf.body.find("\"hints\":[") != std::string::npos);
+
+    auto r_lim = sm::http_local_request("127.0.0.1", port, "GET", "/api/luci/limits", "", "", 1500);
+    assert(r_lim.status == 404);
+
+    auto r_rpc_lim = sm::http_local_request("127.0.0.1", port, "POST", "/api/rpc", "",
+                                            R"({"method":"getLimits","params":{}})", 1500);
+    assert(r_rpc_lim.status == 400);
+    auto r_rpc_save = sm::http_local_request("127.0.0.1", port, "POST", "/api/rpc", "",
+                                             R"({"method":"saveLimitRule","params":{}})", 1500);
+    assert(r_rpc_save.status == 400);
+
+    eng.stop();
+    srv.stop();
+    srv_thread.join();
+
+    std::printf("[PASS] test_data_plane_health\n");
+}
+
 }  // namespace
 
 int main() {
@@ -3608,6 +4007,7 @@ int main() {
     test_proxy_geo_http_and_watchdog();
     test_wave1_fixes();
     test_dns_timeline_buckets();
+    test_data_plane_health();
     std::printf("ALL C++ DAEMON TESTS PASSED!\n");
     return 0;
 }

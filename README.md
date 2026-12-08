@@ -1,6 +1,6 @@
 # OpenWrt `luci-app-observatory` (Observatory) + `truba-proxy`
 
-Интерактивный сетевой монитор, L1→L7 диагностика, планировщик QoS и встроенный прокси-оркестратор (`sing-box` TUN + TPROXY) для **OpenWrt 24.10 / 25.12+** с гибридной архитектурой: `ucode` + `rpcd` + нативный клиентский LuCI JS + **C++20 демон `observatory_d`** (WebSocket/API на `:9095`, с автоматическим фолбэком на `rpcd`/`ubus`).
+Интерактивный сетевой монитор, L1→L7 диагностика, управление фаерволом `fw4` и встроенный прокси-оркестратор (`sing-box` TUN + TPROXY) для **OpenWrt 24.10 / 25.12+** с гибридной архитектурой: `ucode` + `rpcd` + нативный клиентский LuCI JS + **C++20 демон `observatory_d`** (WebSocket/API на `:9095`, с автоматическим фолбэком на `rpcd`/`ubus`).
 
 ## Быстрый старт (одна команда на роутере)
 
@@ -55,7 +55,7 @@ uclient-fetch -qO- https://raw.githubusercontent.com/wvoviiivovw/observatory/mai
      - Телеметрия сетевого стека ядра (`/proc/net/snmp`, `/proc/net/netstat`, `file-nr`, `tc -s qdisc`): TCP ретрансмиты (`retrans_pct`), таймауты, `SYN-retx`, `ListenDrops`, `InErrs`, заполнение `nf_conntrack`, файловые дескрипторы и **SQM / Qdisc** (`cake`, `fq_codel`, `htb`, `hfsc`, `tbf` — `dropped_delta`, `overlimits_delta`, `backlog_bytes`).
      - **Лента инцидентов** (`getIncidents`): смены состояний аплинков/Clash/conntrack/TCP и отфильтрованные сетевые события `logread`.
    - Отдельная **компактная таблица интерфейсов** со статусами (`up`, `down`, `lowerlayerdown`), скоростью линка строго с физического порта (`1G`/`2.5G`), **нормализованными направлениями `↓ / ↑`**, скрытием **DSA conduit (`eth0`)** по умолчанию (переключатель **`DSA / CPU`**), **разделением аппаратных ошибок** и безвредных дропов, а также телеметрией Wi-Fi радиомодулей (`2.4 ГГц ch9 HE20`, `5 ГГц ch48 HE160`, загруженность эфира `channel_busy_pct` и шум `noise_dbm` из `iw survey dump`).
-   - Топ активных клиентов и сервисов/протоколов с **разбивкой трафика каждого клиента по аплинкам** (WAN и VPN в `%` и `бит/с`), Wi-Fi метриками (`signal`, `rx_rate`/`tx_rate`, `retry_pct`, `tx_retries`, `tx_failed`), бейджем корреляции **`WG → wg1`**, **`VPN peer`**, **`DoH/DoT`** и кнопкой быстрого перехода к лимиту скорости.
+   - Топ активных клиентов и сервисов/протоколов с **разбивкой трафика каждого клиента по аплинкам** (WAN и VPN в `%` и `бит/с`), Wi-Fi метриками (`signal`, `rx_rate`/`tx_rate`, `retry_pct`, `tx_retries`, `tx_failed`), бейджем корреляции **`WG → wg1`**, **`VPN peer`** и **`DoH/DoT`**.
    - **История трафика (`1ч | 24ч | 7д | 30д`)** через RPC `getHistory`: интерактивная столбчатая диаграмма RX/TX и топы клиентов, аплинков и доменов за период с кольцевым буфером и периодическим атомарным сохранением на диск.
 2. **Топология и потоки**:
    - **Карта сети L2/L3 (шасси роутера в стиле Auvik / NetBox)**:
@@ -63,7 +63,7 @@ uclient-fetch -qO- https://raw.githubusercontent.com/wvoviiivovw/observatory/mai
      - **Прямые физические и overlay-связи**: `ISP GW` к WAN-порту, удалённые VPN endpoint-ы с ортогональной маршрутизацией проводов (без наложения линий и узлов) и пунктирной overlay-связью `via eth1`.
      - **Домен широковещания `br-lan`, проверка подсети и FDB-привязка**: члены моста и Wi-Fi AP (с `channel_busy_pct` и `noise_dbm`), строгая атрибуция Wi-Fi клиентов через `iwinfo`/`nl80211` (с различием `2.4 ГГц` и `5 ГГц`) и фильтр невалидных фантомных IP.
      - **Семантика цветов, Wi-Fi ёмкость и авто-вписывание**: цвет линии отражает утилизацию, `down` — серым пунктиром, `ICMP filtered` и `⚠ HW Err` — бейджами; автоматический `fit-to-content` и кнопка **`«Вписать»`**.
-   - **Инспектор узла** (раздельный показ `WAN-транзита`, `локального трафика роутера` и `underlay`, детали прокси/Clash API/FakeIP) и быстрый переход **«Ограничить скорость»**.
+   - **Инспектор узла** (раздельный показ `WAN-транзита`, `локального трафика роутера` и `underlay`, детали прокси/Clash API/FakeIP).
    - **Удобный просмотр на ПК и мобильных**: полноэкранный режим, масштабирование (`− / 100% / +` и **`«Вписать»`**), перетаскивание узлов, **pinch-to-zoom** двумя пальцами.
    - **Потоки трафика и 4-колоночный Sankey** (`КЛИЕНТ → АПЛИНК → СЕРВИС → НАЗНАЧЕНИЕ`).
 3. **Connections (`SS` + Conntrack)**:
@@ -72,16 +72,16 @@ uclient-fetch -qO- https://raw.githubusercontent.com/wvoviiivovw/observatory/mai
    - Управление движком **Clash / Mihomo / Sing-box** напрямую через Clash API (`getProxyData`, `setProxyMode`, `selectProxyNode`, `testProxyDelay`, `closeProxyConn`, `getProxyRules`, `testProxyDomain`, `getProxyProviders`, `updateProxyProvider`, `getProxyLogs`) + **real-time поток `/traffic` 1 Гц** через WebSocket.
 5. **DNS Монитор**:
    - Парсинг и корреляция логов `dnsmasq` (`log-queries=extra`) с точным временем до миллисекунд и резервной меткой из потока `syslog` / состояния кэша, KPI-карточки, график запросов по времени и RTT, топ-листы и фильтры.
-6. **Ограничения и расписание (`tc` HTB + `fq_codel`/`cake` и `nftables` + `cron`)**:
-   - Ограничение Download/Upload и блокировки (`block_internet`, `block_ports`, `block_domains`, `block_doh`), расписание по дням недели и часам через `/etc/crontabs/root`, кнопка быстрого перехода к установке недостающих модулей `tc`/`htb` в Настройках.
+6. **Фаервол (`fw4`)**:
+   - Обзор зон, политик (`input`/`output`/`forward`/`masq`/`mtu_fix`), форвардингов и правил `/etc/config/firewall` с переключением активности правил и зон.
 7. **Настройки, темы и менеджер компонентов**:
-   - Темы оформления (**Классическая светлая**, **Тёмная**, **Midnight OLED**), настройка `dnsmasq` DNS-логов, `nf_conntrack_acct`, интервала опроса `poll_ms`, пути истории `history_path`, Clash API, алертов (`UI` / `Syslog` / `Webhook`) и **Менеджер компонентов роутера (`apk`/`opkg`)** для установки недостающих зависимостей (`tc`, `kmod-sched-core`, `ip-bridge`, `conntrack` и др.) прямо из UI.
+   - Темы оформления (**Классическая светлая**, **Тёмная**, **Midnight OLED**), настройка `dnsmasq` DNS-логов, `nf_conntrack_acct`, интервала опроса `poll_ms`, пути истории `history_path`, Clash API, алертов (`UI` / `Syslog` / `Webhook`) и **Менеджер компонентов роутера (`apk`/`opkg`)** для установки недостающих зависимостей (`ip-bridge`, `ss`, `conntrack`, `sing-box` и др.) прямо из UI.
 
 ## Установка и удаление через пакеты `.apk` / `.ipk`
 
 Проект разделён на три независимых пакета без конфликта файлов:
 
-1. **`luci-app-observatory`** ([luci-app-observatory/Makefile](luci-app-observatory/Makefile), `LUCI_PKGARCH:=all`): фронтенд LuCI, `ucode`, `rpcd`, QoS (`tc`/`nftables`), ACL и базовый `/etc/config/observatory` (`conffiles`).
+1. **`luci-app-observatory`** ([luci-app-observatory/Makefile](luci-app-observatory/Makefile), `LUCI_PKGARCH:=all`): фронтенд LuCI, `ucode`, `rpcd`, управление `fw4`, ACL и базовый `/etc/config/observatory` (`conffiles`).
 2. **`observatory-daemon`** ([observatory-daemon/Makefile](observatory-daemon/Makefile)): нативный C++20 демон `/usr/sbin/observatory_d`, init-скрипт `/etc/init.d/observatory_d`, CGI-мост `/www/cgi-bin/observatory_api` и Protobuf geo-декодер.
 3. **`truba-proxy`** ([truba-proxy/Makefile](truba-proxy/Makefile), `PKGARCH:=all`): опциональный прокси-оркестратор (управление sing-box, TUN/TPROXY, Split-DNS, портовые правила, каталог ruleset-ов).
 
@@ -111,7 +111,7 @@ opkg remove luci-app-observatory observatory-daemon truba-proxy
 ## Прокси-оркестратор `truba-proxy` (TUN + TPROXY)
 
 Пакет **`truba-proxy`** интегрирует в Observatory управление роутерным проксированием уровня Forkozz:
-- **Перехват трафика**: одновременная поддержка **TUN (`singtun0`)** и **TPROXY (`:10805`)** с чистой изоляцией в таблице `inet truba_proxy` (битовая маска `0x000000ff`, не пересекается с QoS маской `0x0fff0000`);
+- **Перехват трафика**: одновременная поддержка **TUN (`singtun0`)** и **TPROXY (`:10805`)** с чистой изоляцией в таблице `inet truba_proxy` (битовая маска `0x000000ff`);
 - **Трафик самого роутера (`OUTPUT`)**: настраиваемый режим (`По секциям` / `Direct с защитой FakeIP` / `Через выбранный Outbound`) с анти-петлевой меткой `default_mark = 0x04` — `github.com`, `apk` и обновления списков стабильно работают с самого роутера;
 - **Поддерживаемые движки**: семейство `sing-box` 1.11–1.14+ (`sing-box-extended` full, `extended-lite` ELF/UPX, `sing-box-lx` full/UPX, `podkop-engine` slim/full, стоковые `sing-box` и `sing-box-tiny`), выбор под flash/RAM роутера, SHA256-проверка загрузок, gzip-backup с откатом и кэш версии для UPX, автоматический фолбэк `tun_stack` без `with_gvisor` и проверка `/dev/net/tun`;
 - **Расширенный Split-DNS (`sing-box`)**: `DoH`, `DoH3 (HTTP/3)`, `DoT`, `DoQ`, `TCP`, `UDP`, резервный сервер, FakeIP IPv4/IPv6 с корректным `query_type: ["A", "AAAA"]`, кэш/LRU, `reverse_mapping`, EDNS0 Client Subnet, блокировка `HTTPS/SVCB` RR, статические `Hosts` и автофильтр IP-списков из `dns.rules`;

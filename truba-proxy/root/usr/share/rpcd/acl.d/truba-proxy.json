@@ -5,6 +5,8 @@
 			"ubus": {
 				"luci.truba_proxy": [
 					"getStatus",
+					"getScheduleStatus",
+					"runDiagnostics",
 					"getConfig",
 					"getSystemInterfaces",
 					"previewConfig",
@@ -44,6 +46,9 @@
 					"deletePortRule",
 					"saveClientPolicy",
 					"deleteClientPolicy",
+					"saveScheduleRule",
+					"deleteScheduleRule",
+					"syncSchedules",
 					"saveCustomRuleset",
 					"deleteCustomRuleset",
 					"updateRulesets",

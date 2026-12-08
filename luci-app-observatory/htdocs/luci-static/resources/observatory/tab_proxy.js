@@ -10,6 +10,7 @@
 'require observatory.proxy_nodes_ui as proxy_nodes_ui';
 'require observatory.proxy_geo_ui as proxy_geo_ui';
 'require observatory.proxy_dns_ui as proxy_dns_ui';
+'require observatory.proxy_diag_ui as proxy_diag_ui';
 'require observatory.proxy_settings_ui as proxy_settings_ui';
 
 return baseclass.extend({
@@ -27,7 +28,7 @@ return baseclass.extend({
 
 		function isInteractiveFormSubTab(subTabId) {
 			var st = normalizeProxySubTab(subTabId);
-			return st === 'settings' || st === 'dns' || st === 'clients';
+			return st === 'settings' || st === 'dns' || st === 'clients' || st === 'diagnostics';
 		}
 
 		function hasOpenModal() {
@@ -129,9 +130,11 @@ return baseclass.extend({
 			if (id === 'nodes') return 'outbounds';
 			if (id === 'sections' || id === 'geo' || id === 'rules') return 'routing';
 			if (id === 'devices') return 'clients';
+			if (id === 'schedule') return 'schedules';
+			if (id === 'diag' || id === 'diagnostic') return 'diagnostics';
 			if (id === 'logs') return 'logs';
 			if (id === 'core' || id === 'providers') return 'settings';
-			return (id === 'overview' || id === 'outbounds' || id === 'routing' || id === 'clients' || id === 'dns' || id === 'logs' || id === 'settings') ? id : 'overview';
+			return (id === 'overview' || id === 'outbounds' || id === 'routing' || id === 'clients' || id === 'schedules' || id === 'dns' || id === 'diagnostics' || id === 'logs' || id === 'settings') ? id : 'overview';
 		}
 
 		function getProxySubTab() {
@@ -537,8 +540,12 @@ return baseclass.extend({
 
 		function runProxyAction(op, opts) {
 			opts = opts || {};
-			if (ctx.state.trubaActionBusy)
+			if (ctx.state.trubaActionBusy) {
+				if (typeof opts.onError === 'function') {
+					try { opts.onError(new Error('Операция уже выполняется')); } catch (_) {}
+				}
 				return Promise.resolve({ ok: false, error: 'Операция уже выполняется' });
+			}
 
 			var normOp = String(op || 'apply').toLowerCase();
 			var defaultInit = normOp === 'apply' ? 'Компиляция...'
@@ -599,7 +606,8 @@ return baseclass.extend({
 				if (!ctx.root.isConnected) return res;
 				restoreActionBtnState(btnEl);
 
-				if (!res || res.ok === false) {
+				var actionFailed = (!res || res.ok === false);
+				if (actionFailed) {
 					var errMsg = (res && (res.detail || res.error || (res.errors && res.errors[0]) || res.message)) || 'Операция завершилась с ошибкой';
 					var errPrefix = opts.errorPrefix || (normOp === 'apply' ? 'Ошибка применения конфигурации'
 						: (normOp === 'stop' || normOp === 'stop-proxy') ? 'Ошибка остановки прокси'
@@ -620,8 +628,16 @@ return baseclass.extend({
 				fetchTrubaStatus(true);
 				fetchTrubaConfig(true);
 				fetchProxyData(true);
+				if (getProxySubTab() === 'schedules') fetchScheduleStatus(true);
 				if (getProxySubTab() === 'logs') fetchPanelLogs(true);
 				updateProxyTopbarInPlace(ctx.contentEl, ctx.state.proxyData);
+				if (actionFailed) {
+					if (typeof opts.onError === 'function') {
+						try { opts.onError(res || { ok: false, error: errMsg }); } catch (_) {}
+					}
+				} else if (typeof opts.onSuccess === 'function') {
+					try { opts.onSuccess(res); } catch (_) {}
+				}
 				return res;
 			}).catch(function(err) {
 				ctx.state.trubaActionBusy = false;
@@ -640,6 +656,9 @@ return baseclass.extend({
 				notifyActionError(errPrefix, errMsg);
 				if (getProxySubTab() === 'logs') fetchPanelLogs(true);
 				updateProxyTopbarInPlace(ctx.contentEl, ctx.state.proxyData);
+				if (typeof opts.onError === 'function') {
+					try { opts.onError(err); } catch (_) {}
+				}
 				return { ok: false, error: errMsg };
 			});
 		}
@@ -655,6 +674,8 @@ return baseclass.extend({
 			fetchTrubaStatus: fetchTrubaStatus,
 			fetchTrubaConfig: fetchTrubaConfig,
 			fetchTrubaCatalog: fetchTrubaCatalog,
+			fetchScheduleStatus: fetchScheduleStatus,
+			fetchDiagnostics: fetchDiagnostics,
 			retryTrubaDetection: function() {
 				return probeTrubaAvailable(true).then(function() {
 					if (ctx.state.activeTab === 'proxy' && getProxySubTab() === 'settings')
@@ -678,14 +699,16 @@ return baseclass.extend({
 				{ id: 'outbounds', label: 'Outbounds' },
 				{ id: 'routing', label: 'Маршрутизация' },
 				{ id: 'clients', label: 'Клиенты' },
+				{ id: 'schedules', label: 'Расписания' },
 				{ id: 'dns', label: 'DNS' },
+				{ id: 'diagnostics', label: 'Диагностика' },
 				{ id: 'logs', label: 'Логи' },
 				{ id: 'settings', label: 'Настройки' }
 			];
 		}
 
 		function getSubTabsSig() {
-			return 'proxy-7-tabs';
+			return 'proxy-9-tabs';
 		}
 
 		function rebuildSubTabsBar(scopeNode, force) {
@@ -761,6 +784,8 @@ return baseclass.extend({
 						fetchTrubaConfig(false);
 					if (!ctx.state.trubaCatalog && !ctx.state.trubaCatalogLoading)
 						fetchTrubaCatalog(false);
+					if (ctx.state.activeTab === 'proxy' && getProxySubTab() === 'diagnostics' && !ctx.state.trubaDiagData && !ctx.state.trubaDiagLoading)
+						fetchDiagnostics(true, false);
 				} else if (!_trubaProbeRetryTimer && ctx.state.activeTab === 'proxy') {
 					_trubaProbeRetryTimer = setTimeout(function() {
 						_trubaProbeRetryTimer = null;
@@ -795,9 +820,70 @@ return baseclass.extend({
 					updateProxyTopbarInPlace(ctx.contentEl, ctx.state.proxyData);
 					if (getProxySubTab() === 'settings' && !hadStatus && canBackgroundRenderSubPanel({ allowInteractive: true }))
 						renderSubTabPanel();
+					else if (getProxySubTab() === 'schedules' && canBackgroundRenderSubPanel())
+						fetchScheduleStatus(false);
 				}
 			}).catch(function() {
 				ctx.state.trubaStatusLoading = false;
+			});
+		}
+
+		function fetchScheduleStatus(force) {
+			if (!ctx.state.trubaAvailable || typeof truba_api.getScheduleStatus !== 'function')
+				return Promise.resolve(ctx.state.trubaScheduleStatus || null);
+			if (ctx.state.trubaScheduleStatusLoading && !force)
+				return Promise.resolve(ctx.state.trubaScheduleStatus || null);
+			ctx.state.trubaScheduleStatusLoading = true;
+			return truba_api.getScheduleStatus().then(function(res) {
+				ctx.state.trubaScheduleStatusLoading = false;
+				ctx.state.trubaScheduleStatusAttempted = true;
+				if (!ctx.root.isConnected) return res;
+				if (res && typeof res === 'object') {
+					ctx.state.trubaScheduleStatus = res;
+				}
+				if (ctx.state.activeTab === 'proxy' && getProxySubTab() === 'schedules' && canBackgroundRenderSubPanel()) {
+					renderSubTabPanel();
+				}
+				return res;
+			}).catch(function() {
+				ctx.state.trubaScheduleStatusLoading = false;
+				ctx.state.trubaScheduleStatusAttempted = true;
+				return null;
+			});
+		}
+
+		function fetchDiagnostics(liveProbes, force) {
+			if (!ctx.state.trubaAvailable || typeof truba_api.runDiagnostics !== 'function')
+				return Promise.resolve(ctx.state.trubaDiagData || null);
+			if (ctx.state.trubaDiagLoading && !force)
+				return Promise.resolve(ctx.state.trubaDiagData || null);
+			var reqId = (Number(ctx.state.trubaDiagRequestId) || 0) + 1;
+			ctx.state.trubaDiagRequestId = reqId;
+			ctx.state.trubaDiagLoading = true;
+			ctx.state.trubaDiagError = '';
+			if (ctx.state.activeTab === 'proxy' && getProxySubTab() === 'diagnostics')
+				renderSubTabPanel();
+			return truba_api.runDiagnostics(liveProbes !== false).then(function(res) {
+				if (reqId !== ctx.state.trubaDiagRequestId) return null;
+				ctx.state.trubaDiagLoading = false;
+				if (!ctx.root.isConnected) return res;
+				if (!res || typeof res !== 'object' || res.ok === false) {
+					ctx.state.trubaDiagError = String((res && (res.detail || res.error || res.message)) || 'Не удалось выполнить диагностику');
+				} else {
+					ctx.state.trubaDiagData = res;
+					ctx.state.trubaDiagError = '';
+				}
+				if (ctx.state.activeTab === 'proxy' && getProxySubTab() === 'diagnostics')
+					renderSubTabPanel();
+				return res;
+			}).catch(function(err) {
+				if (reqId !== ctx.state.trubaDiagRequestId) return null;
+				ctx.state.trubaDiagLoading = false;
+				if (!ctx.root.isConnected) return null;
+				ctx.state.trubaDiagError = String((err && (err.detail || err.message)) || err || 'Ошибка RPC runDiagnostics');
+				if (ctx.state.activeTab === 'proxy' && getProxySubTab() === 'diagnostics')
+					renderSubTabPanel();
+				return null;
 			});
 		}
 
@@ -1538,11 +1624,11 @@ return baseclass.extend({
 
 			var subTab = getProxySubTab();
 			subHost.innerHTML = '';
-			if ((subTab === 'outbounds' || subTab === 'routing' || subTab === 'clients' || subTab === 'dns' || subTab === 'logs') && !ctx.state.trubaAvailable) {
+			if ((subTab === 'outbounds' || subTab === 'routing' || subTab === 'clients' || subTab === 'schedules' || subTab === 'dns' || subTab === 'diagnostics' || subTab === 'logs') && !ctx.state.trubaAvailable) {
 				subHost.appendChild(E('div', { 'class': 'xui-wrap' }, [
 					E('div', { 'class': 'xui-alert info' }, [
 						icons.svg('alert', { class: 'obs-inline-icon' }),
-						E('div', {}, 'Пакет оркестратора truba-proxy не обнаружен на роутере. Установите truba-proxy для управления Outbounds, маршрутизацией, клиентами, DNS и логами.')
+						E('div', {}, 'Пакет оркестратора truba-proxy не обнаружен на роутере. Установите truba-proxy для управления Outbounds, маршрутизацией, клиентами, расписаниями, DNS, диагностикой и логами.')
 					]),
 					E('div', {}, E('button', {
 						'type': 'button',
@@ -1556,8 +1642,12 @@ return baseclass.extend({
 				subHost.appendChild(proxy_sections_ui.buildProxySectionsPanel(ctx, panelHelpers));
 			} else if (subTab === 'clients') {
 				subHost.appendChild(proxy_settings_ui.buildProxyDevicesPanel(ctx, panelHelpers));
+			} else if (subTab === 'schedules') {
+				subHost.appendChild(proxy_panels.buildProxySchedulesPanel(ctx, panelHelpers));
 			} else if (subTab === 'dns') {
 				subHost.appendChild(proxy_dns_ui.buildProxyDnsPanel(ctx, panelHelpers));
+			} else if (subTab === 'diagnostics') {
+				subHost.appendChild(proxy_diag_ui.buildProxyDiagnosticsPanel(ctx, panelHelpers));
 			} else if (subTab === 'logs') {
 				subHost.appendChild(buildPanelLogsTabEl());
 			} else if (subTab === 'settings') {
@@ -1630,6 +1720,10 @@ return baseclass.extend({
 				fetchPanelLogs(false);
 			if (ctx.state.proxySubTab === 'logs' && !ctx.state.proxyLogsData && !ctx.proxyLogsInFlight)
 				fetchProxyLogs(false);
+			if (ctx.state.proxySubTab === 'schedules' && ctx.state.trubaAvailable && !ctx.state.trubaScheduleStatusLoading)
+				fetchScheduleStatus(true);
+			if (ctx.state.proxySubTab === 'diagnostics' && ctx.state.trubaAvailable && !ctx.state.trubaDiagData && !ctx.state.trubaDiagLoading)
+				fetchDiagnostics(true, false);
 			if (ctx.state.trubaAvailable && ctx.state.proxySubTab !== 'overview' && !ctx.state.trubaConfig && !ctx.state.trubaConfigLoading)
 				fetchTrubaConfig(false);
 			renderSubTabPanel(rootNode);
@@ -2147,9 +2241,6 @@ return baseclass.extend({
 			var cs = (data && data.status) || {};
 			var tStat = ctx.state.trubaStatus || truba_api.getLastStatus() || {};
 			var tCfgG = (ctx.state.trubaConfig && ctx.state.trubaConfig.global) || {};
-			var managedEngine = (tStat.engine && typeof tStat.engine === 'object') ? tStat.engine : null;
-			var engineLbl = formatCleanEngineVersion(cs, tStat);
-			if (managedEngine && managedEngine.version_family) engineLbl += ' [' + managedEngine.version_family + ']';
 
 			var isRunning = !!(tStat.running || (cs.reachable && cs.auth_ok !== false));
 			var stBadge = isRunning
@@ -2202,21 +2293,33 @@ return baseclass.extend({
 			var trubaApplyTopBtn = null;
 			var trubaStopTopBtn = null;
 			if (ctx.state.trubaAvailable) {
-				var iModeTxt = String(tCfgG.intercept_mode || (tStat.low_ram_effective ? 'tproxy' : 'tun')).toUpperCase();
+				var iModeTxt = String(tStat.intercept_mode || (tStat.low_ram_effective ? 'tproxy' : (tCfgG.intercept_mode || 'tproxy'))).toUpperCase();
+				var effScope = String(tStat.effective_scope || '');
+				var rawScope = String(tStat.intercept_scope || tCfgG.intercept_scope || 'selective');
+				var scopeLbl = (effScope === 'all' || effScope === 'all_fallback' || (!effScope && rawScope === 'all'))
+					? 'Full'
+					: 'Fast Path';
+				var modePillCls = (effScope === 'all_fallback') ? 'warn' : (tStat.low_ram_effective ? 'warn' : 'net');
+				var openDiagOnClick = (effScope === 'all_fallback' || effScope === 'selective_realip_ru_bypass' || tStat.config_applied_match === false);
+				var modePillTargetTab = openDiagOnClick ? 'diagnostics' : 'settings';
+				var effReason = String(tStat.effective_scope_reason || '').trim();
+				var modePillTitle = 'Режим перехвата трафика (' + iModeTxt + ' · ' + scopeLbl + (effScope ? (', ' + effScope) : '') + ')' +
+					(effReason ? (': ' + effReason) : '') +
+					(openDiagOnClick ? ' — нажмите для диагностики' : ' — нажмите для перехода в Настройки');
 				trubaModePill = E('span', {
 					'role': 'button',
 					'tabindex': '0',
-					'class': 'xui-tag ' + (tStat.low_ram_effective ? 'warn' : 'net'),
+					'class': 'xui-tag ' + modePillCls,
 					'style': 'cursor:pointer;',
-					'title': 'Режим перехвата трафика (' + iModeTxt + ') — нажмите для перехода в Настройки',
-					'click': function() { switchProxySubTab('settings'); },
+					'title': modePillTitle,
+					'click': function() { switchProxySubTab(modePillTargetTab); },
 					'keydown': function(ev) {
 						if (ev.key === 'Enter' || ev.key === ' ') {
 							ev.preventDefault();
-							switchProxySubTab('settings');
+							switchProxySubTab(modePillTargetTab);
 						}
 					}
-				}, iModeTxt + (tStat.low_ram_effective ? ' · Low-RAM' : ''));
+				}, iModeTxt + ' · ' + scopeLbl + (tStat.low_ram_effective ? ' · Low-RAM' : ''));
 
 				var applyIsBusy = !!(ctx.state.trubaApplying || (ctx.state.trubaActionBusy && (ctx.state.trubaActionOp === 'apply' || ctx.state.trubaActionOp === 'restart')));
 				var stopIsBusy = !!(ctx.state.trubaStopping || (ctx.state.trubaActionBusy && (ctx.state.trubaActionOp === 'stop' || ctx.state.trubaActionOp === 'stop-proxy')));
@@ -2537,7 +2640,6 @@ return baseclass.extend({
 			var topbarCard = E('div', { 'class': 'obs-px-topbar xui-card' }, [
 				E('div', { 'class': 'obs-px-topbar-main' }, [
 					E('div', { 'class': 'obs-px-topbar-meta' }, utils.notNull([
-						E('span', { 'class': 'xui-tag balancer' }, engineLbl),
 						trubaModePill,
 						stBadge,
 						liveActionBadge
@@ -3580,14 +3682,6 @@ return baseclass.extend({
 											}, 'Домен') : null,
 											hasHostTarget ? E('button', {
 												'type': 'button',
-												'class': 'xui-btn sm danger',
-												'click': function(ev) {
-													if (ev && ev.stopPropagation) ev.stopPropagation();
-													ctx.prefillBlockDomain(hostMain, 'all');
-												}
-											}, 'Заблокировать') : null,
-											hasHostTarget ? E('button', {
-												'type': 'button',
 												'class': 'xui-btn sm ghost',
 												'click': function(ev) {
 													if (ev && ev.stopPropagation) ev.stopPropagation();
@@ -3653,8 +3747,6 @@ return baseclass.extend({
 			var cs = (data && data.status) || {};
 			var tStat = ctx.state.trubaStatus || truba_api.getLastStatus() || {};
 			var tCfgG = (ctx.state.trubaConfig && ctx.state.trubaConfig.global) || {};
-			var managedEngine = (tStat.engine && typeof tStat.engine === 'object') ? tStat.engine : null;
-			var engineLbl = formatCleanEngineVersion(cs, tStat) + (managedEngine && managedEngine.version_family ? ('[' + managedEngine.version_family + ']') : '');
 			var isRunning = !!(tStat.running || (cs.reachable && cs.auth_ok !== false));
 			var apiReady = !!(cs.reachable && cs.auth_ok !== false);
 			var lastErr = ctx.state.trubaLastActionError;
@@ -3664,8 +3756,14 @@ return baseclass.extend({
 				isRunning ? '1' : '0',
 				apiReady ? '1' : '0',
 				String(cs.mode || ''),
-				engineLbl,
 				String(tCfgG.intercept_mode || ''),
+				String(tStat.intercept_mode || ''),
+				String(tCfgG.intercept_scope || ''),
+				String(tStat.intercept_scope || ''),
+				String(tStat.effective_scope || ''),
+				String(tStat.effective_scope_reason_code || ''),
+				String(tStat.effective_scope_reason || ''),
+				tStat.config_applied_match === false ? '0' : '1',
 				tStat.low_ram_effective ? '1' : '0',
 				tStat.running ? '1' : '0',
 				ctx.state.proxyModePending ? '1' : '0',

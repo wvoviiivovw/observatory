@@ -1,6 +1,7 @@
 #pragma once
 
 #include "common.hpp"
+#include "data_plane.hpp"
 
 #include <cstdint>
 #include <deque>
@@ -90,6 +91,7 @@ struct FastSnapshot {
     std::vector<Ipv4Subnet> lan_subnets;
     std::vector<Ipv4Subnet> vpn_subnets;
     std::vector<Ipv4Subnet> wan_subnets;
+    DataPlaneHealth data_plane;
 };
 
 class ProcNetCollector {
@@ -98,6 +100,7 @@ public:
 
     FastSnapshot collect_fast(bool force_static_refresh = false, bool idle_mode = false);
     std::vector<FastRingSample> get_ring() const;
+    void set_fastpath_stats(FastPathStats fp);
 
     // Pure parsing helpers (exposed for unit tests)
     static bool parse_proc_stat_cpu(std::string_view content, uint64_t& total_out, uint64_t& idle_out);
@@ -113,11 +116,6 @@ public:
                                 const std::vector<FastRingSample>* ring = nullptr);
 
 private:
-    struct PrevCpu {
-        uint64_t total{0};
-        uint64_t idle{0};
-        bool valid{false};
-    };
     struct PrevIface {
         uint64_t rx_bytes{0};
         uint64_t tx_bytes{0};
@@ -146,6 +144,8 @@ private:
     struct CollectorRateCache {
         double cpu_pct{0.0};
         bool has_cpu_pct{false};
+        CpuBreakdown cpu_breakdown;
+        bool has_cpu_breakdown{false};
         std::unordered_map<std::string, CachedIfaceRates> ifaces;
     };
 
@@ -155,7 +155,12 @@ private:
     size_t ring_capacity_{180};
     int64_t prev_ts_ms_{0};
     int64_t last_static_refresh_ms_{0};
-    PrevCpu prev_cpu_;
+    CpuTickSnapshot prev_cpu_total_;
+    std::vector<CpuTickSnapshot> prev_cpu_cores_;
+    SoftnetTracker softnet_tracker_;
+    NetProcTracker net_proc_tracker_;
+    int64_t last_net_proc_scan_ms_{0};
+    FastPathStats cached_fastpath_;
     std::unordered_map<std::string, PrevIface> prev_ifaces_;
     CollectorRateCache rate_cache_;
     std::deque<FastRingSample> ring_;

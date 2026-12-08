@@ -331,39 +331,6 @@ return baseclass.extend({
 			ctx.renderTab();
 		}
 
-		function prefillClientLimit(c, ruleType) {
-			if (!c) return;
-			var rt = ruleType || 'speed';
-			var tgt = (c.mac && c.mac !== '') ? c.mac : (c.ip || '');
-			var baseName = (c.hostname && c.hostname !== '') ? c.hostname : (c.ip || '');
-			var prefix = rt === 'block_dns' ? 'Блок DNS: ' : (rt === 'block_internet' ? 'Нет WAN: ' : '');
-			ctx.state.editingRuleId = '';
-			ctx.state.limitsFormOpen = true;
-			ctx.state.limitsScrollPending = true;
-			ctx.state.prefillLimit = {
-				rule_type: rt,
-				target: tgt,
-				name: prefix + baseName
-			};
-			if (typeof ctx.switchTab === 'function')
-				ctx.switchTab('limits');
-		}
-
-		function prefillBlockDomain(domain, target) {
-			if (!domain) return;
-			ctx.state.editingRuleId = '';
-			ctx.state.limitsFormOpen = true;
-			ctx.state.limitsScrollPending = true;
-			ctx.state.prefillLimit = {
-				rule_type: 'block_domains',
-				target: target || 'all',
-				domains: domain,
-				name: 'Блок: ' + domain
-			};
-			if (typeof ctx.switchTab === 'function')
-				ctx.switchTab('limits');
-		}
-
 		function matchesClientGlobalFilter(c) {
 			if (!c) return false;
 			if (ctx.state.filterClientIp && c.ip !== ctx.state.filterClientIp)
@@ -476,8 +443,6 @@ return baseclass.extend({
 			renderConfirmBtn: renderConfirmBtn,
 			setClientFilter: setClientFilter,
 			setDomainFilter: setDomainFilter,
-			prefillClientLimit: prefillClientLimit,
-			prefillBlockDomain: prefillBlockDomain,
 			matchesClientGlobalFilter: matchesClientGlobalFilter,
 			matchesFilters: matchesFilters,
 			buildFilterStrip: buildFilterStrip

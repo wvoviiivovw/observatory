@@ -217,7 +217,7 @@ function formatHoverTooltip(pt, chartCfg, opts) {
 	return html;
 }
 
-function drawConfigurableChart(canvas, allPoints, chartCfg, hoverIdx, animPhase, qosLimits, opts) {
+function drawConfigurableChart(canvas, allPoints, chartCfg, hoverIdx, animPhase, _unusedLimits, opts) {
 	if (!canvas) return;
 
 	var ov = canvas._smHistoryOverride;
@@ -554,40 +554,6 @@ function drawConfigurableChart(canvas, allPoints, chartCfg, hoverIdx, animPhase,
 			plotSeries('v2', col2, fill2, false);
 		if (seriesMode === 'total' && !meta.isSingle)
 			plotSeries('vSum', colSum, fillSum, false);
-	}
-
-	if (!useOverride && cfg.metric === 'traffic' && qosLimits && (qosLimits.dlBps > 0 || qosLimits.ulBps > 0)) {
-		var drawLimitLine = function(bpsVal, color, lbl, isDownMirror) {
-			if (!bpsVal || bpsVal <= 0 || bpsVal > maxV) return;
-			var ly = valToY(bpsVal, isDownMirror);
-			ctx.save();
-			ctx.globalAlpha = 0.85;
-			ctx.strokeStyle = color;
-			ctx.lineWidth = 1.2;
-			ctx.setLineDash([5, 4]);
-			ctx.beginPath();
-			ctx.moveTo(padL, ly);
-			ctx.lineTo(padL + plotW, ly);
-			ctx.stroke();
-			ctx.setLineDash([]);
-			ctx.font = '9.5px ' + fontMono;
-			ctx.fillStyle = color;
-			ctx.textAlign = 'right';
-			ctx.textBaseline = isDownMirror ? 'top' : 'bottom';
-			var txtY = isDownMirror ? Math.min(padT + plotH - 12, ly + 2) : Math.max(padT + 11, ly - 2);
-			ctx.fillText(lbl, padL + plotW - 4, txtY);
-			ctx.restore();
-		};
-		var dlB = Number(qosLimits.dlBps) || 0;
-		var ulB = Number(qosLimits.ulBps) || 0;
-		if (scaleMode !== 'mirror' && seriesMode === 'both' && dlB > 0 && ulB === dlB) {
-			drawLimitLine(dlB, pal.warning, 'QoS ' + utils.fmtBitsSpeed(dlB), false);
-		} else {
-			if (seriesMode !== 'tx' && dlB > 0)
-				drawLimitLine(dlB, col1, 'QoS ↓ ' + utils.fmtBitsSpeed(dlB), false);
-			if (seriesMode !== 'rx' && ulB > 0)
-				drawLimitLine(ulB, col2, 'QoS ↑ ' + utils.fmtBitsSpeed(ulB), scaleMode === 'mirror');
-		}
 	}
 
 	ctx.restore();

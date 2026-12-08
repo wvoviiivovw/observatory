@@ -10,18 +10,6 @@ export const UCI_CONFIG_PATH = '/etc/config/observatory';
 
 export const SCHEMA_VERSION = 2;
 
-export const QOS_SCRIPT_PATH = '/usr/libexec/observatory_qos.uc';
-
-export const QOS_STATE_PATH = '/tmp/observatory_qos_state.json';
-
-export const DOM_CACHE_PATH = '/tmp/observatory_dom_ips.json';
-
-export const DOM_NFT_ADD_TMP_PATH = '/tmp/observatory_dom_add.nft';
-
-export const QOS_LOCK_PATH = '/tmp/observatory_qos.lock';
-
-export const DOM_IP_EXPIRY = 7200;
-
 export const DEFAULT_HISTORY_PATH = '/tmp/observatory_history.json';
 
 export const MAX_IP_DNS_MAP = 6000;
@@ -173,12 +161,6 @@ export const S = {
 	last_dns_watermark: '',
 	last_dns_watermark_prev: '',
 	dns_pending_by_serial: {},
-	per_dev_dom_rules_cache: [],
-	per_dev_dom_rules_ts: 0,
-	pushed_dom_set_ips: {},
-	pushed_dom_set_reset_ts: 0,
-	pending_nft_dom_adds: {},
-	pending_cache_dom_adds: {},
 	cname_root_map: {},
 	static_hosts_seeded: false,
 	wg_cache_ts: 0,
@@ -193,6 +175,15 @@ export const S = {
 	uplink_ping_inflight: {},
 	uplink_sli_history: {},
 	prev_kernel_snmp: null,
+	prev_cpu_detail: null,
+	last_cpu_detail_res: null,
+	prev_softnet: null,
+	prev_net_procs: {},
+	prev_net_procs_ts_ms: 0,
+	net_procs_cache: [],
+	prev_truba_nft: null,
+	truba_nft_cache: { ts: 0, data: null },
+	prev_dp_wan_bytes: null,
 	prev_qdisc_stats: {},
 	qdisc_cache: { ts: 0, data: [] },
 	incident_events: [],
@@ -201,7 +192,8 @@ export const S = {
 	uplinks: {},
 	clash_ok: null,
 	ct_high: false,
-	retx_high: false
+	retx_high: false,
+	softnet_drop_ts: 0
 },
 	logread_incidents_cache: { ts: 0, data: [] },
 	outage_triage_cache: {

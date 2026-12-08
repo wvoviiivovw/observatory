@@ -37,10 +37,6 @@ return baseclass.extend({
 				title: title || key || 'Инспектор',
 				payload: payload || {}
 			};
-			if (type === 'client' && !ctx.state.limitsData && !ctx.limitsSoftFetched && ctx.fetchLimits) {
-				ctx.limitsSoftFetched = true;
-				ctx.fetchLimits();
-			}
 			ensureDrawerTrubaLoaded();
 			renderEntityDrawer();
 			var closeBtn = document.getElementById('obs-cd-close');
@@ -598,25 +594,6 @@ return baseclass.extend({
 			}));
 		}
 
-		function buildClientRulesNodes(cRules) {
-			if (!cRules.length) {
-				return E('div', { 'style': 'font-size:var(--obs-text-sm);color:var(--obs-text3);' },
-					ctx.state.limitsData ? 'Совпадающих правил QoS нет' : 'Загрузка правил QoS...');
-			}
-			return E('div', {}, cRules.map(function(r) {
-				var rSt = !r.enabled ? 'выкл' : (r.active_now ? 'активно' : 'ожидание');
-				var rCls = !r.enabled ? 'dim' : (r.active_now ? 'ok' : 'warn');
-				return E('div', { 'class': 'obs-dom-row', 'style': 'align-items:center;' }, [
-					E('div', { 'style': 'display:flex;align-items:center;gap:6px;min-width:0;' }, [
-						E('b', {}, r.name || r.id),
-						E('span', { 'class': 'obs-pill ' + rCls }, rSt)
-					]),
-					E('span', { 'class': 'obs-mono', 'style': 'flex:none;color:var(--obs-text3);' },
-						(Number(r.hits_pkts) || 0) + ' пак. · ' + utils.fmtBytes(r.hits_bytes || 0))
-				]);
-			}));
-		}
-
 		function buildDomainFlowsNodes(dFlows) {
 			if (!dFlows.length)
 				return E('div', { 'style': 'font-size:var(--obs-text-sm);color:var(--obs-text3);' }, 'Нет активных потоков');
@@ -636,8 +613,6 @@ return baseclass.extend({
 			var conns = snap.connections || [];
 			var dnsQ = snap.dns_queries || [];
 			var clients = snap.clients || [];
-			var lim = ctx.state.limitsData || {};
-			var rules = Array.isArray(lim.rules) ? lim.rules : [];
 
 			var cIp = ent.key;
 			var pl = ent.payload || {};
@@ -650,15 +625,7 @@ return baseclass.extend({
 				return ((b.rx_bps || 0) + (b.tx_bps || 0)) - ((a.rx_bps || 0) + (a.tx_bps || 0));
 			});
 			var cDns = dnsQ.filter(function(q) { return q && q.client_ip === ip; });
-			var cRules = rules.filter(function(r) {
-				if (!r) return false;
-				var t = String(r.target || '').toLowerCase();
-				if (t === 'all' || t === String(ip).toLowerCase()) return true;
-				if (mac && mac !== '—' && t === String(mac).toLowerCase()) return true;
-				if (Array.isArray(r.resolved_ips) && r.resolved_ips.indexOf(ip) >= 0) return true;
-				return false;
-			});
-			return { cObj: cObj, ip: ip, mac: mac, cFlows: cFlows, cDns: cDns, cRules: cRules };
+			return { cObj: cObj, ip: ip, mac: mac, cFlows: cFlows, cDns: cDns };
 		}
 
 		function collectDomainEntityData(ent) {
@@ -708,11 +675,8 @@ return baseclass.extend({
 			};
 		}
 
-		function resolveClientStatusMeta(cObj, cFlows, cRules) {
-			var blockedRule = (cRules || []).some(function(r) {
-				return r && r.enabled && r.rule_type === 'block_internet';
-			});
-			if (blockedRule || cObj.blocked || cObj.status === 'blocked')
+		function resolveClientStatusMeta(cObj, cFlows) {
+			if (cObj.blocked || cObj.status === 'blocked')
 				return { cls: 'crit', label: 'blocked', blocked: true };
 			if (cObj.online === false)
 				return { cls: 'dim', label: 'away', blocked: false };
@@ -723,36 +687,6 @@ return baseclass.extend({
 			if (cObj.online === true || cObj.arp_verified || cObj.fdb_verified || cObj.is_wifi || cObj.wifi)
 				return { cls: 'warn', label: 'idle', blocked: false };
 			return { cls: 'dim', label: 'away', blocked: false };
-		}
-
-		function resolveClientLimitText(cRules, isBlocked) {
-			var spdRule = (cRules || []).filter(function(r) {
-				return r && r.enabled && r.rule_type === 'speed';
-			})[0];
-			if (spdRule) {
-				var dl = Number(spdRule.dl_kbps) || 0;
-				var ul = Number(spdRule.ul_kbps) || 0;
-				var fmtK = function(k) {
-					if (k <= 0) return '∞';
-					return k >= 1000 ? (Math.round((k / 1000) * 10) / 10 + ' Мбит/с') : (k + ' кбит/с');
-				};
-				if (dl > 0 && ul > 0 && dl !== ul)
-					return '↓ ' + fmtK(dl) + ' / ↑ ' + fmtK(ul);
-				return fmtK(dl || ul);
-			}
-			if (isBlocked) return 'Заблокирован';
-			return '—';
-		}
-
-		function resolveClientSpeedSelectVal(cRules) {
-			var spdRule = (cRules || []).filter(function(r) {
-				return r && r.enabled && r.rule_type === 'speed';
-			})[0];
-			if (!spdRule) return '0';
-			var mbps = Math.round((Number(spdRule.dl_kbps) || Number(spdRule.ul_kbps) || 0) / 1000);
-			if (mbps === 5 || mbps === 20 || mbps === 50) return String(mbps);
-			if (mbps > 0) return 'custom';
-			return '0';
 		}
 
 		function refreshDrawerTrubaConfig() {
@@ -882,9 +816,8 @@ return baseclass.extend({
 				var mac = cd.mac;
 				var cFlows = cd.cFlows;
 				var cDns = cd.cDns;
-				var cRules = cd.cRules;
 
-				var stMeta = resolveClientStatusMeta(cObj, cFlows, cRules);
+				var stMeta = resolveClientStatusMeta(cObj, cFlows);
 				var vendor = cObj.vendor || ((utils.lookupMacVendor && mac && mac !== '—') ? utils.lookupMacVendor(mac) : '') || '';
 				var macVendorStr = (mac && mac !== '—')
 					? (mac + (vendor ? (' · ' + vendor) : ''))
@@ -903,51 +836,11 @@ return baseclass.extend({
 					ifaceStr = [cObj.master, cObj.port || cObj.dev].filter(Boolean).join(' / ') || '—';
 				}
 
-				var limitSelVal = resolveClientSpeedSelectVal(cRules);
-				var limitSel = E('select', {
-					'class': 'obs-inp',
-					'id': 'obs-cd-limit',
-					'aria-label': 'Лимит скорости',
-					'change': function(ev) {
-						var v = ev.target.value;
-						if (v === 'custom') {
-							closeEntityDrawer();
-							if (ctx.prefillClientLimit) ctx.prefillClientLimit(cObj, 'speed');
-							return;
-						}
-						var mbps = Number(v) || 0;
-						if (typeof ctx.quickApplyClientLimit === 'function') {
-							ctx.quickApplyClientLimit(cObj, mbps);
-						} else {
-							closeEntityDrawer();
-							if (ctx.prefillClientLimit) ctx.prefillClientLimit(cObj, 'speed');
-						}
-					}
-				}, [
-					E('option', { 'value': '0' }, 'без лимита'),
-					E('option', { 'value': '5' }, 'лимит 5 Мбит/с'),
-					E('option', { 'value': '20' }, 'лимит 20 Мбит/с'),
-					E('option', { 'value': '50' }, 'лимит 50 Мбит/с'),
-					E('option', { 'value': 'custom' }, 'другой лимит…')
-				]);
-				limitSel.value = limitSelVal;
-
 				var statusPillEl = E('span', { 'class': 'obs-pill ' + stMeta.cls }, stMeta.label);
 				refs.statusPillEl = statusPillEl;
 
 				bodySecs.push(E('div', { 'class': 'obs-sect obs-drawer-actions' }, [
 					statusPillEl,
-					E('button', {
-						'type': 'button',
-						'class': 'obs-btn' + (stMeta.blocked ? '' : ' ghost'),
-						'id': 'obs-cd-block',
-						'click': function() {
-							closeEntityDrawer();
-							if (ctx.prefillClientLimit)
-								ctx.prefillClientLimit(cObj, 'block_internet');
-						}
-					}, stMeta.blocked ? 'Разблокировать' : 'Заблокировать'),
-					limitSel,
 					E('button', {
 						'type': 'button',
 						'class': 'obs-chip',
@@ -976,12 +869,10 @@ return baseclass.extend({
 				var liveTxEl = E('span', { 'style': 'color:var(--obs-mint);' }, '▲ ' + utils.fmtBitsSpeed(cObj.tx_bps));
 				var sessRxEl = E('span', { 'style': 'color:var(--obs-cyan);' }, '▼ ' + utils.fmtBytes(cObj.rx_bytes));
 				var sessTxEl = E('span', { 'style': 'color:var(--obs-mint);' }, '▲ ' + utils.fmtBytes(cObj.tx_bytes));
-				var limitValEl = E('span', { 'class': 'v', 'id': 'obs-cd-limit-v' }, resolveClientLimitText(cRules, stMeta.blocked));
 				refs.liveRxEl = liveRxEl;
 				refs.liveTxEl = liveTxEl;
 				refs.sessRxEl = sessRxEl;
 				refs.sessTxEl = sessTxEl;
-				refs.limitValEl = limitValEl;
 
 				var cq = utils.getClientAttrQualityMeta(cObj, ctx.state.snapshot);
 				var flagBadges = utils.notNull([
@@ -999,7 +890,6 @@ return baseclass.extend({
 					E('div', { 'class': 'obs-kv' }, [E('span', { 'class': 'k' }, 'интерфейс / ssid'), E('span', { 'class': 'v' }, ifaceStr)]),
 					E('div', { 'class': 'obs-kv' }, [E('span', { 'class': 'k' }, 'rx / tx сейчас'), E('span', { 'class': 'v' }, [liveRxEl, ' / ', liveTxEl])]),
 					E('div', { 'class': 'obs-kv' }, [E('span', { 'class': 'k' }, 'трафик всего'), E('span', { 'class': 'v' }, [sessRxEl, ' / ', sessTxEl])]),
-					E('div', { 'class': 'obs-kv' }, [E('span', { 'class': 'k' }, 'лимит'), limitValEl]),
 					trubaClientCtrl ? E('div', { 'class': 'obs-kv', 'style': 'align-items:center;' }, [
 						E('span', { 'class': 'k' }, 'политика прокси'),
 						E('span', { 'class': 'v' }, [trubaClientCtrl.selectEl])
@@ -1043,18 +933,6 @@ return baseclass.extend({
 					]),
 					dnsBodyWrap
 				]));
-
-				var rulesCountBadge = E('span', { 'class': 'obs-pill ' + (cRules.length ? 'warn' : 'dim') }, String(cRules.length));
-				var rulesBodyWrap = E('div', {}, [buildClientRulesNodes(cRules)]);
-				refs.rulesCountBadge = rulesCountBadge;
-				refs.rulesBodyWrap = rulesBodyWrap;
-				bodySecs.push(E('div', { 'class': 'obs-sect' }, [
-					E('div', { 'style': 'display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:9px;' }, [
-						E('span', { 'class': 'obs-label', 'style': 'margin-bottom:0;' }, 'Правила QoS для клиента'),
-						rulesCountBadge
-					]),
-					rulesBodyWrap
-				]));
 			} else if (ent.type === 'domain') {
 				var dd = collectDomainEntityData(ent);
 				var dom = dd.dom;
@@ -1082,15 +960,7 @@ return baseclass.extend({
 							closeEntityDrawer();
 							if (ctx.switchTab) ctx.switchTab('dns');
 						}
-					}, 'DNS-журнал'),
-					E('button', {
-						'type': 'button',
-						'class': 'obs-btn danger',
-						'click': function() {
-							closeEntityDrawer();
-							if (ctx.prefillBlockDomain) ctx.prefillBlockDomain(dom, 'all');
-						}
-					}, 'Заблокировать домен')
+					}, 'DNS-журнал')
 				]));
 
 				bodySecs.push(E('div', { 'class': 'obs-sect' }, [
@@ -1361,7 +1231,7 @@ return baseclass.extend({
 			}
 			if (ent.type === 'client') {
 				var cd = collectClientEntityData(ent);
-				var stMeta = resolveClientStatusMeta(cd.cObj, cd.cFlows, cd.cRules);
+				var stMeta = resolveClientStatusMeta(cd.cObj, cd.cFlows);
 				if (refs.statusPillEl) {
 					refs.statusPillEl.className = 'obs-pill ' + stMeta.cls;
 					refs.statusPillEl.textContent = stMeta.label;
@@ -1370,7 +1240,6 @@ return baseclass.extend({
 				if (refs.liveTxEl) refs.liveTxEl.textContent = '▲ ' + utils.fmtBitsSpeed(cd.cObj.tx_bps);
 				if (refs.sessRxEl) refs.sessRxEl.textContent = '▼ ' + utils.fmtBytes(cd.cObj.rx_bytes);
 				if (refs.sessTxEl) refs.sessTxEl.textContent = '▲ ' + utils.fmtBytes(cd.cObj.tx_bytes);
-				if (refs.limitValEl) refs.limitValEl.textContent = resolveClientLimitText(cd.cRules, stMeta.blocked);
 				if (refs.tlWrap) {
 					refs.tlWrap.innerHTML = '';
 					refs.tlWrap.appendChild(buildActivityTimeline24h(cd.cObj, cd.cFlows, cd.ip));
@@ -1388,14 +1257,6 @@ return baseclass.extend({
 				if (refs.dnsBodyWrap) {
 					refs.dnsBodyWrap.innerHTML = '';
 					refs.dnsBodyWrap.appendChild(buildClientDnsNodes(cd.cDns));
-				}
-				if (refs.rulesCountBadge) {
-					refs.rulesCountBadge.className = 'obs-pill ' + (cd.cRules.length ? 'warn' : 'dim');
-					refs.rulesCountBadge.textContent = String(cd.cRules.length);
-				}
-				if (refs.rulesBodyWrap) {
-					refs.rulesBodyWrap.innerHTML = '';
-					refs.rulesBodyWrap.appendChild(buildClientRulesNodes(cd.cRules));
 				}
 				if (typeof refs.updateChartLegend === 'function')
 					refs.updateChartLegend();

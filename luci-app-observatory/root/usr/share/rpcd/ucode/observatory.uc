@@ -3,14 +3,13 @@
 import * as fs from 'fs';
 import * as uci from 'uci';
 import { CONTRACK_ACCT_PATH, DEFAULT_HISTORY_PATH, DNSMASQ_CONF_PATH, SCHEMA_VERSION, S } from 'observatory.state';
-import { ensure_uci_file, find_bin, get_active_dnsmasq_conf_dirs, is_valid_cidr, is_valid_ip, is_valid_mac, normalize_domains_list, normalize_ip, normalize_ports_list, now_ms, read_observatory_proxy_settings, read_sysfs_phy, uci_err_msg, url_encode_component, validate_history_path } from 'observatory.common';
+import { ensure_uci_file, find_bin, get_active_dnsmasq_conf_dirs, is_valid_ip, normalize_ip, now_ms, read_observatory_proxy_settings, read_sysfs_phy, uci_err_msg, url_encode_component, validate_history_path } from 'observatory.common';
 import { build_history_response, empty_history_state, ensure_history_loaded, flush_history, get_history_metrics, get_history_path, record_history_deltas } from 'observatory.history';
-import { invoke_qos, seed_dom_cache_for_domains } from 'observatory.qos_bridge';
 import { get_fast_stats, get_interfaces, get_router_net_meta, get_wg_dump_cached, get_wg_meta_cached, push_fast_ring_sample } from 'observatory.net_meta';
 import { build_clash_status, build_proxy_data, close_proxy_conns, curl_clash_api, detect_proxy_meta_cached, get_active_clash_target, get_proxy_logs, get_proxy_providers, get_proxy_rules, get_proxy_socket_5tuples, normalize_clash_url, probe_clash_api, proxy_maintenance, scan_listening_ports, test_proxy_domain, update_proxy_provider } from 'observatory.proxy';
 import { build_dns_payload, is_dns_logging_enabled, parse_dns_logs } from 'observatory.dns';
 import { get_clients, get_local_sockets, parse_conntrack } from 'observatory.clients_conntrack';
-import { build_topology_payload, build_uplink_health, get_router_info, read_kernel_net_health, read_system_incidents, record_state_incidents, run_outage_triage } from 'observatory.health_triage';
+import { build_topology_payload, build_uplink_health, get_router_info, read_data_plane_health, read_kernel_net_health, read_system_incidents, record_state_incidents, refresh_data_plane_meta, run_outage_triage } from 'observatory.health_triage';
 import { get_system_packages, install_system_packages, remove_system_packages } from 'observatory.pkg_manager';
 import { get_firewall_data, get_firewall_drop_totals, save_firewall_zone, toggle_firewall_forwarding, toggle_firewall_rule } from 'observatory.firewall';
 
@@ -106,36 +105,11 @@ function parse_bool_arg(v) {
 	return !(l == '' || l == '0' || l == 'false' || l == 'no' || l == 'off');
 }
 
-function merge_qos_into_status(info, qos) {
-	if (type(info) != 'object')
-		return info;
-	info.schema_version = SCHEMA_VERSION;
-	if (type(qos) == 'object') {
-		info.qos_engine_configured = qos.qos_engine_configured || info.qos_engine || 'auto';
-		info.qos_engine_active = qos.qos_engine_active || info.qos_engine_active || 'nft_police';
-		info.qos_fallback_reason = exists(qos, 'qos_fallback_reason') ? qos.qos_fallback_reason : null;
-		info.has_tc = qos.has_tc ? true : false;
-		info.has_fq_codel = qos.has_fq_codel ? true : false;
-		info.has_cake = qos.has_cake ? true : false;
-		info.tc_devs = (type(qos.tc_devs) == 'array') ? qos.tc_devs : [];
-		if (type(info.diagnostics) == 'object') {
-			info.diagnostics.qos_engine_configured = info.qos_engine_configured;
-			info.diagnostics.qos_engine_active = info.qos_engine_active;
-			info.diagnostics.has_tc = info.has_tc;
-			info.diagnostics.has_fq_codel = info.has_fq_codel;
-			info.diagnostics.has_cake = info.has_cake;
-		}
-	}
-	return info;
-}
-
 const methods = {
 	getStatus: {
 		call: function() {
 			let lr = scan_listening_ports();
-			let info = get_router_info(detect_proxy_meta_cached(null, lr), true);
-			let qos = invoke_qos('status');
-			return merge_qos_into_status(info, qos);
+			return get_router_info(detect_proxy_meta_cached(null, lr), true);
 		}
 	},
 
@@ -147,6 +121,24 @@ const methods = {
 			let t0 = now_ms();
 			let include_ring = (req.args && type(req.args.include_ring) == 'bool' && req.args.include_ring) ? true : false;
 			let res = get_fast_stats(include_ring);
+			if (type(res) == 'object' && type(res.data_plane) == 'object') {
+				let cached_snap = (S.last_snapshot_cache && S.last_snapshot_cache.data) ? S.last_snapshot_cache.data : null;
+				let wan_devs = (cached_snap && cached_snap.summary && type(cached_snap.summary.wan_iface_devs) == 'array') ? cached_snap.summary.wan_iface_devs : [];
+				let wan_bytes_tot = 0;
+				let has_wan = false;
+				for (let i = 0; i < length(res.interfaces || []); i++) {
+					let ifc = res.interfaces[i];
+					if (!ifc || !ifc.name) continue;
+					let is_w = (length(wan_devs) > 0)
+						? (index(wan_devs, ifc.name) >= 0)
+						: (substr(ifc.name, 0, 3) == 'wan' || substr(ifc.name, 0, 5) == 'pppoe');
+					if (is_w) {
+						has_wan = true;
+						wan_bytes_tot += (ifc.rx_bytes || 0) + (ifc.tx_bytes || 0);
+					}
+				}
+				refresh_data_plane_meta(res.data_plane, has_wan ? wan_bytes_tot : null);
+			}
 			let t1 = now_ms();
 			if (type(res) == 'object') {
 				res.schema_version = SCHEMA_VERSION;
@@ -236,6 +228,8 @@ const methods = {
 			let wan_iface_rx_bps = 0;
 			let wan_iface_tx_bps = 0;
 			let wan_iface_devs = [];
+			let wan_bytes_total = 0;
+			let has_wan_bytes = false;
 			let vpn_uplink_iface_rx_bps = 0;
 			let vpn_uplink_iface_tx_bps = 0;
 			let vpn_uplink_devs = [];
@@ -252,6 +246,8 @@ const methods = {
 				if (ifc.role == 'wan') {
 					wan_iface_rx_bps += ifc.rx_bps || 0;
 					wan_iface_tx_bps += ifc.tx_bps || 0;
+					wan_bytes_total += (ifc.rx_bytes || 0) + (ifc.tx_bytes || 0);
+					has_wan_bytes = true;
 					push(wan_iface_devs, ifc.name);
 				} else if (ifc.role == 'vpn_uplink') {
 					vpn_uplink_iface_rx_bps += ifc.rx_bps || 0;
@@ -265,6 +261,8 @@ const methods = {
 					if (ifc.kind == 'wan' && !ifc.is_bridge && !ifc.is_dsa_conduit) {
 						wan_iface_rx_bps += ifc.rx_bps || 0;
 						wan_iface_tx_bps += ifc.tx_bps || 0;
+						wan_bytes_total += (ifc.rx_bytes || 0) + (ifc.tx_bytes || 0);
+						has_wan_bytes = true;
 						push(wan_iface_devs, ifc.name);
 					}
 				}
@@ -422,7 +420,8 @@ const methods = {
 
 			let summary = ct_res.summary;
 			let kernel_net = read_kernel_net_health();
-			record_state_incidents(uplink_health, cstatus, kernel_net);
+			let data_plane = read_data_plane_health(has_wan_bytes ? wan_bytes_total : null);
+			record_state_incidents(uplink_health, cstatus, kernel_net, data_plane);
 			let t_after_incidents = now_ms();
 			let incidents_ms = (t_after_incidents >= t_stage) ? (t_after_incidents - t_stage) : 0;
 			summary.client_count = length(client_list);
@@ -488,7 +487,6 @@ const methods = {
 					clash_secret_set: (p_cfg.clash_secret != ''),
 					clash_monitor_enabled: p_cfg.clash_monitor_enabled,
 					monitoring_enabled: p_cfg.monitoring_enabled,
-					qos_engine: router_info.qos_engine,
 					alerts_enabled: router_info.alerts_enabled,
 					alert_syslog: router_info.alert_syslog,
 					alert_webhook_url: router_info.alert_webhook_url,
@@ -501,6 +499,7 @@ const methods = {
 				perf: perf_obj,
 				summary: summary,
 				kernel_net: kernel_net,
+				data_plane: data_plane,
 				state_incidents: S.incident_events,
 				interfaces: ifaces,
 				uplink_health: uplink_health,
@@ -528,7 +527,6 @@ const methods = {
 			clash_api_url: '',
 			clash_secret: '',
 			clear_clash_secret: false,
-			qos_engine: '',
 			alerts_enabled: true,
 			alert_syslog: true,
 			alert_webhook_url: '',
@@ -618,26 +616,6 @@ const methods = {
 			let update_cs = (has_cs && raw_cs != '') || clear_cs;
 			let has_cm = exists(args, 'clash_monitor_enabled') && args.clash_monitor_enabled != null;
 
-			let has_qe = exists(args, 'qos_engine') && args.qos_engine != null && trim('' + args.qos_engine) != '';
-			let new_qe = '';
-			if (has_qe) {
-				if (type(args.qos_engine) != 'string') {
-					return {
-						ok: false,
-						message: 'Invalid qos_engine type',
-						status: get_router_info(null, true)
-					};
-				}
-				new_qe = lc(trim(args.qos_engine));
-				if (new_qe != 'auto' && new_qe != 'tc' && new_qe != 'nft') {
-					return {
-						ok: false,
-						message: 'Invalid qos_engine: expected auto, tc, or nft',
-						status: get_router_info(null, true)
-					};
-				}
-			}
-
 			let has_wh = exists(args, 'alert_webhook_url') && args.alert_webhook_url != null;
 			let raw_wh = '';
 			if (has_wh) {
@@ -673,7 +651,6 @@ const methods = {
 			}
 
 			let daemon_cfg_changed = false;
-			let qos_changed = false;
 
 			if (exists(args, 'enable_acct') && type(args.enable_acct) == 'bool') {
 				let target = args.enable_acct ? '1\n' : '0\n';
@@ -785,7 +762,6 @@ const methods = {
 				}
 				if (fs.access('/etc/init.d/firewall', 'x'))
 					system(['/etc/init.d/firewall', 'reload']);
-				invoke_qos('apply');
 				push(msgs, 'flow_offloading=0');
 			}
 			if (has_hp) {
@@ -827,7 +803,7 @@ const methods = {
 			let has_artt = exists(args, 'alert_rtt_ms') && args.alert_rtt_ms != null;
 			let has_act = exists(args, 'alert_ct_pct') && args.alert_ct_pct != null;
 
-			if (has_qe || has_ae || has_asys || has_wh || has_awd || has_anc || has_adoh || has_artt || has_act) {
+			if (has_ae || has_asys || has_wh || has_awd || has_anc || has_adoh || has_artt || has_act) {
 				ensure_uci_file();
 				let q_cur = uci.cursor();
 				if (!q_cur.load('observatory'))
@@ -835,30 +811,21 @@ const methods = {
 				if (!q_cur.get('observatory', 'settings'))
 					q_cur.set('observatory', 'settings', 'global');
 
-				let set_tracked = function(opt, new_val, is_alert) {
+				let set_tracked = function(opt, new_val) {
 					let prev = '' + (q_cur.get('observatory', 'settings', opt) || '');
-					if (prev != ('' + new_val)) {
-						if (is_alert)
-							daemon_cfg_changed = true;
-						else
-							qos_changed = true;
-					}
+					if (prev != ('' + new_val))
+						daemon_cfg_changed = true;
 					q_cur.set('observatory', 'settings', opt, '' + new_val);
 				};
 
-				if (has_qe) {
-					set_tracked('qos_engine', new_qe, false);
-					qos_changed = true;
-					push(msgs, 'qos_engine=' + new_qe);
-				}
 				if (has_ae) {
 					let v = parse_bool_arg(args.alerts_enabled) ? '1' : '0';
-					set_tracked('alerts_enabled', v, true);
+					set_tracked('alerts_enabled', v);
 					push(msgs, 'alerts_enabled=' + v);
 				}
 				if (has_asys) {
 					let v = parse_bool_arg(args.alert_syslog) ? '1' : '0';
-					set_tracked('alert_syslog', v, true);
+					set_tracked('alert_syslog', v);
 					push(msgs, 'alert_syslog=' + v);
 				}
 				if (has_wh) {
@@ -875,38 +842,33 @@ const methods = {
 				}
 				if (has_awd) {
 					let v = parse_bool_arg(args.alert_wan_down) ? '1' : '0';
-					set_tracked('alert_wan_down', v, true);
+					set_tracked('alert_wan_down', v);
 				}
 				if (has_anc) {
 					let v = parse_bool_arg(args.alert_new_client) ? '1' : '0';
-					set_tracked('alert_new_client', v, true);
+					set_tracked('alert_new_client', v);
 				}
 				if (has_adoh) {
 					let dv = int(args.alert_doh_threshold || 5);
 					if (dv < 1) dv = 1;
 					if (dv > 10000) dv = 10000;
-					set_tracked('alert_doh_threshold', '' + dv, true);
+					set_tracked('alert_doh_threshold', '' + dv);
 				}
 				if (has_artt) {
 					let rv = int(args.alert_rtt_ms || 150);
 					if (rv < 10) rv = 10;
 					if (rv > 60000) rv = 60000;
-					set_tracked('alert_rtt_ms', '' + rv, true);
+					set_tracked('alert_rtt_ms', '' + rv);
 				}
 				if (has_act) {
 					let cv = int(args.alert_ct_pct || 80);
 					if (cv < 10) cv = 10;
 					if (cv > 99) cv = 99;
-					set_tracked('alert_ct_pct', '' + cv, true);
+					set_tracked('alert_ct_pct', '' + cv);
 				}
 
 				if (!q_cur.save('observatory') || !q_cur.commit('observatory'))
-					return { ok: false, message: 'Failed to commit QoS/Alert settings: ' + uci_err_msg(q_cur) };
-			}
-
-			let qos_out = null;
-			if (qos_changed) {
-				qos_out = invoke_qos('apply');
+					return { ok: false, message: 'Failed to commit Alert settings: ' + uci_err_msg(q_cur) };
 			}
 
 			let proxy_changed = false;
@@ -987,19 +949,17 @@ const methods = {
 			}
 			S.last_snapshot_cache.ts = 0;
 			let p_cfg_out = live_proxy_cfg;
-			let st_out = merge_qos_into_status(get_router_info(ret_pinfo, true), qos_out || invoke_qos('status'));
+			let st_out = get_router_info(ret_pinfo, true);
 			return {
 				ok: true,
 				schema_version: SCHEMA_VERSION,
 				message: join('; ', msgs),
 				status: st_out,
-				limits: qos_out,
 				config: {
 					clash_api_url: p_cfg_out.clash_api_url,
 					clash_secret_set: (p_cfg_out.clash_secret != ''),
 					clash_monitor_enabled: p_cfg_out.clash_monitor_enabled,
 					monitoring_enabled: p_cfg_out.monitoring_enabled,
-					qos_engine: st_out.qos_engine,
 					alerts_enabled: st_out.alerts_enabled,
 					alert_syslog: st_out.alert_syslog,
 					alert_webhook_url: st_out.alert_webhook_url,
@@ -1162,198 +1122,6 @@ const methods = {
 			S.static_hosts_seeded = false;
 			S.dns_payload_cache = { ts: 0, data: null };
 			return { ok: true, message: 'In-memory DNS monitor history cleared' };
-		}
-	},
-
-	getLimits: {
-		call: function() {
-			let res = invoke_qos('status');
-			if (type(res) == 'object')
-				res.schema_version = SCHEMA_VERSION;
-			return res;
-		}
-	},
-
-	saveLimitRule: {
-		args: {
-			id: '',
-			name: '',
-			enabled: true,
-			rule_type: 'speed',
-			target: '',
-			dl_kbps: 0,
-			ul_kbps: 0,
-			domains: '',
-			ports: '',
-			proto: 'tcpudp',
-			block_doh: true,
-			schedule_enabled: false,
-			days: '',
-			start_time: '',
-			end_time: ''
-		},
-		call: function(req) {
-			let a = req.args || {};
-			let rtype = lc(trim('' + (a.rule_type || 'speed')));
-			if (rtype != 'speed' && rtype != 'block_internet' && rtype != 'block_dns' &&
-				rtype != 'block_domains' && rtype != 'block_ports' && rtype != 'block_doh')
-				return { ok: false, message: 'Unsupported rule_type: ' + rtype };
-
-			let target = trim('' + (a.target || ''));
-			if (rtype == 'block_domains' && target == '')
-				target = 'all';
-			if (lc(target) == 'all' || target == '*')
-				target = 'all';
-			if (target != 'all' && !is_valid_ip(target) && !is_valid_cidr(target) && !is_valid_mac(target))
-				return { ok: false, message: 'Target must be a valid IPv4/IPv6, CIDR, MAC, or all' };
-
-			let dl = int(a.dl_kbps || 0);
-			let ul = int(a.ul_kbps || 0);
-			if (dl < 0 || ul < 0)
-				return { ok: false, message: 'Speed limit cannot be negative' };
-			if (rtype != 'speed') {
-				dl = 0;
-				ul = 0;
-			}
-
-			let dom_list = (rtype == 'block_domains') ? normalize_domains_list('' + (a.domains || '')) : [];
-			if (rtype == 'block_domains' && length(dom_list) == 0)
-				return { ok: false, message: 'Specify at least one valid domain to block' };
-			let domains_str = join(',', dom_list);
-
-			let port_list = (rtype == 'block_ports') ? normalize_ports_list('' + (a.ports || '')) : [];
-			if (rtype == 'block_ports' && length(port_list) == 0)
-				return { ok: false, message: 'Specify at least one valid port or range (1-65535)' };
-			let ports_str = join(',', port_list);
-
-			let proto = lc(trim('' + (a.proto || 'tcpudp')));
-			if (proto != 'tcp' && proto != 'udp' && proto != 'tcpudp')
-				proto = 'tcpudp';
-
-			let use_doh = (exists(a, 'block_doh') && a.block_doh !== null) ? !!a.block_doh : true;
-
-			let start_t = trim('' + (a.start_time || '22:00'));
-			let end_t = trim('' + (a.end_time || '07:00'));
-			if (!match(start_t, /^[0-9]{1,2}:[0-9]{2}$/) || !match(end_t, /^[0-9]{1,2}:[0-9]{2}$/))
-				return { ok: false, message: 'Invalid time format (expected HH:MM)' };
-
-			let days_raw = trim('' + (a.days || 'mon,tue,wed,thu,fri,sat,sun'));
-			if (!match(days_raw, /^[a-zA-Z0-9,* ]+$/))
-				days_raw = 'mon,tue,wed,thu,fri,sat,sun';
-
-			ensure_uci_file();
-			let cur = uci.cursor();
-			if (!cur.load('observatory'))
-				return { ok: false, message: 'Failed to load UCI config: ' + uci_err_msg(cur) };
-			let sec_id = trim('' + (a.id || ''));
-			if (sec_id != '' && match(sec_id, /^[a-zA-Z0-9_]+$/)) {
-				let sec_type = cur.get('observatory', sec_id);
-				if (sec_type && sec_type != 'limit_rule')
-					return { ok: false, error: 'invalid_section_type', message: 'Section is not a limit_rule' };
-				if (!sec_type)
-					sec_id = cur.add('observatory', 'limit_rule');
-			} else {
-				sec_id = cur.add('observatory', 'limit_rule');
-			}
-			if (!sec_id)
-				return { ok: false, message: 'Failed to allocate UCI limit_rule section: ' + uci_err_msg(cur) };
-
-			let set_ok = true;
-			if (!cur.set('observatory', sec_id, 'name', trim('' + (a.name || target)))) set_ok = false;
-			if (!cur.set('observatory', sec_id, 'enabled', a.enabled ? '1' : '0')) set_ok = false;
-			if (!cur.set('observatory', sec_id, 'rule_type', rtype)) set_ok = false;
-			if (!cur.set('observatory', sec_id, 'target', target)) set_ok = false;
-			if (!cur.set('observatory', sec_id, 'dl_kbps', '' + dl)) set_ok = false;
-			if (!cur.set('observatory', sec_id, 'ul_kbps', '' + ul)) set_ok = false;
-			if (!cur.set('observatory', sec_id, 'domains', domains_str)) set_ok = false;
-			if (!cur.set('observatory', sec_id, 'ports', ports_str)) set_ok = false;
-			if (!cur.set('observatory', sec_id, 'proto', proto)) set_ok = false;
-			if (!cur.set('observatory', sec_id, 'block_doh', use_doh ? '1' : '0')) set_ok = false;
-			if (!cur.set('observatory', sec_id, 'schedule_enabled', a.schedule_enabled ? '1' : '0')) set_ok = false;
-			if (!cur.set('observatory', sec_id, 'days', lc(days_raw))) set_ok = false;
-			if (!cur.set('observatory', sec_id, 'start_time', start_t)) set_ok = false;
-			if (!cur.set('observatory', sec_id, 'end_time', end_t)) set_ok = false;
-			if (!set_ok)
-				return { ok: false, id: sec_id, message: 'Failed to set UCI options: ' + uci_err_msg(cur) };
-			if (!cur.save('observatory'))
-				return { ok: false, id: sec_id, message: 'Failed to save UCI config: ' + uci_err_msg(cur) };
-			if (!cur.commit('observatory'))
-				return { ok: false, id: sec_id, message: 'Failed to commit UCI config: ' + uci_err_msg(cur) };
-
-			let vcur = uci.cursor();
-			if (!vcur.load('observatory') || !vcur.get('observatory', sec_id))
-				return { ok: false, id: sec_id, message: 'UCI persistence check failed after commit (section not found: ' + sec_id + ')' };
-
-			S.per_dev_dom_rules_ts = 0;
-			S.pushed_dom_set_ips = {};
-			if (rtype == 'block_domains' && target != 'all' && a.enabled)
-				seed_dom_cache_for_domains(dom_list);
-
-			let qos = invoke_qos('apply');
-			let found_in_qos = false;
-			let qrules = (qos && type(qos.rules) == 'array') ? qos.rules : [];
-			for (let i = 0; i < length(qrules); i++) {
-				if (qrules[i] && qrules[i].id == sec_id) {
-					found_in_qos = true;
-					break;
-				}
-			}
-			if (!found_in_qos) {
-				return {
-					ok: false,
-					id: sec_id,
-					message: (qos && qos.error) ? ('UCI saved, but QoS reload did not see rule ' + sec_id + ': ' + qos.error) : ('UCI saved, but QoS reload did not see rule ' + sec_id),
-					limits: qos
-				};
-			}
-			return {
-				ok: qos.ok,
-				id: sec_id,
-				message: qos.ok ? 'Rule saved and QoS applied' : (qos.error || 'Saved, but failed to apply nft'),
-				limits: qos
-			};
-		}
-	},
-
-	deleteLimitRule: {
-		args: {
-			id: ''
-		},
-		call: function(req) {
-			let sec_id = trim('' + ((req.args && req.args.id) || ''));
-			if (sec_id == '' || !match(sec_id, /^[a-zA-Z0-9_]+$/))
-				return { ok: false, message: 'Invalid rule id' };
-			ensure_uci_file();
-			let cur = uci.cursor();
-			if (!cur.load('observatory'))
-				return { ok: false, message: 'Failed to load UCI config: ' + uci_err_msg(cur) };
-			let sec_type = cur.get('observatory', sec_id);
-			if (!sec_type)
-				return { ok: false, message: 'Limit rule not found: ' + sec_id };
-			if (sec_type != 'limit_rule')
-				return { ok: false, error: 'invalid_section_type', message: 'Section is not a limit_rule' };
-			cur.delete('observatory', sec_id);
-			if (!cur.save('observatory') || !cur.commit('observatory'))
-				return { ok: false, message: 'Failed to commit UCI deletion: ' + uci_err_msg(cur) };
-			let vcur = uci.cursor();
-			if (vcur.load('observatory') && vcur.get('observatory', sec_id))
-				return { ok: false, message: 'UCI deletion check failed for rule ' + sec_id };
-			S.per_dev_dom_rules_ts = 0;
-			S.pushed_dom_set_ips = {};
-			let qos = invoke_qos('apply');
-			return {
-				ok: qos ? (qos.ok ? true : false) : true,
-				message: (qos && !qos.ok && qos.error) ? ('Rule deleted, but QoS apply reported: ' + qos.error) : 'Rule deleted',
-				limits: qos
-			};
-		}
-	},
-
-	applyLimitsNow: {
-		call: function() {
-			S.per_dev_dom_rules_ts = 0;
-			S.pushed_dom_set_ips = {};
-			return invoke_qos('apply');
 		}
 	},
 

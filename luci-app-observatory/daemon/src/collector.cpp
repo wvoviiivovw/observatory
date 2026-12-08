@@ -127,8 +127,7 @@ bool is_allowed_rpc_method(std::string_view m) {
     static const char* kAllowed[] = {
         "getStatus", "getFastStats", "getDnsLogs", "getSnapshot",
         "setConfig", "getHistory", "clearHistory", "killConnection",
-        "clearDnsCache", "getLimits", "saveLimitRule", "deleteLimitRule",
-        "applyLimitsNow", "getProxyData", "setProxyMode", "selectProxyNode",
+        "clearDnsCache", "getProxyData", "setProxyMode", "selectProxyNode",
         "testProxyDelay", "closeProxyConn", "runOutageTriage", "getIncidents",
         "getSystemPackages", "installSystemPackages", "removeSystemPackages",
         "getFirewallData", "toggleFirewallRule",
@@ -142,8 +141,7 @@ bool is_allowed_rpc_method(std::string_view m) {
 
 bool is_mutating_rpc_method(std::string_view m) {
     return m == "setConfig" || m == "clearHistory" || m == "killConnection" ||
-           m == "clearDnsCache" || m == "saveLimitRule" || m == "deleteLimitRule" ||
-           m == "applyLimitsNow" || m == "setProxyMode" || m == "selectProxyNode" ||
+           m == "clearDnsCache" || m == "setProxyMode" || m == "selectProxyNode" ||
            m == "closeProxyConn" || m == "runOutageTriage" ||
            m == "installSystemPackages" || m == "removeSystemPackages" || m == "toggleFirewallRule" ||
            m == "saveFirewallZone" || m == "toggleFirewallForwarding";
@@ -708,7 +706,6 @@ void CollectorEngine::register_routes() {
         if (req.path == "/api/luci/fast") return handle_luci_fast(req);
         if (req.path == "/api/luci/snapshot") return handle_luci_snapshot(req);
         if (req.path == "/api/luci/proxy") return handle_luci_cached_json(req, "proxy");
-        if (req.path == "/api/luci/limits") return handle_luci_cached_json(req, "limits");
         if (req.path == "/api/luci/incidents") return handle_luci_cached_json(req, "incidents");
         if (req.path == "/api/history") return handle_history(req);
         if (req.path == "/api/history/clear") return handle_history_clear(req);
@@ -957,6 +954,45 @@ void CollectorEngine::compute_wan_byte_deltas(const FastSnapshot& fast,
     prev_hist_wan_tx_ = cur_tx;
 }
 
+void CollectorEngine::poll_truba_fastpath_stats(const FastSnapshot& fast) {
+    TrubaUciMeta uci_meta;
+    if (auto uci_s = read_file_to_string("/etc/config/truba_proxy", 65536)) {
+        uci_meta = parse_uci_truba_dataplane_meta(*uci_s);
+    }
+
+    TrubaNetJsonMeta net_meta;
+    if (auto net_s = read_file_to_string("/tmp/truba_proxy/net.json", 32768)) {
+        net_meta = parse_truba_net_json(*net_s);
+    }
+
+    std::optional<TrubaNftCounters> nft_opt;
+    if (uci_meta.truba_active || net_meta.present) {
+        auto cmd = run_exec_capture(
+            {"nft", "-j", "list", "counters", "table", "inet", "truba_proxy"},
+            1500, 65536);
+        if (!cmd.timed_out && cmd.exit_code == 0 && !cmd.stdout_data.empty()) {
+            TrubaNftCounters parsed;
+            if (parse_truba_nft_counters_json(cmd.stdout_data, parsed)) {
+                nft_opt = parsed;
+            }
+        }
+    }
+
+    uint64_t cur_wan_bytes = 0;
+    for (const auto& iface : fast.interfaces) {
+        if (iface.is_dsa_conduit) continue;
+        bool is_wan = (fast.wan_ifaces.count(iface.name) > 0) ||
+                      (iface.role == "wan") ||
+                      (!fast.wan_iface.empty() && iface.name == fast.wan_iface);
+        if (is_wan) {
+            cur_wan_bytes += iface.rx_bytes + iface.tx_bytes;
+        }
+    }
+
+    FastPathStats fp = fastpath_tracker_.update(nft_opt, uci_meta, net_meta, cur_wan_bytes);
+    proc_.set_fastpath_stats(std::move(fp));
+}
+
 void CollectorEngine::check_and_broadcast_alerts(int64_t now_ms,
                                                  const FastSnapshot& fast,
                                                  const ConntrackSnapshot& ct,
@@ -1062,6 +1098,7 @@ void CollectorEngine::run_ct_dns_loop(std::stop_token st) {
 
         bool want_ct = ((ws_ch & WS_CH_CONNTRACK) != 0) || http_active;
         bool want_dns = ((ws_ch & WS_CH_DNS) != 0) || ((ws_ch & WS_CH_CONNTRACK) != 0) || http_active;
+        bool want_fastpath = ((ws_ch & WS_CH_FAST) != 0) || (server_.ws_client_count() > 0) || http_active;
         bool idle_mode = (!want_ct && !want_dns);
 
         int period = idle_mode ? 2000 : std::max(1000, poll_ms_.load(std::memory_order_acquire));
@@ -1076,6 +1113,12 @@ void CollectorEngine::run_ct_dns_loop(std::stop_token st) {
         }
 
         if (fsnap) {
+            if (want_fastpath && (last_fastpath_poll_ms_ == 0 || (now_s - last_fastpath_poll_ms_) >= 4000)) {
+                last_fastpath_poll_ms_ = now_s;
+                poll_truba_fastpath_stats(metrics_snap ? *metrics_snap : *fsnap);
+                if (st.stop_requested()) break;
+            }
+
             uint64_t wan_rx_d = 0;
             uint64_t wan_tx_d = 0;
             compute_wan_byte_deltas(metrics_snap ? *metrics_snap : *fsnap, wan_rx_d, wan_tx_d);
@@ -1394,7 +1437,7 @@ void CollectorEngine::run_slow_loop(std::stop_token st) {
             auto snap_r = ubus_.call_detailed("luci.observatory", "getSnapshot", kSnapParams, 5500);
             if (st.stop_requested()) break;
 
-            UbusCallResult proxy_r, limits_r, inc_r;
+            UbusCallResult proxy_r, inc_r;
             bool called_proxy_ubus = false;
             std::string direct_proxy_json;
             bool direct_proxy_ok = false;
@@ -1416,9 +1459,6 @@ void CollectorEngine::run_slow_loop(std::stop_token st) {
             }
 
             if (pull_extras) {
-                limits_r = ubus_.call_detailed("luci.observatory", "getLimits", "{}", 3500);
-                if (st.stop_requested()) break;
-
                 inc_r = ubus_.call_detailed("luci.observatory", "getIncidents", "{}", 3500);
             }
 
@@ -1467,9 +1507,6 @@ void CollectorEngine::run_slow_loop(std::stop_token st) {
                     slow_proxy_json_.assign(valid_json.data(), valid_json.size());
                 }
                 if (pull_extras) {
-                    if (is_valid_json_object_output(limits_r, valid_json)) {
-                        slow_limits_json_.assign(valid_json.data(), valid_json.size());
-                    }
                     if (is_valid_json_object_output(inc_r, valid_json)) {
                         slow_incidents_json_.assign(valid_json.data(), valid_json.size());
                     }
@@ -1567,7 +1604,6 @@ std::string CollectorEngine::build_slow_json_locked(size_t unacked_alerts) const
         w.kv_raw("proxy", build_disabled_proxy_json(
             proxy_api_.configured_url(), !proxy_api_.configured_secret().empty()));
     }
-    w.kv_raw("limits", slow_limits_json_);
     w.kv_raw("incidents", slow_incidents_json_);
     w.end_object();
     return w.take();
@@ -2028,6 +2064,9 @@ HttpResponse CollectorEngine::handle_luci_fast(const HttpRequest& req) {
     }
     w.end_array();
 
+    w.key("data_plane");
+    write_data_plane_json(w, snap->data_plane);
+
     if (include_ring) {
         w.key("ring");
         w.begin_array();
@@ -2108,7 +2147,6 @@ HttpResponse CollectorEngine::handle_luci_cached_json(const HttpRequest& req, co
     }
     const std::string* src = nullptr;
     if (which == "proxy") src = &slow_proxy_json_;
-    else if (which == "limits") src = &slow_limits_json_;
     else if (which == "incidents") src = &slow_incidents_json_;
     if (!src || *src == "null" || src->empty()) {
         return HttpResponse{503, "application/json; charset=utf-8", R"({"ok":false,"error":"warming_up"})", {}};

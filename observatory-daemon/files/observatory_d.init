@@ -7,7 +7,125 @@ USE_PROCD=1
 PROG=/usr/sbin/observatory_d
 WWW_DIR=/www/observatory
 
+cleanup_legacy_qos_once() {
+	local need_scan=0 f p d dev q flt obs_devs ifb_present dnsmasq_dirty uci_dirty
+	[ -f /tmp/.observatory_qos_clean ] || need_scan=1
+	[ -f /etc/crontabs/root ] && grep -qs 'observatory_qos\.uc' /etc/crontabs/root && need_scan=1
+	if [ -f /etc/config/observatory ]; then
+		grep -qs 'limit_rule' /etc/config/observatory && need_scan=1
+		grep -qs 'qos_engine' /etc/config/observatory && need_scan=1
+	fi
+	for f in /tmp/observatory_qos* /tmp/observatory_tc* /tmp/observatory_dom_* /tmp/dnsmasq*.d/observatory_block.conf /etc/dnsmasq.d/observatory_block.conf; do
+		[ -e "$f" ] && { need_scan=1; break; }
+	done
+	[ "$need_scan" -eq 0 ] && return 0
+
+	if command -v nft >/dev/null 2>&1; then
+		nft delete table inet observatory_qos >/dev/null 2>&1 || true
+	fi
+
+	ifb_present=0
+	if command -v ip >/dev/null 2>&1 && ip link show dev ifb_sm0 >/dev/null 2>&1; then
+		ifb_present=1
+	fi
+
+	if command -v tc >/dev/null 2>&1; then
+		obs_devs="ifb_sm0"
+		for p in /sys/class/net/*; do
+			[ -e "$p" ] || continue
+			d="${p##*/}"
+			[ "$d" = "lo" ] && continue
+			case " $obs_devs " in *" $d "*) ;; *) obs_devs="$obs_devs $d" ;; esac
+		done
+		if command -v uci >/dev/null 2>&1; then
+			for d in $(uci -q show network 2>/dev/null | sed -n "s/.*\.\(device\|ifname\)=['\"]\([^'\"]*\)['\"].*/\2/p" | tr ' ' '\n'); do
+				[ -n "$d" ] && [ "$d" != "lo" ] || continue
+				case " $obs_devs " in *" $d "*) ;; *) obs_devs="$obs_devs $d" ;; esac
+			done
+		fi
+		if [ -f /tmp/observatory_tc_devs.json ]; then
+			for d in $(sed -n 's/.*"devs"[[:space:]]*:[[:space:]]*\[\([^]]*\)\].*/\1/p; s/.*"ifb_wan_devs"[[:space:]]*:[[:space:]]*\[\([^]]*\)\].*/\1/p' /tmp/observatory_tc_devs.json 2>/dev/null | tr ',"' '  '); do
+				[ -n "$d" ] && [ "$d" != "lo" ] || continue
+				case " $obs_devs " in *" $d "*) ;; *) obs_devs="$obs_devs $d" ;; esac
+			done
+		fi
+
+		for dev in $obs_devs; do
+			[ -n "$dev" ] || continue
+			q="$(tc qdisc show dev "$dev" 2>/dev/null || true)"
+			case "$q" in
+				*"qdisc htb 1: root"*)
+					case "$q" in
+						*"default 999"*|*"default 0x999"*)
+							tc qdisc del dev "$dev" root >/dev/null 2>&1 || true
+							;;
+					esac
+					;;
+			esac
+			if [ "$ifb_present" -eq 1 ] && [ "$dev" != "ifb_sm0" ]; then
+				flt="$(tc filter show dev "$dev" parent ffff: 2>/dev/null || true)"
+				case "$flt" in
+					*mirred*ifb_sm0*|*ifb_sm0*mirred*)
+						tc qdisc del dev "$dev" ingress >/dev/null 2>&1 || true
+						;;
+				esac
+			fi
+		done
+
+		if [ "$ifb_present" -eq 1 ]; then
+			tc qdisc del dev ifb_sm0 root >/dev/null 2>&1 || true
+		fi
+	fi
+
+	if [ "$ifb_present" -eq 1 ]; then
+		ip link set dev ifb_sm0 down >/dev/null 2>&1 || true
+		ip link del dev ifb_sm0 >/dev/null 2>&1 || true
+	fi
+
+	rm -rf \
+		/tmp/observatory_qos.nft \
+		/tmp/observatory_qos_state.json \
+		/tmp/observatory_qos_tc_* \
+		/tmp/observatory_qos* \
+		/tmp/observatory_tc* \
+		/tmp/observatory_dom_* >/dev/null 2>&1 || true
+
+	if [ -f /etc/crontabs/root ] && grep -qs 'observatory_qos\.uc' /etc/crontabs/root; then
+		sed -i '/observatory_qos\.uc/d' /etc/crontabs/root 2>/dev/null || true
+		/etc/init.d/cron reload >/dev/null 2>&1 || true
+	fi
+
+	dnsmasq_dirty=0
+	for f in /tmp/dnsmasq*.d/observatory_block.conf /etc/dnsmasq.d/observatory_block.conf; do
+		if [ -e "$f" ]; then
+			rm -f "$f" >/dev/null 2>&1 || true
+			dnsmasq_dirty=1
+		fi
+	done
+	if [ "$dnsmasq_dirty" -eq 1 ]; then
+		/etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
+	fi
+
+	if command -v uci >/dev/null 2>&1 && [ -f /etc/config/observatory ]; then
+		uci_dirty=0
+		if [ -n "$(uci -q get observatory.settings.qos_engine 2>/dev/null)" ]; then
+			uci -q delete observatory.settings.qos_engine 2>/dev/null || true
+			uci_dirty=1
+		fi
+		while uci -q get observatory.@limit_rule[0] >/dev/null 2>&1; do
+			uci -q delete observatory.@limit_rule[0] 2>/dev/null || true
+			uci_dirty=1
+		done
+		if [ "$uci_dirty" -eq 1 ]; then
+			uci -q commit observatory 2>/dev/null || true
+		fi
+	fi
+
+	touch /tmp/.observatory_qos_clean >/dev/null 2>&1 || true
+}
+
 start_service() {
+	cleanup_legacy_qos_once
 	config_load observatory
 
 	local enabled port bind poll_ms daemon_auth

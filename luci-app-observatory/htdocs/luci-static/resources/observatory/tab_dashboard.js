@@ -659,7 +659,7 @@ return baseclass.extend({
 				} else {
 					canvas._smHistoryOverride = null;
 				}
-				charts.drawConfigurableChart(canvas, dInfo.allPts, dInfo.cfg, null, dInfo.animPhase, dInfo.isRange ? null : ctx.getChartQosLimits(cfg), dInfo.opts);
+				charts.drawConfigurableChart(canvas, dInfo.allPts, dInfo.cfg, null, dInfo.animPhase, null, dInfo.opts);
 			}
 
 			function renderLocalScrubAtIdx(idx, dInfo) {
@@ -675,7 +675,7 @@ return baseclass.extend({
 				} else {
 					canvas._smHistoryOverride = null;
 				}
-				charts.drawConfigurableChart(canvas, dInfo.allPts, dInfo.cfg, idx, dInfo.animPhase, dInfo.isRange ? null : ctx.getChartQosLimits(cfg), dInfo.opts);
+				charts.drawConfigurableChart(canvas, dInfo.allPts, dInfo.cfg, idx, dInfo.animPhase, null, dInfo.opts);
 				showTipAt(idx, dInfo);
 			}
 
@@ -723,7 +723,7 @@ return baseclass.extend({
 				}
 				if (nextIdx !== prevIdx) {
 					ctx.state.chartHover[cfg.id] = nextIdx;
-					charts.drawConfigurableChart(canvas, dInfo.allPts, dInfo.cfg, nextIdx, dInfo.animPhase, dInfo.isRange ? null : ctx.getChartQosLimits(cfg), dInfo.opts);
+					charts.drawConfigurableChart(canvas, dInfo.allPts, dInfo.cfg, nextIdx, dInfo.animPhase, null, dInfo.opts);
 				}
 				canvas._smScrubTargetTs = pts[nextIdx] ? pts[nextIdx].ts_ms : canvas._smScrubTargetTs;
 				showTipAt(nextIdx, dInfo);
@@ -1192,7 +1192,7 @@ return baseclass.extend({
 
 			cnv._smHistoryOverride = null;
 			var curPhase = ctx.getChartAnimPhase ? ctx.getChartAnimPhase() : null;
-			charts.drawConfigurableChart(cnv, pts, cfg, ctx.state.chartHover[cfg.id], curPhase, ctx.getChartQosLimits(cfg), getChartDrawOpts(cfg, 'live'));
+			charts.drawConfigurableChart(cnv, pts, cfg, ctx.state.chartHover[cfg.id], curPhase, null, getChartDrawOpts(cfg, 'live'));
 			if (ctx.state.chartHover[cfg.id] != null && typeof cnv._smSyncHoverTip === 'function')
 				cnv._smSyncHoverTip(curPhase);
 			return true;
@@ -1259,6 +1259,19 @@ return baseclass.extend({
 			}
 		}
 
+		function updateDashboardDataPlaneInPlace(snap) {
+			var dpBody = document.getElementById('sm-dash-dataplane-body');
+			if (dpBody) {
+				dpBody.innerHTML = '';
+				widgets.buildDataPlanePanelBody(snap).forEach(function(el) { dpBody.appendChild(el); });
+			}
+			var dpBadges = document.getElementById('sm-dash-dataplane-badges');
+			if (dpBadges) {
+				dpBadges.innerHTML = '';
+				widgets.buildDataPlaneSummaryBadges(snap).forEach(function(el) { dpBadges.appendChild(el); });
+			}
+		}
+
 		function updateDashboardFastInPlace() {
 			var snap = ctx.state.snapshot;
 			if (!snap) return;
@@ -1267,6 +1280,7 @@ return baseclass.extend({
 				widgets.patchKpiStripInPlace(kpiWrap, snap);
 			updateDashboardChartsInPlace(snap.interfaces || []);
 			updateDashboardIfacesSummaryAndBody(snap);
+			updateDashboardDataPlaneInPlace(snap);
 			ctx.syncChartAnimLoop();
 		}
 
@@ -1305,6 +1319,8 @@ return baseclass.extend({
 				knStrip.innerHTML = '';
 				knStrip.appendChild(widgets.buildKernelNetStrip(snap));
 			}
+
+			updateDashboardDataPlaneInPlace(snap);
 
 			var incBody = document.getElementById('sm-dash-incidents-body');
 			if (incBody) {
@@ -1401,10 +1417,6 @@ return baseclass.extend({
 				]);
 			}
 
-			if (!ctx.state.limitsData && !ctx.limitsSoftFetched) {
-				ctx.limitsSoftFetched = true;
-				ctx.fetchLimits();
-			}
 			if (!ctx.state.incidentsData && !ctx.state.incidentsLoading) {
 				fetchIncidents(false);
 			}
@@ -1464,12 +1476,7 @@ return baseclass.extend({
 							'type': 'button',
 							'class': 'obs-chip',
 							'click': function() { ctx.switchTab('clients'); }
-						}, 'Все клиенты'),
-						E('button', {
-							'type': 'button',
-							'class': 'obs-chip',
-							'click': function() { ctx.switchTab('limits'); }
-						}, 'Ограничить')
+						}, 'Все клиенты')
 					])
 				]),
 				E('div', { 'id': 'sm-dash-clients-body' }, widgets.buildDashboardClientsList(clients))
@@ -1636,6 +1643,16 @@ return baseclass.extend({
 					])
 				]),
 				E('div', { 'id': 'sm-dash-uplink-health-body' }, widgets.buildDashboardUplinkHealthBody(snap))
+			]);
+
+			var dataplanePanel = E('div', { 'id': 'sm-dash-dataplane-panel', 'class': 'obs-panel' }, [
+				E('div', { 'class': 'obs-panel-head' }, [
+					E('div', { 'style': 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' }, [
+						E('span', { 'class': 'label obs-label' }, 'Data Plane Health · CPU / SoftIRQ / Fast Path'),
+						E('span', { 'id': 'sm-dash-dataplane-badges', 'style': 'display:inline-flex;gap:4px;flex-wrap:wrap;align-items:center;' }, widgets.buildDataPlaneSummaryBadges(snap))
+					])
+				]),
+				E('div', { 'id': 'sm-dash-dataplane-body' }, widgets.buildDataPlanePanelBody(snap))
 			]);
 
 			var triagePanel = E('div', { 'id': 'sm-dash-triage-panel', 'class': 'obs-panel' }, [
@@ -1876,6 +1893,7 @@ return baseclass.extend({
 			var sectionNodes = {
 				kpi: kpiBlock,
 				uplinks: uplinkHealthPanel,
+				dataplane: dataplanePanel,
 				charts: primaryTrafficPanel,
 				alerts: alertsPanel,
 				bottom: bottomPairEl,
@@ -1900,12 +1918,16 @@ return baseclass.extend({
 				if (sec.collapsed) {
 					var collapsedBadges = (sec.id === 'triage')
 						? widgets.buildTriageSummaryBadges(snap)
-						: ((sec.id === 'incidents') ? widgets.buildIncidentsSummaryBadges(snap) : []);
+						: ((sec.id === 'incidents') ? widgets.buildIncidentsSummaryBadges(snap)
+							: ((sec.id === 'dataplane') ? widgets.buildDataPlaneSummaryBadges(snap) : []));
+					var collapsedBadgesWrap = (sec.id === 'dataplane')
+						? E('span', { 'id': 'sm-dash-dataplane-badges', 'style': 'display:inline-flex;gap:4px;flex-wrap:wrap;align-items:center;' }, collapsedBadges)
+						: null;
 					nodeEl = E('div', { 'class': 'obs-panel' }, [
 						E('div', { 'class': 'obs-panel-head' }, [
-							E('div', { 'style': 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' }, [
-								E('span', { 'class': 'label obs-label' }, sec.label + ' (свёрнуто)')
-							].concat(collapsedBadges)),
+							E('div', { 'style': 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' },
+								[E('span', { 'class': 'label obs-label' }, sec.label + ' (свёрнуто)')]
+									.concat(collapsedBadgesWrap ? [collapsedBadgesWrap] : collapsedBadges)),
 							E('div', { 'class': 'right' }, utils.notNull([
 								(sec.id === 'triage') ? E('button', {
 									'type': 'button',

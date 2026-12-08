@@ -851,6 +851,7 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 			wan_iface: String(g.wan_iface || ''),
 			restart_on_wan_up: g.restart_on_wan_up !== '0' && g.restart_on_wan_up !== false && g.restart_on_wan_up !== 0 ? '1' : '0',
 			skip_dnsmasq: (g.skip_dnsmasq === '1' || g.skip_dnsmasq === true || g.skip_dnsmasq === 1) ? '1' : '0',
+			intercept_scope: g.intercept_scope === 'all' ? 'all' : 'selective',
 			intercept_mode: g.intercept_mode || 'tproxy',
 			tun_iface: g.tun_iface || 'singtun0',
 			tun_stack: g.tun_stack || 'mixed',
@@ -895,6 +896,7 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 	if (!state.trubaGlobalBaseline) state.trubaGlobalBaseline = cloneGlobalDraft(draft);
 	var baseline = state.trubaGlobalBaseline;
 	if (!Array.isArray(draft.source_ifaces)) draft.source_ifaces = asStringArray(draft.source_ifaces, ['br-lan']);
+	if (draft.intercept_scope !== 'all' && draft.intercept_scope !== 'selective') draft.intercept_scope = 'selective';
 	if (draft.wan_iface == null) draft.wan_iface = '';
 	if (!draft.router_traffic_mode) draft.router_traffic_mode = 'sections';
 	if (draft.router_traffic_outbound == null) draft.router_traffic_outbound = '';
@@ -1423,7 +1425,7 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 			'class': 'xui-tag ' + (effGomem ? 'direct' : 'muted'),
 			'title': effGomem ? ('Активный мягкий лимит Go runtime, передаваемый в sing-box: GOMEMLIMIT=' + effGomem) : 'Лимит GOMEMLIMIT отключён (Go GC работает без ограничения)'
 		}, 'GOMEMLIMIT: ' + (effGomem || 'выкл')) : null,
-		E('span', { 'class': 'xui-tag net', 'title': 'Не пересекается с маской 0x0fff0000 шейпера observatory_qos.uc' }, 'fwmark: ' + (st.mark_mask || '0x000000ff') + ' (QoS-safe)'),
+		E('span', { 'class': 'xui-tag net', 'title': 'Использует только младшие биты fwmark/ctmark (0x000000ff), не затрагивает старшие биты сторонних сервисов' }, 'fwmark: ' + (st.mark_mask || '0x000000ff')),
 		engCapabilities.length ? E('span', { 'class': 'xui-tag muted', 'title': 'Capabilities / build tags: ' + engCapabilities.join(', ') }, 'Tags: ' + engCapabilities.slice(0, 6).join(' · ') + (engCapabilities.length > 6 ? ' +' + (engCapabilities.length - 6) : '')) : null
 	]);
 
@@ -1688,9 +1690,157 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 	]);
 	ipv6Sel.addEventListener('change', function() { draft.ipv6_mode = ipv6Sel.value; syncDirtyUi(); });
 
+	function getEffectiveScopeMeta() {
+		var eff = String(st.effective_scope || '').trim();
+		var effReason = String(st.effective_scope_reason || '').trim();
+		var suffixParts = [];
+		if (st.proxy_cidrs_count != null) suffixParts.push('CIDR: ' + st.proxy_cidrs_count);
+		if (st.nftset_domains_count != null) suffixParts.push('nftset: ' + st.nftset_domains_count);
+		var extra = suffixParts.length ? (' (' + suffixParts.join(', ') + ')') : '';
+		var reasonSuffix = effReason ? (' — ' + effReason) : '';
+		if (eff === 'selective_fakeip')
+			return { label: 'Fast Path · FakeIP', cls: 'direct', title: 'Активный режим: Selective Fast Path (FakeIP)' + extra };
+		if (eff === 'selective_realip_nftset')
+			return { label: 'Fast Path · RealIP nftset', cls: 'direct', title: 'Активный режим: Selective Fast Path (RealIP через dnsmasq nftset)' + extra };
+		if (eff === 'selective_realip_ru_bypass')
+			return { label: 'Fast Path · RU Bypass', cls: 'net', title: 'Активный режим: Selective Fast Path с обходом RU-префиксов' + extra + reasonSuffix };
+		if (eff === 'all_fallback')
+			return { label: 'Full TPROXY (Fallback)', cls: 'warn', title: 'Включён fallback на полный перехват трафика через sing-box' + extra + reasonSuffix };
+		if (eff === 'all')
+			return { label: 'Full TPROXY', cls: 'net', title: 'Весь трафик направляется через sing-box (Sniff)' + extra };
+		return draft.intercept_scope === 'all'
+			? { label: 'Full TPROXY', cls: 'net', title: 'Выбран полный перехват всего трафика через sing-box' }
+			: { label: 'Fast Path', cls: 'direct', title: 'Выбран выборочный Fast Path перехват' };
+	}
+
+	var effScopeMeta = getEffectiveScopeMeta();
+	var scopeActiveBadge = E('span', {
+		'class': 'xui-tag ' + effScopeMeta.cls,
+		'title': effScopeMeta.title
+	}, effScopeMeta.label);
+
+	var scopeSelectiveBtn = E('button', {
+		'type': 'button',
+		'class': 'xui-seg-btn' + (draft.intercept_scope === 'selective' ? ' active' : ''),
+		'aria-pressed': draft.intercept_scope === 'selective' ? 'true' : 'false',
+		'click': function() {
+			if (draft.intercept_scope === 'selective') return;
+			draft.intercept_scope = 'selective';
+			syncInterceptScopeUi();
+			syncDirtyUi();
+		}
+	}, 'Selective (Fast Path)');
+
+	var scopeAllBtn = E('button', {
+		'type': 'button',
+		'class': 'xui-seg-btn' + (draft.intercept_scope === 'all' ? ' active' : ''),
+		'aria-pressed': draft.intercept_scope === 'all' ? 'true' : 'false',
+		'click': function() {
+			if (draft.intercept_scope === 'all') return;
+			draft.intercept_scope = 'all';
+			syncInterceptScopeUi();
+			syncDirtyUi();
+		}
+	}, 'Full TPROXY (Sniff)');
+
+	var scopeSeg = E('div', {
+		'class': 'xui-seg',
+		'role': 'group',
+		'aria-label': 'Режим перехвата'
+	}, [scopeSelectiveBtn, scopeAllBtn]);
+
+	var scopeDescEl = E('div', { 'class': 'obs-set-desc', 'style': 'flex:1 1 100%;' });
+	var scopeWarningsHost = E('div', { 'style': 'display:flex;flex-direction:column;gap:8px;' });
+
+	function syncInterceptScopeUi() {
+		var isSelective = draft.intercept_scope !== 'all';
+		scopeSelectiveBtn.classList.toggle('active', isSelective);
+		scopeSelectiveBtn.setAttribute('aria-pressed', isSelective ? 'true' : 'false');
+		scopeAllBtn.classList.toggle('active', !isSelective);
+		scopeAllBtn.setAttribute('aria-pressed', !isSelective ? 'true' : 'false');
+
+		scopeDescEl.textContent = isSelective
+			? 'Selective (Fast Path) — прямой трафик идёт напрямую через ядро, в sing-box попадает только проксируемый трафик.'
+			: 'Full TPROXY (Sniff) — перехват всего трафика через sing-box (fallback для полного TLS SNI sniff).';
+
+		scopeWarningsHost.innerHTML = '';
+		var effScope = String(st.effective_scope || '').trim();
+		var effReasonCode = String(st.effective_scope_reason_code || '').trim();
+		var effReason = String(st.effective_scope_reason || '').trim();
+		var showScopeReasonAlert = isSelective && (effScope === 'all_fallback' || effScope === 'selective_realip_ru_bypass');
+		if (showScopeReasonAlert) {
+			var isFallback = effScope === 'all_fallback';
+			var defaultReasonText = isFallback
+				? 'Активен fallback на полный перехват трафика (Full TPROXY) вместо Selective Fast Path. Откройте диагностику, чтобы увидеть точную причину и варианты исправления.'
+				: 'Selective Fast Path работает в режиме обхода RU-префиксов (RU Bypass) вместо dnsmasq nftset. Откройте диагностику для подробностей.';
+			scopeWarningsHost.appendChild(E('div', { 'class': 'xui-alert ' + (isFallback ? 'warn' : 'info') }, [
+				icons.svg('alert', { size: 15, class: 'obs-inline-icon' }),
+				E('div', { 'style': 'display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;flex:1;' }, [
+					E('div', { 'style': 'flex:1 1 260px;' }, [
+						E('strong', {}, isFallback ? 'Активен fallback (Full TPROXY): ' : 'Режим Selective (RU Bypass): '),
+						effReason || defaultReasonText
+					]),
+					E('button', {
+						'type': 'button',
+						'class': 'xui-btn sm',
+						'click': function() {
+							if (typeof h.switchProxySubTab === 'function')
+								h.switchProxySubTab('diagnostics');
+						}
+					}, 'Открыть диагностику')
+				])
+			]));
+		}
+		if (isSelective && (draft.dns_hijack === '0' || draft.block_doh === '0')) {
+			var disabledFlags = [];
+			if (draft.dns_hijack === '0') disabledFlags.push('DNS Hijack');
+			if (draft.block_doh === '0') disabledFlags.push('Блокировка DoH');
+			scopeWarningsHost.appendChild(E('div', { 'class': 'xui-alert warn' }, [
+				icons.svg('alert', { size: 15, class: 'obs-inline-icon' }),
+				E('div', {}, [
+					E('strong', {}, 'Предупреждение Selective (Fast Path): '),
+					'отключена настройка ' + disabledFlags.join(' и ') + '. Клиенты смогут обходить DNS роутера (DoH / сторонний порт 53) и не попадут в выборочный перехват. Включите DNS Hijack и Блокировку DoH во вкладке DNS или используйте Full TPROXY (Sniff).'
+				])
+			]));
+		}
+		if (isSelective && draft.dns_mode === 'realip' && st.dnsmasq_nftset === false && !(showScopeReasonAlert && effReasonCode === 'no_dnsmasq_nftset')) {
+			scopeWarningsHost.appendChild(E('div', { 'class': 'xui-alert warn' }, [
+				icons.svg('alert', { size: 15, class: 'obs-inline-icon' }),
+				E('div', {}, [
+					E('strong', {}, 'RealIP без dnsmasq-full (nftset): '),
+					'пакет dnsmasq-full с поддержкой nftset не установлен, поэтому RealIP работает в fallback-режиме (RU Bypass или Full). Для полноценного Selective Fast Path рекомендуется переключиться на FakeIP или установить dnsmasq-full.'
+				])
+			]));
+		}
+		if (st.config_applied_match === false) {
+			scopeWarningsHost.appendChild(E('div', { 'class': 'xui-alert info' }, [
+				icons.svg('alert', { size: 15, class: 'obs-inline-icon' }),
+				E('div', {}, 'Есть неприменённые изменения конфигурации — нажмите «Применить», чтобы они вступили в силу.')
+			]));
+		}
+		scopeWarningsHost.hidden = scopeWarningsHost.childNodes.length === 0;
+	}
+	syncInterceptScopeUi();
+
+	var scopeRow = E('div', {
+		'class': 'xui-form-row',
+		'data-setting-key': 'intercept_scope'
+	}, [
+		E('label', { 'class': 'xui-form-label' }, 'Режим перехвата'),
+		E('div', { 'class': 'xui-form-ctrl' }, [
+			E('div', { 'class': 'obs-set-input-row', 'style': 'flex:1 1 220px;min-width:0;flex-wrap:wrap;gap:8px;' }, [
+				scopeSeg,
+				scopeActiveBadge
+			]),
+			scopeDescEl
+		])
+	]);
+
 	var interceptDnsContent = E('div', { 'class': 'xui-form' }, [
+		scopeRow,
+		scopeWarningsHost,
 		makeSettingRow(
-			'Режим перехвата трафика',
+			'Транспорт перехвата',
 			'TUN перехватывает весь IP-трафик через виртуальный интерфейс; TPROXY использует прозрачный перехват nftables и экономит ОЗУ.',
 			interceptSel,
 			'intercept_mode'
@@ -1701,7 +1851,7 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 		makeSettingRow('Политика IPv6', 'Поведение маршрутизации для IPv6 соединений.', ipv6Sel, 'ipv6_mode'),
 		makeFlagRow('block_quic_on_proxy', 'Отключать QUIC/HTTP3 на проксируемых доменах', 'Принудительно переводит браузеры с UDP/443 QUIC на TCP/TLS для стабильной маршрутизации.')
 	]);
-	container.appendChild(buildSettingsCollapse(ctx, 'intercept-dns', 'Перехват трафика', interceptDnsContent, true, null, ['intercept_mode', 'tun_iface', 'tun_stack', 'tproxy_port', 'ipv6_mode', 'block_quic_on_proxy']));
+	container.appendChild(buildSettingsCollapse(ctx, 'intercept-dns', 'Перехват трафика', interceptDnsContent, true, effScopeMeta.label, ['intercept_scope', 'intercept_mode', 'tun_iface', 'tun_stack', 'tproxy_port', 'ipv6_mode', 'block_quic_on_proxy']));
 
 	// Router Self-Traffic (OUTPUT) settings
 	var routerModeSel = E('select', { 'class': 'xui-select obs-inp obs-set-select' }, [

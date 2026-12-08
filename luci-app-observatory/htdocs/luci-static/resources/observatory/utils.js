@@ -285,72 +285,6 @@ function getKillSafetyWarning(item, topo) {
 	return null;
 }
 
-var SPEED_UNITS = {
-	kbps: { key: 'kbps', label: 'Кбит/с', factor: 1 },
-	mbps: { key: 'mbps', label: 'Мбит/с', factor: 1000 },
-	KBps: { key: 'KBps', label: 'КБ/с', factor: 8 },
-	MBps: { key: 'MBps', label: 'МБ/с', factor: 8000 }
-};
-
-function kbpsToUnitStr(kbps, unitKey) {
-	var k = Number(kbps) || 0;
-	if (k <= 0) return '0';
-	var u = SPEED_UNITS[unitKey] || SPEED_UNITS.kbps;
-	var val = k / u.factor;
-	var rounded = Math.round(val * 1000) / 1000;
-	return String(rounded).replace(/\.0+$/, '').replace(/(\.\d*[1-9])0+$/, '$1');
-}
-
-function unitToKbps(val, unitKey) {
-	var num = Number(String(val == null ? '' : val).replace(',', '.'));
-	if (!isFinite(num) || num <= 0) return 0;
-	var u = SPEED_UNITS[unitKey] || SPEED_UNITS.kbps;
-	return Math.max(0, Math.round(num * u.factor));
-}
-
-function fmtKbps(kbps, unitPref) {
-	var k = Number(kbps) || 0;
-	if (k <= 0) return 'Без лимита';
-	if (unitPref === 'KBps' || unitPref === 'MBps') {
-		var kbs = k / 8;
-		if (kbs >= 1000) {
-			var mbs = Math.round((kbs / 1000) * 100) / 100;
-			return String(mbs) + ' МБ/с (' + (k >= 1000 ? (Math.round((k / 1000) * 10) / 10) + ' Мбит/с' : k + ' Кбит/с') + ')';
-		}
-		return (Math.round(kbs * 10) / 10) + ' КБ/с (' + k + ' Кбит/с)';
-	}
-	if (k >= 1000 && k % 1000 === 0) return (k / 1000) + ' Мбит/с';
-	if (k >= 1000) return (k / 1000).toFixed(1) + ' Мбит/с';
-	return k + ' Кбит/с';
-}
-
-var RULE_TYPES = [
-	{ id: 'speed', label: 'Скорость (Лимит · Policing/Drop)', badge: 'Скорость', badgeCls: 'info', desc: 'Ограничение скорости Download / Upload через nftables limit rate (policing): пакеты сверх заданного лимита и burst отбрасываются (drop), вызывая TCP retransmission, без буферизации и очередей как в cake/htb.' },
-	{ id: 'block_domains', label: 'Блокировка доменов (DNS)', badge: 'Домены (DNS)', badgeCls: 'warn', desc: 'Для «Вся сеть (all)» — dnsmasq Sinkhole (0.0.0.0 / ::); для конкретного устройства, подсети или MAC — фильтрация по IP-наборам доменов в nftables.' },
-	{ id: 'block_dns', label: 'Блокировка DNS клиента', badge: 'Блок DNS', badgeCls: 'err', desc: 'Полный запрет DNS для устройства: порт 53 к роутеру (input) и наружу + DoT 853 + опц. DoH.' },
-	{ id: 'block_doh', label: 'Запрет стороннего DNS (Anti-Bypass)', badge: 'Anti-DoH/DoT', badgeCls: 'violet', desc: 'Режет внешний порт 53, DoT 853 и известные DoH IP, заставляя использовать локальный DNS роутера.' },
-	{ id: 'block_ports', label: 'Блокировка портов / сервисов', badge: 'Порты', badgeCls: 'warn', desc: 'Блокировка заданных TCP/UDP портов и диапазонов (Web, QUIC, P2P, VPN, RDP/SSH).' },
-	{ id: 'block_internet', label: 'Полная блокировка интернета', badge: 'Нет WAN', badgeCls: 'err', desc: 'Kill Switch: блокирует весь транзитный выход устройства в WAN/VPN при сохранении LAN и доступа к роутеру.' }
-];
-
-var DOMAIN_PRESETS = [
-	{ label: 'YouTube / Видео', domains: 'youtube.com,youtu.be,googlevideo.com,ytimg.com,youtubei.googleapis.com' },
-	{ label: 'TikTok / Короткие видео', domains: 'tiktok.com,tiktokv.com,tiktokcdn.com,byteoversea.com,musical.ly' },
-	{ label: 'Соцсети', domains: 'instagram.com,cdninstagram.com,facebook.com,fbcdn.net,vk.com,ok.ru,x.com,twitter.com' },
-	{ label: 'Игры (Roblox/Steam/Discord)', domains: 'roblox.com,rbxcdn.com,steampowered.com,steamcommunity.com,epicgames.com,discord.com,discord.gg' },
-	{ label: 'Мессенджеры', domains: 'telegram.org,web.telegram.org,whatsapp.com,whatsapp.net,viber.com' },
-	{ label: 'Реклама / Трекеры', domains: 'doubleclick.net,googlesyndication.com,googleadservices.com,mc.yandex.ru,an.yandex.ru' }
-];
-
-var PORT_PRESETS = [
-	{ label: 'Web (80, 443)', proto: 'tcpudp', ports: '80,443' },
-	{ label: 'QUIC (UDP 443)', proto: 'udp', ports: '443' },
-	{ label: 'Torrent / P2P', proto: 'tcpudp', ports: '6881-6999,51413' },
-	{ label: 'VPN (WG/OpenVPN)', proto: 'udp', ports: '51820,1194,1701,4500' },
-	{ label: 'SSH / RDP / VNC', proto: 'tcp', ports: '22,23,3389,5900' },
-	{ label: 'Внешний DNS (53, 853)', proto: 'tcpudp', ports: '53,853' }
-];
-
 function fmtUptime(sec) {
 	var s = Number(sec) || 0;
 	var d = Math.floor(s / 86400);
@@ -1580,13 +1514,6 @@ return baseclass.extend({
 	getClientAttrQualityMeta: getClientAttrQualityMeta,
 	getConnRowKey: getConnRowKey,
 	getKillSafetyWarning: getKillSafetyWarning,
-	SPEED_UNITS: SPEED_UNITS,
-	kbpsToUnitStr: kbpsToUnitStr,
-	unitToKbps: unitToKbps,
-	fmtKbps: fmtKbps,
-	RULE_TYPES: RULE_TYPES,
-	DOMAIN_PRESETS: DOMAIN_PRESETS,
-	PORT_PRESETS: PORT_PRESETS,
 	fmtUptime: fmtUptime,
 	fmtTimeClock: fmtTimeClock,
 	fmtHandshakeAge: fmtHandshakeAge,

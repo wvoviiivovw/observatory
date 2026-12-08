@@ -15,7 +15,6 @@
 'require observatory.tab_connections as tab_connections';
 'require observatory.tab_dns as tab_dns';
 'require observatory.tab_firewall as tab_firewall';
-'require observatory.tab_limits as tab_limits';
 'require observatory.tab_proxy as tab_proxy';
 'require observatory.tab_settings as tab_settings';
 'require observatory.icons as icons';
@@ -65,8 +64,6 @@ var savedChartTall = false;
 
 var savedTopoTall = false;
 
-var savedLimitUnit = 'kbps';
-
 var savedIfaceCols = utils.defaultIfaceVisibleCols();
 
 var savedIfaceSortBy = 'speed';
@@ -88,8 +85,6 @@ try {
 			if (rawCols === '1' || rawCols === '2') savedCols = Number(rawCols);
 			savedChartTall = !!(window.localStorage && window.localStorage.getItem('sm_dash_tall_v1') === '1');
 			savedTopoTall = !!(window.localStorage && window.localStorage.getItem('sm_topo_tall_v1') === '1');
-			var rawUnit = window.localStorage ? window.localStorage.getItem('sm_limit_unit_v1') : null;
-			if (rawUnit && utils.SPEED_UNITS[rawUnit]) savedLimitUnit = rawUnit;
 
 			var rawIfCols = window.localStorage ? window.localStorage.getItem('sm_iface_cols_v1') : null;
 			if (rawIfCols) {
@@ -199,9 +194,8 @@ var VALID_TAB_IDS = ['dashboard', 'topology', 'clients', 'connections', 'proxy',
 function resolveTabFromHash(rawHash, opts) {
 			var h = String(rawHash || '').replace(/^#/, '').trim().toLowerCase();
 			if (!h) return (opts && opts.emptyAsDashboard) ? { tab: 'dashboard' } : null;
-			if (h === 'limits') return { tab: 'firewall', firewallSubtab: 'qos' };
 			if (h === 'traffic') return { tab: 'topology', topoMode: 'sankey' };
-			if (h === 'firewall') return { tab: 'firewall', firewallSubtab: 'fw' };
+			if (h === 'firewall') return { tab: 'firewall' };
 			if (VALID_TAB_IDS.indexOf(h) >= 0) return { tab: h };
 			return null;
 		}
@@ -222,7 +216,6 @@ var smStore = store.createStore({
 			snapshot: null,
 			config: null,
 			routerStatus: (initData && initData.status) ? initData.status : null,
-			limitsData: null,
 			alertsData: { alerts: [], unacked: 0, schema_version: 2 },
 			shortcutsModalOpen: false,
 			lastError: initData && initData.error ? initData.error : null,
@@ -324,10 +317,6 @@ var smStore = store.createStore({
 			historyLoading: false,
 			historyError: null,
 			lastHistoryFetchMs: 0,
-			prefillLimit: null,
-			limitsFormOpen: false,
-			limitsScrollPending: false,
-			limitsSearch: '',
 			sortBy: 'speed',
 			sortDir: -1,
 			search: '',
@@ -346,8 +335,6 @@ var smStore = store.createStore({
 			sysHistory: [], // [{ ts_ms, time, cpu_pct, mem_used_pct, load, conntrack_count, conntrack_max, rtt_ms }]
 			clientHistory: {}, // { clientIp: [{ ts_ms, _seq, time, rx, tx, rx_pps, tx_pps, conntrack_count }] }
 			domainHistory: {}, // { domainLow: [{ ts_ms, _seq, time, rx, tx, rx_pps, tx_pps, conntrack_count }] }
-			editingRuleId: '',
-			limitSpeedUnit: savedLimitUnit,
 			proxyData: null,
 			proxyLoading: false,
 			proxyError: null,
@@ -394,7 +381,6 @@ var smStore = store.createStore({
 			sysPackagesLog: '',
 			clientsFilter: 'all',
 			clientsSearch: '',
-			firewallSubtab: (initialHashTab && initialHashTab.firewallSubtab) ? initialHashTab.firewallSubtab : 'fw',
 			firewallData: null,
 			firewallLoading: false,
 			fwHideOff: false,
@@ -498,60 +484,6 @@ function getChartPointsForCfg(cfg) {
 			if (m === 'system' || m === 'conntrack' || m === 'rtt')
 				return state.sysHistory || [];
 			return state.ifaceHistory[(cfg && cfg.iface) || 'ALL_SUM'] || [];
-		}
-
-function getChartQosLimits(cfg) {
-			if (!cfg || cfg.metric !== 'traffic') return null;
-			var lim = state.limitsData;
-			if (!lim || !Array.isArray(lim.rules) || !lim.rules.length) return null;
-			var snap = state.snapshot || {};
-			var ifaces = snap.interfaces || [];
-			var targetIface = cfg.iface || 'ALL_SUM';
-			var isSum = (targetIface === 'ALL_SUM' || targetIface === 'WAN_SUM' || targetIface === 'CT_TRANSIT' || targetIface === 'VPN_SUM');
-			var infObj = null;
-			var infIps = [];
-			if (!isSum) {
-				for (var i = 0; i < ifaces.length; i++) {
-					if (ifaces[i] && ifaces[i].name === targetIface) { infObj = ifaces[i]; break; }
-				}
-				if (infObj && Array.isArray(infObj.ips)) {
-					infIps = infObj.ips.map(function(ip) { return String(ip).split('/')[0]; });
-				}
-			}
-			var infRole = infObj ? utils.getIfaceRole(infObj, snap) : '';
-			var dlMin = 0, ulMin = 0;
-			lim.rules.forEach(function(r) {
-				if (!r || !r.enabled || !r.active_now) return;
-				if ((r.rule_type || 'speed') !== 'speed') return;
-				var dl = Number(r.dl_kbps) || 0;
-				var ul = Number(r.ul_kbps) || 0;
-				if (dl <= 0 && ul <= 0) return;
-				var tgt = String(r.target || '');
-				var matched = false;
-				if (isSum) {
-					matched = (tgt === 'all');
-				} else {
-					if (tgt === targetIface) matched = true;
-					else if (tgt === 'all' && (infRole === 'wan' || infRole === 'bridge')) matched = true;
-					else if (infIps.length) {
-						var tgtBase = tgt.split('/')[0];
-						if (infIps.indexOf(tgtBase) >= 0) matched = true;
-						else if (Array.isArray(r.resolved_ips)) {
-							for (var j = 0; j < r.resolved_ips.length; j++) {
-								if (infIps.indexOf(String(r.resolved_ips[j]).split('/')[0]) >= 0) {
-									matched = true;
-									break;
-								}
-							}
-						}
-					}
-				}
-				if (!matched) return;
-				if (dl > 0 && (dlMin === 0 || dl < dlMin)) dlMin = dl;
-				if (ul > 0 && (ulMin === 0 || ul < ulMin)) ulMin = ul;
-			});
-			if (dlMin <= 0 && ulMin <= 0) return null;
-			return { dlBps: dlMin * 125, ulBps: ulMin * 125 };
 		}
 
 function getEffectivePollMs() {
@@ -688,7 +620,7 @@ function renderChartAnimFrame() {
 						if (!pts || pts.length < 2) continue;
 						var hIdx = state.chartHover[cfg.id];
 						try {
-							charts.drawConfigurableChart(cnv, pts, cfg, hIdx, phase, getChartQosLimits(cfg));
+							charts.drawConfigurableChart(cnv, pts, cfg, hIdx, phase, null);
 							if (hIdx != null && typeof cnv._smSyncHoverTip === 'function')
 								cnv._smSyncHoverTip(phase);
 							drewAny = true;
@@ -760,7 +692,7 @@ function redrawActiveCanvasesAfterLayout() {
 							var cnv = document.getElementById('sm-chart-cnv-' + cfg.id);
 							if (cnv) {
 								try {
-									charts.drawConfigurableChart(cnv, getChartPointsForCfg(cfg), cfg, state.chartHover[cfg.id], curPhase, getChartQosLimits(cfg));
+									charts.drawConfigurableChart(cnv, getChartPointsForCfg(cfg), cfg, state.chartHover[cfg.id], curPhase, null);
 									if (state.chartHover[cfg.id] != null && typeof cnv._smSyncHoverTip === 'function')
 										cnv._smSyncHoverTip(curPhase);
 								} catch (_) {}
@@ -1015,80 +947,11 @@ function toggleSearchBar(forceOpen) {
 			return open;
 		}
 
-function quickApplyClientLimit(cObj, mbpsVal) {
-			if (!cObj) return Promise.resolve(null);
-			var target = cObj.ip || cObj.mac || '';
-			if (!target) return Promise.resolve(null);
-			var mbps = Math.max(0, Number(mbpsVal) || 0);
-			var rules = (state.limitsData && Array.isArray(state.limitsData.rules)) ? state.limitsData.rules : [];
-			var existing = null;
-			for (var i = 0; i < rules.length; i++) {
-				var r = rules[i];
-				if (!r || r.rule_type !== 'speed') continue;
-				if (r.target === cObj.ip || (cObj.mac && r.target === cObj.mac)) {
-					existing = r;
-					break;
-				}
-			}
-			if (mbps <= 0) {
-				if (!existing) {
-					ui.addNotification(null, E('p', 'Для клиента ' + target + ' активного лимита не найдено'), 'info');
-					return Promise.resolve(null);
-				}
-				return api.callDeleteLimitRule(existing.id).then(function(res) {
-					ui.addNotification(null, E('p', (res && res.message) || ('Лимит для ' + target + ' снят')), 'info');
-					if (res && res.limits && Array.isArray(res.limits.rules)) {
-						state.limitsData = res.limits;
-					} else {
-						fetchLimits();
-					}
-					if (state.drawerEntity && ctx.updateEntityDrawerInPlace) ctx.updateEntityDrawerInPlace();
-					if (state.activeTab === 'clients' && ctx.updateClientsInPlace) ctx.updateClientsInPlace();
-					return res;
-				}).catch(function(err) {
-					ui.addNotification(null, E('p', 'Ошибка снятия лимита: ' + (err && err.message ? err.message : String(err))), 'danger');
-				});
-			}
-			var kbps = Math.round(mbps * 1000);
-			var hostLabel = cObj.hostname || cObj.name || target;
-			var ruleName = (existing && existing.name) ? existing.name : ('Лимит ' + hostLabel + ' (' + mbps + ' Мбит/с)');
-			return api.callSaveLimitRule(
-				existing ? existing.id : '',
-				ruleName,
-				true,
-				'speed',
-				target,
-				kbps,
-				kbps,
-				(existing && existing.domains) || '',
-				(existing && existing.ports) || '',
-				(existing && existing.proto) || 'all',
-				false,
-				!!(existing && existing.schedule_enabled),
-				(existing && existing.days) || 'mon,tue,wed,thu,fri,sat,sun',
-				(existing && existing.start_time) || '22:00',
-				(existing && existing.end_time) || '07:00'
-			).then(function(res) {
-				var okSaved = !!(res && (res.ok !== false || res.id));
-				ui.addNotification(null, E('p', (res && res.message) || (okSaved ? ('Лимит ' + mbps + ' Мбит/с установлен для ' + hostLabel) : 'Не удалось сохранить лимит')), okSaved ? 'info' : 'danger');
-				if (res && res.limits && Array.isArray(res.limits.rules)) {
-					state.limitsData = res.limits;
-				} else {
-					fetchLimits();
-				}
-				if (state.drawerEntity && ctx.updateEntityDrawerInPlace) ctx.updateEntityDrawerInPlace();
-				if (state.activeTab === 'clients' && ctx.updateClientsInPlace) ctx.updateClientsInPlace();
-				return res;
-			}).catch(function(err) {
-				ui.addNotification(null, E('p', 'Ошибка установки лимита: ' + (err && err.message ? err.message : String(err))), 'danger');
-			});
-		}
-
 function resetLocalPrefs() {
 			[
 				'sm_dash_charts_v1', 'sm_dash_cols_v1', 'sm_dash_tall_v1', 'sm_topo_tall_v1',
 				'sm_iface_cols_v1', 'sm_iface_sort_v1', 'sm_dash_smooth_v1',
-				'sm_dash_svc_mode_v1', 'sm_dns_summary_v1', 'sm_sankey_scale_v1', 'sm_limit_unit_v1',
+				'sm_dash_svc_mode_v1', 'sm_dns_summary_v1', 'sm_sankey_scale_v1',
 				'sm_poll_ms_v1', 'sm_theme_v1', 'sm_theme_v2', 'sm_ui_theme_v1', 'sm_ui_density_v1',
 				'sm_ui_font_v1', 'sm_ui_font_v2', 'sm_ui_font_size_v1',
 				'obs_fullscreen_v1', 'obs_anim_v1',
@@ -1110,7 +973,6 @@ function resetLocalPrefs() {
 			state.dashSvcMode = 'bps';
 			state.dnsShowSummary = true;
 			state.sankeyScale = 'sqrt';
-			state.limitSpeedUnit = 'kbps';
 			state.pollMs = 2000;
 			resetChartAnimClock(1);
 			state.topoFlowRefreshMs = 3000;
@@ -1302,7 +1164,7 @@ var tabsDef = [
 			{ id: 'connections', label: 'Соединения', badge: tabConnsNumEl },
 			{ id: 'proxy', label: 'Proxy' },
 			{ id: 'dns', label: 'DNS' },
-			{ id: 'firewall', label: 'Фаервол и QoS' },
+			{ id: 'firewall', label: 'Фаервол' },
 			{ id: 'settings', label: 'Настройки' }
 		];
 
@@ -1569,7 +1431,6 @@ root.appendChild(shortcutBackdropEl);
 			tabEls: tabEls,
 			defaultCharts: defaultCharts,
 			ubusClientsByIp: {},
-			limitsSoftFetched: false,
 			proxyFetchSeq: 0,
 			proxyInFlight: false,
 			lastChartSampleMs: 0,
@@ -1599,7 +1460,6 @@ root.appendChild(shortcutBackdropEl);
 		var modClients = tab_clients.create(ctx);
 		var modConnections = tab_connections.create(ctx);
 		var modDns = tab_dns.create(ctx);
-		var modLimits = tab_limits.create(ctx);
 		var modFirewall = tab_firewall.create(ctx);
 		var modProxy = tab_proxy.create(ctx);
 		var modSettings = tab_settings.create(ctx);
@@ -1618,12 +1478,9 @@ root.appendChild(shortcutBackdropEl);
 			state.settingsFocusPackages = true;
 			switchTab('settings');
 		};
-		ctx.fetchLimits = fetchLimits;
 		ctx.fetchFirewallData = fetchFirewallData;
 		ctx.updateContextBar = modCtxBar.updateContextBar;
-		ctx.prefillClientLimit = modCtxBar.prefillClientLimit;
 		ctx.getDnsStatusClass = modDns.getDnsStatusClass;
-		ctx.prefillBlockDomain = modCtxBar.prefillBlockDomain;
 		ctx.fetchHistory = modDashboard.fetchHistory;
 		ctx.fetchProxyData = modProxy.fetchProxyData;
 		ctx.matchesFilters = modCtxBar.matchesFilters;
@@ -1634,7 +1491,6 @@ root.appendChild(shortcutBackdropEl);
 		ctx.exitNativeFullscreen = exitNativeFullscreen;
 		ctx.redrawActiveCanvasesAfterLayout = redrawActiveCanvasesAfterLayout;
 		ctx.setUiDensity = setUiDensity;
-		ctx.getChartQosLimits = getChartQosLimits;
 		ctx.persistIfaceSort = persistIfaceSort;
 		ctx.matchesClientGlobalFilter = modCtxBar.matchesClientGlobalFilter;
 		ctx.hasAnyActiveContextFilter = modCtxBar.hasAnyActiveContextFilter;
@@ -1701,12 +1557,9 @@ root.appendChild(shortcutBackdropEl);
 		ctx.setShowAlerts = setShowAlerts;
 		ctx.setObsRange = setObsRange;
 		ctx.toggleSearchBar = toggleSearchBar;
-		ctx.quickApplyClientLimit = quickApplyClientLimit;
 		ctx.resetLocalPrefs = resetLocalPrefs;
 		ctx.styles = styles;
 		ctx.buildDnsTab = modDns.buildDnsTab;
-		ctx.buildLimitsTab = modLimits.buildLimitsTab;
-		ctx.updateLimitsInPlace = ctx.updateLimitsInPlace || modLimits.updateLimitsInPlace;
 		ctx.buildFirewallTab = modFirewall.buildFirewallTab;
 		ctx.buildSettingsTab = modSettings.buildSettingsTab;
 		ctx.updateDashboardChartsInPlace = modDashboard.updateDashboardChartsInPlace;
@@ -2118,9 +1971,9 @@ function updateAnomalyStrip() {
 					key: 'syn_flow_offload_' + (foHw ? 'hw' : 'sw'),
 					severity: 'warn',
 					label: foHw ? 'Flow Offloading (HW) включён' : 'Flow Offloading включён',
-					title: 'Flow Offloading обходит программный учёт трафика и шейперы QoS. Нажмите, чтобы перейти во вкладку Ограничения и расписание.',
+					title: 'Flow Offloading обходит программный учёт трафика conntrack. Нажмите, чтобы перейти в Настройки.',
 					onClick: function() {
-						switchTab('limits');
+						switchTab('settings');
 					},
 					onAck: function() {
 						dismissedSynAnomalies['flow_offload'] = true;
@@ -2399,17 +2252,12 @@ function updateTickerBar() {
 function switchTab(tabId, opts) {
 			opts = opts || {};
 			var normTab = tabId;
-			if (normTab === 'limits') {
-				normTab = 'firewall';
-				state.firewallSubtab = 'qos';
-			} else if (normTab === 'traffic') {
+			if (normTab === 'traffic') {
 				normTab = 'topology';
 				state.topoMode = 'sankey';
 			}
 			if (VALID_TAB_IDS.indexOf(normTab) < 0)
 				normTab = 'dashboard';
-			if (state.activeTab === 'firewall' && normTab !== 'firewall')
-				state.prefillLimit = null;
 			if (state.activeTab === 'proxy' && normTab !== 'proxy') {
 				ctx.proxyFetchSeq++;
 				ctx.proxyInFlight = false;
@@ -2442,7 +2290,7 @@ function switchTab(tabId, opts) {
 			if (!opts.skipHashSync) {
 				try {
 					if (typeof window !== 'undefined' && window.history && typeof window.history.pushState === 'function') {
-						var nextHash = '#' + (tabId === 'limits' || tabId === 'traffic' ? tabId : normTab);
+						var nextHash = '#' + (tabId === 'traffic' ? tabId : normTab);
 						if (window.location && window.location.hash !== nextHash) {
 							window.history.pushState(null, '', nextHash);
 						}
@@ -2453,8 +2301,7 @@ function switchTab(tabId, opts) {
 				ctx.daemonWs.subscribe(getWsChannelsForTab(normTab));
 			}
 			if (normTab === 'firewall') {
-				if (state.firewallSubtab === 'qos') fetchLimits();
-				else fetchFirewallData(false);
+				fetchFirewallData(false);
 			}
 			if (normTab === 'dashboard' && !state.historyData)
 				ctx.fetchHistory(true);
@@ -2658,9 +2505,9 @@ function refreshCurrentTabDataOnly(opts) {
 				if (ctx.syncTopoPauseBadge) ctx.syncTopoPauseBadge();
 				return;
 			}
-			// Never blow away interactive inputs while typing on QoS Limits or Settings
+			// Never blow away interactive inputs while typing on Firewall or Settings
 			if (state.activeTab === 'firewall') {
-				if ((state.firewallSubtab || 'fw') === 'fw' && ctx.updateFirewallInPlace) {
+				if (ctx.updateFirewallInPlace) {
 					ctx.updateFirewallInPlace();
 				}
 				return;
@@ -2754,7 +2601,7 @@ function renderTab(opts) {
 				contentEl.appendChild(ctx.buildProxyTab(state.proxyData));
 			else if (state.activeTab === 'dns')
 				contentEl.appendChild(ctx.buildDnsTab());
-			else if (state.activeTab === 'firewall' || state.activeTab === 'limits')
+			else if (state.activeTab === 'firewall')
 				contentEl.appendChild(ctx.buildFirewallTab());
 			else if (state.activeTab === 'settings')
 				contentEl.appendChild(ctx.buildSettingsTab());
@@ -3385,6 +3232,9 @@ function mergeFastStatsIntoSnapshot(snap, fastRes) {
 				snap.summary.hw_err_delta_total = errDeltaTot;
 				recomputeWanSummaryFromInterfaces(snap, fastRes);
 			}
+			if (fastRes.data_plane && typeof fastRes.data_plane === 'object') {
+				snap.data_plane = fastRes.data_plane;
+			}
 		}
 
 var inFlight = false;
@@ -3405,7 +3255,7 @@ function fetchFirewallData(force) {
 		if (res) {
 			state.firewallData = res;
 		}
-		if (state.activeTab === 'firewall' && (state.firewallSubtab || 'fw') === 'fw') {
+		if (state.activeTab === 'firewall') {
 			if (ctx.updateFirewallInPlace && document.getElementById('sm-fw-body')) {
 				ctx.updateFirewallInPlace(contentEl);
 			} else {
@@ -3415,7 +3265,7 @@ function fetchFirewallData(force) {
 		return state.firewallData;
 	}).catch(function() {
 		state.firewallLoading = false;
-		if (state.activeTab === 'firewall' && (state.firewallSubtab || 'fw') === 'fw') {
+		if (state.activeTab === 'firewall') {
 			if (ctx.updateFirewallInPlace && document.getElementById('sm-fw-body')) {
 				ctx.updateFirewallInPlace(contentEl);
 			}
@@ -3423,27 +3273,6 @@ function fetchFirewallData(force) {
 		return state.firewallData;
 	});
 }
-
-function fetchLimits() {
-			api.callGetLimits().then(function(res) {
-				if (res) {
-					state.limitsData = res;
-					if ((state.activeTab === 'limits' || state.activeTab === 'firewall') && (state.firewallSubtab || 'fw') === 'qos') {
-						if (ctx.updateLimitsInPlace && document.getElementById('sm-limits-tbody')) {
-							ctx.updateLimitsInPlace();
-						} else {
-							var formPanel = document.getElementById('sm-limits-form-panel');
-							var hasActiveFocus = (formPanel && formPanel.contains(document.activeElement)) || hasFocusedFormControl(contentEl);
-							if (!ctx.state.limitsFormOpen && !ctx.state.editingRuleId && !ctx.state.prefillLimit && !hasActiveFocus) {
-								renderTab({ background: true });
-							}
-						}
-					} else if (state.activeTab === 'dashboard' && state.snapshot) {
-						ctx.updateDashboardChartsInPlace(state.snapshot.interfaces || []);
-					}
-				}
-			}).catch(function() {});
-		}
 
 function getSlowPollMs() {
 			if (ctx.daemonWs && ctx.daemonWs.isOpen() && ctx.lastSlowWsMs > 0 && (Date.now() - ctx.lastSlowWsMs) < 25000)
@@ -3667,6 +3496,9 @@ function pollOnce(force, userInitiated) {
 						});
 						recomputeWanSummaryFromInterfaces(res, null);
 					}
+					if (fastLoopActive && prevSnap && prevSnap.data_plane && (!res.data_plane || (res.perf && !res.perf.daemon))) {
+						res.data_plane = prevSnap.data_plane;
+					}
 					state.snapshot = res;
 					state.routerStatus = res.router;
 					if (res && res.config)
@@ -3753,10 +3585,8 @@ pauseBtn.addEventListener('click', function() {
 refreshBtn.addEventListener('click', function() {
 			if (api.resetDaemonBackoff) api.resetDaemonBackoff();
 			if (state.activeTab === 'firewall') {
-				if ((state.firewallSubtab || 'fw') === 'qos') fetchLimits();
-				else fetchFirewallData(true);
+				fetchFirewallData(true);
 			}
-			if (state.activeTab === 'limits') fetchLimits();
 			if (state.activeTab === 'dashboard') ctx.fetchHistory(true);
 			if (state.activeTab === 'proxy') ctx.fetchProxyData(true);
 			fetchAlertsIfNeeded(true);
@@ -4017,10 +3847,6 @@ function onHashChange() {
 			var resolved = resolveTabFromHash(window.location ? window.location.hash : '', { emptyAsDashboard: true });
 			if (!resolved) resolved = { tab: 'dashboard' };
 			var subChanged = false;
-			if (resolved.firewallSubtab && state.firewallSubtab !== resolved.firewallSubtab) {
-				state.firewallSubtab = resolved.firewallSubtab;
-				subChanged = true;
-			}
 			if (resolved.topoMode && state.topoMode !== resolved.topoMode) {
 				state.topoMode = resolved.topoMode;
 				subChanged = true;
@@ -4127,6 +3953,7 @@ if (shellActionsMedia) {
 			}
 			if (Array.isArray(us.uplink_health)) snap.uplink_health = us.uplink_health;
 			if (us.kernel_net) snap.kernel_net = us.kernel_net;
+			if (us.data_plane && typeof us.data_plane === 'object' && !snap.data_plane) snap.data_plane = us.data_plane;
 			if (Array.isArray(us.local_sockets)) {
 				snap.local_sockets = us.local_sockets;
 				lastSnapshotHadSockets = true;
@@ -4626,9 +4453,6 @@ if (shellActionsMedia) {
 							);
 						}
 					}
-					if (slow.limits && typeof slow.limits === 'object') {
-						state.limitsData = slow.limits;
-					}
 					if (slow.incidents && typeof slow.incidents === 'object' && slow.incidents.ok !== false) {
 						state.incidentsData = slow.incidents;
 						state.lastIncidentsFetchMs = Date.now();
@@ -4659,18 +4483,8 @@ if (shellActionsMedia) {
 					} else if (state.activeTab === 'proxy' && slow.proxy) {
 						if (ctx.updateProxyInPlace)
 							ctx.updateProxyInPlace(contentEl, state.proxyData);
-					} else if ((state.activeTab === 'firewall' || state.activeTab === 'limits') && slow.limits) {
-						if ((state.firewallSubtab || 'fw') === 'qos') {
-							if (ctx.updateLimitsInPlace && document.getElementById('sm-limits-tbody')) {
-								ctx.updateLimitsInPlace();
-							} else {
-								var formPanel = document.getElementById('sm-limits-form-panel');
-								var hasActiveFocus = (formPanel && formPanel.contains(document.activeElement)) || hasFocusedFormControl(contentEl);
-								if (!ctx.state.limitsFormOpen && !ctx.state.editingRuleId && !ctx.state.prefillLimit && !hasActiveFocus) {
-									renderTab({ background: true });
-								}
-							}
-						} else if (ctx.updateFirewallInPlace && document.getElementById('sm-fw-body')) {
+					} else if (state.activeTab === 'firewall') {
+						if (ctx.updateFirewallInPlace && document.getElementById('sm-fw-body')) {
 							ctx.updateFirewallInPlace(contentEl);
 						}
 					} else if (state.activeTab === 'settings') {

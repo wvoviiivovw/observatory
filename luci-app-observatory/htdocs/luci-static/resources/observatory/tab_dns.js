@@ -1025,17 +1025,6 @@ return baseclass.extend({
 						q.domain ? E('div', { 'style': 'display:flex;gap:5px;flex-wrap:wrap;margin-top:6px;' }, utils.notNull([
 							E('button', {
 								'type': 'button',
-								'class': 'obs-chip danger',
-								'aria-pressed': 'true',
-								'click': function(ev) { ev.stopPropagation(); ctx.prefillBlockDomain(q.domain, 'all'); }
-							}, 'Заблокировать домен'),
-							(q.client_ip && !q.is_self_client) ? E('button', {
-								'type': 'button',
-								'class': 'obs-chip',
-								'click': function(ev) { ev.stopPropagation(); ctx.prefillBlockDomain(q.domain, q.client_ip); }
-							}, 'Блок для клиента') : null,
-							E('button', {
-								'type': 'button',
 								'class': 'obs-chip',
 								'click': function(ev) { ev.stopPropagation(); ctx.openEntityDrawer('domain', q.domain, q.domain, { domain: q.domain }); }
 							}, 'Инспектор домена'),

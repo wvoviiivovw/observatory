@@ -1,12 +1,13 @@
 'use strict';
 
 import * as fs from 'fs';
-import { find_bin, run_cmd, run_cmd_status, sh_quote, read_trimmed, write_if_changed, ensure_dir, stage_file_to_ram, persist_file_from_ram, is_valid_ip, is_valid_ipv4, is_valid_ipv6, is_valid_cidr, is_valid_mac, is_valid_ifname, normalize_ports_spec, normalize_domain_token, normalize_domains_list, expand_mirror_urls, http_fetch_detailed } from 'truba_proxy.common';
+import * as uci from 'uci';
+import { find_bin, run_cmd, run_cmd_status, run_cmd_capture, sh_quote, read_trimmed, write_if_changed, ensure_dir, free_kb_for_dir, stage_file_to_ram, persist_file_from_ram, is_valid_ip, is_valid_ipv4, is_valid_ipv6, is_valid_cidr, is_valid_mac, is_valid_ifname, normalize_ports_spec, normalize_domain_token, normalize_domains_list, expand_mirror_urls, http_fetch_detailed, get_router_clock, eval_schedule_rule } from 'truba_proxy.common';
 import { parse_proxy_uri } from 'truba_proxy.uri_parser';
 import { as_list, merge_geo_assets, resolve_geo_dir, resolve_persist_geo_dir, resolve_persist_rs_dir, resolve_persist_subs_dir, RAM_GEO_DIR, SUBS_DIR } from 'truba_proxy.config';
 
-// truba-proxy owns fwmark bits 0..7 ONLY (mask 0x000000ff) and routing tables 100..119.
-// 0x0fff0000 is owned by observatory_qos.uc and must never be touched here.
+// truba-proxy owns fwmark/ct mark bits 0..7 ONLY (mask 0x000000ff) and routing tables 100..119.
+// Upper bits (8..31) belong to external services (e.g. zapret) and must always be preserved via bitmasks.
 export const MARK_MASK = '0x000000ff';
 export const MARK_KEEP = '0xffffff00';
 export const TPROXY_MARK = 1;
@@ -110,6 +111,80 @@ function ipv4_in_cidr(ip, cidr) {
 	return true;
 }
 
+function parse_ipv6_words(ip) {
+	if (!ip || index(ip, ':') < 0)
+		return null;
+	let s = lc(trim(ip));
+	let dc = index(s, '::');
+	let left = [], right = [];
+	if (dc >= 0) {
+		if (index(substr(s, dc + 2), '::') >= 0)
+			return null;
+		let ls = substr(s, 0, dc);
+		let rs = substr(s, dc + 2);
+		left = (ls != '') ? split(ls, ':') : [];
+		right = (rs != '') ? split(rs, ':') : [];
+		if (length(left) + length(right) > 8)
+			return null;
+	} else {
+		left = split(s, ':');
+		if (length(left) != 8)
+			return null;
+	}
+	let words = [];
+	for (let i = 0; i < length(left); i++) {
+		if (!match(left[i], /^[0-9a-f]{1,4}$/)) return null;
+		push(words, hex(left[i]));
+	}
+	if (dc >= 0) {
+		let miss = 8 - length(left) - length(right);
+		for (let i = 0; i < miss; i++)
+			push(words, 0);
+	}
+	for (let i = 0; i < length(right); i++) {
+		if (!match(right[i], /^[0-9a-f]{1,4}$/)) return null;
+		push(words, hex(right[i]));
+	}
+	return length(words) == 8 ? words : null;
+}
+
+function cidr_contains_cidr(outer, inner) {
+	if (!outer || !inner)
+		return false;
+	if (outer == inner)
+		return true;
+	let os = index(outer, '/'), is_ = index(inner, '/');
+	let oip = (os >= 0) ? substr(outer, 0, os) : outer;
+	let iip = (is_ >= 0) ? substr(inner, 0, is_) : inner;
+	let is_v6 = (index(oip, ':') >= 0);
+	if (is_v6 != (index(iip, ':') >= 0))
+		return false;
+	if (!is_v6) {
+		let op = (os >= 0) ? int(substr(outer, os + 1)) : 32;
+		let ip_ = (is_ >= 0) ? int(substr(inner, is_ + 1)) : 32;
+		if (op < 0 || op > 32 || ip_ < op)
+			return false;
+		return ipv4_in_cidr(iip, oip + '/' + op);
+	}
+	let op = (os >= 0) ? int(substr(outer, os + 1)) : 128;
+	let ip_ = (is_ >= 0) ? int(substr(inner, is_ + 1)) : 128;
+	if (op < 0 || op > 128 || ip_ < op)
+		return false;
+	let ow = parse_ipv6_words(oip);
+	let iw = parse_ipv6_words(iip);
+	if (!ow || !iw)
+		return false;
+	for (let i = 0; i < 8; i++) {
+		let rem = op - i * 16;
+		if (rem <= 0)
+			break;
+		let mask = (rem >= 16) ? 65535 : ((65535 << (16 - rem)) & 65535);
+		if ((ow[i] & mask) != (iw[i] & mask))
+			return false;
+	}
+	return true;
+}
+
 // ---------- environment collection ----------
 
 function collect_lan() {
@@ -138,9 +213,52 @@ function collect_lan() {
 	return lan;
 }
 
+function is_link_local_v6(ip) {
+	return type(ip) == 'string' && match(lc(ip), /^fe[89ab][0-9a-f]:/) != null;
+}
+
+function inspect_dnsmasq() {
+	let dm = find_bin(['/usr/sbin/dnsmasq', '/sbin/dnsmasq', '/usr/bin/dnsmasq']);
+	if (!dm)
+		return { found: false, path: '', version: '', has_nftset: false, has_ipset: false, compile_opts: '' };
+	let out = run_cmd(sh_quote(dm) + ' --version 2>&1') || '';
+	let lines = split(out, '\n');
+	let ver = '';
+	let opts = '';
+	for (let i = 0; i < length(lines); i++) {
+		let l = trim(lines[i]);
+		if (ver == '' && match(l, /^Dnsmasq version /i)) {
+			let vm = match(l, /version[ \t]+([0-9A-Za-z._-]+)/i);
+			if (vm) ver = vm[1];
+		}
+		if (opts == '' && match(l, /^Compile time options:/i))
+			opts = trim(replace(l, /^Compile time options:[ \t]*/i, ''));
+	}
+	let low = lc(opts != '' ? opts : out);
+	let has_nft = (match(low, /(^|[ \t])no-nftset($|[ \t\r\n])/) == null) && (match(low, /(^|[ \t])nftset($|[ \t\r\n])/) != null);
+	let has_ip = (match(low, /(^|[ \t])no-ipset($|[ \t\r\n])/) == null) && (match(low, /(^|[ \t])ipset($|[ \t\r\n])/) != null);
+	return {
+		found: true,
+		path: dm,
+		version: ver,
+		has_nftset: has_nft,
+		has_ipset: has_ip,
+		compile_opts: opts
+	};
+}
+
+function detect_dnsmasq_nftset() {
+	return inspect_dnsmasq().has_nftset == true;
+}
+
 function collect_neighbors() {
 	let map = {};
+	let host_to_mac = {};
 	let add = function(mac, ip) {
+		if (!is_valid_mac(mac) || !is_valid_ip(ip))
+			return;
+		if (is_link_local_v6(ip))
+			return;
 		mac = lc(mac);
 		if (!map[mac])
 			map[mac] = [];
@@ -151,10 +269,27 @@ function collect_neighbors() {
 		}
 		push(l, ip);
 	};
+	let reg_host = function(name, mac) {
+		let h = lc(trim('' + (name || '')));
+		if (h == '' || h == '*' || !is_valid_mac(mac))
+			return;
+		let lm = lc(mac);
+		if (!host_to_mac[h])
+			host_to_mac[h] = lm;
+		let dot = index(h, '.');
+		if (dot > 0) {
+			let sh = substr(h, 0, dot);
+			if (sh != '' && !host_to_mac[sh])
+				host_to_mac[sh] = lm;
+		}
+	};
 	let out = run_cmd('ip neigh show 2>/dev/null') || '';
 	let lines = split(out, '\n');
 	for (let i = 0; i < length(lines); i++) {
-		let m = match(lines[i], /^([0-9a-fA-F:.]+) .*lladdr ([0-9a-fA-F:]{17})/);
+		let line = lines[i];
+		if (match(line, /(^|[ \t])(FAILED|INCOMPLETE)($|[ \t])/))
+			continue;
+		let m = match(line, /^([0-9a-fA-F:.]+) .*lladdr ([0-9a-fA-F:]{17})/);
 		if (m && is_valid_ip(m[1]))
 			add(m[2], m[1]);
 	}
@@ -164,8 +299,91 @@ function collect_neighbors() {
 		let ll = split(leases, '\n');
 		for (let i = 0; i < length(ll); i++) {
 			let f = split(trim(ll[i]), ' ');
-			if (length(f) >= 3 && is_valid_mac(f[1]) && is_valid_ipv4(f[2]))
+			if (length(f) >= 3 && is_valid_mac(f[1]) && is_valid_ipv4(f[2])) {
 				add(f[1], f[2]);
+				if (length(f) >= 4)
+					reg_host(f[3], f[1]);
+			}
+		}
+	}
+	// Static DHCP leases from UCI dhcp.@host[]
+	try {
+		let dc = uci.cursor();
+		let dall = dc.get_all('dhcp') || {};
+		let dnames = keys(dall);
+		for (let i = 0; i < length(dnames); i++) {
+			let sec = dall[dnames[i]];
+			if (!sec || sec['.type'] != 'host')
+				continue;
+			let macs = [];
+			if (type(sec.mac) == 'array') {
+				for (let k = 0; k < length(sec.mac); k++) {
+					let parts = split(trim('' + sec.mac[k]), /[ \t,]+/);
+					for (let p = 0; p < length(parts); p++) {
+						if (is_valid_mac(parts[p]))
+							push(macs, lc(parts[p]));
+					}
+				}
+			} else if (type(sec.mac) == 'string') {
+				let parts = split(trim(sec.mac), /[ \t,]+/);
+				for (let p = 0; p < length(parts); p++) {
+					if (is_valid_mac(parts[p]))
+						push(macs, lc(parts[p]));
+				}
+			}
+			let hip = (type(sec.ip) == 'string') ? trim(sec.ip) : '';
+			let hname = (type(sec.name) == 'string') ? trim(sec.name) : '';
+			for (let k = 0; k < length(macs); k++) {
+				if (hip != '' && is_valid_ip(hip))
+					add(macs[k], hip);
+				if (hname != '')
+					reg_host(hname, macs[k]);
+			}
+		}
+	} catch (e) {}
+	// Static MAC/IP or MAC/hostname mappings from /etc/ethers
+	let ethers = null;
+	try { ethers = fs.readfile('/etc/ethers'); } catch (e) { ethers = null; }
+	if (ethers) {
+		let el = split(ethers, '\n');
+		for (let i = 0; i < length(el); i++) {
+			let line = trim(replace(el[i], /#.*$/, ''));
+			if (line == '')
+				continue;
+			let f = split(line, /[ \t]+/);
+			if (length(f) >= 2 && is_valid_mac(f[0])) {
+				if (is_valid_ip(f[1]))
+					add(f[0], f[1]);
+				else
+					reg_host(f[1], f[0]);
+			}
+		}
+	}
+	// IPv6/IPv4 leases correlated via hostname from /tmp/hosts/odhcpd
+	let odhcpd = null;
+	try { odhcpd = fs.readfile('/tmp/hosts/odhcpd'); } catch (e) { odhcpd = null; }
+	if (odhcpd) {
+		let ol = split(odhcpd, '\n');
+		for (let i = 0; i < length(ol); i++) {
+			let line = trim(ol[i]);
+			if (line == '' || substr(line, 0, 1) == '#')
+				continue;
+			let f = split(line, /[ \t]+/);
+			if (length(f) < 2 || !is_valid_ip(f[0]) || is_link_local_v6(f[0]))
+				continue;
+			let ip = f[0];
+			for (let k = 1; k < length(f); k++) {
+				let hn = lc(trim(f[k]));
+				if (hn == '')
+					continue;
+				let dot = index(hn, '.');
+				let short_hn = (dot > 0) ? substr(hn, 0, dot) : hn;
+				let mac = host_to_mac[hn] || host_to_mac[short_hn];
+				if (mac) {
+					add(mac, ip);
+					break;
+				}
+			}
 		}
 	}
 	return map;
@@ -239,10 +457,14 @@ function collect_router_ips() {
 }
 
 function gather_ctx(cfg, engine, low_ram) {
+	let dm_info = inspect_dnsmasq();
 	return {
 		engine: engine || { found: false, version_family: '1.12+', features: {}, engine_variant: 'sing-box' },
 		low_ram: low_ram == true,
 		ipv6_available: detect_ipv6_available(),
+		dnsmasq_info: dm_info,
+		has_dnsmasq_nftset: dm_info.has_nftset == true,
+		clock: get_router_clock(),
 		router_ips: collect_router_ips(),
 		lan: collect_lan(),
 		neigh: collect_neighbors(),
@@ -450,6 +672,8 @@ function singbox_bin(ctx) {
 const KNOWN_IP_RS_TAGS = {
 	rs_private: true,
 	rs_antifilter_ip: true,
+	rs_rf_geoip_ru_whitelist: true,
+	rs_sagernet_geoip_ru: true,
 	rs_tachyon_cloudflare: true,
 	rs_tachyon_cloudfront: true,
 	rs_tachyon_hetzner: true,
@@ -492,7 +716,7 @@ function ruleset_has_ip(tag, ctx) {
 	let sb = singbox_bin(ctx);
 	if (!sb)
 		return false;
-	let rc = run_cmd_status(sh_quote(sb) + ' rule-set decompile ' + sh_quote(info.path) + ' --output /dev/stdout 2>/dev/null | grep -qE \'"(ip_cidr|source_ip_cidr)"\'');
+	let rc = run_cmd_status(sh_quote(sb) + ' rule-set decompile --output /dev/stdout ' + sh_quote(info.path) + ' 2>/dev/null | grep -qE \'"(ip_cidr|source_ip_cidr)"\'');
 	let has_ip = (rc == 0);
 	try { fs.writefile(meta_path, stamp + '=' + (has_ip ? '1' : '0') + '\n'); } catch (e) {}
 	return has_ip;
@@ -505,6 +729,437 @@ function filter_dns_rulesets(tags, ctx) {
 			push(out, tags[i]);
 	}
 	return out;
+}
+
+function clean_nftset_domain(raw) {
+	if (type(raw) != 'string')
+		return null;
+	let d = lc(trim(raw));
+	if (d == '')
+		return null;
+	if (substr(d, 0, 5) == 'full:')
+		d = substr(d, 5);
+	else if (substr(d, 0, 8) == 'keyword:')
+		return null;
+	while (length(d) > 0 && substr(d, 0, 1) == '.')
+		d = substr(d, 1);
+	while (length(d) > 0 && substr(d, length(d) - 1) == '.')
+		d = substr(d, 0, length(d) - 1);
+	if (d == '' || length(d) > 253 || !match(d, /^[a-z0-9_]([a-z0-9_.-]*[a-z0-9_])?$/))
+		return null;
+	return d;
+}
+
+function rs_extract_push(field, val, mode, cap, state) {
+	if (state.stopped)
+		return;
+	if (mode == 'cidrs') {
+		if (field != 'ip_cidr')
+			return;
+		let c = trim('' + (val == null ? '' : val));
+		if (c == '' || !is_valid_cidr(c) || state.seen[c])
+			return;
+		if (state.total >= cap) {
+			state.capped = true;
+			state.stopped = true;
+			return;
+		}
+		state.seen[c] = true;
+		state.total++;
+		if (index(c, ':') >= 0)
+			push(state.v6, c);
+		else
+			push(state.v4, c);
+		return;
+	}
+	if (field == 'domain_keyword' || field == 'domain_regex') {
+		let s = trim('' + (val == null ? '' : val));
+		if (s != '') {
+			state.has_unsupported = true;
+			if (!state.unsupported_field) {
+				state.unsupported_field = field;
+				state.unsupported_sample = length(s) > 80 ? substr(s, 0, 80) : s;
+			}
+			state.stopped = true;
+		}
+		return;
+	}
+	if (field != 'domain' && field != 'domain_suffix')
+		return;
+	let d = clean_nftset_domain('' + (val == null ? '' : val));
+	if (!d || state.seen[d])
+		return;
+	if (state.total >= cap) {
+		state.over_cap = true;
+		state.stopped = true;
+		return;
+	}
+	state.seen[d] = true;
+	state.total++;
+	push(state.domains, d);
+}
+
+function rs_extract_from_json_rules(rules, mode, cap, state) {
+	if (type(rules) != 'array' || state.stopped)
+		return;
+	let fields = (mode == 'cidrs') ? ['ip_cidr'] : ['domain_keyword', 'domain_regex', 'domain', 'domain_suffix'];
+	for (let i = 0; i < length(rules) && !state.stopped; i++) {
+		let r = rules[i];
+		if (type(r) != 'object')
+			continue;
+		for (let fi = 0; fi < length(fields) && !state.stopped; fi++) {
+			let fk = fields[fi];
+			let val = r[fk];
+			if (val == null)
+				continue;
+			let arr = (type(val) == 'array') ? val : [val];
+			for (let k = 0; k < length(arr) && !state.stopped; k++)
+				rs_extract_push(fk, arr[k], mode, cap, state);
+		}
+		if (type(r.rules) == 'array' && !state.stopped)
+			rs_extract_from_json_rules(r.rules, mode, cap, state);
+	}
+}
+
+function rs_extract_inline_array(field, inner, mode, cap, state) {
+	let parts = split(inner, ',');
+	for (let i = 0; i < length(parts) && !state.stopped; i++) {
+		let tok = trim(parts[i]);
+		if (length(tok) >= 2 && substr(tok, 0, 1) == '"' && substr(tok, length(tok) - 1) == '"')
+			rs_extract_push(field, substr(tok, 1, length(tok) - 2), mode, cap, state);
+	}
+}
+
+function rs_extract_from_stream(fp, mode, cap, state) {
+	if (!fp)
+		return;
+	let want = (mode == 'cidrs')
+		? { ip_cidr: true }
+		: { domain: true, domain_suffix: true, domain_keyword: true, domain_regex: true };
+	let want_keys = keys(want);
+	let cur_field = '';
+	let buf = '';
+	let process_line = function(line) {
+		if (state.stopped)
+			return;
+		let t = trim(line);
+		if (t == '')
+			return;
+		if (cur_field != '') {
+			if (substr(t, 0, 1) == ']') {
+				cur_field = '';
+				return;
+			}
+			if (substr(t, 0, 1) == '"') {
+				let endq = index(substr(t, 1), '"');
+				if (endq >= 0) {
+					rs_extract_push(cur_field, substr(t, 1, endq), mode, cap, state);
+					return;
+				}
+			}
+			cur_field = '';
+		}
+		// Fast path for pretty-printed lines: "key": ...
+		let km = match(t, /^"([a-z_]+)"[ \t]*:[ \t]*(.*)$/);
+		if (km && want[km[1]]) {
+			let fk = km[1];
+			let rest = trim(km[2]);
+			if (mode == 'domains' && (fk == 'domain_keyword' || fk == 'domain_regex')) {
+				if (rest != '[]' && rest != '[],' && rest != '""' && rest != '"",') {
+					state.has_unsupported = true;
+					if (!state.unsupported_field) {
+						state.unsupported_field = fk;
+						let sm = match(rest, /"([^"]{1,80})"/);
+						state.unsupported_sample = sm ? sm[1] : '';
+					}
+					state.stopped = true;
+				}
+				return;
+			}
+			if (substr(rest, 0, 1) == '[') {
+				let rb = index(rest, ']');
+				if (rb >= 0)
+					rs_extract_inline_array(fk, substr(rest, 1, rb - 1), mode, cap, state);
+				else
+					cur_field = fk;
+				return;
+			}
+			if (substr(rest, 0, 1) == '"') {
+				let endq = index(substr(rest, 1), '"');
+				if (endq >= 0)
+					rs_extract_push(fk, substr(rest, 1, endq), mode, cap, state);
+				return;
+			}
+			return;
+		}
+		// Compact single-line JSON fallback: scan for each wanted key
+		for (let ki = 0; ki < length(want_keys) && !state.stopped; ki++) {
+			let fk = want_keys[ki];
+			let needle = '"' + fk + '":';
+			if (index(t, needle) < 0)
+				continue;
+			let segs = split(t, needle);
+			for (let si = 1; si < length(segs) && !state.stopped; si++) {
+				let tail = trim(segs[si]);
+				if (mode == 'domains' && (fk == 'domain_keyword' || fk == 'domain_regex')) {
+					if (substr(tail, 0, 2) != '[]' && substr(tail, 0, 2) != '""') {
+						state.has_unsupported = true;
+						if (!state.unsupported_field) {
+							state.unsupported_field = fk;
+							let sm = match(tail, /"([^"]{1,80})"/);
+							state.unsupported_sample = sm ? sm[1] : '';
+						}
+						state.stopped = true;
+						break;
+					}
+					continue;
+				}
+				if (substr(tail, 0, 1) == '[') {
+					let rb = index(tail, ']');
+					if (rb >= 0)
+						rs_extract_inline_array(fk, substr(tail, 1, rb - 1), mode, cap, state);
+				} else if (substr(tail, 0, 1) == '"') {
+					let endq = index(substr(tail, 1), '"');
+					if (endq >= 0)
+						rs_extract_push(fk, substr(tail, 1, endq), mode, cap, state);
+				}
+			}
+		}
+	};
+	while (!state.stopped) {
+		let chunk = fp.read(65536);
+		if (chunk == null || length(chunk) == 0)
+			break;
+		let lines = split(buf + chunk, '\n');
+		let last = length(lines) - 1;
+		for (let i = 0; i < last && !state.stopped; i++)
+			process_line(lines[i]);
+		buf = lines[last];
+	}
+	if (!state.stopped && buf != '')
+		process_line(buf);
+	let close_rc = 0;
+	try {
+		let cr = fp.close();
+		if (type(cr) == 'int')
+			close_rc = cr;
+		else if (cr === false)
+			close_rc = 1;
+	} catch (e) { close_rc = 1; }
+	return close_rc;
+}
+
+function rs_extract_from_path(tag, path, fmt, ctx, mode, cap) {
+	let empty = (mode == 'cidrs')
+		? { v4: [], v6: [], capped: false, missing: true, failed: false }
+		: { domains: [], count: 0, has_unsupported: false, unsupported_field: '', unsupported_sample: '', over_cap: false, missing: true, failed: false, error: '' };
+	if (!path || path == '')
+		return empty;
+	let st = null;
+	try { st = fs.stat(path); } catch (e) { st = null; }
+	if (!st || !st.size || st.size <= 0)
+		return empty;
+	let cache_path = RS_DIR + '/' + tag + (mode == 'cidrs' ? '.cidrs.json' : '.domains.json');
+	let stamp = path + ':' + int(st.mtime || 0) + ':' + int(st.size || 0) + ':' + cap + ':v2';
+	let cached = read_json_file(cache_path);
+	if (type(cached) == 'object' && cached.stamp == stamp) {
+		if (mode == 'cidrs' && type(cached.v4) == 'array' && type(cached.v6) == 'array')
+			return { v4: cached.v4, v6: cached.v6, capped: cached.capped == true, missing: false, failed: false };
+		if (mode == 'domains' && type(cached.domains) == 'array')
+			return {
+				domains: cached.domains,
+				count: int(cached.count != null ? cached.count : length(cached.domains)),
+				has_unsupported: cached.has_unsupported == true,
+				unsupported_field: cached.unsupported_field || '',
+				unsupported_sample: cached.unsupported_sample || '',
+				over_cap: cached.over_cap == true,
+				missing: false,
+				failed: false,
+				error: ''
+			};
+	}
+	let is_src = (fmt == 'source' || match(path, /\.json$/i) != null);
+	if (!is_src && mode == 'cidrs' && !ruleset_has_ip(tag, ctx)) {
+		ensure_dir(RS_DIR);
+		write_if_changed(cache_path, sprintf('%J\n', { stamp: stamp, v4: [], v6: [], capped: false }));
+		return { v4: [], v6: [], capped: false, missing: false, failed: false };
+	}
+	let make_state = function() {
+		return { v4: [], v6: [], domains: [], seen: {}, total: 0, capped: false, over_cap: false, has_unsupported: false, unsupported_field: '', unsupported_sample: '', stopped: false };
+	};
+	let state = make_state();
+	let extract_failed = false;
+	let fail_detail = '';
+	let src_json_path = is_src ? path : null;
+	if (!src_json_path) {
+		let sib = RS_DIR + '/' + tag + '.json';
+		let sst = null;
+		try { sst = fs.stat(sib); } catch (e) { sst = null; }
+		if (sst && sst.size > 0) {
+			let dt = int(st.mtime || 0) - int(sst.mtime || 0);
+			if (dt >= -10 && dt <= 15)
+				src_json_path = sib;
+		}
+	}
+	let extract_file = function(json_path, st_obj) {
+		let jst = null;
+		try { jst = fs.stat(json_path); } catch (e) { jst = null; }
+		if (jst && jst.size > 0 && jst.size <= 1048576) {
+			let obj = read_json_file(json_path);
+			if (type(obj) == 'object') {
+				rs_extract_from_json_rules(obj.rules || [], mode, cap, st_obj);
+				return true;
+			}
+			return false;
+		}
+		if (jst && jst.size > 0) {
+			let fin = null;
+			try { fin = fs.open(json_path, 'r'); } catch (e) { fin = null; }
+			if (fin) {
+				rs_extract_from_stream(fin, mode, cap, st_obj);
+				return true;
+			}
+		}
+		return false;
+	};
+	if (src_json_path) {
+		if (!extract_file(src_json_path, state)) {
+			extract_failed = true;
+			fail_detail = 'не удалось прочитать JSON ' + src_json_path;
+		}
+	} else {
+		let sb = singbox_bin(ctx);
+		if (!sb) {
+			extract_failed = true;
+			fail_detail = 'бинарник sing-box не найден';
+		} else {
+			let pipe = null;
+			try { pipe = fs.popen(sh_quote(sb) + ' rule-set decompile --output /dev/stdout ' + sh_quote(path) + ' 2>/dev/null', 'r'); } catch (e) { pipe = null; }
+			let rc = 1;
+			if (pipe) {
+				rc = rs_extract_from_stream(pipe, mode, cap, state);
+			}
+			if (!pipe || (rc != 0 && !state.stopped)) {
+				// Fallback for sing-box variants/environments where --output /dev/stdout is rejected
+				let free_kb = free_kb_for_dir(RS_DIR);
+				if (free_kb < 0 || free_kb >= 4096) {
+					ensure_dir(RS_DIR);
+					let tmp_dec = RS_DIR + '/.dec_' + sanitize_tag_part(tag) + '_' + time() + '.json';
+					let dr = run_cmd_capture(sh_quote(sb) + ' rule-set decompile --output ' + sh_quote(tmp_dec) + ' ' + sh_quote(path) + ' 2>&1');
+					if (dr.rc == 0 && fs.access(tmp_dec, 'r')) {
+						state = make_state();
+						if (!extract_file(tmp_dec, state)) {
+							extract_failed = true;
+							fail_detail = 'ошибка чтения распакованного JSON';
+						}
+					} else {
+						extract_failed = true;
+						let raw_err = trim(dr.out || '');
+						fail_detail = raw_err != '' ? substr(raw_err, 0, 180) : ('sing-box rule-set decompile exit=' + dr.rc);
+					}
+					try { fs.unlink(tmp_dec); } catch (e) {}
+				} else {
+					extract_failed = true;
+					fail_detail = 'decompile через /dev/stdout завершился с кодом ' + rc + ', а в /tmp мало места (' + free_kb + ' КБ)';
+				}
+			}
+		}
+	}
+	if (extract_failed) {
+		if (mode == 'cidrs')
+			return { v4: [], v6: [], capped: false, missing: false, failed: true, error: fail_detail };
+		return { domains: [], count: 0, has_unsupported: false, unsupported_field: '', unsupported_sample: '', over_cap: false, missing: false, failed: true, error: fail_detail };
+	}
+	ensure_dir(RS_DIR);
+	if (mode == 'cidrs') {
+		let res = { stamp: stamp, v4: state.v4, v6: state.v6, capped: state.capped };
+		write_if_changed(cache_path, sprintf('%J\n', res));
+		return { v4: state.v4, v6: state.v6, capped: state.capped, missing: false, failed: false };
+	}
+	let keep_doms = (state.over_cap || state.has_unsupported) ? [] : state.domains;
+	let res = {
+		stamp: stamp,
+		domains: keep_doms,
+		count: state.total,
+		has_unsupported: state.has_unsupported,
+		unsupported_field: state.unsupported_field,
+		unsupported_sample: state.unsupported_sample,
+		over_cap: state.over_cap
+	};
+	write_if_changed(cache_path, sprintf('%J\n', res));
+	return {
+		domains: keep_doms,
+		count: state.total,
+		has_unsupported: state.has_unsupported,
+		unsupported_field: state.unsupported_field,
+		unsupported_sample: state.unsupported_sample,
+		over_cap: state.over_cap,
+		missing: false,
+		failed: false,
+		error: ''
+	};
+}
+
+function is_srs(path) {
+	let h = null;
+	try { h = fs.readfile(path, 3); } catch (e) { h = null; }
+	return h == 'SRS';
+}
+
+function extract_ru_geoip_cidrs(cfg, ctx) {
+	let g = (cfg && cfg.global) ? cfg.global : {};
+	let persist_rs = resolve_persist_rs_dir(g);
+	let candidates = ['rf_geoip_ru_whitelist', 'sagernet_geoip_ru', 'tachyon_geoip_ru'];
+	for (let i = 0; i < length(candidates); i++) {
+		let tag = 'rs_' + candidates[i];
+		let paths = [RS_DIR + '/' + tag + '.srs'];
+		if (persist_rs)
+			push(paths, persist_rs + '/' + tag + '.srs');
+		for (let k = 0; k < length(paths); k++) {
+			let p = paths[k];
+			if (fs.access(p, 'r') && is_srs(p)) {
+				let ex = rs_extract_from_path(tag, p, 'binary', ctx, 'cidrs', 65536);
+				if (length(ex.v4) > 0)
+					return { v4: ex.v4, v6: ex.v6, source: tag + '.srs' };
+			}
+		}
+	}
+	if (fs.access(OBSERVATORY_D, 'x')) {
+		let dat_names = ['geoip_RU.dat', 'geoip.dat', 'geoip_rf.dat', 'geoip_mcx.dat', 'geoip-lite.dat'];
+		let merged_assets = merge_geo_assets(g, (cfg && cfg.geo_assets) ? cfg.geo_assets : []);
+		for (let i = 0; i < length(merged_assets); i++) {
+			let a = merged_assets[i];
+			if (a && a.kind == 'geoip' && a.filename && match(a.filename, /\.dat$/i))
+				push(dat_names, a.filename);
+		}
+		dat_names = uniq(dat_names);
+		for (let i = 0; i < length(dat_names); i++) {
+			let dat_p = resolve_geo_file_path(cfg, dat_names[i]);
+			if (!dat_p || !fs.access(dat_p, 'r'))
+				continue;
+			let st = null;
+			try { st = fs.stat(dat_p); } catch (e) { st = null; }
+			if (!st || !st.size)
+				continue;
+			let cache_p = RS_DIR + '/_bypass_ru_dat.cidrs.json';
+			let stamp = dat_p + ':' + int(st.mtime || 0) + ':' + int(st.size || 0);
+			let cached = read_json_file(cache_p);
+			if (type(cached) == 'object' && cached.stamp == stamp && type(cached.v4) == 'array' && length(cached.v4) > 0)
+				return { v4: cached.v4, v6: cached.v6 || [], source: dat_names[i] };
+			ensure_dir(RS_DIR);
+			let exp_json = RS_DIR + '/_bypass_ru_geoip.json';
+			let rc = run_cmd_status(sh_quote(OBSERVATORY_D) + ' --geo-kind geoip --geo-export ' + sh_quote(dat_p) + ' ru ' + sh_quote(exp_json) + ' >/dev/null 2>&1');
+			if (rc == 0 && fs.access(exp_json, 'r')) {
+				let ex = rs_extract_from_path('_bypass_ru_geoip', exp_json, 'source', ctx, 'cidrs', 65536);
+				try { fs.unlink(exp_json); } catch (e) {}
+				if (length(ex.v4) > 0) {
+					write_if_changed(cache_p, sprintf('%J\n', { stamp: stamp, v4: ex.v4, v6: ex.v6 }));
+					return { v4: ex.v4, v6: ex.v6, source: dat_names[i] };
+				}
+			}
+		}
+	}
+	return null;
 }
 
 function http_get(url, dest, g, opts) {
@@ -520,12 +1175,6 @@ function file_age(path) {
 	if (!st)
 		return -1;
 	return time() - int(st.mtime || 0);
-}
-
-function is_srs(path) {
-	let h = null;
-	try { h = fs.readfile(path, 3); } catch (e) { h = null; }
-	return h == 'SRS';
 }
 
 function is_real_srs(path, tag) {
@@ -632,9 +1281,18 @@ function resolve_ru_direct_ruleset(g, catalog) {
 function used_ruleset_tags(cfg, ctx) {
 	let tags = {};
 	let g = cfg.global;
+	let sched_secs = {};
+	for (let i = 0; i < length(cfg.schedule_rules || []); i++) {
+		let sr = cfg.schedule_rules[i];
+		if (!sr || !is_on(sr.enabled, true) || sr.scope != 'sections')
+			continue;
+		let sids = as_list(sr.sections);
+		for (let k = 0; k < length(sids); k++)
+			sched_secs[sids[k]] = true;
+	}
 	for (let i = 0; i < length(cfg.sections); i++) {
 		let s = cfg.sections[i];
-		if (!is_on(s.enabled, true))
+		if (!is_on(s.enabled, true) && !sched_secs[s.id])
 			continue;
 		for (let k = 0; k < length(s.rulesets || []); k++) {
 			if (ctx.catalog[s.rulesets[k]])
@@ -702,13 +1360,22 @@ function prepare_rulesets(cfg, ctx, force, target_id, on_progress, offline_boot)
 			let lbl = (u.kind == 'geo_token') ? (u.raw || tag) : (u.id || tag);
 			on_progress('Подготовка списков (' + (i + 1) + '/' + total_tags + '): ' + lbl, i, total_tags);
 		}
+		let skip_remote = (offline_boot == 'skip_remote');
+		let is_offline = (offline_boot == true || skip_remote);
 		let dest = RS_DIR + '/' + tag + '.srs';
 		let have_srs = (file_age(dest) >= 0 && is_real_srs(dest, tag));
 		let fresh = (have_srs && file_age(dest) < RS_CACHE_TTL);
 		if (u.kind == 'catalog') {
 			let item = ctx.catalog[u.id];
-			if (have_srs && !force && (fresh || offline_boot == true)) {
+			if (have_srs && !force && (fresh || is_offline)) {
 				map[tag] = { path: dest, format: 'binary' };
+				continue;
+			}
+			if (skip_remote && !force) {
+				if (file_age(dest) >= 0 && is_srs(dest))
+					map[tag] = { path: dest, format: 'binary' };
+				else
+					map[tag] = ensure_empty_ruleset(ctx, tag, 'skip_remote');
 				continue;
 			}
 			let urls = expand_mirror_urls(item.url, item.mirror_url, g, item.alt_urls);
@@ -742,7 +1409,7 @@ function prepare_rulesets(cfg, ctx, force, target_id, on_progress, offline_boot)
 			let geo_path = resolve_geo_file_path(cfg, u.file);
 			let src = RS_DIR + '/' + tag + '.json';
 			let done = false;
-			if (!force && offline_boot == true && have_srs) {
+			if (!force && is_offline && have_srs) {
 				map[tag] = { path: dest, format: 'binary' };
 				continue;
 			}
@@ -805,8 +1472,15 @@ function prepare_rulesets(cfg, ctx, force, target_id, on_progress, offline_boot)
 		} else if (cr.type == 'remote_srs') {
 			let cr_ttl = (cr.update_interval_h && int(cr.update_interval_h) > 0) ? (int(cr.update_interval_h) * 3600) : RS_CACHE_TTL;
 			let cr_fresh = (have_srs && file_age(dest) < cr_ttl);
-			if (have_srs && !force && (cr_fresh || offline_boot == true)) {
+			if (have_srs && !force && (cr_fresh || is_offline)) {
 				map[tag] = { path: dest, format: 'binary' };
+				continue;
+			}
+			if (skip_remote && !force) {
+				if (file_age(dest) >= 0 && is_srs(dest))
+					map[tag] = { path: dest, format: 'binary' };
+				else
+					map[tag] = ensure_empty_ruleset(ctx, tag, 'skip_remote');
 				continue;
 			}
 			let urls = expand_mirror_urls(cr.url, cr.mirror_url, g, cr.alt_urls);
@@ -848,7 +1522,7 @@ function prepare_rulesets(cfg, ctx, force, target_id, on_progress, offline_boot)
 				let cr_ttl = (cr.update_interval_h && int(cr.update_interval_h) > 0) ? (int(cr.update_interval_h) * 3600) : RS_CACHE_TTL;
 				let have_lp = (file_age(lp) >= 0);
 				let stale = !(have_lp && file_age(lp) < cr_ttl);
-				if ((stale && !(offline_boot == true && (have_lp || have_srs))) || force) {
+				if (!skip_remote && ((stale && !(is_offline && (have_lp || have_srs))) || force)) {
 					let urls = expand_mirror_urls(cr.url, cr.mirror_url, g, cr.alt_urls);
 					let dl_ok = false;
 					for (let k = 0; k < length(urls) && !dl_ok; k++) {
@@ -864,7 +1538,7 @@ function prepare_rulesets(cfg, ctx, force, target_id, on_progress, offline_boot)
 				}
 				list_path = lp;
 			}
-			if (!force && !list_updated && offline_boot == true && have_srs) {
+			if (!force && !list_updated && is_offline && have_srs) {
 				map[tag] = { path: dest, format: 'binary' };
 				continue;
 			}
@@ -916,7 +1590,7 @@ function prepare_rulesets(cfg, ctx, force, target_id, on_progress, offline_boot)
 			let tags_csv = join(',', as_list(cr.geo_tags));
 			let src = RS_DIR + '/' + tag + '.json';
 			let done = false;
-			if (!force && offline_boot == true && have_srs) {
+			if (!force && is_offline && have_srs) {
 				map[tag] = { path: dest, format: 'binary' };
 				continue;
 			}
@@ -1399,10 +2073,11 @@ function expand_clients(list, ctx, W) {
 	for (let i = 0; i < length(l); i++) {
 		let c = l[i];
 		if (is_valid_mac(c)) {
-			let ips = ctx.neigh[lc(c)];
-			if (!ips || !length(ips))
-				push(W, 'client ' + c + ': no IP known (not in ip neigh / DHCP leases)');
-			else {
+			let ips = (ctx && ctx.neigh) ? ctx.neigh[lc(c)] : null;
+			if (!ips || !length(ips)) {
+				if (W)
+					push(W, 'client ' + c + ': no IP known (not in ip neigh / DHCP leases)');
+			} else {
 				for (let k = 0; k < length(ips); k++)
 					push(out, host_cidr(ips[k]));
 			}
@@ -1462,17 +2137,11 @@ function split_domain_matchers(list) {
 	return cond;
 }
 
-function build_route_rules(cfg, ctx, ob, W, E, rs_used) {
-	let g = cfg.global;
-	let rules = [];
-	let dns_proxy_domains = [];
-	let dns_proxy_sets = [];
-	let dns_direct_domains = [];
-	let dns_direct_sets = [];
+function make_ref_resolver(cfg, ob, W) {
 	let direct_act = { kind: 'route', tag: 'direct' };
 	let reject_act = { kind: 'reject' };
 	let sec_by_id = {};
-	for (let i = 0; i < length(cfg.sections); i++)
+	for (let i = 0; i < length(cfg.sections || []); i++)
 		sec_by_id[cfg.sections[i].id] = cfg.sections[i];
 	let resolve_ref = null;
 	resolve_ref = function(ref, ctxname, visited) {
@@ -1483,7 +2152,8 @@ function build_route_rules(cfg, ctx, ob, W, E, rs_used) {
 		if (substr(ref, 0, 6) == 'iface:') {
 			let dev = substr(ref, 6);
 			if (!is_valid_ifname(dev)) {
-				push(W, ctxname + ': invalid interface reference "' + ref + '", using direct');
+				if (W)
+					push(W, ctxname + ': invalid interface reference "' + ref + '", using direct');
 				return direct_act;
 			}
 			if (!ob.tags[ref]) {
@@ -1504,16 +2174,888 @@ function build_route_rules(cfg, ctx, ob, W, E, rs_used) {
 		if (sec_by_id[ref]) {
 			let seen = visited || {};
 			if (seen[ref]) {
-				push(W, ctxname + ': section reference cycle on "' + ref + '", using direct');
+				if (W)
+					push(W, ctxname + ': section reference cycle on "' + ref + '", using direct');
 				return direct_act;
 			}
 			let next_seen = merge(seen, {});
 			next_seen[ref] = true;
 			return resolve_ref(sec_by_id[ref].outbound_ref, ctxname, next_seen);
 		}
-		push(W, ctxname + ': outbound_ref "' + ref + '" not found/disabled, using direct');
+		if (W)
+			push(W, ctxname + ': outbound_ref "' + ref + '" not found/disabled, using direct');
 		return direct_act;
 	};
+	return resolve_ref;
+}
+
+function nft_ports(list) {
+	let r = normalize_ports_spec(list);
+	let parts = [];
+	for (let i = 0; i < length(r.ports); i++)
+		push(parts, '' + r.ports[i]);
+	for (let i = 0; i < length(r.port_ranges); i++)
+		push(parts, replace(r.port_ranges[i], ':', '-'));
+	return parts;
+}
+
+function split_family(list) {
+	let v4 = [], v6 = [];
+	for (let i = 0; i < length(list); i++) {
+		if (index(list[i], ':') >= 0)
+			push(v6, list[i]);
+		else
+			push(v4, list[i]);
+	}
+	return { v4: v4, v6: v6 };
+}
+
+function compute_schedule_plan(cfg, ctx, effective_scope, W) {
+	let is_true_selective = (effective_scope == 'selective_fakeip' || effective_scope == 'selective_realip_nftset');
+	let clock = (ctx && type(ctx.clock) == 'object') ? ctx.clock : get_router_clock();
+	let list = (cfg && type(cfg.schedule_rules) == 'array') ? cfg.schedule_rules : [];
+	let fast_nft_rules = [];
+	let sb_rules = [];
+	let sched_block_raw = [];
+	let no_direct_clients = {};
+	let sb_sig_parts = [];
+	let nft_sig_parts = [];
+	let status_by_id = {};
+	for (let i = 0; i < length(list); i++) {
+		let r = list[i];
+		if (!r || !r.id)
+			continue;
+		let ev = eval_schedule_rule(r, clock);
+		let raw_cl = as_list(r.clients);
+		let scope = (r.scope == 'sections') ? 'sections' : 'all_proxy';
+		let action = (r.action == 'direct') ? 'direct' : 'block';
+		let fast_nft = is_true_selective && scope == 'all_proxy' && length(raw_cl) > 0 && action == 'block';
+		status_by_id[r.id] = {
+			enabled: ev.enabled,
+			in_window: ev.in_window,
+			active: ev.active,
+			state: ev.state,
+			fast_nft: fast_nft
+		};
+		if (!ev.active)
+			continue;
+		let cl = length(raw_cl) ? sort(expand_clients(raw_cl, ctx, W)) : [];
+		if (length(raw_cl) > 0 && length(cl) == 0) {
+			if (W)
+				push(W, 'schedule_rule ' + r.id + ': no client IPs resolved, rule deferred');
+			continue;
+		}
+		if (length(raw_cl) > 0 && (action == 'block' || scope == 'sections')) {
+			for (let k = 0; k < length(cl); k++)
+				no_direct_clients[cl[k]] = true;
+		}
+		if (fast_nft) {
+			push(fast_nft_rules, { rule: r, clients: cl });
+			for (let k = 0; k < length(cl); k++)
+				push(sched_block_raw, cl[k]);
+			push(nft_sig_parts, r.id + '=' + join(',', cl));
+		} else {
+			let sec_part = (scope == 'sections') ? join(',', sort(as_list(r.sections))) : '';
+			push(sb_rules, { rule: r, clients: cl, has_clients: length(raw_cl) > 0 });
+			push(sb_sig_parts, r.id + ':' + scope + ':' + sec_part + ':' + action + '=' + (length(cl) ? join(',', cl) : 'ALL'));
+		}
+	}
+	let sb_sig = join(';', sb_sig_parts);
+	let nft_sig = join(';', nft_sig_parts);
+	let active_sig = sb_sig + '||' + nft_sig;
+	let sched_block = split_family(sort(uniq(sched_block_raw)));
+	return {
+		clock: clock,
+		is_true_selective: is_true_selective,
+		fast_nft_rules: fast_nft_rules,
+		sb_rules: sb_rules,
+		sched_block: sched_block,
+		no_direct_clients: no_direct_clients,
+		sb_sig: sb_sig,
+		nft_sig: nft_sig,
+		active_sig: active_sig,
+		status_by_id: status_by_id
+	};
+}
+
+function analyze_selective_scope(cfg, ctx, ob, fakeip, v6, W) {
+	let g = cfg.global || {};
+	let low = ctx.low_ram == true;
+	let skip_dnsmasq = is_on(g.skip_dnsmasq, false);
+	let raw_scope = (g.intercept_scope == 'all') ? 'all' : 'selective';
+	let cidr_cap = low ? 8192 : 65536;
+	let dom_budget = low ? 2000 : 8000;
+	let resolve_ref = make_ref_resolver(cfg, ob, null);
+	let direct_act = { kind: 'route', tag: 'direct' };
+	let reject_act = { kind: 'reject' };
+
+	let full_clients_raw = [];
+	let exclude_subs_raw = [];
+	let cidr_v4 = [], cidr_v6 = [];
+	let cidr_seen = {};
+	let cidr_total = 0;
+	let cidr_capped = false;
+	let push_cidr = function(c) {
+		if (!is_valid_cidr(c) || cidr_seen[c])
+			return;
+		if (cidr_total >= cidr_cap) {
+			cidr_capped = true;
+			return;
+		}
+		cidr_seen[c] = true;
+		cidr_total++;
+		if (index(c, ':') >= 0)
+			push(cidr_v6, c);
+		else
+			push(cidr_v4, c);
+	};
+	let merge_rs_cidrs = function(tag) {
+		if (cidr_capped)
+			return;
+		let info = rs_info(ctx, tag);
+		let ex = rs_extract_from_path(tag, info.path, info.format, ctx, 'cidrs', cidr_cap);
+		if (ex.capped)
+			cidr_capped = true;
+		for (let i = 0; i < length(ex.v4); i++)
+			push_cidr(ex.v4[i]);
+		for (let i = 0; i < length(ex.v6); i++)
+			push_cidr(ex.v6[i]);
+	};
+
+	// Full-proxy / block clients from client_policies
+	for (let i = 0; i < length(cfg.client_policies || []); i++) {
+		let p = cfg.client_policies[i];
+		if (!p || !p.mode)
+			continue;
+		if (p.mode == 'outbound' || p.mode == 'proxy' || p.mode == 'section' || p.mode == 'block') {
+			let cl = expand_clients([p.target], ctx, null);
+			for (let k = 0; k < length(cl); k++)
+				push(full_clients_raw, cl[k]);
+		}
+	}
+
+	let has_unscoped_catchall = false;
+	let offending_sections = [];
+	let proxy_port_triggers = [];
+	let realip_dom_tokens = [];
+	let realip_dom_token_secs = {};
+	let realip_dom_sets = [];
+	let set_meta = {};
+	let realip_exclude_tokens = [];
+	let custom_rs_names = {};
+	for (let i = 0; i < length(cfg.custom_rulesets || []); i++) {
+		let cr = cfg.custom_rulesets[i];
+		if (cr && cr.id)
+			custom_rs_names[cr.id] = cr.name || cr.id;
+	}
+	let register_dom_set = function(tag, kind, title, sec_name) {
+		if (!tag || KNOWN_IP_RS_TAGS[tag] || substr(tag, 0, 9) == 'gd_geoip_' || substr(tag, 0, 11) == 'gd_rugeoip_')
+			return;
+		push(realip_dom_sets, tag);
+		if (!set_meta[tag]) {
+			set_meta[tag] = { kind: kind, tag: tag, title: title || tag, section_names: [] };
+		}
+		if (sec_name) {
+			let sn = set_meta[tag].section_names;
+			let dup = false;
+			for (let j = 0; j < length(sn); j++) {
+				if (sn[j] == sec_name) { dup = true; break; }
+			}
+			if (!dup)
+				push(sn, sec_name);
+		}
+	};
+
+	// Proxied / reject port_rules
+	let prs = sort(filter(cfg.port_rules || [], function(r) { return is_on(r.enabled, true); }), by_priority);
+	for (let i = 0; i < length(prs); i++) {
+		let r = prs[i];
+		let act = (r.action == 'direct') ? direct_act : ((r.action == 'reject') ? reject_act : resolve_ref(r.outbound_ref, 'port_rule ' + r.id));
+		if (act.kind == 'route' && act.tag == 'direct')
+			continue;
+		let ports = nft_ports(r.ports);
+		if (!length(ports))
+			continue;
+		let proto = (r.proto == 'tcp' || r.proto == 'udp') ? r.proto : '{ tcp, udp }';
+		let pfield = (r.direction == 'src') ? 'sport' : 'dport';
+		push(proxy_port_triggers, {
+			proto: proto,
+			pfield: pfield,
+			ports: ports,
+			clients: split_family(expand_clients(r.clients, ctx, null)),
+			want_clients: length(as_list(r.clients)) > 0,
+			dst_cidrs: split_family(as_list(r.dst_cidrs)),
+			want_dst: length(as_list(r.dst_cidrs)) > 0
+		});
+	}
+
+	// Collect sections targeted by active blocking schedule_rules (even if section is disabled or direct)
+	let sched_block_secs = {};
+	let sched_block_client_scoped = {};
+	let clock_now = (ctx && type(ctx.clock) == 'object') ? ctx.clock : get_router_clock();
+	for (let i = 0; i < length(cfg.schedule_rules || []); i++) {
+		let sr = cfg.schedule_rules[i];
+		if (!sr || sr.scope != 'sections' || sr.action == 'direct')
+			continue;
+		let ev = eval_schedule_rule(sr, clock_now);
+		if (!ev.active)
+			continue;
+		let has_cl = length(as_list(sr.clients)) > 0;
+		let sids = as_list(sr.sections);
+		for (let k = 0; k < length(sids); k++) {
+			sched_block_secs[sids[k]] = true;
+			if (has_cl)
+				sched_block_client_scoped[sids[k]] = true;
+		}
+	}
+
+	// Enabled sections + sections actively blocked by schedule_rules
+	let secs = sort(filter(cfg.sections || [], function(s) { return s && (is_on(s.enabled, true) || sched_block_secs[s.id] == true); }), by_priority);
+	for (let i = 0; i < length(secs); i++) {
+		let s = secs[i];
+		let sec_en = is_on(s.enabled, true);
+		let forced_sched_block = (sched_block_secs[s.id] == true);
+		let target_ref = (s.balancer_ref && s.balancer_ref != '') ? s.balancer_ref : s.outbound_ref;
+		let act = resolve_ref(target_ref, 'section ' + s.id);
+		let is_proxied = sec_en && (act.kind == 'route' && act.tag != 'direct');
+		let is_reject = (sec_en && act.kind == 'reject') || forced_sched_block;
+		let is_direct = sec_en && !forced_sched_block && (act.kind == 'route' && act.tag == 'direct');
+		let ex_sub = sec_en ? as_list(s.exclude_subnets) : [];
+		for (let k = 0; k < length(ex_sub); k++) {
+			if (!cidr_seen[ex_sub[k]])
+				push(exclude_subs_raw, ex_sub[k]);
+		}
+		let ex_dom = sec_en ? normalize_domains_list(as_list(s.exclude_domains)) : [];
+		for (let k = 0; k < length(ex_dom); k++)
+			push(realip_exclude_tokens, ex_dom[k]);
+		let ex_cl = expand_clients(s.exclude_clients, ctx, null);
+		let src_cl = expand_clients(s.source_ips, ctx, null);
+		let full_cl = sec_en ? expand_clients(s.full_route_clients, ctx, null) : [];
+		let src_ports = nft_ports(s.source_ports);
+		let protos = as_list(s.protocols);
+		let has_client_scope = (length(src_cl) > 0 || length(ex_cl) > 0 || sched_block_client_scoped[s.id] == true);
+
+		if (is_proxied || is_reject) {
+			if (length(full_cl)) {
+				for (let k = 0; k < length(full_cl); k++) {
+					let excluded = false;
+					for (let q = 0; q < length(ex_cl); q++) {
+						if (ex_cl[q] == full_cl[k]) {
+							excluded = true;
+							break;
+						}
+					}
+					if (!excluded)
+						push(full_clients_raw, full_cl[k]);
+				}
+			}
+		}
+
+		let has_dest = false;
+		// Catalog rulesets
+		for (let k = 0; k < length(s.rulesets || []); k++) {
+			let item = ctx.catalog[s.rulesets[k]];
+			if (!item)
+				continue;
+			has_dest = true;
+			let tag = rs_tag_catalog(item.id);
+			let a = act;
+			if (item.default_action == 'reject')
+				a = reject_act;
+			else if (item.default_action == 'direct')
+				a = direct_act;
+			let rs_proxied = (a.kind == 'route' && a.tag != 'direct');
+			let rs_reject = (a.kind == 'reject');
+			if (rs_proxied || rs_reject) {
+				if (ruleset_has_ip(tag, ctx))
+					merge_rs_cidrs(tag);
+				if (rs_proxied || (rs_reject && has_client_scope))
+					register_dom_set(tag, 'catalog', item.title || item.id, s.name || s.id);
+			}
+		}
+		// Custom rulesets
+		for (let k = 0; k < length(s.custom_rulesets || []); k++) {
+			has_dest = true;
+			let cid = s.custom_rulesets[k];
+			let tag = rs_tag_custom(cid);
+			if (is_proxied || is_reject) {
+				if (ruleset_has_ip(tag, ctx))
+					merge_rs_cidrs(tag);
+				if (is_proxied || (is_reject && has_client_scope))
+					register_dom_set(tag, 'custom', custom_rs_names[cid] || cid, s.name || s.id);
+			}
+		}
+		// Geo domains
+		for (let k = 0; k < length(s.geo_domains || []); k++) {
+			let gt = parse_geo_token(s.geo_domains[k], 'geosite');
+			if (!gt)
+				continue;
+			has_dest = true;
+			if (is_proxied || (is_reject && has_client_scope))
+				register_dom_set(gt.rs_tag, 'geo', gt.raw || (gt.file + ':' + gt.tag), s.name || s.id);
+		}
+		// Geo IPs
+		for (let k = 0; k < length(s.geo_ips || []); k++) {
+			let gt = parse_geo_token(s.geo_ips[k], 'geoip');
+			if (!gt)
+				continue;
+			has_dest = true;
+			if (is_proxied || is_reject)
+				merge_rs_cidrs(gt.rs_tag);
+		}
+		// Inline domains
+		let dom = normalize_domains_list(as_list(s.domains));
+		if (length(dom)) {
+			has_dest = true;
+			if (is_proxied || (is_reject && has_client_scope)) {
+				for (let k = 0; k < length(dom); k++) {
+					push(realip_dom_tokens, dom[k]);
+					if (!realip_dom_token_secs[dom[k]])
+						realip_dom_token_secs[dom[k]] = s.name || s.id;
+				}
+			} else if (is_direct) {
+				for (let k = 0; k < length(dom); k++)
+					push(realip_exclude_tokens, dom[k]);
+			}
+		}
+		// Inline subnets
+		let sub = as_list(s.subnets);
+		if (length(sub)) {
+			has_dest = true;
+			if (is_proxied || is_reject) {
+				for (let k = 0; k < length(sub); k++)
+					push_cidr(sub[k]);
+			}
+		}
+		// Section ports
+		let sp_nft = nft_ports(s.ports);
+		if (length(sp_nft)) {
+			has_dest = true;
+			if (is_proxied || is_reject) {
+				let proto_val = (s.network == 'tcp' || s.network == 'udp') ? s.network : ((s.port_proto == 'tcp' || s.port_proto == 'udp') ? s.port_proto : '{ tcp, udp }');
+				push(proxy_port_triggers, {
+					proto: proto_val,
+					pfield: 'dport',
+					ports: sp_nft,
+					clients: split_family(src_cl),
+					want_clients: length(as_list(s.source_ips)) > 0,
+					dst_cidrs: { v4: [], v6: [] },
+					want_dst: false
+				});
+			}
+		}
+		// Catch-all section (no destination matchers)
+		let has_catch_scope = (length(src_cl) > 0 || length(src_ports) > 0 || s.network == 'tcp' || s.network == 'udp' || s.network == 'tcp,udp' || length(protos) > 0);
+		if (!has_dest && has_catch_scope && (is_proxied || is_reject)) {
+			if (length(src_cl) > 0) {
+				for (let k = 0; k < length(src_cl); k++)
+					push(full_clients_raw, src_cl[k]);
+			} else if (length(src_ports) > 0 && length(protos) == 0) {
+				let proto_val = (s.network == 'tcp' || s.network == 'udp') ? s.network : '{ tcp, udp }';
+				push(proxy_port_triggers, {
+					proto: proto_val,
+					pfield: 'sport',
+					ports: src_ports,
+					clients: { v4: [], v6: [] },
+					want_clients: false,
+					dst_cidrs: { v4: [], v6: [] },
+					want_dst: false
+				});
+			} else {
+				has_unscoped_catchall = true;
+				let why_ca = length(protos) > 0
+					? ('протоколы ' + join(', ', protos) + ' без фильтра доменов/подсетей/клиентов')
+					: ('сетевой фильтр (' + (s.network || 'any') + ') без доменов/подсетей/клиентов');
+				push(offending_sections, { id: s.id, name: s.name || s.id, reason: why_ca });
+			}
+		}
+	}
+
+	if (cidr_capped && W)
+		push(W, 'selective_fastpath: @proxy_cidrs достигло лимита ' + cidr_cap + ' записей — часть подсетей обрезана');
+
+	let full_proxy_clients = split_family(sort(uniq(full_clients_raw)));
+	let proxy_cidrs = { v4: cidr_v4, v6: cidr_v6 };
+	let exclude_subnets = split_family(sort(uniq(exclude_subs_raw)));
+	let bypass_ru = null;
+	let nftset_domains = [];
+	let nftset_exclude_domains = [];
+	let effective_scope = 'all';
+	let diag_full = (ctx && ctx.diag_full == true);
+	let reason_code = '';
+	let reason_title = '';
+	let reason_detail = '';
+	let domains_counted = 0;
+	let offending_sources = [];
+	let per_source = [];
+	let ru_bypass_diag = {
+		attempted: false,
+		active: false,
+		exclude_ru_default: is_on(g.exclude_ru_default, true),
+		low_ram: low,
+		cidrs_v4: 0,
+		source: '',
+		skip_reason: '',
+		skip_detail: ''
+	};
+
+	if (raw_scope == 'all') {
+		effective_scope = 'all';
+		reason_code = 'explicit_all';
+		reason_title = 'Выбран полный перехват (Full TPROXY)';
+		reason_detail = 'В настройках указан режим intercept_scope=all: весь трафик проходит через sing-box с полным TLS SNI sniff.';
+	} else if (fakeip) {
+		if (has_unscoped_catchall) {
+			effective_scope = 'all_fallback';
+			reason_code = 'unscoped_catchall';
+			let snames = map(offending_sections, function(x) { return x.name; });
+			reason_title = 'Обнаружена глобальная catch-all секция';
+			reason_detail = 'Секции без фильтра назначения/клиентов требуют полного перехвата: ' + join(', ', snames);
+			if (W)
+				push(W, 'selective_fastpath: обнаружена глобальная catch-all секция без фильтров назначения/клиентов (' + join(', ', snames) + ') — переключение в all_fallback');
+		} else {
+			effective_scope = 'selective_fakeip';
+			reason_code = 'ok_fakeip';
+			reason_title = 'Активен Selective Fast Path (FakeIP)';
+			reason_detail = 'Проксируемые домены получают FakeIP-адреса и уходят в sing-box, а прямой трафик идёт напрямую через ядро.';
+		}
+	} else {
+		// selective + realip
+		let reason = '';
+		if (skip_dnsmasq) {
+			reason_code = 'skip_dnsmasq';
+			reason_title = 'Отключена интеграция с dnsmasq (skip_dnsmasq=1)';
+			reason = 'включена опция skip_dnsmasq=1 (truba-proxy не записывает nftset в dnsmasq)';
+			reason_detail = 'В режиме Real-IP для Selective Fast Path требуется запись правил nftset в dnsmasq. Сейчас активна опция «Не менять настройки DNS роутера».';
+		} else if (!ctx.has_dnsmasq_nftset) {
+			reason_code = 'no_dnsmasq_nftset';
+			reason_title = 'dnsmasq собран без поддержки nftset';
+			reason = 'dnsmasq не поддерживает nftset (установите dnsmasq-full)';
+			reason_detail = 'Установленный dnsmasq не содержит флаг nftset в compile-time options. Для Selective Real-IP нужен пакет dnsmasq-full.';
+		} else if (has_unscoped_catchall) {
+			let snames = map(offending_sections, function(x) { return x.name; });
+			reason_code = 'unscoped_catchall';
+			reason_title = 'Обнаружена глобальная catch-all секция';
+			reason = 'глобальная catch-all секция без фильтров назначения/клиентов (' + join(', ', snames) + ')';
+			reason_detail = 'Секции без фильтра доменов/подсетей/клиентов (' + join(', ', snames) + ') не позволяют выделить узкий набор IP для выборочного перехвата.';
+		}
+
+		let fp_doms = normalize_domains_list(as_list(g.dns_force_proxy_domains));
+		for (let i = 0; i < length(fp_doms); i++) {
+			push(realip_dom_tokens, fp_doms[i]);
+			if (!realip_dom_token_secs[fp_doms[i]])
+				realip_dom_token_secs[fp_doms[i]] = 'DNS: принудительно через прокси';
+		}
+
+		let dom_seen = {};
+		let dom_list = [];
+		let dom_unsupported = false;
+		let dom_over_budget = false;
+		let dom_failed = false;
+		let dom_missing = false;
+
+		if (reason == '' || diag_full) {
+			let inline_cnt = 0;
+			let inline_kw_sample = '';
+			let inline_kw_sec = '';
+			let inline_over = false;
+			for (let i = 0; i < length(realip_dom_tokens); i++) {
+				let tok = realip_dom_tokens[i];
+				if (substr(tok, 0, 8) == 'keyword:') {
+					dom_unsupported = true;
+					if (inline_kw_sample == '') {
+						inline_kw_sample = tok;
+						inline_kw_sec = realip_dom_token_secs[tok] || 'Встроенные домены';
+					}
+					if (!diag_full)
+						break;
+					continue;
+				}
+				let cd = clean_nftset_domain(tok);
+				if (cd && !dom_seen[cd]) {
+					dom_seen[cd] = true;
+					inline_cnt++;
+					push(dom_list, cd);
+					if (length(dom_list) > dom_budget) {
+						dom_over_budget = true;
+						inline_over = true;
+						if (!diag_full)
+							break;
+					}
+				}
+			}
+			if (inline_cnt > 0 || inline_kw_sample != '') {
+				let in_entry = {
+					kind: 'inline',
+					tag: 'inline_domains',
+					title: 'Встроенные домены секций / DNS',
+					section_names: inline_kw_sec != '' ? [inline_kw_sec] : [],
+					domains: inline_cnt,
+					over_cap: inline_over,
+					has_unsupported: inline_kw_sample != '',
+					unsupported_field: inline_kw_sample != '' ? 'domain_keyword' : '',
+					unsupported_sample: inline_kw_sample,
+					failed: false,
+					missing: false,
+					error: ''
+				};
+				push(per_source, in_entry);
+				if (inline_kw_sample != '') {
+					push(offending_sources, {
+						tag: 'inline_domains',
+						title: in_entry.title,
+						section_names: in_entry.section_names,
+						issue: 'unsupported_matcher',
+						domains: inline_cnt,
+						detail: 'domain_keyword: ' + inline_kw_sample
+					});
+				} else if (inline_over) {
+					push(offending_sources, {
+						tag: 'inline_domains',
+						title: in_entry.title,
+						section_names: in_entry.section_names,
+						issue: 'over_cap',
+						domains: inline_cnt,
+						detail: 'Встроенные домены превысили лимит ' + dom_budget
+					});
+				}
+			}
+			let uniq_sets = uniq(realip_dom_sets);
+			for (let i = 0; i < length(uniq_sets); i++) {
+				if (!diag_full && (dom_unsupported || dom_over_budget || dom_failed || dom_missing))
+					break;
+				if (diag_full && length(per_source) >= 40)
+					break;
+				let tag = uniq_sets[i];
+				let meta = set_meta[tag] || { kind: 'catalog', tag: tag, title: tag, section_names: [] };
+				let info = rs_info(ctx, tag);
+				let ex = rs_extract_from_path(tag, info.path, info.format, ctx, 'domains', dom_budget + 1);
+				let src_over = (ex.over_cap == true);
+				let added_from_src = 0;
+				if (!ex.failed && !ex.missing && !ex.has_unsupported && !ex.over_cap) {
+					for (let k = 0; k < length(ex.domains); k++) {
+						let cd = ex.domains[k];
+						if (!dom_seen[cd]) {
+							dom_seen[cd] = true;
+							added_from_src++;
+							push(dom_list, cd);
+							if (length(dom_list) > dom_budget) {
+								dom_over_budget = true;
+								src_over = true;
+								if (!diag_full)
+									break;
+							}
+						}
+					}
+				}
+				if (ex.failed) dom_failed = true;
+				else if (ex.missing) dom_missing = true;
+				else if (ex.has_unsupported) dom_unsupported = true;
+				else if (ex.over_cap) dom_over_budget = true;
+
+				let src_count = (ex.count != null && ex.count > 0) ? int(ex.count) : length(ex.domains || []);
+				push(per_source, {
+					kind: meta.kind,
+					tag: tag,
+					title: meta.title,
+					section_names: meta.section_names,
+					domains: src_count,
+					added_unique: added_from_src,
+					over_cap: src_over,
+					has_unsupported: ex.has_unsupported == true,
+					unsupported_field: ex.unsupported_field || '',
+					unsupported_sample: ex.unsupported_sample || '',
+					failed: ex.failed == true,
+					missing: ex.missing == true,
+					error: ex.error || ''
+				});
+				if (ex.failed) {
+					push(offending_sources, {
+						tag: tag,
+						title: meta.title,
+						section_names: meta.section_names,
+						issue: 'decompile_failed',
+						domains: src_count,
+						detail: ex.error || 'Не удалось распаковать .srs через sing-box rule-set decompile'
+					});
+				} else if (ex.missing) {
+					push(offending_sources, {
+						tag: tag,
+						title: meta.title,
+						section_names: meta.section_names,
+						issue: 'missing',
+						domains: 0,
+						detail: 'Файл набора правил не найден на диске (' + info.path + ')'
+					});
+				} else if (ex.has_unsupported) {
+					let fld = ex.unsupported_field || 'domain_keyword/domain_regex';
+					let smp = ex.unsupported_sample ? (' («' + ex.unsupported_sample + '»)') : '';
+					push(offending_sources, {
+						tag: tag,
+						title: meta.title,
+						section_names: meta.section_names,
+						issue: 'unsupported_matcher',
+						domains: src_count,
+						detail: 'Содержит ' + fld + smp + ', не поддерживается dnsmasq nftset'
+					});
+				} else if (src_over) {
+					push(offending_sources, {
+						tag: tag,
+						title: meta.title,
+						section_names: meta.section_names,
+						issue: 'over_cap',
+						domains: src_count,
+						detail: ex.over_cap
+							? ('Более ' + dom_budget + ' доменов в одном наборе')
+							: ('Суммарно превышен лимит ' + dom_budget + ' доменов (добавил +' + added_from_src + ')')
+					});
+				}
+			}
+			domains_counted = length(dom_list);
+			if (reason == '') {
+				if (dom_failed) {
+					reason_code = 'ruleset_decompile_failed';
+					reason_title = 'Ошибка распаковки .srs набора правил';
+					let first_f = offending_sources[0];
+					reason = 'не удалось извлечь домены из ' + (first_f ? first_f.title : '.srs') + (first_f && first_f.detail ? (' (' + first_f.detail + ')') : '');
+					reason_detail = 'Не удалось прочитать домены из бинарного rule-set через sing-box rule-set decompile: ' + reason + '.';
+				} else if (dom_missing) {
+					reason_code = 'ruleset_missing';
+					reason_title = 'Отсутствует локальный файл списка правил (.srs)';
+					let first_m = offending_sources[0];
+					reason = 'не загружен файл набора правил ' + (first_m ? first_m.title : '');
+					reason_detail = 'Один или несколько активных наборов правил ещё не загружены в /tmp/truba_proxy/rulesets: ' + (first_m ? first_m.title : '') + '.';
+				} else if (dom_unsupported) {
+					reason_code = 'unsupported_matchers';
+					reason_title = 'Найдены правила domain_keyword / domain_regex';
+					let names_u = [];
+					for (let j = 0; j < length(offending_sources); j++) {
+						if (offending_sources[j].issue == 'unsupported_matcher')
+							push(names_u, offending_sources[j].title + ' (' + offending_sources[j].detail + ')');
+					}
+					reason = 'обнаружены правила domain_keyword/domain_regex, несовместимые с dnsmasq nftset';
+					reason_detail = 'dnsmasq nftset работает только с точными доменами и суффиксами, но найдены regex/keyword-правила: ' + join('; ', names_u) + '.';
+				} else if (dom_over_budget) {
+					reason_code = 'domain_budget_exceeded';
+					reason_title = 'Превышен лимит доменов для dnsmasq nftset (>' + dom_budget + ')';
+					let names_o = [];
+					for (let j = 0; j < length(offending_sources); j++) {
+						if (offending_sources[j].issue == 'over_cap')
+							push(names_o, offending_sources[j].title);
+					}
+					reason = 'превышен лимит доменов для dnsmasq nftset (>' + dom_budget + ')';
+					reason_detail = 'Суммарно в активных прокси-секциях больше ' + dom_budget + ' доменов' + (low ? ' (лимит в режиме Low-RAM)' : '') + '. Превышение вызвали: ' + (length(names_o) ? join(', ', names_o) : 'совокупность списков') + '.';
+				}
+			}
+		}
+
+		if (reason == '') {
+			effective_scope = 'selective_realip_nftset';
+			reason_code = 'ok_realip_nftset';
+			reason_title = 'Активен Selective Fast Path (Real-IP + dnsmasq nftset)';
+			// Collect explicit direct/excluded domains for empty nftset=/excluded/ overrides
+			let dd_all = concat(normalize_domains_list(as_list(g.direct_domains)), normalize_domains_list(as_list(g.dns_force_direct_domains)));
+			for (let i = 0; i < length(dd_all); i++)
+				push(realip_exclude_tokens, dd_all[i]);
+			let ex_seen = {};
+			let fp_clean = {};
+			for (let i = 0; i < length(fp_doms); i++) {
+				let cd = clean_nftset_domain(fp_doms[i]);
+				if (cd)
+					fp_clean[cd] = true;
+			}
+			for (let i = 0; i < length(realip_exclude_tokens); i++) {
+				let cd = clean_nftset_domain(realip_exclude_tokens[i]);
+				if (cd && !ex_seen[cd] && !fp_clean[cd]) {
+					ex_seen[cd] = true;
+					push(nftset_exclude_domains, cd);
+				}
+			}
+			nftset_exclude_domains = sort(nftset_exclude_domains);
+			let filtered_doms = [];
+			for (let i = 0; i < length(dom_list); i++) {
+				if (!ex_seen[dom_list[i]])
+					push(filtered_doms, dom_list[i]);
+			}
+			nftset_domains = sort(filtered_doms);
+			reason_detail = 'dnsmasq-full динамически добавляет IP для ' + length(nftset_domains) + ' проксируемых доменов (лимит ' + dom_budget + ') в @proxy_dyn4/6, прямой трафик идёт через ядро.';
+		} else {
+			if (!is_on(g.exclude_ru_default, true)) {
+				ru_bypass_diag.skip_reason = 'exclude_ru_disabled';
+				ru_bypass_diag.skip_detail = 'Опция «Исключать RU-домены по умолчанию» выключена в настройках.';
+			} else if (low) {
+				ru_bypass_diag.skip_reason = 'low_ram_mode';
+				ru_bypass_diag.skip_detail = 'Включён режим Low-RAM: загрузка крупного RU GeoIP-сета в nftables отключена для экономии ОЗУ.';
+			} else {
+				ru_bypass_diag.attempted = true;
+				bypass_ru = extract_ru_geoip_cidrs(cfg, ctx);
+				if (bypass_ru && length(bypass_ru.v4) > 0) {
+					ru_bypass_diag.active = true;
+					ru_bypass_diag.cidrs_v4 = length(bypass_ru.v4);
+					ru_bypass_diag.source = bypass_ru.source || '';
+					ru_bypass_diag.skip_reason = 'ok';
+					ru_bypass_diag.skip_detail = 'Загружено ' + length(bypass_ru.v4) + ' RU IPv4-префиксов из ' + (bypass_ru.source || 'GeoIP') + '.';
+				} else {
+					ru_bypass_diag.skip_reason = 'no_ru_geoip_asset';
+					ru_bypass_diag.skip_detail = 'Не найден локальный файл RU GeoIP (geoip_RU.dat, geoip.dat или rf_geoip_ru_whitelist.srs) для обхода RU-подсетей на уровне ядра.';
+				}
+			}
+			if (bypass_ru && length(bypass_ru.v4) > 0) {
+				effective_scope = 'selective_realip_ru_bypass';
+				if (W)
+					push(W, 'selective_fastpath (realip): ' + reason + ' — включён режим RU GeoIP bypass; для полного выборочного ускорения рекомендуется dns_mode=fakeip или dnsmasq-full');
+			} else {
+				effective_scope = 'all_fallback';
+				if (W)
+					push(W, 'selective_fastpath (realip): ' + reason + ' — переключение в all_fallback; рекомендуется переключить dns_mode=fakeip');
+			}
+		}
+	}
+
+	let is_true_selective = (effective_scope == 'selective_fakeip' || effective_scope == 'selective_realip_nftset');
+	let scope_diag = {
+		requested_scope: raw_scope,
+		effective_scope: effective_scope,
+		dns_mode: fakeip ? 'fakeip' : 'realip',
+		is_true_selective: is_true_selective,
+		reason_code: reason_code,
+		reason_title: reason_title,
+		reason_detail: reason_detail,
+		domain_budget: dom_budget,
+		domains_counted: domains_counted,
+		nftset_domains_count: length(nftset_domains),
+		proxy_cidrs_v4: length(proxy_cidrs.v4),
+		proxy_cidrs_v6: length(proxy_cidrs.v6),
+		cidr_cap: cidr_cap,
+		cidr_capped: cidr_capped,
+		full_proxy_clients_count: length(full_proxy_clients.v4) + length(full_proxy_clients.v6),
+		proxy_port_triggers_count: length(proxy_port_triggers),
+		offending_sections: offending_sections,
+		offending_sources: offending_sources,
+		per_source: per_source,
+		ru_bypass: ru_bypass_diag
+	};
+	return {
+		raw_scope: raw_scope,
+		effective_scope: effective_scope,
+		is_true_selective: is_true_selective,
+		scope_diag: scope_diag,
+		full_proxy_clients: full_proxy_clients,
+		proxy_cidrs: proxy_cidrs,
+		exclude_subnets: exclude_subnets,
+		bypass_ru: bypass_ru,
+		proxy_port_triggers: proxy_port_triggers,
+		nftset_domains: nftset_domains,
+		nftset_exclude_domains: nftset_exclude_domains
+	};
+}
+
+function populate_local_rs_map(cfg, ctx) {
+	let g = (cfg && cfg.global) ? cfg.global : {};
+	let persist_rs = resolve_persist_rs_dir(g);
+	let persist_geo = resolve_persist_geo_dir(g);
+	let custom_by_id = {};
+	for (let i = 0; i < length(cfg.custom_rulesets || []); i++) {
+		let cr = cfg.custom_rulesets[i];
+		if (cr && cr.id) custom_by_id[cr.id] = cr;
+	}
+	let map = {};
+	let probe_tag = function(tag, custom_id) {
+		if (!tag || map[tag])
+			return;
+		let candidates = [
+			{ path: RS_DIR + '/' + tag + '.srs', format: 'binary' },
+			{ path: RS_DIR + '/' + tag + '.json', format: 'source' }
+		];
+		if (persist_rs && persist_rs != RS_DIR) {
+			push(candidates, { path: persist_rs + '/' + tag + '.srs', format: 'binary' });
+			push(candidates, { path: persist_rs + '/' + tag + '.json', format: 'source' });
+		}
+		let cr = custom_id ? custom_by_id[custom_id] : null;
+		if (cr && cr.type == 'local_srs' && cr.local_path && cr.local_path != '') {
+			let lp = cr.local_path;
+			push(candidates, { path: lp, format: local_format(lp, cr.format) });
+			if (persist_geo && substr(lp, 0, length(RAM_GEO_DIR) + 1) == (RAM_GEO_DIR + '/')) {
+				let alt = persist_geo + '/' + substr(lp, length(RAM_GEO_DIR) + 1);
+				push(candidates, { path: alt, format: local_format(alt, cr.format) });
+			}
+		}
+		for (let i = 0; i < length(candidates); i++) {
+			let c = candidates[i];
+			if (fs.access(c.path, 'r')) {
+				if (c.format == 'source' || is_srs(c.path)) {
+					map[tag] = c;
+					return;
+				}
+			}
+		}
+	};
+	let secs = (cfg && cfg.sections) ? cfg.sections : [];
+	for (let i = 0; i < length(secs); i++) {
+		let s = secs[i];
+		if (!s) continue;
+		for (let k = 0; k < length(s.rulesets || []); k++)
+			probe_tag(rs_tag_catalog(s.rulesets[k]), null);
+		for (let k = 0; k < length(s.custom_rulesets || []); k++)
+			probe_tag(rs_tag_custom(s.custom_rulesets[k]), s.custom_rulesets[k]);
+		for (let k = 0; k < length(s.geo_domains || []); k++) {
+			let gt = parse_geo_token(s.geo_domains[k], 'geosite');
+			if (gt) probe_tag(gt.rs_tag, null);
+		}
+		for (let k = 0; k < length(s.geo_ips || []); k++) {
+			let gt = parse_geo_token(s.geo_ips[k], 'geoip');
+			if (gt) probe_tag(gt.rs_tag, null);
+		}
+	}
+	ctx.rs = map;
+	return map;
+}
+
+function diagnose_scope(cfg, ctx) {
+	let g = (cfg && cfg.global) ? cfg.global : {};
+	let W = [];
+	let E = [];
+	ctx.diag_full = true;
+	populate_local_rs_map(cfg, ctx);
+	let ob = build_outbounds(cfg, ctx, W, E);
+	let ipv6 = g.ipv6_mode || 'prefer_v4';
+	let v6_effective = (ipv6 != 'disable') && (ctx.ipv6_available != false);
+	let fakeip = (g.dns_mode || 'fakeip') == 'fakeip';
+	let mode = g.intercept_mode || 'tproxy';
+	if (ctx.low_ram && mode != 'tproxy')
+		mode = 'tproxy';
+	let sel = analyze_selective_scope(cfg, ctx, ob, fakeip, v6_effective, W);
+	return {
+		sel: sel,
+		scope_diag: sel.scope_diag,
+		fakeip: fakeip,
+		v6_effective: v6_effective,
+		mode: mode,
+		low_ram: ctx.low_ram == true,
+		warnings: W,
+		errors: E
+	};
+}
+
+function build_route_rules(cfg, ctx, ob, W, E, rs_used, sched_plan) {
+	let g = cfg.global;
+	let rules = [];
+	let dns_proxy_domains = [];
+	let dns_proxy_sets = [];
+	let dns_direct_domains = [];
+	let dns_direct_sets = [];
+	let dns_reject_domains = [];
+	let dns_reject_sets = [];
+	let dns_sched_reject_domains = [];
+	let dns_sched_reject_sets = [];
+	let direct_act = { kind: 'route', tag: 'direct' };
+	let reject_act = { kind: 'reject' };
+	let sec_by_id = {};
+	for (let i = 0; i < length(cfg.sections); i++)
+		sec_by_id[cfg.sections[i].id] = cfg.sections[i];
+	let resolve_ref = make_ref_resolver(cfg, ob, W);
+	let resolve_ref_quiet = make_ref_resolver(cfg, ob, null);
+
 	// 0. protocol sniffing + DNS hijack
 	push(rules, { action: 'sniff' });
 	push(rules, { protocol: 'dns', action: 'hijack-dns' });
@@ -1525,6 +3067,217 @@ function build_route_rules(cfg, ctx, ob, W, E, rs_used) {
 		push(rules, { ip_cidr: router_cidrs, port: MGMT_PORTS, action: 'route', outbound: 'direct' });
 	push(rules, { ip_is_private: true, action: 'route', outbound: 'direct' });
 	push(rules, { ip_cidr: ['224.0.0.0/4', '169.254.0.0/16', 'ff00::/8', 'fe80::/10'], action: 'route', outbound: 'direct' });
+
+	// 1b. active proxy access schedule rules (sing-box enforced, BEFORE client_policies & sections)
+	let sb_scheds = (sched_plan && type(sched_plan.sb_rules) == 'array') ? sched_plan.sb_rules : [];
+	if (length(sb_scheds) > 0) {
+		let emit_sec_sched = function(s, cl_cond, sr_act, for_dns_reject, is_all_proxy, for_dns_proxy) {
+			let rsets = [];
+			let dns_rsets = [];
+			for (let k = 0; k < length(s.rulesets || []); k++) {
+				let item = ctx.catalog[s.rulesets[k]];
+				if (!item)
+					continue;
+				if (item.default_action == 'direct')
+					continue;
+				if (is_all_proxy && item.default_action == 'reject')
+					continue;
+				let tag = rs_tag_catalog(item.id);
+				rs_used[tag] = true;
+				push(rsets, tag);
+				push(dns_rsets, tag);
+			}
+			for (let k = 0; k < length(s.custom_rulesets || []); k++) {
+				let tag = rs_tag_custom(s.custom_rulesets[k]);
+				rs_used[tag] = true;
+				push(rsets, tag);
+				push(dns_rsets, tag);
+			}
+			for (let k = 0; k < length(s.geo_domains || []); k++) {
+				let gt = parse_geo_token(s.geo_domains[k], 'geosite');
+				if (!gt)
+					continue;
+				rs_used[gt.rs_tag] = true;
+				push(rsets, gt.rs_tag);
+				push(dns_rsets, gt.rs_tag);
+			}
+			for (let k = 0; k < length(s.geo_ips || []); k++) {
+				let gt = parse_geo_token(s.geo_ips[k], 'geoip');
+				if (!gt)
+					continue;
+				rs_used[gt.rs_tag] = true;
+				push(rsets, gt.rs_tag);
+			}
+			let emitted = false;
+			if (length(rsets)) {
+				push(rules, with_action(merge(cl_cond, { rule_set: uniq(rsets) }), sr_act));
+				emitted = true;
+				if (for_dns_reject) {
+					for (let k = 0; k < length(dns_rsets); k++)
+						push(dns_sched_reject_sets, dns_rsets[k]);
+				} else if (for_dns_proxy) {
+					for (let k = 0; k < length(dns_rsets); k++)
+						push(sets_proxy, dns_rsets[k]);
+				}
+			}
+			let dom = normalize_domains_list(as_list(s.domains));
+			if (length(dom)) {
+				let dm = split_domain_matchers(dom);
+				if (length(keys(dm))) {
+					push(rules, with_action(merge(cl_cond, dm), sr_act));
+					emitted = true;
+				}
+				if (for_dns_reject) {
+					for (let k = 0; k < length(dom); k++)
+						push(dns_sched_reject_domains, dom[k]);
+				} else if (for_dns_proxy) {
+					for (let k = 0; k < length(dom); k++)
+						push(dns_proxy_domains, dom[k]);
+				}
+			}
+			let sub = as_list(s.subnets);
+			if (length(sub)) {
+				push(rules, with_action(merge(cl_cond, { ip_cidr: sub }), sr_act));
+				emitted = true;
+			}
+			let sp = port_fields(s.ports);
+			if (length(keys(sp))) {
+				if (s.port_proto == 'tcp' || s.port_proto == 'udp')
+					sp.network = s.port_proto;
+				else if (s.network == 'tcp' || s.network == 'udp')
+					sp.network = s.network;
+				push(rules, with_action(merge(cl_cond, sp), sr_act));
+				emitted = true;
+			}
+			if (!emitted) {
+				// Scoped or catch-all section without dest matchers
+				let sc = merge(cl_cond, {});
+				let sec_src = expand_clients(s.source_ips, ctx, null);
+				if (!length(keys(cl_cond)) && length(sec_src))
+					sc.source_ip_cidr = sec_src;
+				let src_pf = port_fields(s.source_ports);
+				if (src_pf.port) sc.source_port = src_pf.port;
+				if (src_pf.port_range) sc.source_port_range = src_pf.port_range;
+				if (s.network == 'tcp' || s.network == 'udp')
+					sc.network = s.network;
+				else if (s.network == 'tcp,udp')
+					sc.network = ['tcp', 'udp'];
+				let protos = as_list(s.protocols);
+				if (length(protos))
+					sc.protocol = protos;
+				if (length(keys(sc)))
+					push(rules, with_action(sc, sr_act));
+			}
+		};
+		// Pre-collect full-proxy policy clients (client_policies + section.full_route_clients) for all_proxy schedules
+		let full_proxy_policy_clients = [];
+		for (let i = 0; i < length(cfg.client_policies || []); i++) {
+			let p = cfg.client_policies[i];
+			if (p && (p.mode == 'outbound' || p.mode == 'proxy' || p.mode == 'section')) {
+				let cl = expand_clients([p.target], ctx, null);
+				for (let k = 0; k < length(cl); k++)
+					push(full_proxy_policy_clients, cl[k]);
+			}
+		}
+		for (let i = 0; i < length(cfg.sections || []); i++) {
+			let s = cfg.sections[i];
+			if (!s || !is_on(s.enabled, true))
+				continue;
+			let tref = (s.balancer_ref && s.balancer_ref != '') ? s.balancer_ref : s.outbound_ref;
+			let sact = resolve_ref_quiet(tref, 'section ' + s.id);
+			if (sact.kind == 'route' && sact.tag != 'direct') {
+				let fcl = expand_clients(s.full_route_clients, ctx, null);
+				for (let k = 0; k < length(fcl); k++)
+					push(full_proxy_policy_clients, fcl[k]);
+			}
+		}
+		full_proxy_policy_clients = uniq(full_proxy_policy_clients);
+
+		for (let si = 0; si < length(sb_scheds); si++) {
+			let item = sb_scheds[si];
+			let sr = item.rule;
+			let sr_act = (sr.action == 'direct') ? direct_act : reject_act;
+			let cl_cond = item.has_clients ? { source_ip_cidr: item.clients } : {};
+			let for_dns_reject = (sr.action != 'direct' && !item.has_clients);
+			let for_dns_proxy = (sr.action != 'direct' && item.has_clients);
+			if (sr.scope == 'sections') {
+				let sids = as_list(sr.sections);
+				for (let k = 0; k < length(sids); k++) {
+					let sec = sec_by_id[sids[k]];
+					if (!sec) {
+						push(W, 'schedule_rule ' + sr.id + ': section "' + sids[k] + '" not found');
+						continue;
+					}
+					emit_sec_sched(sec, cl_cond, sr_act, for_dns_reject, false, for_dns_proxy);
+				}
+			} else {
+				// scope == 'all_proxy': match all enabled proxied sections + force_proxy domains + proxied port_rules + full-proxy client policies
+				for (let k = 0; k < length(cfg.sections || []); k++) {
+					let s = cfg.sections[k];
+					if (!s || !is_on(s.enabled, true))
+						continue;
+					let tref = (s.balancer_ref && s.balancer_ref != '') ? s.balancer_ref : s.outbound_ref;
+					let sact = resolve_ref_quiet(tref, 'section ' + s.id);
+					if (sact.kind == 'route' && sact.tag != 'direct')
+						emit_sec_sched(s, cl_cond, sr_act, for_dns_reject, true, false);
+				}
+				let fp_doms = normalize_domains_list(as_list(g.dns_force_proxy_domains));
+				if (length(fp_doms)) {
+					let fpm = split_domain_matchers(fp_doms);
+					if (length(keys(fpm)))
+						push(rules, with_action(merge(cl_cond, fpm), sr_act));
+					if (for_dns_reject) {
+						for (let k = 0; k < length(fp_doms); k++)
+							push(dns_sched_reject_domains, fp_doms[k]);
+					}
+				}
+				let p_rules = filter(cfg.port_rules || [], function(r) { return is_on(r.enabled, true); });
+				for (let k = 0; k < length(p_rules); k++) {
+					let pr = p_rules[k];
+					let pact = (pr.action == 'direct') ? direct_act : ((pr.action == 'reject') ? reject_act : resolve_ref_quiet(pr.outbound_ref, 'port_rule ' + pr.id));
+					if (!(pact.kind == 'route' && pact.tag != 'direct'))
+						continue;
+					let pf = port_fields(pr.ports);
+					let pc = merge(cl_cond, {});
+					if (pr.direction == 'src') {
+						if (pf.port) pc.source_port = pf.port;
+						if (pf.port_range) pc.source_port_range = pf.port_range;
+					} else {
+						if (pf.port) pc.port = pf.port;
+						if (pf.port_range) pc.port_range = pf.port_range;
+					}
+					if (!pf.port && !pf.port_range)
+						continue;
+					if (pr.proto == 'tcp' || pr.proto == 'udp')
+						pc.network = pr.proto;
+					let dc = as_list(pr.dst_cidrs);
+					if (length(dc))
+						pc.ip_cidr = dc;
+					push(rules, with_action(pc, sr_act));
+				}
+				if (length(full_proxy_policy_clients)) {
+					if (!item.has_clients) {
+						push(rules, with_action({ source_ip_cidr: full_proxy_policy_clients }, sr_act));
+					} else {
+						let matched_fp = [];
+						for (let k = 0; k < length(item.clients); k++) {
+							let c = item.clients[k];
+							for (let q = 0; q < length(full_proxy_policy_clients); q++) {
+								let fp = full_proxy_policy_clients[q];
+								if (cidr_contains_cidr(fp, c)) {
+									push(matched_fp, c);
+								} else if (cidr_contains_cidr(c, fp)) {
+									push(matched_fp, fp);
+								}
+							}
+						}
+						if (length(matched_fp))
+							push(rules, with_action({ source_ip_cidr: uniq(matched_fp) }, sr_act));
+					}
+				}
+			}
+		}
+	}
 	// 2. client policies (outbound-based, with backward compatibility for legacy section/proxy modes)
 	for (let i = 0; i < length(cfg.client_policies); i++) {
 		let p = cfg.client_policies[i];
@@ -1669,7 +3422,7 @@ function build_route_rules(cfg, ctx, ob, W, E, rs_used) {
 			push(rules, with_action({ ip_cidr: ex_sub }, direct_act));
 		let groups = [];
 		let sets_proxy = [];
-		let rs_tags = [];
+		let has_client_scope = (length(src_cl) > 0 || length(ex_cl) > 0);
 		for (let k = 0; k < length(s.rulesets || []); k++) {
 			let item = ctx.catalog[s.rulesets[k]];
 			if (!item) {
@@ -1684,7 +3437,12 @@ function build_route_rules(cfg, ctx, ob, W, E, rs_used) {
 			else if (item.default_action == 'direct')
 				a = direct_act;
 			push(groups, { cond: { rule_set: [tag] }, act: a });
-			if (a.kind == 'route' && a.tag != 'direct')
+			if (a.kind == 'reject') {
+				if (!has_client_scope)
+					push(dns_reject_sets, tag);
+				else
+					push(sets_proxy, tag);
+			} else if (a.kind == 'route' && a.tag != 'direct')
 				push(sets_proxy, tag);
 			else if (a.kind == 'route')
 				push(dns_direct_sets, tag);
@@ -1693,7 +3451,12 @@ function build_route_rules(cfg, ctx, ob, W, E, rs_used) {
 			let tag = rs_tag_custom(s.custom_rulesets[k]);
 			rs_used[tag] = true;
 			push(groups, { cond: { rule_set: [tag] }, act: act });
-			if (proxied)
+			if (act.kind == 'reject') {
+				if (!has_client_scope)
+					push(dns_reject_sets, tag);
+				else
+					push(sets_proxy, tag);
+			} else if (proxied)
 				push(sets_proxy, tag);
 			else if (act.kind == 'route')
 				push(dns_direct_sets, tag);
@@ -1704,7 +3467,12 @@ function build_route_rules(cfg, ctx, ob, W, E, rs_used) {
 				continue;
 			rs_used[gt.rs_tag] = true;
 			push(groups, { cond: { rule_set: [gt.rs_tag] }, act: act });
-			if (proxied)
+			if (act.kind == 'reject') {
+				if (!has_client_scope)
+					push(dns_reject_sets, gt.rs_tag);
+				else
+					push(sets_proxy, gt.rs_tag);
+			} else if (proxied)
 				push(sets_proxy, gt.rs_tag);
 			else if (act.kind == 'route')
 				push(dns_direct_sets, gt.rs_tag);
@@ -1721,7 +3489,15 @@ function build_route_rules(cfg, ctx, ob, W, E, rs_used) {
 			let dom_m = split_domain_matchers(dom);
 			if (length(keys(dom_m)))
 				push(groups, { cond: dom_m, act: act });
-			if (proxied) {
+			if (act.kind == 'reject') {
+				if (!has_client_scope) {
+					for (let k = 0; k < length(dom); k++)
+						push(dns_reject_domains, dom[k]);
+				} else {
+					for (let k = 0; k < length(dom); k++)
+						push(dns_proxy_domains, dom[k]);
+				}
+			} else if (proxied) {
 				for (let k = 0; k < length(dom); k++)
 					push(dns_proxy_domains, dom[k]);
 			} else if (act.kind == 'route') {
@@ -1778,37 +3554,42 @@ function build_route_rules(cfg, ctx, ob, W, E, rs_used) {
 		push(rules, with_action({ rule_set: [tag] }, direct_act));
 		push(dns_direct_sets, tag);
 	}
-	return { rules: rules, dns_proxy_domains: uniq(dns_proxy_domains), dns_proxy_sets: uniq(dns_proxy_sets), dns_direct_domains: uniq(dns_direct_domains), dns_direct_sets: uniq(dns_direct_sets) };
+	return {
+		rules: rules,
+		dns_proxy_domains: uniq(dns_proxy_domains),
+		dns_proxy_sets: uniq(dns_proxy_sets),
+		dns_direct_domains: uniq(dns_direct_domains),
+		dns_direct_sets: uniq(dns_direct_sets),
+		dns_reject_domains: uniq(dns_reject_domains),
+		dns_reject_sets: uniq(dns_reject_sets),
+		dns_sched_reject_domains: uniq(dns_sched_reject_domains),
+		dns_sched_reject_sets: uniq(dns_sched_reject_sets)
+	};
 }
 
 // ---------- nftables ----------
 
 function nft_set(name, typ, items) {
 	let s = '\tset ' + name + ' {\n\t\ttype ' + typ + '\n\t\tflags interval\n\t\tauto-merge\n';
-	if (length(items))
+	let n = length(items);
+	if (n > 0 && n <= 16) {
 		s += '\t\telements = { ' + join(', ', items) + ' }\n';
+	} else if (n > 16) {
+		s += '\t\telements = {\n';
+		for (let i = 0; i < n; i += 16) {
+			let end = (i + 16 < n) ? (i + 16) : n;
+			let chunk = [];
+			for (let k = i; k < end; k++)
+				push(chunk, items[k]);
+			s += '\t\t\t' + join(', ', chunk) + (end < n ? ',\n' : '\n');
+		}
+		s += '\t\t}\n';
+	}
 	return s + '\t}\n';
 }
 
-function nft_ports(list) {
-	let r = normalize_ports_spec(list);
-	let parts = [];
-	for (let i = 0; i < length(r.ports); i++)
-		push(parts, '' + r.ports[i]);
-	for (let i = 0; i < length(r.port_ranges); i++)
-		push(parts, replace(r.port_ranges[i], ':', '-'));
-	return parts;
-}
-
-function split_family(list) {
-	let v4 = [], v6 = [];
-	for (let i = 0; i < length(list); i++) {
-		if (index(list[i], ':') >= 0)
-			push(v6, list[i]);
-		else
-			push(v4, list[i]);
-	}
-	return { v4: v4, v6: v6 };
+function nft_dyn_set(name, typ, size) {
+	return '\tset ' + name + ' {\n\t\ttype ' + typ + '\n\t\tflags dynamic, timeout\n\t\ttimeout 2h\n\t\tsize ' + size + '\n\t}\n';
 }
 
 function collect_vpn_output_ifaces(cfg, ob, valid_src, tun_iface, wan_iface) {
@@ -1858,10 +3639,11 @@ function collect_vpn_output_ifaces(cfg, ob, valid_src, tun_iface, wan_iface) {
 	return sort(uniq(raw));
 }
 
-function build_nft(cfg, ctx, mode, W, v6_effective, fakeip, fakeip_v4, fakeip_v6, ob) {
+function build_nft(cfg, ctx, mode, W, v6_effective, fakeip, fakeip_v4, fakeip_v6, ob, sel, sched_plan) {
 	let g = cfg.global;
 	let port = int(g.tproxy_port || 10805);
 	let v6 = (v6_effective != null) ? (v6_effective == true) : ((g.ipv6_mode || 'prefer_v4') != 'disable' && ctx.ipv6_available != false);
+	let low = (ctx && ctx.low_ram == true);
 	let src_ifaces = as_list(g.source_ifaces);
 	let valid_src = [];
 	for (let i = 0; i < length(src_ifaces); i++) {
@@ -1876,24 +3658,60 @@ function build_nft(cfg, ctx, mode, W, v6_effective, fakeip, fakeip_v4, fakeip_v6
 	let ifs = [];
 	for (let i = 0; i < length(valid_src); i++)
 		push(ifs, '"' + valid_src[i] + '"');
-	let ifset = '{ ' + join(', ', ifs) + ' }';
 	let mark = (mode == 'tproxy') ? TPROXY_MARK : TUN_MARK;
 	let mark_hex = sprintf('0x%08x', mark);
 	let rtm = g.router_traffic_mode || 'sections';
 	let router_bypass_lan = is_on(g.router_bypass_lan, true);
 	let router_bypass_ports = nft_ports(g.router_bypass_ports || '');
-	// kernel-level bypass: client_policy direct + port_rule(direct, bypass_kernel)
-	let direct_clients = [];
+	let eff_scope = (sel && sel.effective_scope) ? sel.effective_scope : 'all';
+	let is_true_selective = (sel && sel.is_true_selective == true);
+	let raw_scope = (sel && sel.raw_scope) ? sel.raw_scope : 'selective';
+	let no_direct = (sched_plan && type(sched_plan.no_direct_clients) == 'object') ? sched_plan.no_direct_clients : {};
+	let sched_block = (sched_plan && type(sched_plan.sched_block) == 'object') ? sched_plan.sched_block : { v4: [], v6: [] };
+	let full_proxy_cl = (sel && type(sel.full_proxy_clients) == 'object') ? sel.full_proxy_clients : { v4: [], v6: [] };
+	let proxy_cidrs = (sel && type(sel.proxy_cidrs) == 'object') ? sel.proxy_cidrs : { v4: [], v6: [] };
+	let ex_subs = (sel && type(sel.exclude_subnets) == 'object') ? sel.exclude_subnets : { v4: [], v6: [] };
+	let bypass_ru = (sel && type(sel.bypass_ru) == 'object') ? sel.bypass_ru : null;
+	let proxy_port_triggers = (sel && type(sel.proxy_port_triggers) == 'array') ? sel.proxy_port_triggers : [];
+	let emit_dyn_sets = (raw_scope == 'selective' && !fakeip);
+	let dyn_size = low ? 4096 : 16384;
+
+	// kernel-level bypass: client_policy direct (excluding clients overridden by active schedule rules)
+	let direct_clients_raw = [];
 	for (let i = 0; i < length(cfg.client_policies); i++) {
 		let p = cfg.client_policies[i];
-		if (p.mode == 'direct')
-			direct_clients = concat(direct_clients, expand_clients([p.target], ctx, W));
+		if (p.mode == 'direct') {
+			let cl = expand_clients([p.target], ctx, W);
+			for (let k = 0; k < length(cl); k++) {
+				if (!no_direct[cl[k]])
+					push(direct_clients_raw, cl[k]);
+			}
+		}
 	}
-	direct_clients = split_family(uniq(direct_clients));
+	let direct_clients = split_family(uniq(direct_clients_raw));
+
 	let s = '';
 	s += 'table inet truba_proxy {}\n';
 	s += 'delete table inet truba_proxy\n';
 	s += 'table inet truba_proxy {\n';
+
+	// Named telemetry counters (contract with Part D)
+	s += '\tcounter cnt_proxy_new {}\n';
+	s += '\tcounter cnt_proxy_pkts {}\n';
+	s += '\tcounter cnt_fastpath_new {}\n';
+	s += '\tcounter cnt_fastpath_pkts {}\n';
+	s += '\tcounter cnt_fastpath_bypass {}\n';
+	s += '\tcounter cnt_proxy_output {}\n';
+	s += '\tcounter cnt_hit_fakeip {}\n';
+	s += '\tcounter cnt_hit_cidr {}\n';
+	s += '\tcounter cnt_hit_dyn {}\n';
+	s += '\tcounter cnt_hit_client {}\n';
+	s += '\tcounter cnt_hit_port {}\n';
+	s += '\tcounter cnt_hit_catchall {}\n';
+	s += '\tcounter cnt_sched_block {}\n';
+
+	// Named sets
+	s += '\tset source_ifaces {\n\t\ttype ifname\n\t\telements = { ' + join(', ', ifs) + ' }\n\t}\n';
 	s += nft_set('bypass4', 'ipv4_addr', BYPASS_V4);
 	s += nft_set('bypass6', 'ipv6_addr', BYPASS_V6);
 	if (!router_bypass_lan) {
@@ -1902,36 +3720,94 @@ function build_nft(cfg, ctx, mode, W, v6_effective, fakeip, fakeip_v4, fakeip_v6
 	}
 	s += nft_set('direct_clients4', 'ipv4_addr', direct_clients.v4);
 	s += nft_set('direct_clients6', 'ipv6_addr', direct_clients.v6);
+	s += nft_set('sched_block_clients4', 'ipv4_addr', sched_block.v4);
+	if (v6)
+		s += nft_set('sched_block_clients6', 'ipv6_addr', sched_block.v6);
+	s += nft_set('full_proxy_clients4', 'ipv4_addr', full_proxy_cl.v4);
+	s += nft_set('full_proxy_clients6', 'ipv6_addr', full_proxy_cl.v6);
+	s += nft_set('proxy_cidrs4', 'ipv4_addr', proxy_cidrs.v4);
+	s += nft_set('proxy_cidrs6', 'ipv6_addr', proxy_cidrs.v6);
+	if (length(ex_subs.v4))
+		s += nft_set('exclude_subnets4', 'ipv4_addr', ex_subs.v4);
+	if (v6 && length(ex_subs.v6))
+		s += nft_set('exclude_subnets6', 'ipv6_addr', ex_subs.v6);
+	if (emit_dyn_sets) {
+		s += nft_dyn_set('proxy_dyn4', 'ipv4_addr', dyn_size);
+		if (v6)
+			s += nft_dyn_set('proxy_dyn6', 'ipv6_addr', dyn_size);
+	}
+	if (eff_scope == 'selective_realip_ru_bypass' && bypass_ru && length(bypass_ru.v4)) {
+		s += nft_set('bypass_ru4', 'ipv4_addr', bypass_ru.v4);
+		if (v6 && length(bypass_ru.v6))
+			s += nft_set('bypass_ru6', 'ipv6_addr', bypass_ru.v6);
+	}
 	s += nft_set('doh4', 'ipv4_addr', DOH_V4);
 	s += nft_set('doh6', 'ipv6_addr', DOH_V6);
+
+	// Helper chains for TPROXY/TUN marking + ct mark pinning + schedule fast-block
+	s += '\tchain to_proxy_v4 {\n';
+	if (is_true_selective)
+		s += '\t\tip saddr @sched_block_clients4 counter name "cnt_sched_block" drop\n';
+	s += '\t\tct state new counter name "cnt_proxy_new"\n';
+	if (mode == 'tproxy')
+		s += '\t\tmeta nfproto ipv4 meta l4proto { tcp, udp } counter name "cnt_proxy_pkts" ct mark set ct mark & ' + MARK_KEEP + ' | ' + mark_hex + ' meta mark set meta mark & ' + MARK_KEEP + ' | ' + mark_hex + ' tproxy ip to :' + port + ' accept\n';
+	else
+		s += '\t\tmeta nfproto ipv4 meta l4proto { tcp, udp } counter name "cnt_proxy_pkts" ct mark set ct mark & ' + MARK_KEEP + ' | ' + mark_hex + ' meta mark set meta mark & ' + MARK_KEEP + ' | ' + mark_hex + ' accept\n';
+	s += '\t}\n';
+	if (v6) {
+		s += '\tchain to_proxy_v6 {\n';
+		if (is_true_selective)
+			s += '\t\tip6 saddr @sched_block_clients6 counter name "cnt_sched_block" drop\n';
+		s += '\t\tct state new counter name "cnt_proxy_new"\n';
+		if (mode == 'tproxy')
+			s += '\t\tmeta nfproto ipv6 meta l4proto { tcp, udp } counter name "cnt_proxy_pkts" ct mark set ct mark & ' + MARK_KEEP + ' | ' + mark_hex + ' meta mark set meta mark & ' + MARK_KEEP + ' | ' + mark_hex + ' tproxy ip6 to :' + port + ' accept\n';
+		else
+			s += '\t\tmeta nfproto ipv6 meta l4proto { tcp, udp } counter name "cnt_proxy_pkts" ct mark set ct mark & ' + MARK_KEEP + ' | ' + mark_hex + ' meta mark set meta mark & ' + MARK_KEEP + ' | ' + mark_hex + ' accept\n';
+		s += '\t}\n';
+	}
+
+	// Main prerouting chain
 	s += '\tchain prerouting {\n';
 	s += '\t\ttype filter hook prerouting priority mangle; policy accept;\n';
+	// 1. Loopback TPROXY hairpin
 	if (mode == 'tproxy') {
 		s += '\t\tiifname "lo" meta mark & ' + MARK_MASK + ' == ' + mark_hex + ' meta nfproto ipv4 meta l4proto { tcp, udp } tproxy ip to :' + port + ' accept\n';
 		if (v6)
 			s += '\t\tiifname "lo" meta mark & ' + MARK_MASK + ' == ' + mark_hex + ' meta nfproto ipv6 meta l4proto { tcp, udp } tproxy ip6 to :' + port + ' accept\n';
 	}
-	s += '\t\tiifname != ' + ifset + ' return\n';
+	// 2. Source interface, anti-loop, local/broadcast/multicast guards
+	s += '\t\tiifname != @source_ifaces return\n';
 	s += '\t\tmeta mark & ' + MARK_MASK + ' != 0 return\n';
 	s += '\t\tfib daddr type { local, broadcast, multicast } return\n';
-	if (fakeip) {
-		if (fakeip_v4 && is_valid_cidr(fakeip_v4)) {
-			if (mode == 'tproxy')
-				s += '\t\tip daddr ' + fakeip_v4 + ' meta l4proto { tcp, udp } meta mark set meta mark & ' + MARK_KEEP + ' | ' + mark_hex + ' tproxy ip to :' + port + ' accept\n';
-			else
-				s += '\t\tip daddr ' + fakeip_v4 + ' meta l4proto { tcp, udp } meta mark set meta mark & ' + MARK_KEEP + ' | ' + mark_hex + ' return\n';
+	// 3. Established TPROXY transparent TCP & ct-mark pinned proxied flows (before FakeIP so established FakeIP uses socket fast-path and doesn't inflate cnt_hit_fakeip)
+	if (mode == 'tproxy') {
+		if (is_true_selective) {
+			s += '\t\tip saddr @sched_block_clients4 meta l4proto tcp socket transparent 1 counter name "cnt_sched_block" drop\n';
+			if (v6)
+				s += '\t\tip6 saddr @sched_block_clients6 meta l4proto tcp socket transparent 1 counter name "cnt_sched_block" drop\n';
 		}
-		if (v6 && fakeip_v6 && is_valid_cidr(fakeip_v6)) {
-			if (mode == 'tproxy')
-				s += '\t\tip6 daddr ' + fakeip_v6 + ' meta l4proto { tcp, udp } meta mark set meta mark & ' + MARK_KEEP + ' | ' + mark_hex + ' tproxy ip6 to :' + port + ' accept\n';
-			else
-				s += '\t\tip6 daddr ' + fakeip_v6 + ' meta l4proto { tcp, udp } meta mark set meta mark & ' + MARK_KEEP + ' | ' + mark_hex + ' return\n';
-		}
+		s += '\t\tmeta l4proto tcp socket transparent 1 counter name "cnt_proxy_pkts" meta mark set meta mark & ' + MARK_KEEP + ' | ' + mark_hex + ' accept\n';
 	}
+	s += '\t\tct state established,related ct mark & ' + MARK_MASK + ' == ' + mark_hex + ' meta nfproto ipv4 meta l4proto { tcp, udp } goto to_proxy_v4\n';
+	if (v6)
+		s += '\t\tct state established,related ct mark & ' + MARK_MASK + ' == ' + mark_hex + ' meta nfproto ipv6 meta l4proto { tcp, udp } goto to_proxy_v6\n';
+	// 4. FakeIP intercept (MUST precede @bypass6 because fc00::/18 is inside fc00::/7)
+	if (fakeip) {
+		if (fakeip_v4 && is_valid_cidr(fakeip_v4))
+			s += '\t\tip daddr ' + fakeip_v4 + ' meta l4proto { tcp, udp } counter name "cnt_hit_fakeip" goto to_proxy_v4\n';
+		if (v6 && fakeip_v6 && is_valid_cidr(fakeip_v6))
+			s += '\t\tip6 daddr ' + fakeip_v6 + ' meta l4proto { tcp, udp } counter name "cnt_hit_fakeip" goto to_proxy_v6\n';
+	}
+	// 5. Private / LAN bypass & established non-proxied fast-path pinning
 	s += '\t\tip daddr @bypass4 return\n';
 	s += '\t\tip6 daddr @bypass6 return\n';
-	s += '\t\tip saddr @direct_clients4 return\n';
-	s += '\t\tip6 saddr @direct_clients6 return\n';
+	if (is_true_selective)
+		s += '\t\tct state established,related ct mark & ' + MARK_MASK + ' == 0 meta l4proto { tcp, udp } counter name "cnt_fastpath_pkts" return\n';
+	// 6. Explicit bypasses (@direct_clients, bypass_kernel port_rules & sections)
+	s += '\t\tip saddr @direct_clients4 meta l4proto { tcp, udp } ct state new counter name "cnt_fastpath_new"\n';
+	s += '\t\tip saddr @direct_clients4 counter name "cnt_fastpath_bypass" return\n';
+	s += '\t\tip6 saddr @direct_clients6 meta l4proto { tcp, udp } ct state new counter name "cnt_fastpath_new"\n';
+	s += '\t\tip6 saddr @direct_clients6 counter name "cnt_fastpath_bypass" return\n';
 	let prs = sort(filter(cfg.port_rules, function(r) { return is_on(r.enabled, true); }), by_priority);
 	for (let i = 0; i < length(prs); i++) {
 		let r = prs[i];
@@ -1949,11 +3825,10 @@ function build_nft(cfg, ctx, mode, W, v6_effective, fakeip, fakeip_v4, fakeip_v6
 		let cl = split_family(expand_clients(r.clients, ctx, W));
 		let dc = split_family(as_list(r.dst_cidrs));
 		let base = 'meta l4proto ' + proto + ' th ' + pfield + ' { ' + join(', ', ports) + ' }';
-		let fams = [{ f: 'ip', c: cl.v4, d: dc.v4, any: !length(cl.v4) && !length(dc.v4) && !length(cl.v6) && !length(dc.v6) },
-			{ f: 'ip6', c: cl.v6, d: dc.v6, any: false }];
+		let fams = [{ f: 'ip', c: cl.v4, d: dc.v4 }, { f: 'ip6', c: cl.v6, d: dc.v6 }];
 		let any_filter = length(cl.v4) || length(cl.v6) || length(dc.v4) || length(dc.v6);
 		if (!any_filter) {
-			s += '\t\t' + base + ' return\n';
+			s += '\t\t' + base + ' counter name "cnt_fastpath_bypass" return\n';
 		} else {
 			for (let k = 0; k < length(fams); k++) {
 				let fm = fams[k];
@@ -1966,7 +3841,7 @@ function build_nft(cfg, ctx, mode, W, v6_effective, fakeip, fakeip_v4, fakeip_v6
 					line += fm.f + ' saddr { ' + join(', ', fm.c) + ' } ';
 				if (length(fm.d))
 					line += fm.f + ' daddr { ' + join(', ', fm.d) + ' } ';
-				s += line + base + ' return\n';
+				s += line + base + ' counter name "cnt_fastpath_bypass" return\n';
 			}
 		}
 	}
@@ -1986,7 +3861,7 @@ function build_nft(cfg, ctx, mode, W, v6_effective, fakeip, fakeip_v4, fakeip_v6
 		let base = 'meta l4proto ' + proto_val + ' th dport { ' + join(', ', ports) + ' }';
 		let any_filter = length(cl.v4) || length(cl.v6) || length(dc.v4) || length(dc.v6);
 		if (!any_filter) {
-			s += '\t\t' + base + ' return\n';
+			s += '\t\t' + base + ' counter name "cnt_fastpath_bypass" return\n';
 		} else {
 			let fams = [{ f: 'ip', c: cl.v4, d: dc.v4 }, { f: 'ip6', c: cl.v6, d: dc.v6 }];
 			for (let k = 0; k < length(fams); k++) {
@@ -2000,21 +3875,85 @@ function build_nft(cfg, ctx, mode, W, v6_effective, fakeip, fakeip_v4, fakeip_v6
 					line += fm.f + ' saddr { ' + join(', ', fm.c) + ' } ';
 				if (length(fm.d))
 					line += fm.f + ' daddr { ' + join(', ', fm.d) + ' } ';
-				s += line + base + ' return\n';
+				s += line + base + ' counter name "cnt_fastpath_bypass" return\n';
 			}
 		}
 	}
-	if (mode == 'tproxy') {
-		s += '\t\tmeta l4proto tcp socket transparent 1 meta mark set meta mark & ' + MARK_KEEP + ' | ' + mark_hex + ' accept\n';
-		s += '\t\tmeta nfproto ipv4 meta l4proto { tcp, udp } meta mark set meta mark & ' + MARK_KEEP + ' | ' + mark_hex + ' tproxy ip to :' + port + ' accept\n';
+
+	// 7 / 8 / 9. Mode-specific intercept rules
+	if (is_true_selective) {
+		// 7a. Full-proxy / block clients
+		s += '\t\tip saddr @full_proxy_clients4 meta l4proto { tcp, udp } counter name "cnt_hit_client" goto to_proxy_v4\n';
 		if (v6)
-			s += '\t\tmeta nfproto ipv6 meta l4proto { tcp, udp } meta mark set meta mark & ' + MARK_KEEP + ' | ' + mark_hex + ' tproxy ip6 to :' + port + ' accept\n';
+			s += '\t\tip6 saddr @full_proxy_clients6 meta l4proto { tcp, udp } counter name "cnt_hit_client" goto to_proxy_v6\n';
+		// 7b. Proxied/reject port_rules & section.ports (precede lower-priority exclude_subnets to match sing-box rule precedence)
+		for (let i = 0; i < length(proxy_port_triggers); i++) {
+			let tr = proxy_port_triggers[i];
+			let base = 'meta l4proto ' + tr.proto + ' th ' + tr.pfield + ' { ' + join(', ', tr.ports) + ' }';
+			if (!tr.want_clients && !tr.want_dst) {
+				s += '\t\tmeta nfproto ipv4 ' + base + ' counter name "cnt_hit_port" goto to_proxy_v4\n';
+				if (v6)
+					s += '\t\tmeta nfproto ipv6 ' + base + ' counter name "cnt_hit_port" goto to_proxy_v6\n';
+			} else {
+				let fams = [{ f: 'ip', c: tr.clients.v4, d: tr.dst_cidrs.v4, target: 'to_proxy_v4', ok: true },
+					{ f: 'ip6', c: tr.clients.v6, d: tr.dst_cidrs.v6, target: 'to_proxy_v6', ok: v6 }];
+				for (let k = 0; k < length(fams); k++) {
+					let fm = fams[k];
+					if (!fm.ok)
+						continue;
+					if ((tr.want_clients && !length(fm.c)) || (tr.want_dst && !length(fm.d)))
+						continue;
+					let line = '\t\t';
+					if (length(fm.c))
+						line += fm.f + ' saddr { ' + join(', ', fm.c) + ' } ';
+					if (length(fm.d))
+						line += fm.f + ' daddr { ' + join(', ', fm.d) + ' } ';
+					s += line + base + ' counter name "cnt_hit_port" goto ' + fm.target + '\n';
+				}
+			}
+		}
+		// 7c. Exclude subnets (not overlapping higher-priority proxied CIDRs)
+		if (length(ex_subs.v4))
+			s += '\t\tip daddr @exclude_subnets4 counter name "cnt_fastpath_bypass" return\n';
+		if (v6 && length(ex_subs.v6))
+			s += '\t\tip6 daddr @exclude_subnets6 counter name "cnt_fastpath_bypass" return\n';
+		// 7d. Static proxied/reject CIDRs
+		s += '\t\tip daddr @proxy_cidrs4 meta l4proto { tcp, udp } counter name "cnt_hit_cidr" goto to_proxy_v4\n';
+		if (v6)
+			s += '\t\tip6 daddr @proxy_cidrs6 meta l4proto { tcp, udp } counter name "cnt_hit_cidr" goto to_proxy_v6\n';
+		// 7e. Dynamic DNS-populated IPs (realip + dnsmasq nftset)
+		if (eff_scope == 'selective_realip_nftset') {
+			s += '\t\tip daddr @proxy_dyn4 meta l4proto { tcp, udp } counter name "cnt_hit_dyn" goto to_proxy_v4\n';
+			if (v6)
+				s += '\t\tip6 daddr @proxy_dyn6 meta l4proto { tcp, udp } counter name "cnt_hit_dyn" goto to_proxy_v6\n';
+		}
+		// End of chain: kernel fast-path (NO catch-all!)
+		s += '\t\tmeta l4proto { tcp, udp } ct state new counter name "cnt_fastpath_new"\n';
+		s += '\t\tmeta l4proto { tcp, udp } counter name "cnt_fastpath_pkts" return\n';
+	} else if (eff_scope == 'selective_realip_ru_bypass') {
+		s += '\t\tip saddr @full_proxy_clients4 meta l4proto { tcp, udp } counter name "cnt_hit_client" goto to_proxy_v4\n';
+		if (v6)
+			s += '\t\tip6 saddr @full_proxy_clients6 meta l4proto { tcp, udp } counter name "cnt_hit_client" goto to_proxy_v6\n';
+		s += '\t\tip daddr @proxy_cidrs4 meta l4proto { tcp, udp } counter name "cnt_hit_cidr" goto to_proxy_v4\n';
+		if (v6)
+			s += '\t\tip6 daddr @proxy_cidrs6 meta l4proto { tcp, udp } counter name "cnt_hit_cidr" goto to_proxy_v6\n';
+		s += '\t\tip daddr @bypass_ru4 meta l4proto { tcp, udp } ct state new counter name "cnt_fastpath_new"\n';
+		s += '\t\tip daddr @bypass_ru4 counter name "cnt_fastpath_bypass" return\n';
+		if (v6 && bypass_ru && length(bypass_ru.v6)) {
+			s += '\t\tip6 daddr @bypass_ru6 meta l4proto { tcp, udp } ct state new counter name "cnt_fastpath_new"\n';
+			s += '\t\tip6 daddr @bypass_ru6 counter name "cnt_fastpath_bypass" return\n';
+		}
+		s += '\t\tmeta nfproto ipv4 meta l4proto { tcp, udp } counter name "cnt_hit_catchall" goto to_proxy_v4\n';
+		if (v6)
+			s += '\t\tmeta nfproto ipv6 meta l4proto { tcp, udp } counter name "cnt_hit_catchall" goto to_proxy_v6\n';
 	} else {
-		s += '\t\tmeta nfproto ipv4 meta l4proto { tcp, udp } meta mark set meta mark & ' + MARK_KEEP + ' | ' + mark_hex + '\n';
+		// all / all_fallback
+		s += '\t\tmeta nfproto ipv4 meta l4proto { tcp, udp } counter name "cnt_hit_catchall" goto to_proxy_v4\n';
 		if (v6)
-			s += '\t\tmeta nfproto ipv6 meta l4proto { tcp, udp } meta mark set meta mark & ' + MARK_KEEP + ' | ' + mark_hex + '\n';
+			s += '\t\tmeta nfproto ipv6 meta l4proto { tcp, udp } counter name "cnt_hit_catchall" goto to_proxy_v6\n';
 	}
 	s += '\t}\n';
+
 	// Router self-traffic OUTPUT chain (anti-loop via sing-box default_mark=0x04 + FakeIP safety)
 	s += '\tchain output {\n';
 	s += '\t\ttype route hook output priority mangle; policy accept;\n';
@@ -2039,9 +3978,9 @@ function build_nft(cfg, ctx, mode, W, v6_effective, fakeip, fakeip_v4, fakeip_v6
 	}
 	if (fakeip) {
 		if (fakeip_v4 && is_valid_cidr(fakeip_v4))
-			s += '\t\tip daddr ' + fakeip_v4 + ' meta l4proto { tcp, udp } meta mark set meta mark & ' + MARK_KEEP + ' | ' + mark_hex + ' return\n';
+			s += '\t\tip daddr ' + fakeip_v4 + ' meta l4proto { tcp, udp } counter name "cnt_proxy_output" meta mark set meta mark & ' + MARK_KEEP + ' | ' + mark_hex + ' return\n';
 		if (v6 && fakeip_v6 && is_valid_cidr(fakeip_v6))
-			s += '\t\tip6 daddr ' + fakeip_v6 + ' meta l4proto { tcp, udp } meta mark set meta mark & ' + MARK_KEEP + ' | ' + mark_hex + ' return\n';
+			s += '\t\tip6 daddr ' + fakeip_v6 + ' meta l4proto { tcp, udp } counter name "cnt_proxy_output" meta mark set meta mark & ' + MARK_KEEP + ' | ' + mark_hex + ' return\n';
 	}
 	if (rtm == 'sections' || rtm == 'proxy') {
 		if (router_bypass_lan) {
@@ -2051,23 +3990,48 @@ function build_nft(cfg, ctx, mode, W, v6_effective, fakeip, fakeip_v4, fakeip_v6
 			s += '\t\tip daddr @bypass4_nonlan return\n';
 			s += '\t\tip6 daddr @bypass6_nonlan return\n';
 		}
-		s += '\t\tmeta nfproto ipv4 meta l4proto { tcp, udp } meta mark set meta mark & ' + MARK_KEEP + ' | ' + mark_hex + '\n';
-		if (v6)
-			s += '\t\tmeta nfproto ipv6 meta l4proto { tcp, udp } meta mark set meta mark & ' + MARK_KEEP + ' | ' + mark_hex + '\n';
+		if (rtm == 'sections' && is_true_selective) {
+			if (length(ex_subs.v4))
+				s += '\t\tip daddr @exclude_subnets4 return\n';
+			if (v6 && length(ex_subs.v6))
+				s += '\t\tip6 daddr @exclude_subnets6 return\n';
+			s += '\t\tip daddr @proxy_cidrs4 meta l4proto { tcp, udp } counter name "cnt_proxy_output" meta mark set meta mark & ' + MARK_KEEP + ' | ' + mark_hex + ' return\n';
+			if (v6)
+				s += '\t\tip6 daddr @proxy_cidrs6 meta l4proto { tcp, udp } counter name "cnt_proxy_output" meta mark set meta mark & ' + MARK_KEEP + ' | ' + mark_hex + ' return\n';
+			if (eff_scope == 'selective_realip_nftset') {
+				s += '\t\tip daddr @proxy_dyn4 meta l4proto { tcp, udp } counter name "cnt_proxy_output" meta mark set meta mark & ' + MARK_KEEP + ' | ' + mark_hex + ' return\n';
+				if (v6)
+					s += '\t\tip6 daddr @proxy_dyn6 meta l4proto { tcp, udp } counter name "cnt_proxy_output" meta mark set meta mark & ' + MARK_KEEP + ' | ' + mark_hex + ' return\n';
+			}
+		} else if (rtm == 'sections' && eff_scope == 'selective_realip_ru_bypass') {
+			s += '\t\tip daddr @proxy_cidrs4 meta l4proto { tcp, udp } counter name "cnt_proxy_output" meta mark set meta mark & ' + MARK_KEEP + ' | ' + mark_hex + ' return\n';
+			if (v6)
+				s += '\t\tip6 daddr @proxy_cidrs6 meta l4proto { tcp, udp } counter name "cnt_proxy_output" meta mark set meta mark & ' + MARK_KEEP + ' | ' + mark_hex + ' return\n';
+			s += '\t\tip daddr @bypass_ru4 return\n';
+			if (v6 && bypass_ru && length(bypass_ru.v6))
+				s += '\t\tip6 daddr @bypass_ru6 return\n';
+			s += '\t\tmeta nfproto ipv4 meta l4proto { tcp, udp } counter name "cnt_proxy_output" meta mark set meta mark & ' + MARK_KEEP + ' | ' + mark_hex + '\n';
+			if (v6)
+				s += '\t\tmeta nfproto ipv6 meta l4proto { tcp, udp } counter name "cnt_proxy_output" meta mark set meta mark & ' + MARK_KEEP + ' | ' + mark_hex + '\n';
+		} else {
+			s += '\t\tmeta nfproto ipv4 meta l4proto { tcp, udp } counter name "cnt_proxy_output" meta mark set meta mark & ' + MARK_KEEP + ' | ' + mark_hex + '\n';
+			if (v6)
+				s += '\t\tmeta nfproto ipv6 meta l4proto { tcp, udp } counter name "cnt_proxy_output" meta mark set meta mark & ' + MARK_KEEP + ' | ' + mark_hex + '\n';
+		}
 	}
 	s += '\t}\n';
 	if (is_on(g.dns_hijack, true)) {
 		s += '\tchain dns_hijack {\n';
 		s += '\t\ttype nat hook prerouting priority dstnat; policy accept;\n';
-		s += '\t\tiifname ' + ifset + ' fib daddr type != local udp dport 53 redirect to :53\n';
-		s += '\t\tiifname ' + ifset + ' fib daddr type != local tcp dport 53 redirect to :53\n';
+		s += '\t\tiifname @source_ifaces fib daddr type != local udp dport 53 redirect to :53\n';
+		s += '\t\tiifname @source_ifaces fib daddr type != local tcp dport 53 redirect to :53\n';
 		s += '\t}\n';
 	}
 	if (is_on(g.block_doh, true)) {
 		s += '\tchain doh_block {\n';
 		s += '\t\ttype filter hook forward priority -10; policy accept;\n';
-		s += '\t\tiifname ' + ifset + ' ip daddr @doh4 meta l4proto { tcp, udp } th dport { 443, 853 } drop\n';
-		s += '\t\tiifname ' + ifset + ' ip6 daddr @doh6 meta l4proto { tcp, udp } th dport { 443, 853 } drop\n';
+		s += '\t\tiifname @source_ifaces ip daddr @doh4 meta l4proto { tcp, udp } th dport { 443, 853 } drop\n';
+		s += '\t\tiifname @source_ifaces ip6 daddr @doh6 meta l4proto { tcp, udp } th dport { 443, 853 } drop\n';
 		s += '\t}\n';
 	}
 	s += '}\n';
@@ -2101,8 +4065,6 @@ function build(cfg, ctx) {
 	for (let i = 0; i < length(ob.endpoints); i++)
 		known[ob.endpoints[i].tag] = true;
 	validate_detour_graph(ob.deps, known, E);
-	let rs_used = {};
-	let rr = build_route_rules(cfg, ctx, ob, W, E, rs_used);
 
 	// IPv6 effective status
 	let ipv6 = g.ipv6_mode || 'prefer_v4';
@@ -2111,8 +4073,14 @@ function build(cfg, ctx) {
 	if (v6_requested && !v6_effective)
 		push(W, 'IPv6 отключён в ядре системы — IPv6-адресация TUN/FakeIP/ip6-правила пропущены');
 
-	// DNS
 	let fakeip = (g.dns_mode || 'fakeip') == 'fakeip';
+	let sel = analyze_selective_scope(cfg, ctx, ob, fakeip, v6_effective, W);
+	let sched_plan = compute_schedule_plan(cfg, ctx, sel.effective_scope, W);
+
+	let rs_used = {};
+	let rr = build_route_rules(cfg, ctx, ob, W, E, rs_used, sched_plan);
+
+	// DNS
 	let fakeip_v4 = (g.fakeip_range && is_valid_cidr(g.fakeip_range)) ? g.fakeip_range : '198.18.0.0/15';
 	let fakeip_v6 = (g.dns_fakeip_v6 && is_valid_cidr(g.dns_fakeip_v6) && index(g.dns_fakeip_v6, ':') >= 0) ? g.dns_fakeip_v6 : 'fc00::/18';
 	let dns_proto = g.dns_protocol || 'doh';
@@ -2339,7 +4307,15 @@ function build(cfg, ctx) {
 		}
 		proxy_dns_server = 'dns_fakeip';
 	}
-	// DNS rules (priority order: HTTPS/SVCB RR block -> custom hosts -> zone forwards -> force direct -> force proxy -> RU -> section rules)
+	let dns_sched_reject_sets_ok = filter_dns_rulesets(rr.dns_sched_reject_sets || [], ctx);
+	let dns_reject_sets_ok = filter_dns_rulesets(rr.dns_reject_sets || [], ctx);
+	let has_dns_reject = (length(rr.dns_sched_reject_domains || []) > 0 || length(dns_sched_reject_sets_ok) > 0 ||
+		length(rr.dns_reject_domains || []) > 0 || length(dns_reject_sets_ok) > 0);
+	if (!v12 && has_dns_reject)
+		push(servers, { tag: 'dns_block', address: 'rcode://refused' });
+	let dns_reject_action = v12 ? { action: 'reject' } : { server: 'dns_block' };
+
+	// DNS rules (priority order: HTTPS/SVCB RR block -> custom hosts -> zone forwards -> active schedule DNS reject -> force direct -> force proxy -> direct domains -> AdBlock/reject -> RU -> section rules)
 	if (is_on(g.dns_block_https_rr, false)) {
 		if (v12)
 			push(dns.rules, { query_type: ['HTTPS', 'SVCB'], action: 'predefined', rcode: 'NOERROR' });
@@ -2350,6 +4326,13 @@ function build(cfg, ctx) {
 		push(dns.rules, { domain: host_domains, server: 'dns_hosts' });
 	for (let i = 0; i < length(zone_forwards); i++)
 		push(dns.rules, { domain_suffix: [zone_forwards[i].zone], server: zone_forwards[i].tag });
+	if (length(rr.dns_sched_reject_domains || [])) {
+		let srm = split_domain_matchers(rr.dns_sched_reject_domains);
+		if (length(keys(srm)))
+			push(dns.rules, merge(srm, dns_reject_action));
+	}
+	if (length(dns_sched_reject_sets_ok))
+		push(dns.rules, merge({ rule_set: dns_sched_reject_sets_ok }, dns_reject_action));
 	let force_direct_doms = normalize_domains_list(as_list(g.dns_force_direct_domains));
 	if (length(force_direct_doms)) {
 		let fdm = split_domain_matchers(force_direct_doms);
@@ -2364,15 +4347,22 @@ function build(cfg, ctx) {
 		if (length(keys(fpm)))
 			push(dns.rules, merge(fpm, proxy_dns_rule));
 	}
-	if (ru_mode == 'yandex')
-		push(dns.rules, { domain_suffix: ['ru', 'su', 'xn--p1ai'], server: 'dns_yandex' });
-	else if (ru_mode == 'isp')
-		push(dns.rules, { domain_suffix: ['ru', 'su', 'xn--p1ai'], server: 'dns_local' });
 	if (length(rr.dns_direct_domains)) {
 		let ddm = split_domain_matchers(rr.dns_direct_domains);
 		if (length(keys(ddm)))
 			push(dns.rules, merge(ddm, { server: 'dns_local' }));
 	}
+	if (length(rr.dns_reject_domains || [])) {
+		let rdm = split_domain_matchers(rr.dns_reject_domains);
+		if (length(keys(rdm)))
+			push(dns.rules, merge(rdm, dns_reject_action));
+	}
+	if (length(dns_reject_sets_ok))
+		push(dns.rules, merge({ rule_set: dns_reject_sets_ok }, dns_reject_action));
+	if (ru_mode == 'yandex')
+		push(dns.rules, { domain_suffix: ['ru', 'su', 'xn--p1ai'], server: 'dns_yandex' });
+	else if (ru_mode == 'isp')
+		push(dns.rules, { domain_suffix: ['ru', 'su', 'xn--p1ai'], server: 'dns_local' });
 	let dns_direct_sets_ok = filter_dns_rulesets(rr.dns_direct_sets, ctx);
 	if (length(dns_direct_sets_ok))
 		push(dns.rules, { rule_set: dns_direct_sets_ok, server: 'dns_local' });
@@ -2462,12 +4452,15 @@ function build(cfg, ctx) {
 
 	// rule_set definitions
 	let rs_defs = [];
-	let rs_tags = sort(keys(rs_used));
 	for (let i = 0; i < length(rr.dns_proxy_sets); i++)
 		rs_used[rr.dns_proxy_sets[i]] = true;
 	for (let i = 0; i < length(rr.dns_direct_sets); i++)
 		rs_used[rr.dns_direct_sets[i]] = true;
-	rs_tags = sort(keys(rs_used));
+	for (let i = 0; i < length(rr.dns_reject_sets || []); i++)
+		rs_used[rr.dns_reject_sets[i]] = true;
+	for (let i = 0; i < length(rr.dns_sched_reject_sets || []); i++)
+		rs_used[rr.dns_sched_reject_sets[i]] = true;
+	let rs_tags = sort(keys(rs_used));
 	for (let i = 0; i < length(rs_tags); i++) {
 		let info = rs_info(ctx, rs_tags[i]);
 		push(rs_defs, { type: 'local', tag: rs_tags[i], format: info.format, path: info.path });
@@ -2496,7 +4489,24 @@ function build(cfg, ctx) {
 	if (length(ob.endpoints))
 		conf.endpoints = ob.endpoints;
 
-	let nft = build_nft(cfg, ctx, mode, W, v6_effective, fakeip, fakeip_v4, fakeip_v6, ob);
+	let nft = build_nft(cfg, ctx, mode, W, v6_effective, fakeip, fakeip_v4, fakeip_v6, ob, sel, sched_plan);
+
+	// RealIP selective nftset rules for dnsmasq
+	let dns_nftset_conf = '';
+	if (sel.effective_scope == 'selective_realip_nftset') {
+		let target_sets = v6_effective
+			? '4#inet#truba_proxy#proxy_dyn4,6#inet#truba_proxy#proxy_dyn6'
+			: '4#inet#truba_proxy#proxy_dyn4';
+		let ndoms = sel.nftset_domains || [];
+		for (let i = 0; i < length(ndoms); i += 10) {
+			let end = (i + 10 < length(ndoms)) ? (i + 10) : length(ndoms);
+			let grp = [];
+			for (let k = i; k < end; k++)
+				push(grp, ndoms[k]);
+			if (length(grp))
+				dns_nftset_conf += 'nftset=/' + join('/', grp) + '/' + target_sets + '\n';
+		}
+	}
 
 	let dns_ttl = int(g.dns_ttl || 60);
 	let dns_servers_conf = 'server=127.0.0.1#' + DNS_PORT + '\n';
@@ -2512,6 +4522,7 @@ function build(cfg, ctx) {
 	let dns_conf = '# truba_proxy split-dns (generated, RAM only)\n' +
 		'no-resolv\n' +
 		dns_conf_extra +
+		dns_nftset_conf +
 		(dns_ttl > 0 ? ('max-cache-ttl=' + dns_ttl + '\n') : '') +
 		dns_strategy_conf +
 		dns_servers_conf;
@@ -2534,12 +4545,22 @@ function build(cfg, ctx) {
 			tproxy_port: int(g.tproxy_port || 10805),
 			dns_hijack: is_on(g.dns_hijack, true),
 			fakeip: fakeip,
+			dns_mode: fakeip ? 'fakeip' : 'realip',
+			intercept_scope: sel.raw_scope,
+			effective_scope: sel.effective_scope,
+			effective_scope_reason_code: sel.scope_diag ? sel.scope_diag.reason_code : '',
+			effective_scope_reason: sel.scope_diag ? (sel.scope_diag.reason_detail || sel.scope_diag.reason_title || '') : '',
+			scope_diag: sel.scope_diag || null,
+			proxy_cidrs_count: length(sel.proxy_cidrs.v4) + length(sel.proxy_cidrs.v6),
+			nftset_domains_count: length(sel.nftset_domains || []),
 			router_traffic_mode: g.router_traffic_mode || 'sections',
 			skip_dnsmasq: is_on(g.skip_dnsmasq, false)
 		},
+		schedule_sig: sched_plan.active_sig,
+		schedule_status: sched_plan.status_by_id,
 		profile: { engine_variant: ctx.engine ? ctx.engine.engine_variant : null, version_family: ctx.engine ? ctx.engine.version_family : null, low_ram: low },
 		rulesets: rs_tags
 	};
 }
 
-export { collect_lan, collect_neighbors, collect_resolv, collect_router_ips, detect_ipv6_available, load_catalog, load_sub_nodes, gather_ctx, list_to_ruleset, parse_geo_token, stage_persistent_assets, resolve_geo_file_path, http_get, is_srs, is_real_srs, write_ruleset_meta, mark_real_ruleset, resolve_ru_direct_ruleset, prepare_rulesets, validate_detour_graph, build };
+export { collect_lan, collect_neighbors, collect_resolv, collect_router_ips, detect_ipv6_available, inspect_dnsmasq, detect_dnsmasq_nftset, expand_clients, compute_schedule_plan, diagnose_scope, load_catalog, load_sub_nodes, gather_ctx, list_to_ruleset, parse_geo_token, stage_persistent_assets, resolve_geo_file_path, http_get, is_srs, is_real_srs, write_ruleset_meta, mark_real_ruleset, resolve_ru_direct_ruleset, prepare_rulesets, validate_detour_graph, build };

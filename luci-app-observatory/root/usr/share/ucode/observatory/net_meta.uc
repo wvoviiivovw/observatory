@@ -3,7 +3,7 @@
 import * as fs from 'fs';
 import * as uci from 'uci';
 import { FAST_RING_MIN_INTERVAL_MS, HW_ERR_STATS, MAX_FAST_RING, S, WG_CACHE_TTL_SEC } from 'observatory.state';
-import { calc_cpu_pct, classify_iface_kind, compute_iface_role, find_bin, freq_to_channel, is_valid_ifname, is_valid_ip, is_valid_mac, normalize_ip, now_ms, parse_nud_state, read_basic_sys_metrics, read_cpu_stat, read_sysfs_phy, read_trimmed, round1, round2, run_cmd, sh_single_quote, split_host_port } from 'observatory.common';
+import { calc_cpu_detail, calc_cpu_pct, classify_iface_kind, compute_iface_role, find_bin, freq_to_channel, is_valid_ifname, is_valid_ip, is_valid_mac, normalize_ip, now_ms, parse_nud_state, read_basic_sys_metrics, read_cpu_detail, read_cpu_stat, read_softnet_stats, read_sysfs_phy, read_trimmed, round1, round2, run_cmd, sh_single_quote, split_host_port } from 'observatory.common';
 
 function is_safe_ifname_arg(name) {
 	return (type(name) == 'string' && name != '' && name != '.' && name != '..' &&
@@ -1114,6 +1114,20 @@ function get_fast_stats(include_ring) {
 	if (cur_cpu)
 		S.fast_prev_cpu = cur_cpu;
 
+	let cur_cpu_d = read_cpu_detail();
+	let cpu_detail = null;
+	if (cur_cpu_d && S.prev_cpu_detail && S.last_cpu_detail_res != null &&
+		cur_cpu_d.total.sum <= S.prev_cpu_detail.total.sum) {
+		cpu_detail = S.last_cpu_detail_res;
+	} else {
+		cpu_detail = calc_cpu_detail(S.prev_cpu_detail, cur_cpu_d);
+		if (cur_cpu_d) {
+			S.prev_cpu_detail = cur_cpu_d;
+			S.last_cpu_detail_res = cpu_detail;
+		}
+	}
+	let softnet = read_softnet_stats();
+
 	let sysm = read_basic_sys_metrics();
 	let router_obj = {
 		uptime: sysm.uptime,
@@ -1176,7 +1190,32 @@ function get_fast_stats(include_ring) {
 	let res = {
 		timestamp_ms: now_t,
 		router: router_obj,
-		interfaces: ifaces
+		interfaces: ifaces,
+		data_plane: {
+			cpu: cpu_detail,
+			softnet: softnet,
+			top_net_procs: S.net_procs_cache || [],
+			fastpath: S.truba_nft_cache.data || {
+				available: false,
+				truba_active: false,
+				intercept_mode: 'tproxy',
+				intercept_scope: 'selective',
+				effective_scope: null,
+				dns_mode: null,
+				tproxy_bytes_delta: 0,
+				fastpath_bytes_delta: 0,
+				wan_bytes_delta: 0,
+				tproxy_pkts_delta: 0,
+				fastpath_pkts_delta: 0,
+				proxy_new_delta: 0,
+				fastpath_new_delta: 0,
+				fastpath_pct: 0.0,
+				tproxy_pct: 0.0,
+				tproxy_vs_wan_pct: 0.0,
+				hits: { fakeip: 0, cidr: 0, dyn: 0, client: 0, port: 0, sched_block: 0 }
+			},
+			hints: []
+		}
 	};
 	if (include_ring)
 		res.ring = S.fast_ring;

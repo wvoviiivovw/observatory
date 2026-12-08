@@ -402,7 +402,6 @@ cmd_sync() {
 		luci-app-observatory/root/usr/share/rpcd/ucode/observatory.uc \
 		luci-app-observatory/root/usr/share/rpcd/acl.d/luci-app-observatory.json \
 		luci-app-observatory/root/usr/share/ucode/observatory \
-		luci-app-observatory/root/usr/libexec/observatory_qos.uc \
 		truba-proxy/root/usr/libexec/truba_proxy.uc \
 		truba-proxy/root/usr/share/ucode/truba_proxy \
 		truba-proxy/root/usr/share/rpcd/ucode/truba_proxy.uc \
@@ -416,14 +415,13 @@ cmd_sync() {
 			cp -f /tmp/_sync/luci-app-observatory/root/usr/share/rpcd/ucode/observatory.uc /usr/share/rpcd/ucode/observatory.uc
 			cp -f /tmp/_sync/luci-app-observatory/root/usr/share/rpcd/acl.d/luci-app-observatory.json /usr/share/rpcd/acl.d/luci-app-observatory.json
 			cp -rf /tmp/_sync/luci-app-observatory/root/usr/share/ucode/observatory/* /usr/share/ucode/observatory/
-			cp -f /tmp/_sync/luci-app-observatory/root/usr/libexec/observatory_qos.uc /usr/libexec/observatory_qos.uc
 			cp -f /tmp/_sync/truba-proxy/root/usr/libexec/truba_proxy.uc /usr/libexec/truba_proxy.uc
 			cp -rf /tmp/_sync/truba-proxy/root/usr/share/ucode/truba_proxy/* /usr/share/ucode/truba_proxy/
 			cp -f /tmp/_sync/truba-proxy/root/usr/share/rpcd/ucode/truba_proxy.uc /usr/share/rpcd/ucode/truba_proxy.uc
 			cp -f /tmp/_sync/truba-proxy/root/usr/share/rpcd/acl.d/truba-proxy.json /usr/share/rpcd/acl.d/truba-proxy.json
 			cp -f /tmp/_sync/truba-proxy/root/etc/hotplug.d/iface/95-truba-proxy /etc/hotplug.d/iface/95-truba-proxy
 			cp -f /tmp/_sync/truba-proxy/root/etc/init.d/truba_proxy /etc/init.d/truba_proxy
-			chmod +x /usr/libexec/observatory_qos.uc /usr/libexec/truba_proxy.uc /etc/init.d/truba_proxy /etc/hotplug.d/iface/95-truba-proxy
+			chmod +x /usr/libexec/truba_proxy.uc /etc/init.d/truba_proxy /etc/hotplug.d/iface/95-truba-proxy
 			rm -rf /tmp/_sync /tmp/luci-indexcache* /tmp/luci-modulecache/*
 			/etc/init.d/rpcd reload 2>/dev/null || /etc/init.d/rpcd restart
 			sleep 1

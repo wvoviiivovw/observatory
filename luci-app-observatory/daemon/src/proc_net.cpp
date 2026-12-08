@@ -502,25 +502,56 @@ FastSnapshot ProcNetCollector::collect_fast(bool force_static_refresh, bool idle
     snap.router.flow_offloading = cached_flow_offloading_;
     snap.router.flow_offloading_hw = cached_flow_offloading_hw_;
 
-    // CPU
-    if (short_dt && rate_cache_.has_cpu_pct) {
-        snap.router.cpu_pct = rate_cache_.cpu_pct;
-    } else if (!short_dt) {
-        if (auto stat_s = read_file_to_string("/proc/stat", 16384)) {
-            uint64_t tot = 0, idle = 0;
-            if (parse_proc_stat_cpu(*stat_s, tot, idle)) {
-                if (prev_cpu_.valid && tot > prev_cpu_.total) {
-                    uint64_t dt = tot - prev_cpu_.total;
-                    uint64_t di = (idle >= prev_cpu_.idle) ? (idle - prev_cpu_.idle) : 0;
-                    if (di > dt) di = dt;
-                    snap.router.cpu_pct = static_cast<double>(dt - di) * 100.0 / static_cast<double>(dt);
-                    rate_cache_.cpu_pct = snap.router.cpu_pct;
+    // CPU (total + per-core breakdown)
+    if (short_dt) {
+        if (rate_cache_.has_cpu_pct) {
+            snap.router.cpu_pct = rate_cache_.cpu_pct;
+        }
+        if (rate_cache_.has_cpu_breakdown) {
+            snap.data_plane.cpu = rate_cache_.cpu_breakdown;
+        }
+    } else {
+        if (auto stat_s = read_file_to_string("/proc/stat", 32768)) {
+            CpuTickSnapshot cur_total;
+            std::vector<CpuTickSnapshot> cur_cores;
+            if (parse_proc_stat_detailed(*stat_s, cur_total, cur_cores)) {
+                CpuBreakdown bd = compute_cpu_breakdown(prev_cpu_total_, prev_cpu_cores_, cur_total, cur_cores);
+                if (prev_cpu_total_.valid && cur_total.total > prev_cpu_total_.total) {
+                    snap.router.cpu_pct = bd.busy_pct;
+                    rate_cache_.cpu_pct = bd.busy_pct;
                     rate_cache_.has_cpu_pct = true;
                 }
-                prev_cpu_ = PrevCpu{tot, idle, true};
+                rate_cache_.cpu_breakdown = bd;
+                rate_cache_.has_cpu_breakdown = true;
+                snap.data_plane.cpu = std::move(bd);
+                prev_cpu_total_ = cur_total;
+                prev_cpu_cores_ = std::move(cur_cores);
             }
         }
     }
+
+    // Softnet (/proc/net/softnet_stat)
+    if (short_dt) {
+        snap.data_plane.softnet = softnet_tracker_.cached();
+    } else {
+        if (auto sn_s = read_file_to_string("/proc/net/softnet_stat", 16384)) {
+            auto raw = parse_proc_softnet_stat(*sn_s);
+            snap.data_plane.softnet = softnet_tracker_.update(raw, dt_sec);
+        } else {
+            snap.data_plane.softnet = softnet_tracker_.cached();
+        }
+    }
+
+    // Top network CPU consumers (/proc/<pid>/stat, throttled >= 1000ms, skipped in idle_mode)
+    if (!idle_mode && (last_net_proc_scan_ms_ == 0 || (mono_ms - last_net_proc_scan_ms_) >= 1000)) {
+        auto samples = scan_proc_net_samples();
+        const int ncores = (snap.data_plane.cpu.cores > 0) ? snap.data_plane.cpu.cores : 1;
+        net_proc_tracker_.update(samples, mono_ms, ncores);
+        last_net_proc_scan_ms_ = mono_ms;
+    }
+    snap.data_plane.top_net_procs = net_proc_tracker_.cached();
+    snap.data_plane.fastpath = cached_fastpath_;
+    snap.data_plane.hints = compute_data_plane_hints(snap.data_plane);
 
     // Memory
     if (auto mem_s = read_file_to_string("/proc/meminfo", 16384)) {
@@ -773,6 +804,11 @@ std::vector<FastRingSample> ProcNetCollector::get_ring() const {
     return {ring_.begin(), ring_.end()};
 }
 
+void ProcNetCollector::set_fastpath_stats(FastPathStats fp) {
+    std::lock_guard<std::mutex> lk(mu_);
+    cached_fastpath_ = std::move(fp);
+}
+
 void ProcNetCollector::write_fast_json(JsonWriter& w, const FastSnapshot& snap,
                                        bool include_ring,
                                        const std::vector<FastRingSample>* ring) {
@@ -833,6 +869,9 @@ void ProcNetCollector::write_fast_json(JsonWriter& w, const FastSnapshot& snap,
         w.end_object();
     }
     w.end_array();
+
+    w.key("data_plane");
+    write_data_plane_json(w, snap.data_plane);
 
     if (include_ring && ring) {
         w.key("ring");

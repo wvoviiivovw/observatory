@@ -34,7 +34,7 @@ var ALERT_SHAPES = [
 
 function getAllowedSpansForSection(secId) {
 	if (secId === 'alerts') return ['narrow', 'half', 'wide', 'full'];
-	if (secId === 'kpi') return ['half', 'wide', 'full'];
+	if (secId === 'kpi' || secId === 'dataplane') return ['half', 'wide', 'full'];
 	return ['half', 'wide', 'full'];
 }
 
@@ -77,6 +77,7 @@ function defaultDashSections() {
 	return [
 		{ id: 'kpi', label: 'Сводка KPI', visible: true, collapsed: false, span: 'full' },
 		{ id: 'uplinks', label: 'Здоровье аплинков и VPN', visible: true, collapsed: false, span: 'full' },
+		{ id: 'dataplane', label: 'Data Plane Health (CPU / SoftIRQ / Fast Path)', visible: true, collapsed: false, span: 'full' },
 		{ id: 'charts', label: 'Трафик WAN и графики', visible: true, collapsed: false, span: 'wide' },
 		{ id: 'alerts', label: 'События и алерты', visible: true, collapsed: false, span: 'narrow', shape: 'list' },
 		{ id: 'bottom', label: 'Топ клиентов и сервисов', visible: true, collapsed: false, span: 'full' },
@@ -108,7 +109,7 @@ function buildPresetLayout(presetId) {
 	};
 
 	if (pid === 'noc') {
-		var nocOrder = ['kpi', 'uplinks', 'charts', 'alerts', 'bottom', 'ifaces', 'history', 'triage', 'incidents'];
+		var nocOrder = ['kpi', 'uplinks', 'dataplane', 'charts', 'alerts', 'bottom', 'ifaces', 'history', 'triage', 'incidents'];
 		lay.sections = nocOrder.map(function(id) {
 			var s = byId[id];
 			s.visible = true;
@@ -121,7 +122,7 @@ function buildPresetLayout(presetId) {
 		});
 	} else if (pid === 'compact') {
 		lay.density = 'compact';
-		var cmpOrder = ['kpi', 'charts', 'alerts', 'bottom', 'ifaces', 'uplinks', 'triage', 'incidents', 'history'];
+		var cmpOrder = ['kpi', 'charts', 'alerts', 'bottom', 'ifaces', 'uplinks', 'dataplane', 'triage', 'incidents', 'history'];
 		lay.sections = cmpOrder.map(function(id) {
 			var s = byId[id];
 			s.visible = (id === 'kpi' || id === 'charts' || id === 'alerts' || id === 'bottom' || id === 'ifaces');
@@ -132,7 +133,7 @@ function buildPresetLayout(presetId) {
 			return s;
 		});
 	} else if (pid === 'wifi') {
-		var wifiOrder = ['kpi', 'bottom', 'ifaces', 'charts', 'alerts', 'triage', 'uplinks', 'incidents', 'history'];
+		var wifiOrder = ['kpi', 'bottom', 'ifaces', 'charts', 'alerts', 'dataplane', 'triage', 'uplinks', 'incidents', 'history'];
 		lay.sections = wifiOrder.map(function(id) {
 			var s = byId[id];
 			s.visible = (id !== 'history');
@@ -228,6 +229,21 @@ return baseclass.extend({
 							} else {
 								merged.push(alertsDef);
 							}
+						}
+						// Smoothly migrate pre-dataplane layouts: place 'dataplane' right after 'uplinks' (or before 'triage')
+						if (!seen.dataplane && byId.dataplane) {
+							seen.dataplane = true;
+							var dpDef = Object.assign({}, byId.dataplane);
+							if (parsed.preset === 'compact') dpDef.visible = false;
+							var upIdx = -1;
+							var trIdx = -1;
+							for (var di = 0; di < merged.length; di++) {
+								if (merged[di] && merged[di].id === 'uplinks') upIdx = di;
+								if (merged[di] && merged[di].id === 'triage') trIdx = di;
+							}
+							if (upIdx >= 0) merged.splice(upIdx + 1, 0, dpDef);
+							else if (trIdx >= 0) merged.splice(trIdx, 0, dpDef);
+							else merged.push(dpDef);
 						}
 						defaultDashSections().forEach(function(d) {
 							if (!seen[d.id]) merged.push(Object.assign({}, d));

@@ -3,13 +3,8 @@
 import * as fs from 'fs';
 import { SCHEMA_VERSION } from 'observatory.state';
 import { find_bin, read_trimmed, run_cmd, sh_quote } from 'observatory.common';
-import { invoke_qos } from 'observatory.qos_bridge';
 
 const PKG_GROUPS = [
-	{
-		id: 'qos_tc',
-		title: 'QoS шейпинг (tc HTB / CAKE)'
-	},
 	{
 		id: 'topo_l2',
 		title: 'Топология и диагностика'
@@ -29,46 +24,6 @@ const PKG_GROUPS = [
 ];
 
 const PKG_CATALOG = [
-	{
-		pkg: 'tc-tiny',
-		alt_pkgs: ['tc-full', 'tc-bpf'],
-		group: 'qos_tc',
-		title: 'Утилита tc (iproute2)',
-		desc: 'Нужна для плавного шейпинга скорости (tc HTB) вместо резкого nftables policing',
-		one_click_safe: true,
-		check_kind: 'bin',
-		bins: ['/usr/sbin/tc', '/sbin/tc', '/usr/bin/tc', '/bin/tc', '/opt/sbin/tc', '/opt/bin/tc']
-	},
-	{
-		pkg: 'kmod-sched-core',
-		alt_pkgs: [],
-		group: 'qos_tc',
-		title: 'Модули ядра HTB / cls_fw',
-		desc: 'Устраняет предупреждение Missing kernel/tc support: sch_htb, cls_fw',
-		one_click_safe: true,
-		check_kind: 'kmod_all',
-		kmods: ['sch_htb', 'cls_fw']
-	},
-	{
-		pkg: 'kmod-ifb',
-		alt_pkgs: [],
-		group: 'qos_tc',
-		title: 'Модуль IFB (Download-шейпинг)',
-		desc: 'Позволяет ограничивать входящий трафик (Download) через tc HTB',
-		one_click_safe: true,
-		check_kind: 'kmod_all',
-		kmods: ['ifb']
-	},
-	{
-		pkg: 'kmod-sched-cake',
-		alt_pkgs: [],
-		group: 'qos_tc',
-		title: 'Очередь CAKE (анти-буферблоат)',
-		desc: 'Современная AQM-очередь для снижения пинга под нагрузкой (опционально)',
-		one_click_safe: true,
-		check_kind: 'kmod_all',
-		kmods: ['sch_cake']
-	},
 	{
 		pkg: 'ip-bridge',
 		alt_pkgs: [],
@@ -504,7 +459,6 @@ function get_system_packages() {
 	let modules_dep = (kver != '') ? fs.readfile('/lib/modules/' + kver + '/modules.dep') : null;
 	let modprobe_bin = find_bin(['/sbin/modprobe', '/usr/sbin/modprobe', '/bin/modprobe', '/usr/bin/modprobe']);
 	let dnsmasq_chk = check_dnsmasq_nftset();
-	let qos_st = invoke_qos('status') || {};
 	let flash = flash_space_kb();
 
 	let components = [];
@@ -516,9 +470,6 @@ function get_system_packages() {
 			components: []
 		};
 	}
-
-	let tc_ok = false;
-	let sched_core_ok = false;
 
 	for (let i = 0; i < length(PKG_CATALOG); i++) {
 		let spec = PKG_CATALOG[i];
@@ -580,11 +531,6 @@ function get_system_packages() {
 
 		let installed = (pm.type != 'none') ? ((matched_pkg != null) || runtime_ok) : runtime_ok;
 
-		if (spec.pkg == 'tc-tiny')
-			tc_ok = runtime_ok;
-		else if (spec.pkg == 'kmod-sched-core')
-			sched_core_ok = runtime_ok;
-
 		let manual_opkg = spec.manual_cmd_opkg || ('opkg update && opkg install ' + spec.pkg);
 		let manual_apk = spec.manual_cmd_apk || ('apk update && apk add ' + spec.pkg);
 		let manual_cmd = (pm.type == 'apk') ? manual_apk : manual_opkg;
@@ -621,8 +567,6 @@ function get_system_packages() {
 	for (let i = 0; i < length(PKG_GROUPS); i++)
 		push(groups, groups_map[PKG_GROUPS[i].id]);
 
-	let qos_ready = (qos_st.qos_engine_active == 'tc_htb') || (tc_ok && sched_core_ok);
-
 	return {
 		ok: true,
 		schema_version: SCHEMA_VERSION,
@@ -631,17 +575,6 @@ function get_system_packages() {
 		kver: kver,
 		flash_free_kb: flash.free_kb,
 		flash_total_kb: flash.total_kb,
-		qos_ready: qos_ready ? true : false,
-		qos_status: {
-			qos_engine_configured: qos_st.qos_engine_configured || 'auto',
-			qos_engine_active: qos_st.qos_engine_active || 'nft_police',
-			qos_fallback_reason: exists(qos_st, 'qos_fallback_reason') ? qos_st.qos_fallback_reason : null,
-			has_tc: qos_st.has_tc ? true : false,
-			has_htb: qos_st.has_htb ? true : false,
-			has_fq_codel: qos_st.has_fq_codel ? true : false,
-			has_cake: qos_st.has_cake ? true : false,
-			has_cls_fw: qos_st.has_cls_fw ? true : false
-		},
 		groups: groups,
 		components: components
 	};
@@ -821,12 +754,11 @@ function install_system_packages(packages_arg, group_arg, update_index) {
 
 	let modprobe_bin = find_bin(['/sbin/modprobe', '/usr/sbin/modprobe', '/bin/modprobe', '/usr/bin/modprobe']);
 	if (modprobe_bin) {
-		let mods = ['sch_htb', 'cls_fw', 'sch_fq_codel', 'ifb', 'sch_cake', 'tun', 'nft_tproxy', 'nft_socket', 'wireguard', 'amneziawg'];
+		let mods = ['tun', 'nft_tproxy', 'nft_socket', 'wireguard', 'amneziawg'];
 		for (let i = 0; i < length(mods); i++)
 			system([modprobe_bin, '-q', mods[i]]);
 	}
 
-	invoke_qos('apply');
 	let pkg_state = get_system_packages();
 
 	let by_pkg = {};
@@ -968,7 +900,6 @@ function remove_system_packages(packages_arg) {
 		: (pm.bin + ' remove ' + join(' ', qpkgs));
 	let rres = run_cmd_with_status(rcmd);
 
-	invoke_qos('apply');
 	let pkg_state = get_system_packages();
 	let installed_after = read_installed_packages(pm);
 	let removed_ok = [];

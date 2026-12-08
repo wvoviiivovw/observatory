@@ -203,7 +203,6 @@ int run_cgi_bridge() {
 		if (qs_param(qs, "include_ring") == "1") path += "?include_ring=1";
 	} else if (ep == "snapshot") path = "/api/luci/snapshot";
 	else if (ep == "proxy") path = "/api/luci/proxy";
-	else if (ep == "limits") path = "/api/luci/limits";
 	else if (ep == "incidents") path = "/api/luci/incidents";
 	else if (ep == "rpc") {
 		method = "POST";

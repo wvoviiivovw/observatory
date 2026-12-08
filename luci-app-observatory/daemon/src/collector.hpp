@@ -135,6 +135,7 @@ private:
     void run_truba_watchdog_tick(int64_t now_s_ms);
     void broadcast_alert_item(const AlertItem& item);
     void compute_wan_byte_deltas(const FastSnapshot& fast, uint64_t& rx_delta_out, uint64_t& tx_delta_out);
+    void poll_truba_fastpath_stats(const FastSnapshot& fast);
 
     // Auth helpers
     std::string extract_session_id(const HttpRequest& req) const;
@@ -222,7 +223,6 @@ private:
     // Slow / ubus cached raw JSON sections
     std::string slow_ubus_snapshot_json_{"null"};
     std::string slow_proxy_json_{"null"};
-    std::string slow_limits_json_{"null"};
     std::string slow_incidents_json_{"null"};
     DnsProbeResult latest_probe_;
     std::deque<DnsProbeResult> probe_history_;
@@ -277,6 +277,10 @@ private:
     int64_t last_watchdog_check_ms_{0};
     std::atomic<bool> watchdog_restart_inflight_{false};
     std::jthread watchdog_restart_thread_;
+
+    // truba-proxy Fast Path nft counter tracker (accessed exclusively from ct_dns_thread_)
+    FastPathTracker fastpath_tracker_;
+    int64_t last_fastpath_poll_ms_{0};
 };
 
 }  // namespace sm

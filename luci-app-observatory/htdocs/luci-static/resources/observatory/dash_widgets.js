@@ -151,15 +151,7 @@ return baseclass.extend({
 
 			var fwDropsPkts = Number(s.fw_drops_packets) || 0;
 			var fwDropsBytes = Number(s.fw_drops_bytes) || 0;
-			var limRules = (ctx.state.limitsData && Array.isArray(ctx.state.limitsData.rules)) ? ctx.state.limitsData.rules : [];
-			var qosDropsPkts = 0;
-			var qosDropsBytes = 0;
-			limRules.forEach(function(rule) {
-				if (!rule) return;
-				qosDropsPkts += Number(rule.hits_pkts) || 0;
-				qosDropsBytes += Number(rule.hits_bytes) || 0;
-			});
-			var totalDropsPkts = fwDropsPkts + qosDropsPkts;
+			var totalDropsPkts = fwDropsPkts;
 
 			var offloadConns = Number(s.offload_conns) || 0;
 			var hwOffloadConns = Number(s.hw_offload_conns) || 0;
@@ -197,7 +189,7 @@ return baseclass.extend({
 				wanDevs: wanDevs, wanDevLabel: wanDevLabel, wanRxBps: wanRxBps, wanTxBps: wanTxBps,
 				wanRxPeak: ctx.state.wanRxPeakBps, wanTxPeak: ctx.state.wanTxPeakBps,
 				ctClientRxBps: ctClientRxBps, ctClientTxBps: ctClientTxBps, localRouterBps: localRouterBps,
-				fwDropsPkts: fwDropsPkts, fwDropsBytes: fwDropsBytes, qosDropsPkts: qosDropsPkts, qosDropsBytes: qosDropsBytes, totalDropsPkts: totalDropsPkts,
+				fwDropsPkts: fwDropsPkts, fwDropsBytes: fwDropsBytes, totalDropsPkts: totalDropsPkts,
 				offloadConns: offloadConns, offMode: offMode, missingStatsDevs: missingStatsDevs,
 				hasOffloadBlind: hasOffloadBlind, hasAcctDisabled: hasAcctDisabled, hasMissingStats: hasMissingStats,
 				completenessBadgeShow: (hasOffloadBlind || hasAcctDisabled || hasMissingStats),
@@ -234,7 +226,7 @@ return baseclass.extend({
 		}
 
 		function formatFwDropsSub(v) {
-			return 'fw4: ' + fmtInt(v.fwDropsPkts) + ' (' + utils.fmtBytes(v.fwDropsBytes) + ') · QoS: ' + fmtInt(v.qosDropsPkts);
+			return 'fw4: ' + fmtInt(v.fwDropsPkts) + ' (' + utils.fmtBytes(v.fwDropsBytes) + ')';
 		}
 
 		function buildKpiStrip(snap) {
@@ -363,7 +355,7 @@ return baseclass.extend({
 				E('div', buttonA11yAttrs({
 					'class': 'obs-kpi amber',
 					'style': 'cursor:pointer;',
-					'title': 'Открыть Фаервол (fw4) и QoS лимиты'
+					'title': 'Открыть Фаервол (fw4)'
 				}, function() { ctx.switchTab('firewall'); }), [
 					E('div', { 'class': 'label obs-label' }, [
 						E('span', { 'class': 'obs-kpi-dot', 'aria-hidden': 'true' }),
@@ -385,8 +377,8 @@ return baseclass.extend({
 			if (v.hasOffloadBlind) {
 				warnRows.push(E('div', { 'class': 'obs-alert warn' }, [
 					E('span', { 'class': 'sev' }, 'OFFLOAD'),
-					E('span', { 'style': 'flex:1;min-width:0;' }, 'Включён ' + v.offMode + (v.offloadConns > 0 ? (' (' + v.offloadConns + ' потоков с флагом OFFLOAD)') : '') + ': аппаратно маршрутизируемый трафик может обходить conntrack и QoS.'),
-					E('button', { 'type': 'button', 'class': 'obs-chip', 'click': function() { ctx.switchTab('limits'); } }, 'К лимитам')
+					E('span', { 'style': 'flex:1;min-width:0;' }, 'Включён ' + v.offMode + (v.offloadConns > 0 ? (' (' + v.offloadConns + ' потоков с флагом OFFLOAD)') : '') + ': аппаратно маршрутизируемый трафик может обходить conntrack.'),
+					E('button', { 'type': 'button', 'class': 'obs-chip', 'click': function() { ctx.switchTab('settings'); } }, 'Настройки')
 				]));
 			}
 			if (v.hasMissingStats) {
@@ -1187,14 +1179,332 @@ return baseclass.extend({
 			var qDropD = qList.reduce(function(a, q) { return a + Number(q.dropped_delta || 0); }, 0);
 			var qOverD = qList.reduce(function(a, q) { return a + Number(q.overlimits_delta || 0); }, 0);
 			var qCls = qDropD > 0 ? 'warn' : '';
+			var dp = (snap && snap.data_plane) ? snap.data_plane : null;
+			var dpCpu = (dp && dp.cpu) ? dp.cpu : null;
+			var dpSn = (dp && dp.softnet) ? dp.softnet : null;
+			var siqPct = dpCpu ? Number(dpCpu.softirq_pct || 0) : null;
+			var siqCls = (siqPct != null) ? (siqPct >= 60 ? 'crit' : (siqPct >= 35 ? 'warn' : 'info')) : 'dim';
+			var snDrop = dpSn ? (Number(dpSn.dropped_delta) || 0) : 0;
+			var snSqz = dpSn ? (Number(dpSn.time_squeeze_delta) || 0) : 0;
 			return E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;' }, utils.notNull([
 				pillEl(rCls, 'TCP Retrans: ' + rPct.toFixed(1) + '% (' + (kn.retrans_delta || 0) + ')', null, 'Ретрансмиты TCP за интервал (' + (kn.retrans_delta || 0) + ' из ' + (kn.out_segs_delta || 0) + ' сегм.)'),
 				pillEl((kn.timeouts_delta || 0) > 0 ? 'warn' : 'info', 'Timeouts: ' + (kn.timeouts_delta || 0) + ' · SYN-retx: ' + (kn.syn_retrans_delta || 0), null, 'Таймауты TCP / SYN Retrans за интервал'),
 				pillEl((kn.listen_drops_delta || 0) > 0 ? 'crit' : 'info', 'ListenDrops: ' + (kn.listen_drops_delta || 0) + ' · InErrs: ' + (kn.in_errs_delta || 0), null, 'Сбросы listen-очереди сокетов / InErrs'),
 				pillEl(ctCls, 'Conntrack: ' + (kn.conntrack_count || 0) + '/' + (kn.conntrack_max || 0) + ' (' + ctPct + '%)', null, 'Заполнение таблицы nf_conntrack'),
 				(kn.fd_max > 0) ? pillEl(fdCls || 'info', 'FD: ' + (kn.fd_used || 0) + '/' + kn.fd_max + ' (' + fdPct + '%)', null, 'Открытые файловые дескрипторы ядра (/proc/sys/fs/file-nr)') : null,
-				qList.length ? pillEl(qCls || 'info', 'Qdisc(' + qList.length + '): drop +' + qDropD + ' · over +' + qOverD, null, 'Очереди tc -s qdisc: дропы и overlimits за интервал') : null
+				qList.length ? pillEl(qCls || 'info', 'Qdisc(' + qList.length + '): drop +' + qDropD + ' · over +' + qOverD, null, 'Очереди tc -s qdisc: дропы и overlimits за интервал') : null,
+				(siqPct != null) ? pillEl(siqCls, 'SoftIRQ: ' + siqPct.toFixed(1) + '%', null, 'Доля SoftIRQ CPU (макс. ядро #' + (dpCpu.max_core_idx || 0) + ': ' + Number(dpCpu.max_core_busy_pct || 0).toFixed(1) + '%)') : null,
+				(snDrop > 0) ? pillEl(snDrop >= 10 ? 'crit' : 'warn', 'Softnet drop +' + snDrop, null, 'Дропы очереди /proc/net/softnet_stat за тик (всего ' + fmtInt(dpSn.dropped_total || 0) + ')') : null,
+				(snSqz > 0) ? pillEl('warn', 'Softnet squeeze +' + snSqz, null, 'time_squeeze /proc/net/softnet_stat за тик (всего ' + fmtInt(dpSn.time_squeeze_total || 0) + ')') : null
 			]));
+		}
+
+		function computeClientDataPlaneHints(dp) {
+			if (!dp) return [];
+			if (Array.isArray(dp.hints)) return dp.hints;
+			var hints = [];
+			var sn = dp.softnet || {};
+			var cpu = dp.cpu || {};
+			var fp = dp.fastpath || {};
+			var procs = Array.isArray(dp.top_net_procs) ? dp.top_net_procs : [];
+			var dropD = Number(sn.dropped_delta || 0);
+			var sqzD = Number(sn.time_squeeze_delta || 0);
+			if (dropD > 0) {
+				hints.push({
+					id: 'softnet_dropped',
+					severity: dropD >= 10 ? 'err' : 'warn',
+					title: 'Дропы очереди softnet (+' + dropD + ', всего ' + (sn.dropped_total || 0) + ')',
+					detail: 'Переполнение netdev backlog при обработке входящих пакетов. Увеличьте net.core.netdev_max_backlog, включите RPS/XPS или Selective Fast Path.'
+				});
+			}
+			if (sqzD > 0) {
+				hints.push({
+					id: 'softnet_squeeze',
+					severity: 'warn',
+					title: 'Нехватка бюджета NAPI softnet (+' + sqzD + ')',
+					detail: 'SoftIRQ не успевает обработать очередь за один цикл NAPI. Проверьте загрузку ядер или увеличьте net.core.netdev_budget.'
+				});
+			}
+			var sbCpu = 0;
+			for (var i = 0; i < procs.length; i++) {
+				if (procs[i]) {
+					var pn = String(procs[i].name || '').toLowerCase();
+					if ((pn.indexOf('sing-box') === 0 || pn.indexOf('podkop-engine') === 0) && Number(procs[i].cpu_pct || 0) > sbCpu) {
+						sbCpu = Number(procs[i].cpu_pct || 0);
+					}
+				}
+			}
+			var isAllScope = (fp.intercept_scope === 'all' || fp.effective_scope === 'all' || fp.effective_scope === 'all_fallback');
+			if (sbCpu > 70 && fp.truba_active && isAllScope) {
+				hints.push({
+					id: 'singbox_high_cpu_all',
+					severity: 'warn',
+					title: 'Высокая нагрузка sing-box (' + sbCpu.toFixed(1) + '% ядра) в режиме All',
+					detail: (fp.effective_scope === 'all_fallback')
+						? 'Весь трафик идёт через userspace sing-box (активен all_fallback из-за DNS-режима). Включите FakeIP и Selective (Fast Path) в настройках Proxy.'
+						: 'Весь LAN-трафик перехватывается в userspace. Включите Selective (Fast Path) в настройках Proxy для обхода прямого трафика через ядро.'
+				});
+			}
+			if (Number(cpu.max_core_busy_pct || 0) >= 85 && Number(cpu.softirq_pct || 0) >= 35) {
+				hints.push({
+					id: 'softirq_saturation',
+					severity: 'warn',
+					title: 'Насыщение SoftIRQ (ядро #' + (cpu.max_core_idx || 0) + ': ' + Number(cpu.max_core_busy_pct || 0).toFixed(1) + '%, SoftIRQ ' + Number(cpu.softirq_pct || 0).toFixed(1) + '%)',
+					detail: 'Сетевые прерывания перегружают ядро CPU. Проверьте IRQ affinity / RPS или включите Selective Fast Path / Hardware Flow Offloading.'
+				});
+			}
+			return hints;
+		}
+
+		function buildDataPlaneSummaryBadges(snap) {
+			var dp = (snap && snap.data_plane) ? snap.data_plane : null;
+			if (!dp) return [pillEl('dim', 'Ожидание сэмпла...')];
+			var cpu = dp.cpu || {};
+			var sn = dp.softnet || {};
+			var fp = dp.fastpath || {};
+			var badges = [];
+			var siq = Number(cpu.softirq_pct || 0);
+			var siqCls = siq >= 60 ? 'crit' : (siq >= 35 ? 'warn' : 'info');
+			badges.push(pillEl(siqCls, 'SoftIRQ ' + siq.toFixed(1) + '%', null, 'Доля времени CPU на обработку сетевых SoftIRQ'));
+			var maxBusy = Number(cpu.max_core_busy_pct || 0);
+			var maxIdx = cpu.max_core_idx != null ? cpu.max_core_idx : 0;
+			var maxCls = maxBusy >= 90 ? 'crit' : (maxBusy >= 75 ? 'warn' : 'dim');
+			badges.push(pillEl(maxCls, 'Max Core #' + maxIdx + ' ' + maxBusy.toFixed(1) + '%', null, 'Наиболее загруженное ядро CPU'));
+			if (fp.truba_active && fp.available) {
+				var fpPct = Number(fp.fastpath_pct || 0);
+				var hasDpFlow = (Number(fp.fastpath_bytes_delta || 0) + Number(fp.tproxy_bytes_delta || 0)) > 0;
+				var fpCls = fpPct >= 60 ? 'ok' : ((hasDpFlow && fpPct < 30) ? 'warn' : 'cyan');
+				badges.push(pillEl(fpCls, 'Fast Path ' + fpPct.toFixed(1) + '%', null, 'Доля байт в обход TPROXY через Fast Path ядра'));
+			} else if (fp.truba_active && (fp.effective_scope || fp.intercept_scope)) {
+				badges.push(pillEl(fp.effective_scope === 'all_fallback' ? 'warn' : 'dim', String(fp.effective_scope || fp.intercept_scope)));
+			}
+			var snDrop = Number(sn.dropped_delta || 0);
+			if (snDrop > 0) {
+				badges.push(pillEl(snDrop >= 10 ? 'crit' : 'warn', 'Softnet drop +' + snDrop, null, 'Дропы /proc/net/softnet_stat за тик'));
+			}
+			return badges;
+		}
+
+		function buildDataPlanePanelBody(snap) {
+			var dp = (snap && snap.data_plane) ? snap.data_plane : null;
+			if (!dp) {
+				return [E('div', { 'class': 'obs-panel-body', 'style': 'color:var(--obs-text3);font-size:var(--obs-text-sm);' },
+					'Счётчики Data Plane (/proc/stat, /proc/net/softnet_stat, nft) ожидают первый сэмпл...')];
+			}
+			var cpu = dp.cpu || {};
+			var sn = dp.softnet || {};
+			var fp = dp.fastpath || {};
+			var procs = Array.isArray(dp.top_net_procs) ? dp.top_net_procs : [];
+			var hints = computeClientDataPlaneHints(dp);
+
+			// 1. CPU Breakdown card
+			var usrP = Math.max(0, Number(cpu.usr_pct || 0));
+			var sysP = Math.max(0, Number(cpu.sys_pct || 0));
+			var siqP = Math.max(0, Number(cpu.softirq_pct || 0));
+			var irqP = Math.max(0, Number(cpu.irq_pct || 0));
+			var ioP = Math.max(0, Number(cpu.iowait_pct || 0));
+			var busyP = Math.max(0, Number(cpu.busy_pct || 0));
+			var segSum = usrP + sysP + siqP + irqP;
+			var segScale = segSum > 100 ? (100 / segSum) : 1;
+			var perCore = Array.isArray(cpu.per_core) ? cpu.per_core : [];
+
+			var cardCpu = E('div', { 'class': 'obs-dp-card' }, [
+				E('div', { 'class': 'obs-dp-card-head' }, [
+					E('span', { 'class': 'obs-label' }, 'CPU Breakdown (' + (cpu.cores || perCore.length || 1) + ' ядер)'),
+					E('div', { 'style': 'display:flex;gap:4px;align-items:center;flex-wrap:wrap;' }, [
+						pillEl(busyP >= 85 ? 'crit' : (busyP >= 60 ? 'warn' : 'ok'), 'Busy ' + busyP.toFixed(1) + '%'),
+						pillEl(Number(cpu.max_core_busy_pct || 0) >= 90 ? 'crit' : (Number(cpu.max_core_busy_pct || 0) >= 75 ? 'warn' : 'dim'),
+							'Max #' + (cpu.max_core_idx || 0) + ' ' + Number(cpu.max_core_busy_pct || 0).toFixed(1) + '%')
+					])
+				]),
+				E('div', { 'class': 'obs-dp-stackbar', 'title': 'usr ' + usrP.toFixed(1) + '% · sys ' + sysP.toFixed(1) + '% · softirq ' + siqP.toFixed(1) + '% · irq ' + irqP.toFixed(1) + '%' }, [
+					E('span', { 'class': 'obs-dp-seg obs-dp-seg-usr', 'style': 'width:' + (usrP * segScale).toFixed(2) + '%;' }),
+					E('span', { 'class': 'obs-dp-seg obs-dp-seg-sys', 'style': 'width:' + (sysP * segScale).toFixed(2) + '%;' }),
+					E('span', { 'class': 'obs-dp-seg obs-dp-seg-softirq', 'style': 'width:' + (siqP * segScale).toFixed(2) + '%;' }),
+					E('span', { 'class': 'obs-dp-seg obs-dp-seg-irq', 'style': 'width:' + (irqP * segScale).toFixed(2) + '%;' })
+				]),
+				E('div', { 'class': 'obs-dp-legend obs-mono' }, utils.notNull([
+					E('span', { 'class': 'obs-dp-leg-item' }, [E('i', { 'class': 'obs-dp-dot obs-dp-seg-usr' }), 'usr ' + usrP.toFixed(1) + '%']),
+					E('span', { 'class': 'obs-dp-leg-item' }, [E('i', { 'class': 'obs-dp-dot obs-dp-seg-sys' }), 'sys ' + sysP.toFixed(1) + '%']),
+					E('span', { 'class': 'obs-dp-leg-item' }, [E('i', { 'class': 'obs-dp-dot obs-dp-seg-softirq' }), 'softirq ' + siqP.toFixed(1) + '%']),
+					E('span', { 'class': 'obs-dp-leg-item' }, [E('i', { 'class': 'obs-dp-dot obs-dp-seg-irq' }), 'irq ' + irqP.toFixed(1) + '%']),
+					ioP > 0 ? E('span', { 'class': 'obs-dp-leg-item' }, 'iowait ' + ioP.toFixed(1) + '%') : null
+				])),
+				perCore.length ? E('div', { 'class': 'obs-dp-cores' }, perCore.map(function(c) {
+					var cb = Math.min(100, Math.max(0, Number(c.busy_pct || 0)));
+					var cs = Math.min(100, Math.max(0, Number(c.softirq_pct || 0)));
+					var barColor = cb >= 85 ? 'var(--obs-red)' : (cb >= 65 ? 'var(--obs-amber)' : 'var(--obs-cyan)');
+					return E('div', { 'class': 'obs-dp-core-row obs-mono', 'title': 'Core #' + c.id + ': busy ' + cb.toFixed(1) + '%, softirq ' + cs.toFixed(1) + '%' }, [
+						E('span', { 'class': 'obs-dp-core-id' }, '#' + c.id),
+						E('span', { 'class': 'obs-dp-core-track' }, [
+							E('span', { 'class': 'obs-dp-core-fill', 'style': 'width:' + cb.toFixed(1) + '%;background:' + barColor + ';' })
+						]),
+						E('span', { 'class': 'obs-dp-core-val' }, cb.toFixed(0) + '% · siq ' + cs.toFixed(0) + '%')
+					]);
+				})) : null
+			]);
+
+			// 2. Top Network Processes card
+			var procRows = procs.slice(0, 8).map(function(p) {
+				var pCpu = Math.max(0, Number(p.cpu_pct || 0));
+				var pTot = Math.max(0, Number(p.cpu_total_pct || 0));
+				var pW = Math.min(100, pCpu);
+				var pColor = pCpu > 70 ? 'var(--obs-red)' : (pCpu > 45 ? 'var(--obs-amber)' : 'var(--obs-cyan)');
+				return E('div', {
+					'class': 'obs-bar-row obs-dp-proc-row',
+					'title': (p.name || 'proc') + ' (PID ' + (p.pid || 0) + '): ' + pCpu.toFixed(1) + '% от 1 ядра · ' + pTot.toFixed(1) + '% от всех ядер'
+				}, [
+					E('span', { 'class': 'bl obs-mono' }, [
+						E('span', { 'style': 'color:var(--obs-text);font-weight:600;' }, p.name || '—'),
+						E('span', { 'style': 'color:var(--obs-text3);font-size:var(--obs-text-2xs);margin-left:4px;' }, '#' + (p.pid || 0))
+					]),
+					E('span', { 'class': 'bt' }, [
+						E('span', { 'class': 'bf', 'style': 'width:' + pW.toFixed(1) + '%;background:' + pColor + ';' })
+					]),
+					E('span', { 'class': 'bv obs-mono', 'style': pCpu > 70 ? 'color:var(--obs-red);font-weight:600;' : (pCpu > 45 ? 'color:var(--obs-amber);font-weight:600;' : '') }, pCpu.toFixed(1) + '%')
+				]);
+			});
+			var cardProcs = E('div', { 'class': 'obs-dp-card' }, [
+				E('div', { 'class': 'obs-dp-card-head' }, [
+					E('span', { 'class': 'obs-label' }, 'Топ сетевых процессов (CPU)'),
+					pillEl('dim', procs.length ? (procs.length + ' проц.') : 'нет активных')
+				]),
+				procRows.length
+					? E('div', { 'class': 'obs-dp-procs-list' }, procRows)
+					: E('div', { 'style': 'color:var(--obs-text3);font-size:var(--obs-text-xs);padding:8px 0;' }, 'Нет сетевых процессов с заметной нагрузкой CPU.')
+			]);
+
+			// 3. Fast Path vs TPROXY card
+			var scopeLabel = fp.effective_scope || fp.intercept_scope || '—';
+			var scopeText = scopeLabel + (fp.dns_mode ? (' · ' + fp.dns_mode) : '');
+			var scopeCls = !fp.truba_active ? 'dim' : (fp.effective_scope === 'all_fallback' ? 'warn' : (fp.available ? 'cyan' : 'dim'));
+			var fpBodyEls = [];
+			if (!fp.truba_active) {
+				fpBodyEls.push(E('div', { 'style': 'color:var(--obs-text3);font-size:var(--obs-text-xs);padding:6px 0;' },
+					'truba_proxy не запущен или отключён — трафик идёт через стандартный стек ядра.'));
+				if (Number(fp.wan_bytes_delta || 0) > 0) {
+					fpBodyEls.push(E('div', { 'class': 'obs-mono', 'style': 'font-size:var(--obs-text-xs);color:var(--obs-text2);margin-top:4px;' },
+						'WAN Δ: ' + utils.fmtBytes(fp.wan_bytes_delta)));
+				}
+			} else if (!fp.available) {
+				fpBodyEls.push(E('div', { 'style': 'color:var(--obs-text3);font-size:var(--obs-text-xs);padding:6px 0;' },
+					'Счётчики nft table inet truba_proxy недоступны (режим ' + (fp.intercept_mode || 'tun') + ').'));
+			} else {
+				var fpPctV = Math.min(100, Math.max(0, Number(fp.fastpath_pct || 0)));
+				var tpPctV = Math.min(100, Math.max(0, Number(fp.tproxy_pct || 0)));
+				var hasDpTraffic = (Number(fp.fastpath_bytes_delta || 0) + Number(fp.tproxy_bytes_delta || 0)) > 0;
+				var hitsObj = fp.hits || {};
+				var hitDefs = [
+					{ k: 'fakeip', lbl: 'FakeIP' },
+					{ k: 'cidr', lbl: 'CIDR' },
+					{ k: 'dyn', lbl: 'Dyn' },
+					{ k: 'client', lbl: 'Client' },
+					{ k: 'port', lbl: 'Port' },
+					{ k: 'sched_block', lbl: 'Sched' }
+				];
+				var hitPills = [];
+				hitDefs.forEach(function(hd) {
+					var hv = Number(hitsObj[hd.k] || 0);
+					if (hv > 0) {
+						hitPills.push(pillEl(hd.k === 'sched_block' ? 'warn' : 'info', hd.lbl + ': ' + fmtInt(hv)));
+					}
+				});
+				fpBodyEls.push(E('div', { 'class': 'obs-dp-stackbar', 'title': 'Fast Path ' + fpPctV.toFixed(1) + '% vs TPROXY ' + tpPctV.toFixed(1) + '%' }, hasDpTraffic ? [
+					E('span', { 'class': 'obs-dp-seg obs-dp-seg-fastpath', 'style': 'width:' + fpPctV.toFixed(2) + '%;' }),
+					E('span', { 'class': 'obs-dp-seg obs-dp-seg-tproxy', 'style': 'width:' + tpPctV.toFixed(2) + '%;' })
+				] : []));
+				fpBodyEls.push(E('div', { 'class': 'obs-dp-legend obs-mono' }, [
+					E('span', { 'class': 'obs-dp-leg-item' }, [
+						E('i', { 'class': 'obs-dp-dot obs-dp-seg-fastpath' }),
+						'Fast Path ' + fpPctV.toFixed(1) + '% (' + utils.fmtBytes(fp.fastpath_bytes_delta || 0) + ')'
+					]),
+					E('span', { 'class': 'obs-dp-leg-item' }, [
+						E('i', { 'class': 'obs-dp-dot obs-dp-seg-tproxy' }),
+						'TPROXY ' + tpPctV.toFixed(1) + '% (' + utils.fmtBytes(fp.tproxy_bytes_delta || 0) + ')'
+					])
+				]));
+				fpBodyEls.push(E('div', { 'class': 'obs-dp-fp-meta obs-mono' }, [
+					E('div', { 'class': 'obs-kv' }, [
+						E('span', { 'class': 'k' }, 'Новые потоки (Fast / Proxy)'),
+						E('span', { 'class': 'v' }, '+' + fmtInt(fp.fastpath_new_delta || 0) + ' / +' + fmtInt(fp.proxy_new_delta || 0))
+					]),
+					E('div', { 'class': 'obs-kv' }, [
+						E('span', { 'class': 'k' }, 'Пакеты (Fast / Proxy)'),
+						E('span', { 'class': 'v' }, '+' + fmtInt(fp.fastpath_pkts_delta || 0) + ' / +' + fmtInt(fp.tproxy_pkts_delta || 0))
+					]),
+					E('div', { 'class': 'obs-kv' }, [
+						E('span', { 'class': 'k' }, 'WAN Δ / доля TPROXY'),
+						E('span', { 'class': 'v' }, utils.fmtBytes(fp.wan_bytes_delta || 0) + ' (' + Number(fp.tproxy_vs_wan_pct || 0).toFixed(1) + '%)')
+					])
+				]));
+				if (hitPills.length) {
+					fpBodyEls.push(E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;' }, hitPills));
+				}
+			}
+			var cardFastpath = E('div', { 'class': 'obs-dp-card' }, [
+				E('div', { 'class': 'obs-dp-card-head' }, [
+					E('span', { 'class': 'obs-label' }, 'Fast Path vs TPROXY'),
+					pillEl(scopeCls, fp.truba_active ? scopeText : 'неактивен', null, 'Режим перехвата: ' + (fp.intercept_mode || 'tun') + ' · scope: ' + (fp.intercept_scope || 'all') + (fp.effective_scope ? (' → ' + fp.effective_scope) : ''))
+				])
+			].concat(fpBodyEls));
+
+			// 4. Softnet & Diagnostics card
+			var snDropD = Number(sn.dropped_delta || 0);
+			var snSqzD = Number(sn.time_squeeze_delta || 0);
+			var hasErrHint = hints.some(function(x) { return x && x.severity === 'err'; });
+			var hasWarnHint = hints.some(function(x) { return x && x.severity === 'warn'; });
+			var diagCls = (hasErrHint || snDropD >= 10) ? 'crit' : ((hasWarnHint || snDropD > 0 || snSqzD > 0) ? 'warn' : 'ok');
+			var diagLbl = diagCls === 'crit' ? 'CRIT' : (diagCls === 'warn' ? 'WARN' : 'OK');
+
+			var hintEls = hints.length ? hints.map(function(hi) {
+				var hCls = (hi.severity === 'err') ? 'crit' : 'warn';
+				return E('div', { 'class': 'obs-alert ' + hCls, 'style': 'margin-top:6px;padding:7px 10px;' }, utils.notNull([
+					E('span', { 'class': 'sev' }, hCls === 'crit' ? 'ERR' : 'WARN'),
+					E('div', { 'style': 'flex:1;min-width:0;' }, utils.notNull([
+						E('div', { 'style': 'font-weight:600;color:var(--obs-text);font-size:var(--obs-text-xs);' }, hi.title || 'Data Plane'),
+						hi.detail ? E('div', { 'style': 'font-size:var(--obs-text-2xs);color:var(--obs-text2);margin-top:2px;' }, hi.detail) : null
+					])),
+					(hi.id === 'singbox_high_cpu_all' && typeof ctx.switchTab === 'function') ? E('button', {
+						'type': 'button',
+						'class': 'obs-chip',
+						'style': 'flex:none;align-self:center;',
+						'click': function() { ctx.switchTab('proxy'); }
+					}, 'Открыть настройки Proxy') : null
+				]));
+			}) : [
+				E('div', { 'class': 'obs-alert ok', 'style': 'margin-top:6px;padding:7px 10px;' }, [
+					E('span', { 'class': 'sev' }, 'OK'),
+					E('span', { 'style': 'font-size:var(--obs-text-xs);color:var(--obs-text2);' }, 'Насыщения SoftIRQ и потерь softnet не обнаружено.')
+				])
+			];
+
+			var cardSoftnet = E('div', { 'class': 'obs-dp-card' }, [
+				E('div', { 'class': 'obs-dp-card-head' }, [
+					E('span', { 'class': 'obs-label' }, 'Softnet & Диагностика'),
+					pillEl(diagCls, diagLbl)
+				]),
+				E('div', { 'class': 'obs-dp-softnet-rows obs-mono' }, [
+					E('div', { 'class': 'obs-kv' }, [
+						E('span', { 'class': 'k' }, 'Processed (тик / всего)'),
+						E('span', { 'class': 'v' }, '+' + fmtInt(sn.processed_delta || 0) + ' / ' + fmtInt(sn.processed_total || 0))
+					]),
+					E('div', { 'class': 'obs-kv' }, [
+						E('span', { 'class': 'k' }, 'Dropped (+Δ / rate / всего)'),
+						E('span', { 'class': 'v', 'style': snDropD > 0 ? 'color:var(--obs-red);font-weight:600;' : '' },
+							'+' + fmtInt(snDropD) + ' · ' + Number(sn.dropped_rate || 0).toFixed(1) + '/s · ' + fmtInt(sn.dropped_total || 0))
+					]),
+					E('div', { 'class': 'obs-kv' }, [
+						E('span', { 'class': 'k' }, 'Time Squeeze (+Δ / rate / всего)'),
+						E('span', { 'class': 'v', 'style': snSqzD > 0 ? 'color:var(--obs-amber);font-weight:600;' : '' },
+							'+' + fmtInt(snSqzD) + ' · ' + Number(sn.time_squeeze_rate || 0).toFixed(1) + '/s · ' + fmtInt(sn.time_squeeze_total || 0))
+					])
+				]),
+				E('div', { 'class': 'obs-dp-hints' }, hintEls)
+			]);
+
+			return [E('div', { 'class': 'obs-panel-body' }, [
+				E('div', { 'class': 'obs-dp-grid' }, [cardCpu, cardProcs, cardFastpath, cardSoftnet])
+			])];
 		}
 
 		function buildDashboardTriageBody(snap, onRetryTriage) {
@@ -2129,6 +2439,8 @@ return baseclass.extend({
 			patchDashboardIfaceRows: patchDashboardIfaceRows,
 			buildDashboardUplinkHealthBody: buildDashboardUplinkHealthBody,
 			buildKernelNetStrip: buildKernelNetStrip,
+			buildDataPlaneSummaryBadges: buildDataPlaneSummaryBadges,
+			buildDataPlanePanelBody: buildDataPlanePanelBody,
 			buildDashboardTriageBody: buildDashboardTriageBody,
 			buildTriageSummaryBadges: buildTriageSummaryBadges,
 			buildIncidentsSummaryBadges: buildIncidentsSummaryBadges,

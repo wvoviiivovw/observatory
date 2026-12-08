@@ -102,11 +102,6 @@ var defaultPersistRegistry = {
 		serialize: function(v) { return v ? '1' : '0'; },
 		deserialize: function(raw) { return raw === '1'; }
 	},
-	limitSpeedUnit: {
-		storageKey: 'sm_limit_unit_v1',
-		serialize: function(v) { return String(v || 'kbps'); },
-		deserialize: function(raw, fallback) { return raw ? String(raw) : fallback; }
-	},
 	ifaceVisibleCols: {
 		storageKey: 'sm_iface_cols_v1',
 		serialize: function(v) { return JSON.stringify(v || {}); },

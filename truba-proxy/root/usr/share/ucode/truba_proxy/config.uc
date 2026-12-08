@@ -16,9 +16,9 @@ const PERSIST_SUBS_DIR = '/etc/truba_proxy/subs';
 const RESERVED_IDS = { settings: 1, direct: 1, block: 1 };
 const ID_PREFIX = {
 	subscription: 'sub_', outbound: 'node_', section: 'sec_', port_rule: 'pr_',
-	client_policy: 'cp_', custom_ruleset: 'cr_', geo_asset: 'geo_'
+	client_policy: 'cp_', custom_ruleset: 'cr_', geo_asset: 'geo_', schedule_rule: 'sch_'
 };
-const ENTITY_TYPES = ['subscription', 'outbound', 'section', 'port_rule', 'client_policy', 'custom_ruleset', 'geo_asset'];
+const ENTITY_TYPES = ['subscription', 'outbound', 'section', 'port_rule', 'client_policy', 'custom_ruleset', 'geo_asset', 'schedule_rule'];
 const OUTBOUND_TYPES = ['vless', 'vmess', 'trojan', 'ss', 'shadowsocks', 'hysteria', 'hysteria2', 'tuic', 'anytls', 'masque', 'trusttunnel', 'shadowtls', 'ssh', 'tor', 'tailscale', 'naive', 'chain', 'wireguard', 'amneziawg', 'warp', 'socks', 'http', 'interface', 'selector', 'urltest', 'direct', 'block'];
 const GEO_PATH_PREFIXES = ['/tmp/truba_proxy/', '/etc/truba_proxy/', '/mnt/'];
 const BUILTIN_GEO_PRESETS = {
@@ -240,6 +240,44 @@ function v_gomemlimit(x) {
 		return null;
 	return 'invalid gomemlimit (use e.g. 32MiB, 64MiB, 128MiB, auto, or off)';
 }
+function v_hhmm(x) {
+	return match(x, /^([01][0-9]|2[0-3]):[0-5][0-9]$/) ? null : 'invalid time (HH:MM)';
+}
+const CANON_DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+function coerce_days(name, val) {
+	if (val == null)
+		return { ok: true, value: '' };
+	let raw = [];
+	if (type(val) == 'array')
+		raw = val;
+	else if (type(val) == 'string')
+		raw = split(replace(replace(replace(val, '\n', ' '), ',', ' '), '\t', ' '), ' ');
+	else
+		return { ok: false, error: name + ': invalid days value' };
+	let valid_map = { mon: true, tue: true, wed: true, thu: true, fri: true, sat: true, sun: true };
+	let seen = {};
+	let all_flag = false;
+	for (let i = 0; i < length(raw); i++) {
+		let tok = lc(trim('' + (raw[i] == null ? '' : raw[i])));
+		if (tok == '')
+			continue;
+		if (tok == 'all' || tok == '*') {
+			all_flag = true;
+			continue;
+		}
+		if (!valid_map[tok])
+			return { ok: false, error: name + ': invalid day (' + tok + ')' };
+		seen[tok] = true;
+	}
+	if (all_flag)
+		return { ok: true, value: join(',', CANON_DAYS) };
+	let ordered = [];
+	for (let i = 0; i < length(CANON_DAYS); i++) {
+		if (seen[CANON_DAYS[i]])
+			push(ordered, CANON_DAYS[i]);
+	}
+	return { ok: true, value: join(',', ordered) };
+}
 
 const SCHEMAS = {
 	main: {
@@ -249,6 +287,7 @@ const SCHEMAS = {
 		low_ram_mode: F_enum(['auto', '0', '1']),
 		gomemlimit: { k: 's', max: 16, v: v_gomemlimit },
 		intercept_mode: F_enum(['tun', 'tproxy']),
+		intercept_scope: F_enum(['selective', 'all']),
 		tun_iface: { k: 's', v: function(x) { return is_valid_ifname(x) ? null : 'invalid interface'; } },
 		tun_stack: F_enum(['system', 'gvisor', 'mixed']),
 		tproxy_port: F_int(1, 65535),
@@ -406,6 +445,18 @@ const SCHEMAS = {
 		update_interval_h: F_int(1, 8760),
 		enabled: F_bool(),
 		variant: F_str(32, /^[a-z0-9_-]*$/)
+	},
+	schedule_rule: {
+		enabled: F_bool(),
+		name: F_str(96, null),
+		scope: F_enum(['all_proxy', 'sections']),
+		sections: F_list({ k: 's', v: v_id }),
+		clients: F_list({ k: 's', v: v_client }),
+		mode: F_enum(['deny_in_window', 'allow_only_in_window']),
+		action: F_enum(['block', 'direct']),
+		days: { k: 's', coerce: coerce_days },
+		start_time: { k: 's', v: v_hhmm },
+		end_time: { k: 's', v: v_hhmm }
 	}
 };
 
@@ -416,7 +467,8 @@ const REQUIRED = {
 	port_rule: ['ports'],
 	client_policy: ['target', 'mode'],
 	custom_ruleset: ['type'],
-	geo_asset: ['kind']
+	geo_asset: ['kind'],
+	schedule_rule: ['start_time', 'end_time']
 };
 
 // ---------- value helpers ----------
@@ -450,6 +502,8 @@ function split_free_list(raw) {
 }
 
 function coerce(name, spec, val) {
+	if (type(spec.coerce) == 'function')
+		return spec.coerce(name, val);
 	if (spec.k == 'b') {
 		if (val === true || val == '1' || val == 1 || val == 'true' || val == 'on')
 			return { ok: true, value: '1' };
@@ -536,7 +590,7 @@ function out_entity(sec, typ) {
 		if (schema[k].k == 'l')
 			o[k] = as_list(v);
 		else if (v != null)
-			o[k] = '' + v;
+			o[k] = (type(v) == 'array') ? join(',', v) : ('' + v);
 	}
 	return o;
 }
@@ -564,7 +618,7 @@ function sub_nodes_path(id) {
 function get_raw_config() {
 	let c = uci.cursor();
 	let all = load_all(c);
-	let res = { global: {}, subscriptions: [], outbounds: [], sections: [], port_rules: [], client_policies: [], custom_rulesets: [], geo_assets: [] };
+	let res = { global: {}, subscriptions: [], outbounds: [], sections: [], port_rules: [], client_policies: [], custom_rulesets: [], geo_assets: [], schedule_rules: [] };
 	let names = keys(all);
 	for (let i = 0; i < length(names); i++) {
 		let sec = all[names[i]];
@@ -586,7 +640,19 @@ function get_raw_config() {
 			push(res.custom_rulesets, out_entity(sec, t));
 		else if (t == 'geo_asset')
 			push(res.geo_assets, out_entity(sec, t));
+		else if (t == 'schedule_rule') {
+			let sr = out_entity(sec, t);
+			if (sr.enabled == null || sr.enabled == '') sr.enabled = '1';
+			if (sr.scope == null || sr.scope == '') sr.scope = 'all_proxy';
+			if (sr.mode == null || sr.mode == '') sr.mode = 'deny_in_window';
+			if (sr.action == null || sr.action == '') sr.action = 'block';
+			if (sr.days == null) sr.days = '';
+			push(res.schedule_rules, sr);
+		}
 	}
+	res.schedule_rules = sort(res.schedule_rules, function(a, b) {
+		return a.id < b.id ? -1 : (a.id > b.id ? 1 : 0);
+	});
 	res.sections = sort(res.sections, function(a, b) {
 		let pa = int(a.priority != null && a.priority != '' ? a.priority : 100);
 		let pb = int(b.priority != null && b.priority != '' ? b.priority : 100);
@@ -621,6 +687,8 @@ function get_raw_config() {
 		res.global.ru_direct_source = 'auto';
 	if (res.global.catalog_default_source == null || res.global.catalog_default_source == '')
 		res.global.catalog_default_source = 'auto';
+	if (res.global.intercept_scope == null || res.global.intercept_scope == '')
+		res.global.intercept_scope = 'selective';
 	return res;
 }
 
@@ -1685,6 +1753,42 @@ function delete_client_policy(id) {
 	return delete_entity('client_policy', id);
 }
 
+function save_schedule_rule(args) {
+	return save_entity('schedule_rule', args, function(v, all, id, exists) {
+		let cur = exists ? all[id] : null;
+		if (!exists) {
+			if (v.scope == null || v.scope == '')
+				v.scope = 'all_proxy';
+			if (v.mode == null || v.mode == '')
+				v.mode = 'deny_in_window';
+			if (v.action == null || v.action == '')
+				v.action = 'block';
+		}
+		let eff_start = (v.start_time != null) ? v.start_time : (cur ? (cur.start_time || '') : '');
+		let eff_end = (v.end_time != null) ? v.end_time : (cur ? (cur.end_time || '') : '');
+		if (eff_start == '' || eff_end == '')
+			return 'start_time and end_time are required';
+		if (eff_start == eff_end)
+			return 'start_time and end_time must differ';
+		let eff_scope = (v.scope != null && v.scope != '') ? v.scope : ((cur && cur.scope) ? cur.scope : 'all_proxy');
+		let eff_secs = (v.sections != null) ? v.sections : (cur ? as_list(cur.sections) : []);
+		if (eff_scope == 'sections') {
+			if (length(eff_secs) == 0)
+				return 'sections: at least one section is required when scope=sections';
+			for (let i = 0; i < length(eff_secs); i++) {
+				let sid = eff_secs[i];
+				if (!all[sid] || all[sid]['.type'] != 'section')
+					return 'sections: unknown section ' + sid;
+			}
+		}
+		return null;
+	});
+}
+
+function delete_schedule_rule(id) {
+	return delete_entity('schedule_rule', id);
+}
+
 function save_custom_ruleset(args) {
 	return save_entity('custom_ruleset', args, function(v, all) {
 		if (v.type == 'geo_dat') {
@@ -1867,7 +1971,8 @@ function export_backup() {
 			port_rules: r.port_rules,
 			client_policies: r.client_policies,
 			custom_rulesets: r.custom_rulesets,
-			geo_assets: r.geo_assets
+			geo_assets: r.geo_assets,
+			schedule_rules: r.schedule_rules
 		}
 	};
 }
@@ -1884,7 +1989,8 @@ function import_backup(payload) {
 	let groups = {
 		subscription: p.subscriptions, outbound: p.outbounds, section: p.sections,
 		port_rule: p.port_rules, client_policy: p.client_policies,
-		custom_ruleset: p.custom_rulesets, geo_asset: p.geo_assets
+		custom_ruleset: p.custom_rulesets, geo_asset: p.geo_assets,
+		schedule_rule: p.schedule_rules
 	};
 	// Phase 1: validate everything without touching UCI.
 	let plan = [];
@@ -1928,6 +2034,10 @@ function import_backup(payload) {
 				if (type(rj) != 'object' || type(rj.type) != 'string' || trim(rj.type) == '')
 					return { ok: false, error: 'outbound ' + it.id + ': raw_json: missing valid "type" field' };
 			}
+			if (typ == 'schedule_rule') {
+				if (r.values.start_time == r.values.end_time)
+					return { ok: false, error: 'schedule_rule ' + it.id + ': start_time and end_time must differ' };
+			}
 			push(plan, { typ: typ, id: it.id, values: r.values });
 		}
 	}
@@ -1957,4 +2067,4 @@ function import_backup(payload) {
 	return { ok: true, imported: length(plan) };
 }
 
-export { as_list, split_free_list, MAIN_SECTION, SUBS_DIR, RAM_GEO_DIR, RAM_RS_DIR, PERSIST_GEO_DIR, PERSIST_RS_DIR, PERSIST_SUBS_DIR, GEO_PATH_PREFIXES, BUILTIN_GEOFILES, BUILTIN_GEO_CATALOG, BUILTIN_GEO_PRESETS, GEO_PROVIDERS, resolve_geo_dir, resolve_persist_geo_dir, resolve_persist_rs_dir, resolve_persist_subs_dir, merge_geo_assets, collect_system_interfaces, sub_meta_path, sub_nodes_path, get_raw_config, get_full_config, save_global, save_subscription, delete_subscription, save_outbound, delete_outbound, save_section, delete_section, reorder_sections, save_port_rule, delete_port_rule, save_client_policy, delete_client_policy, save_custom_ruleset, delete_custom_ruleset, save_geo_asset, delete_geo_asset, delete_geo_asset_file, reset_default_geofiles, quick_add_domain, export_outbounds, import_outbounds, export_backup, import_backup };
+export { as_list, split_free_list, MAIN_SECTION, SUBS_DIR, RAM_GEO_DIR, RAM_RS_DIR, PERSIST_GEO_DIR, PERSIST_RS_DIR, PERSIST_SUBS_DIR, GEO_PATH_PREFIXES, BUILTIN_GEOFILES, BUILTIN_GEO_CATALOG, BUILTIN_GEO_PRESETS, GEO_PROVIDERS, resolve_geo_dir, resolve_persist_geo_dir, resolve_persist_rs_dir, resolve_persist_subs_dir, merge_geo_assets, collect_system_interfaces, sub_meta_path, sub_nodes_path, get_raw_config, get_full_config, save_global, save_subscription, delete_subscription, save_outbound, delete_outbound, save_section, delete_section, reorder_sections, save_port_rule, delete_port_rule, save_client_policy, delete_client_policy, save_schedule_rule, delete_schedule_rule, save_custom_ruleset, delete_custom_ruleset, save_geo_asset, delete_geo_asset, delete_geo_asset_file, reset_default_geofiles, quick_add_domain, export_outbounds, import_outbounds, export_backup, import_backup };

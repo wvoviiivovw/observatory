@@ -19,7 +19,7 @@ var callSetConfig = rpc.declare({
 	params: [
 		'enable_dns_log', 'enable_acct', 'poll_ms', 'history_path',
 		'disable_flow_offloading', 'clash_api_url', 'clash_secret',
-		'qos_engine', 'alerts_enabled', 'alert_syslog', 'alert_webhook_url',
+		'alerts_enabled', 'alert_syslog', 'alert_webhook_url',
 		'alert_wan_down', 'alert_new_client', 'alert_doh_threshold',
 		'alert_rtt_ms', 'alert_ct_pct', 'clear_clash_secret', 'clash_monitor_enabled'
 	]
@@ -34,28 +34,6 @@ var callKillConnection = rpc.declare({
 var callClearDnsCache = rpc.declare({
 	object: 'luci.observatory',
 	method: 'clearDnsCache'
-});
-
-var callGetLimits = rpc.declare({
-	object: 'luci.observatory',
-	method: 'getLimits'
-});
-
-var callSaveLimitRule = rpc.declare({
-	object: 'luci.observatory',
-	method: 'saveLimitRule',
-	params: ['id', 'name', 'enabled', 'rule_type', 'target', 'dl_kbps', 'ul_kbps', 'domains', 'ports', 'proto', 'block_doh', 'schedule_enabled', 'days', 'start_time', 'end_time']
-});
-
-var callDeleteLimitRule = rpc.declare({
-	object: 'luci.observatory',
-	method: 'deleteLimitRule',
-	params: ['id']
-});
-
-var callApplyLimitsNow = rpc.declare({
-	object: 'luci.observatory',
-	method: 'applyLimitsNow'
 });
 
 var callGetHistoryRpc = rpc.declare({
@@ -454,6 +432,7 @@ function mapDaemonFastToLuci(df) {
 			conntrack_max: r.conntrack_max || 0
 		},
 		interfaces: Array.isArray(df.interfaces) ? df.interfaces : [],
+		data_plane: (df.data_plane && typeof df.data_plane === 'object') ? df.data_plane : null,
 		perf: { total_ms: 0, daemon: true }
 	};
 	if (Array.isArray(df.ring)) {
@@ -964,6 +943,7 @@ function mapDaemonSnapshotToLuci(p, elapsedMs) {
 			diagnostics: {},
 			config: { poll_ms: (perf && perf.poll_ms) || 1000 },
 			summary: {},
+			data_plane: (fast && fast.data_plane && typeof fast.data_plane === 'object') ? fast.data_plane : null,
 			interfaces: (fast && Array.isArray(fast.interfaces)) ? fast.interfaces : [],
 			clients: [],
 			connections: [],
@@ -989,6 +969,11 @@ function mapDaemonSnapshotToLuci(p, elapsedMs) {
 		}
 		base.router.flow_offloading = !!fast.router.flow_offloading;
 		base.router.flow_offloading_hw = !!fast.router.flow_offloading_hw;
+	}
+	if (fast && fast.data_plane && typeof fast.data_plane === 'object') {
+		base.data_plane = fast.data_plane;
+	} else if (!base.data_plane) {
+		base.data_plane = null;
 	}
 	if (fast && Array.isArray(fast.interfaces) && Array.isArray(base.interfaces)) {
 		var fmap = {};
@@ -1285,12 +1270,6 @@ function callGetProxyLive(includeRing) {
 	return daemonFetch(path, 'proxy_live', cq, { timeoutMs: 1500 });
 }
 
-function limitsAccelerated() {
-	return daemonFetch('/api/luci/limits', 'limits', '', { timeoutMs: 2000 }).catch(function() {
-		return callGetLimits();
-	});
-}
-
 function incidentsAccelerated(force) {
 	if (force) return callGetIncidents(force);
 	return daemonFetch('/api/luci/incidents', 'incidents', '', { timeoutMs: 2000 }).catch(function() {
@@ -1364,7 +1343,7 @@ function callClearAlerts() {
 }
 
 var SET_CONFIG_EXTRA_KEYS = [
-	'qos_engine', 'alerts_enabled', 'alert_syslog', 'alert_webhook_url',
+	'alerts_enabled', 'alert_syslog', 'alert_webhook_url',
 	'alert_wan_down', 'alert_new_client', 'alert_doh_threshold',
 	'alert_rtt_ms', 'alert_ct_pct', 'clear_clash_secret', 'clash_monitor_enabled'
 ];
@@ -1402,7 +1381,7 @@ function setConfigAccelerated(enable_dns_log, enable_acct, poll_ms, history_path
 		return callSetConfig(
 			enable_dns_log, enable_acct, poll_ms, history_path,
 			disable_flow_offloading, clash_api_url, clash_secret,
-			ex.qos_engine, ex.alerts_enabled, ex.alert_syslog, ex.alert_webhook_url,
+			ex.alerts_enabled, ex.alert_syslog, ex.alert_webhook_url,
 			ex.alert_wan_down, ex.alert_new_client, ex.alert_doh_threshold,
 			ex.alert_rtt_ms, ex.alert_ct_pct, ex.clear_clash_secret,
 			ex.clash_monitor_enabled
@@ -1811,10 +1790,6 @@ return baseclass.extend({
 	callSetConfig: setConfigAccelerated,
 	callKillConnection: callKillConnection,
 	callClearDnsCache: callClearDnsCache,
-	callGetLimits: limitsAccelerated,
-	callSaveLimitRule: callSaveLimitRule,
-	callDeleteLimitRule: callDeleteLimitRule,
-	callApplyLimitsNow: callApplyLimitsNow,
 	callGetHistory: historyAccelerated,
 	callClearHistory: clearHistoryAccelerated,
 	clearHistoryAccelerated: clearHistoryAccelerated,

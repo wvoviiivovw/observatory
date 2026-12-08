@@ -1,6 +1,6 @@
 {
 	"luci-app-observatory": {
-		"description": "Grant access to LuCI Observatory (Dashboard, Topology, SS, DNS & Bandwidth Limits)",
+		"description": "Grant access to LuCI Observatory (Dashboard, Topology, Proxy, DNS & Firewall)",
 		"read": {
 			"ubus": {
 				"luci.observatory": [
@@ -8,7 +8,6 @@
 					"getFastStats",
 					"getDnsLogs",
 					"getStatus",
-					"getLimits",
 					"getHistory",
 					"getProxyData",
 					"getProxyRules",
@@ -40,7 +39,9 @@
 					"exportBackup",
 					"getEngineInstallStatus",
 					"getJobStatus",
-					"getPanelLogs"
+					"getPanelLogs",
+					"getScheduleStatus",
+					"runDiagnostics"
 				],
 				"iwinfo": [
 					"devices",
@@ -67,9 +68,6 @@
 					"setConfig",
 					"killConnection",
 					"clearDnsCache",
-					"saveLimitRule",
-					"deleteLimitRule",
-					"applyLimitsNow",
 					"clearHistory",
 					"setProxyMode",
 					"selectProxyNode",
@@ -99,6 +97,9 @@
 					"deletePortRule",
 					"saveClientPolicy",
 					"deleteClientPolicy",
+					"saveScheduleRule",
+					"deleteScheduleRule",
+					"syncSchedules",
 					"saveCustomRuleset",
 					"deleteCustomRuleset",
 					"updateRulesets",

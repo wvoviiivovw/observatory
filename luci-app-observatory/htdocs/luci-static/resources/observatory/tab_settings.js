@@ -87,13 +87,11 @@ return baseclass.extend({
 			var info = r || {};
 			var snap = ctx.state.snapshot || {};
 			var diag = snap.diagnostics || {};
-			var lim = ctx.state.limitsData || {};
 			var hist = ctx.state.historyData || {};
 			var ds = (api.getDaemonState && api.getDaemonState()) || {};
 
 			var ctActive = !!(info.ctnetlink_active || diag.ctnetlink_active);
 			var ebpfActive = !!(info.ebpf_active || diag.ebpf_active);
-			var qosEngine = lim.qos_engine_active || info.qos_engine_active || diag.qos_engine_active || (info.has_tc ? 'tc_htb' : 'nft_police');
 			var histBackend = hist.storage || info.history_backend || diag.history_backend || (ds.active ? 'daemon_bin_ring' : 'ucode_json');
 			var ubusBackend = info.ubus_backend || diag.ubus_backend || (ds.active ? 'libubus' : 'cli');
 			var schemaVer = snap.schema_version || info.schema_version || diag.schema_version || (ds.active ? 2 : 1);
@@ -109,7 +107,6 @@ return baseclass.extend({
 				E('span', { 'class': 'obs-pill ' + (info.has_awg ? 'ok' : 'dim') }, 'awg (AmneziaWG): ' + (info.has_awg ? 'найден' : 'не найден')),
 				E('span', { 'class': 'obs-pill ' + (ctActive ? 'ok' : 'info') }, 'ctnetlink: ' + (ctActive ? 'active' : 'polling')),
 				E('span', { 'class': 'obs-pill ' + (ebpfActive ? 'ok' : 'dim') }, 'eBPF: ' + (ebpfActive ? 'loaded' : 'standby/conntrack')),
-				E('span', { 'class': 'obs-pill ' + (qosEngine === 'tc_htb' ? 'ok' : 'info') }, 'QoS Engine: ' + qosEngine),
 				E('span', { 'class': 'obs-pill ' + (histBackend === 'daemon_bin_ring' ? 'ok' : 'info') }, 'История: ' + histBackend),
 				E('span', { 'class': 'obs-pill ' + ((schemaVer >= 2 || ubusBackend === 'libubus') ? 'ok' : 'info') }, 'Schema v' + schemaVer + ' · ubus: ' + ubusBackend)
 			];
@@ -426,11 +423,6 @@ return baseclass.extend({
 				var nextHistPath = r.history_path || '/tmp/observatory_history.json';
 				if (histPathEl.value !== nextHistPath) histPathEl.value = nextHistPath;
 			}
-			var qosSelEl = document.getElementById('sm-settings-qos-engine');
-			if (isControlSafeToSync(qosSelEl) && cfg.qos_engine !== undefined) {
-				var nextQos = cfg.qos_engine || 'auto';
-				if (qosSelEl.value !== nextQos) qosSelEl.value = nextQos;
-			}
 			function syncAlertSwitch(id, key) {
 				var el = document.getElementById(id);
 				if (isControlSafeToSync(el) && cfg[key] !== undefined)
@@ -458,7 +450,6 @@ return baseclass.extend({
 		function buildSettingsTab() {
 			var r = (ctx.state.snapshot && ctx.state.snapshot.router) || ctx.state.routerStatus || {};
 			var curCfg = (ctx.state.snapshot && ctx.state.snapshot.config) || ctx.state.config || {};
-			var lim = ctx.state.limitsData || {};
 
 			// ==================== UCI Form Controls (with dirty protection) ====================
 			var acctSw = makeSwitchBtn({
@@ -486,21 +477,6 @@ return baseclass.extend({
 				'value': r.history_path || '/tmp/observatory_history.json'
 			});
 			historyPathIn.addEventListener('input', function() { historyPathIn._smDirty = true; });
-
-			var qosEngineSel = E('select', {
-				'id': 'sm-settings-qos-engine',
-				'class': 'obs-inp obs-set-select',
-				'change': function() { qosEngineSel._smDirty = true; }
-			}, [
-				{ v: 'auto', lbl: 'Авто (tc HTB → nft policing)' },
-				{ v: 'tc', lbl: 'tc Shaping (HTB + fq_codel)' },
-				{ v: 'nft', lbl: 'nft Policing (limit rate drop)' }
-			].map(function(o) {
-				var curQos = curCfg.qos_engine || lim.qos_engine_configured || 'auto';
-				var opt = E('option', { 'value': o.v }, o.lbl);
-				if (curQos === o.v) opt.selected = true;
-				return opt;
-			}));
 
 			var alertsEnabledSw = makeSwitchBtn({
 				id: 'sm-settings-alerts-enabled',
@@ -583,7 +559,6 @@ return baseclass.extend({
 					return;
 				}
 				var extraOpts = {
-					qos_engine: qosEngineSel.value || 'auto',
 					alerts_enabled: !!alertsEnabledSw._smChecked,
 					alert_syslog: !!alertSyslogSw._smChecked,
 					alert_webhook_url: webhookUrlVal,
@@ -613,7 +588,6 @@ return baseclass.extend({
 					acctSw._smDirty = false;
 					dnsSw._smDirty = false;
 					historyPathIn._smDirty = false;
-					qosEngineSel._smDirty = false;
 					alertsEnabledSw._smDirty = false;
 					alertSyslogSw._smDirty = false;
 					alertWebhookIn._smDirty = false;
@@ -637,7 +611,6 @@ return baseclass.extend({
 					if (ctx.pollTimer) { clearTimeout(ctx.pollTimer); ctx.pollTimer = null; }
 					if (ctx.syncChartAnimLoop) ctx.syncChartAnimLoop();
 					if (ctx.fetchHistory) ctx.fetchHistory(true);
-					if (ctx.fetchLimits) ctx.fetchLimits();
 					if (ctx.pollOnce) ctx.pollOnce(true);
 					if (ctx.fastSupported && !ctx.state.paused && ctx.state.snapshot && ctx.fastPollOnce)
 						ctx.fastPollOnce();
@@ -971,7 +944,7 @@ return baseclass.extend({
 					[
 						'sm_dash_charts_v1', 'sm_dash_cols_v1', 'sm_dash_tall_v1', 'sm_topo_tall_v1',
 						'sm_iface_cols_v1', 'sm_iface_sort_v1', 'sm_dash_smooth_v1',
-						'sm_dash_svc_mode_v1', 'sm_dns_summary_v1', 'sm_sankey_scale_v1', 'sm_limit_unit_v1',
+						'sm_dash_svc_mode_v1', 'sm_dns_summary_v1', 'sm_sankey_scale_v1',
 						'sm_poll_ms_v1', 'sm_theme_v1', 'sm_theme_v2', 'sm_ui_theme_v1', 'sm_ui_density_v1', 'sm_ui_font_v1', 'sm_ui_font_v2', 'sm_ui_font_size_v1',
 						'obs_fullscreen_v1', 'obs_anim_v1',
 						'sm_show_ticker_v1', 'sm_show_ticker_v2', 'sm_show_alerts_v1', 'sm_notify_auto_v1'
@@ -1033,13 +1006,13 @@ return baseclass.extend({
 				)
 			]);
 
-			// ==================== Section 3: Телеметрия, DNS и QoS ====================
+			// ==================== Section 3: Телеметрия и DNS ====================
 			var sumHist = (ctx.state.snapshot && ctx.state.snapshot.summary) || {};
 			var histSizeTxt = sumHist.history_storage_bytes != null
 				? (' · на диске: ' + utils.fmtBytes(sumHist.history_storage_bytes) + ' (' + (sumHist.history_buckets_count || 0) + ' бакетов)')
 				: '';
 
-			var flowOffloadActive = !!(r.flow_offloading || r.flow_offloading_hw || lim.flow_offloading);
+			var flowOffloadActive = !!(r.flow_offloading || r.flow_offloading_hw);
 			var disableFoBtn = flowOffloadActive ? E('button', {
 				'type': 'button',
 				'class': 'obs-btn danger',
@@ -1085,7 +1058,7 @@ return baseclass.extend({
 
 			var secTelemetry = E('section', { 'class': 'obs-panel obs-set-section', 'data-set-cat': 'telemetry', 'id': 'obs-set-sec-telemetry' }, utils.notNull([
 				E('div', { 'class': 'obs-panel-head' }, [
-					E('span', { 'class': 'obs-label' }, 'Телеметрия, DNS и QoS (UCI)'),
+					E('span', { 'class': 'obs-label' }, 'Телеметрия и DNS (UCI)'),
 					E('div', { 'class': 'right' }, [
 						E('button', {
 							'type': 'button',
@@ -1117,16 +1090,11 @@ return baseclass.extend({
 					historyPathIn,
 					{ stacked: true }
 				),
-				makeSettingRow(
-					'Движок QoS по умолчанию',
-					'Определяет механизм ограничения скорости клиентов во вкладке Ограничения (tc HTB или nftables policing).',
-					qosEngineSel
-				),
 				flowOffloadActive ? E('div', { 'style': 'padding:12px 14px;border-bottom:1px solid var(--obs-line);' }, [
 					obsAlertBox(
 						'warn',
 						'Включён Flow Offloading',
-						'Ускоренные потоки обходят счётчики conntrack и правила QoS.',
+						'Ускоренные потоки обходят счётчики conntrack.',
 						[disableFoBtn]
 					)
 				]) : null,
@@ -1222,7 +1190,6 @@ return baseclass.extend({
 			}
 
 			var PKG_GROUP_LABELS = {
-				qos_tc: 'QoS шейпинг (tc HTB / CAKE)',
 				topo_l2: 'Топология и диагностика',
 				dns_full: 'Расширенный DNS',
 				proxy_core: 'Прокси-оркестратор (truba-proxy / sing-box)',
@@ -1238,10 +1205,6 @@ return baseclass.extend({
 				var kver = (data && data.kver) ? String(data.kver) : '';
 				var flashFreeKb = (data && data.flash_free_kb != null) ? Number(data.flash_free_kb) : 0;
 				var comps = (data && Array.isArray(data.components)) ? data.components : [];
-				var hasMissingQos = comps.some(function(c) {
-					return c.group === 'qos_tc' && c.one_click_safe && !c.runtime_ok;
-				});
-				var qosReady = data ? (data.qos_ready != null ? !!data.qos_ready : !hasMissingQos) : false;
 
 				var mgrBadgeTone = pkgMgr === 'apk' || pkgMgr === 'opkg' ? 'info' : (pkgMgr === 'none' ? 'warn' : 'dim');
 				var mgrBadgeTxt = pkgMgr === 'apk' ? 'apk (OpenWrt 25.12+)' : (pkgMgr === 'opkg' ? 'opkg' : (pkgMgr === 'none' ? 'не найден' : 'проверка...'));
@@ -1261,8 +1224,7 @@ return baseclass.extend({
 						flashFreeKb > 0 ? E('span', {
 							'class': 'obs-pill ' + (flashFreeKb < 49152 ? 'warn' : 'dim'),
 							'title': 'Свободное место во flash-памяти (overlay)'
-						}, 'flash: ' + Math.round(flashFreeKb / 1024) + ' МБ') : null,
-						data ? E('span', { 'class': 'obs-pill ' + (qosReady ? 'ok' : 'warn') }, qosReady ? 'tc HTB готов' : 'Нужны пакеты QoS') : null
+						}, 'flash: ' + Math.round(flashFreeKb / 1024) + ' МБ') : null
 					])),
 					E('div', { 'class': 'right' }, refreshBtn)
 				]);
@@ -1278,7 +1240,7 @@ return baseclass.extend({
 				} else if (!comps.length) {
 					bodyChildren.push(E('div', { 'class': 'obs-panel-body', 'style': 'color:var(--obs-text3);' }, 'Нажмите «Обновить статус» для проверки компонентов OpenWrt.'));
 				} else {
-					var groupOrder = ['qos_tc', 'topo_l2', 'dns_full'];
+					var groupOrder = ['topo_l2', 'dns_full'];
 					var grouped = {};
 					comps.forEach(function(c) {
 						var g = c.group || 'other';
@@ -1472,8 +1434,7 @@ return baseclass.extend({
 					if (res && res.ok === false) {
 						ui.addNotification(null, E('p', res.message || res.error || (isRemove ? 'Ошибка удаления пакета' : 'Ошибка установки пакетов')), 'warning');
 					} else {
-						ui.addNotification(null, E('p', (res && res.message) || (isRemove ? 'Компонент удалён' : 'Компоненты установлены, конфигурация QoS обновлена')), 'info');
-						if (ctx.fetchLimits) ctx.fetchLimits();
+						ui.addNotification(null, E('p', (res && res.message) || (isRemove ? 'Компонент удалён' : 'Компоненты установлены')), 'info');
 						if (ctx.pollOnce) ctx.pollOnce();
 					}
 					refreshPackagesPanel();
@@ -1504,7 +1465,7 @@ return baseclass.extend({
 				{ id: 'all', label: 'Все разделы' },
 				{ id: 'ui', label: 'Оформление и интерфейс' },
 				{ id: 'polling', label: 'Мониторинг и транспорт' },
-				{ id: 'telemetry', label: 'Телеметрия, DNS и QoS' },
+				{ id: 'telemetry', label: 'Телеметрия и DNS' },
 				{ id: 'proxy_alerts', label: 'Алерты демона' },
 				{ id: 'system', label: 'Система и пакеты' }
 			];

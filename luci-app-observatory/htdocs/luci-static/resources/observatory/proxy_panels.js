@@ -2,6 +2,7 @@
 'require baseclass';
 'require ui';
 'require observatory.api as api';
+'require observatory.truba_api as truba_api';
 'require observatory.utils as utils';
 'require observatory.icons as icons';
 
@@ -1061,9 +1062,898 @@ function buildProxyLogsPanel(ctx, helpers) {
 	]);
 }
 
+function toArrayTokens(val) {
+	if (Array.isArray(val))
+		return val.map(function(x) { return String(x == null ? '' : x).trim(); }).filter(Boolean);
+	if (val == null || val === '') return [];
+	return String(val).split(/[\n,;\s]+/).map(function(x) { return x.trim(); }).filter(Boolean);
+}
+
+function uniqueTokens(list) {
+	var seen = {};
+	return (list || []).filter(function(x) {
+		if (!x || seen[x]) return false;
+		seen[x] = true;
+		return true;
+	});
+}
+
+function isRuleEnabled(item) {
+	return !!(item && item.enabled !== '0' && item.enabled !== false && item.enabled !== 0);
+}
+
+function parseDaysList(rawDays) {
+	if (rawDays == null || rawDays === '' || rawDays === 'all' || rawDays === '*')
+		return utils.DAYS_ORDER.map(function(d) { return d.key; });
+	var rawList = Array.isArray(rawDays)
+		? rawDays
+		: String(rawDays).toLowerCase().split(/[,\s;]+/);
+	var validMap = {};
+	utils.DAYS_ORDER.forEach(function(d) { validMap[d.key] = true; });
+	var selected = {};
+	rawList.forEach(function(item) {
+		var k = String(item || '').trim().toLowerCase();
+		if (k === 'all' || k === '*') {
+			utils.DAYS_ORDER.forEach(function(d) { selected[d.key] = true; });
+		} else if (validMap[k]) {
+			selected[k] = true;
+		}
+	});
+	return utils.DAYS_ORDER.map(function(d) { return d.key; }).filter(function(k) { return !!selected[k]; });
+}
+
+function parseTimeMinutes(hhmm) {
+	var m = String(hhmm || '').trim().match(/^(\d{2}):(\d{2})$/);
+	if (!m) return -1;
+	var hh = Number(m[1]);
+	var mm = Number(m[2]);
+	if (!isFinite(hh) || !isFinite(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) return -1;
+	return hh * 60 + mm;
+}
+
+function formatDayShort(rawDay) {
+	var key = String(rawDay || '').trim().toLowerCase();
+	if (!key) return '';
+	for (var i = 0; i < utils.DAYS_ORDER.length; i++) {
+		if (utils.DAYS_ORDER[i].key === key) return utils.DAYS_ORDER[i].label;
+	}
+	return String(rawDay || '').trim();
+}
+
+function applyThemeAttrsToOverlay(el) {
+	if (!el || typeof document === 'undefined') return;
+	var src = document.querySelector('.sm-wrap') || document.documentElement;
+	var rootEl = document.documentElement;
+	if (!src || typeof src.getAttribute !== 'function') return;
+	['data-sm-theme', 'data-sm-mode', 'data-sm-density', 'data-sm-font', 'data-sm-font-size'].forEach(function(attr) {
+		var val = src.getAttribute(attr) || (rootEl && rootEl.getAttribute(attr));
+		if (val) el.setAttribute(attr, val);
+	});
+}
+
+function mountScheduleModal(title, bodyEl, footerNodes) {
+	var backdrop = E('div', { 'class': 'xui-modal-backdrop' });
+	applyThemeAttrsToOverlay(backdrop);
+	var modal = E('section', {
+		'class': 'xui-modal wide',
+		'role': 'dialog',
+		'aria-modal': 'true',
+		'aria-label': title
+	});
+	var closed = false;
+	function close() {
+		if (closed) return;
+		closed = true;
+		document.removeEventListener('keydown', onKey);
+		if (backdrop.parentNode) backdrop.parentNode.removeChild(backdrop);
+		if (ownedMount && ownedMount.parentNode) ownedMount.parentNode.removeChild(ownedMount);
+	}
+	function onKey(ev) {
+		if (ev.key === 'Escape') {
+			var all = document.querySelectorAll('.xui-modal-backdrop');
+			if (all.length && all[all.length - 1] !== backdrop) return;
+			ev.preventDefault();
+			close();
+		}
+	}
+	var closeBtn = E('button', {
+		'type': 'button',
+		'class': 'xui-icon-btn',
+		'aria-label': 'Закрыть',
+		'click': close
+	}, icons.svg('close', { size: 17 }));
+	modal.appendChild(E('div', { 'class': 'xui-modal-head' }, [E('strong', {}, title), closeBtn]));
+	modal.appendChild(E('div', { 'class': 'xui-modal-body' }, bodyEl));
+	if (footerNodes && footerNodes.length)
+		modal.appendChild(E('div', { 'class': 'xui-modal-foot' }, footerNodes));
+	backdrop.appendChild(modal);
+
+	var mount = document.querySelector('.sm-wrap');
+	var ownedMount = null;
+	if (!mount) {
+		ownedMount = E('div', { 'class': 'sm-wrap' });
+		applyThemeAttrsToOverlay(ownedMount);
+		document.body.appendChild(ownedMount);
+		mount = ownedMount;
+	}
+	mount.appendChild(backdrop);
+	document.addEventListener('keydown', onKey);
+	backdrop.addEventListener('click', function(ev) {
+		if (ev.target === backdrop) close();
+	});
+	return { backdrop: backdrop, modal: modal, close: close };
+}
+
+function makeScheduleSwitch(checked, onChange, ariaLabel) {
+	var btn = E('button', {
+		'type': 'button',
+		'class': 'xui-switch',
+		'aria-label': ariaLabel || 'Включить или отключить',
+		'aria-pressed': checked ? 'true' : 'false'
+	});
+	btn._smChecked = !!checked;
+	btn.addEventListener('click', function(ev) {
+		ev.stopPropagation();
+		var next = !btn._smChecked;
+		btn._smChecked = next;
+		btn.setAttribute('aria-pressed', next ? 'true' : 'false');
+		if (typeof onChange === 'function') onChange(next, btn);
+	});
+	return btn;
+}
+
+function setScheduleSwitchState(btn, checked) {
+	if (!btn) return;
+	btn._smChecked = !!checked;
+	btn.setAttribute('aria-pressed', checked ? 'true' : 'false');
+}
+
+function resolveClientDisplay(entry, snapClients) {
+	var raw = String(entry || '').trim();
+	if (!raw) return { raw: '', label: '—', title: '' };
+	var low = raw.toLowerCase();
+	var match = null;
+	(snapClients || []).forEach(function(c) {
+		if (match || !c) return;
+		if ((c.ip && String(c.ip).trim() === raw) || (c.mac && String(c.mac).trim().toLowerCase() === low))
+			match = c;
+	});
+	if (!match) return { raw: raw, label: raw, title: raw };
+	var name = String(match.hostname || match.name || '').trim();
+	var titleParts = [];
+	if (name) titleParts.push(name);
+	if (match.ip) titleParts.push(match.ip);
+	if (match.mac) titleParts.push(match.mac);
+	return {
+		raw: raw,
+		label: name ? (name + ' (' + raw + ')') : raw,
+		shortLabel: name || raw,
+		title: titleParts.join(' · ') || raw
+	};
+}
+
+function refreshSchedulePanelsData(helpers) {
+	var h = helpers || {};
+	var tasks = [];
+	if (typeof h.fetchTrubaConfig === 'function')
+		tasks.push(Promise.resolve(h.fetchTrubaConfig(true, { forceRender: true })).catch(function() { return null; }));
+	if (typeof h.fetchScheduleStatus === 'function')
+		tasks.push(Promise.resolve(h.fetchScheduleStatus(true)).catch(function() { return null; }));
+	if (typeof h.fetchTrubaStatus === 'function')
+		tasks.push(Promise.resolve(h.fetchTrubaStatus(true)).catch(function() { return null; }));
+	return Promise.all(tasks);
+}
+
+function openScheduleRuleModal(ctx, helpers, editRule) {
+	var h = helpers || {};
+	var state = (ctx && ctx.state) || {};
+	var cfg = state.trubaConfig || {};
+	var sections = Array.isArray(cfg.sections) ? cfg.sections : [];
+	var snapClients = (state.snapshot && Array.isArray(state.snapshot.clients)) ? state.snapshot.clients : [];
+	var item = editRule || {};
+	var ruleId = item.id || item['.name'] || '';
+	var isNew = !ruleId;
+
+	var draft = {
+		enabled: editRule ? isRuleEnabled(item) : true,
+		name: String(item.name || ''),
+		scope: item.scope === 'sections' ? 'sections' : 'all_proxy',
+		sections: toArrayTokens(item.sections),
+		clients: uniqueTokens(toArrayTokens(item.clients)),
+		mode: item.mode === 'allow_only_in_window' ? 'allow_only_in_window' : 'deny_in_window',
+		action: item.action === 'direct' ? 'direct' : 'block',
+		days: editRule ? parseDaysList(item.days) : utils.DAYS_ORDER.map(function(d) { return d.key; }),
+		start_time: String(item.start_time || '22:00'),
+		end_time: String(item.end_time || '07:00')
+	};
+
+	function formRow(label, control, full) {
+		return E('div', { 'class': 'xui-form-row' + (full ? ' full align-top' : '') }, [
+			E('label', { 'class': 'xui-form-label' }, label),
+			E('div', { 'class': 'xui-form-ctrl' }, control)
+		]);
+	}
+
+	var errorBanner = E('div', { 'class': 'xui-alert err', 'hidden': 'hidden' });
+	function showValidationError(msg) {
+		if (!msg) {
+			errorBanner.hidden = true;
+			errorBanner.textContent = '';
+			return;
+		}
+		errorBanner.hidden = false;
+		errorBanner.replaceChildren(
+			icons.svg('alert', { size: 15, class: 'obs-inline-icon' }),
+			E('div', {}, msg)
+		);
+	}
+
+	var enabledSw = makeScheduleSwitch(draft.enabled, function(next) {
+		draft.enabled = next;
+	}, 'Включить расписание');
+
+	var nameIn = E('input', {
+		'type': 'text',
+		'class': 'xui-inp obs-inp',
+		'placeholder': 'Например: Ночное ограничение',
+		'maxlength': '120',
+		'value': draft.name,
+		'style': 'width:100%;'
+	});
+	nameIn.addEventListener('input', function() {
+		draft.name = nameIn.value;
+	});
+
+	// Scope segmented control
+	var scopeAllBtn = E('button', {
+		'type': 'button',
+		'class': 'xui-seg-btn' + (draft.scope === 'all_proxy' ? ' active' : ''),
+		'aria-pressed': draft.scope === 'all_proxy' ? 'true' : 'false'
+	}, 'Весь прокси');
+	var scopeSecBtn = E('button', {
+		'type': 'button',
+		'class': 'xui-seg-btn' + (draft.scope === 'sections' ? ' active' : ''),
+		'aria-pressed': draft.scope === 'sections' ? 'true' : 'false'
+	}, 'Выбранные секции');
+	var scopeSeg = E('div', { 'class': 'xui-seg', 'role': 'group', 'aria-label': 'Область действия' }, [scopeAllBtn, scopeSecBtn]);
+
+	// Sections chips
+	var sectionsChipsHost = E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:6px;width:100%;' });
+	function renderSectionChips() {
+		sectionsChipsHost.innerHTML = '';
+		if (!sections.length) {
+			sectionsChipsHost.appendChild(E('div', { 'class': 'xui-alert warn', 'style': 'width:100%;' }, [
+				icons.svg('alert', { size: 15, class: 'obs-inline-icon' }),
+				E('div', {}, 'Нет настроенных секций маршрутизации. Создайте секцию во вкладке «Маршрутизация» или выберите «Весь прокси».')
+			]));
+			return;
+		}
+		sections.forEach(function(sec) {
+			var sid = String(sec.id || sec['.name'] || '').trim();
+			if (!sid) return;
+			var sName = String(sec.name || sid).trim();
+			var active = draft.sections.indexOf(sid) >= 0;
+			var chip = E('button', {
+				'type': 'button',
+				'class': 'xui-chip' + (active ? ' active' : ''),
+				'aria-pressed': active ? 'true' : 'false',
+				'title': sid,
+				'click': function() {
+					var idx = draft.sections.indexOf(sid);
+					if (idx >= 0) draft.sections.splice(idx, 1);
+					else draft.sections.push(sid);
+					renderSectionChips();
+				}
+			}, (active ? '✓ ' : '') + sName);
+			sectionsChipsHost.appendChild(chip);
+		});
+	}
+	renderSectionChips();
+
+	var sectionsRow = formRow('Выбор секций', E('div', { 'style': 'width:100%;display:flex;flex-direction:column;gap:6px;' }, [
+		sectionsChipsHost,
+		E('span', { 'class': 'xui-form-hint' }, 'Выберите одну или несколько секций маршрутизации, к которым применяется расписание.')
+	]), true);
+
+	function syncScopeUi() {
+		var isSections = draft.scope === 'sections';
+		scopeAllBtn.classList.toggle('active', !isSections);
+		scopeAllBtn.setAttribute('aria-pressed', !isSections ? 'true' : 'false');
+		scopeSecBtn.classList.toggle('active', isSections);
+		scopeSecBtn.setAttribute('aria-pressed', isSections ? 'true' : 'false');
+		sectionsRow.hidden = !isSections;
+	}
+	scopeAllBtn.addEventListener('click', function() {
+		draft.scope = 'all_proxy';
+		syncScopeUi();
+	});
+	scopeSecBtn.addEventListener('click', function() {
+		draft.scope = 'sections';
+		syncScopeUi();
+	});
+	syncScopeUi();
+
+	// Clients chip input + LAN client picker
+	var clientsChipsHost = E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:6px;width:100%;' });
+	function renderClientChips() {
+		clientsChipsHost.innerHTML = '';
+		if (!draft.clients.length) {
+			clientsChipsHost.appendChild(E('span', { 'class': 'xui-tag muted' }, 'Все клиенты (без фильтра по устройству)'));
+			return;
+		}
+		draft.clients.forEach(function(entry) {
+			var info = resolveClientDisplay(entry, snapClients);
+			clientsChipsHost.appendChild(E('button', {
+				'type': 'button',
+				'class': 'xui-chip active obs-mono',
+				'aria-pressed': 'true',
+				'title': 'Удалить ' + info.title,
+				'click': function() {
+					draft.clients = draft.clients.filter(function(c) { return c !== entry; });
+					renderClientChips();
+				}
+			}, [info.label, ' ×']));
+		});
+	}
+	renderClientChips();
+
+	var clientManualIn = E('input', {
+		'type': 'text',
+		'class': 'xui-inp obs-inp obs-mono',
+		'placeholder': 'IP, CIDR или MAC (напр. 192.168.1.50, aa:bb:cc:dd:ee:ff)',
+		'style': 'flex:1 1 220px;min-width:160px;'
+	});
+	function addManualClients() {
+		var tokens = toArrayTokens(clientManualIn.value);
+		if (!tokens.length) {
+			clientManualIn.focus();
+			return;
+		}
+		draft.clients = uniqueTokens(draft.clients.concat(tokens));
+		clientManualIn.value = '';
+		renderClientChips();
+		clientManualIn.focus();
+	}
+	clientManualIn.addEventListener('keydown', function(ev) {
+		if (ev.key === 'Enter') {
+			ev.preventDefault();
+			ev.stopPropagation();
+			addManualClients();
+		}
+	});
+	var addClientBtn = E('button', {
+		'type': 'button',
+		'class': 'xui-btn sm',
+		'click': addManualClients
+	}, '+ Добавить');
+
+	var clientPickerSel = E('select', {
+		'class': 'xui-select obs-inp',
+		'aria-label': 'Выбрать LAN клиента',
+		'style': 'flex:0 1 260px;min-width:160px;max-width:100%;'
+	}, [E('option', { 'value': '' }, 'Выбрать из LAN клиентов...')].concat(
+		snapClients.filter(function(c) { return c && (c.ip || c.mac); }).slice(0, 120).map(function(c) {
+			var val = String(c.ip || c.mac || '').trim();
+			var lbl = (c.hostname || c.name || val) +
+				(c.ip ? (' · ' + c.ip) : '') +
+				(c.mac ? (' · ' + c.mac) : '');
+			return E('option', { 'value': val }, lbl);
+		})
+	));
+	clientPickerSel.addEventListener('change', function() {
+		var val = String(clientPickerSel.value || '').trim();
+		if (!val) return;
+		draft.clients = uniqueTokens(draft.clients.concat([val]));
+		clientPickerSel.value = '';
+		renderClientChips();
+	});
+
+	var clientsCtrl = E('div', { 'style': 'width:100%;display:flex;flex-direction:column;gap:8px;' }, [
+		clientsChipsHost,
+		E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;' }, [
+			clientManualIn,
+			addClientBtn,
+			clientPickerSel
+		]),
+		E('span', { 'class': 'xui-form-hint' }, 'Оставьте пустым для применения ко всем клиентам. Можно указать несколько IP, подсетей CIDR или MAC-адресов.')
+	]);
+
+	// Mode selector
+	var modeSel = E('select', { 'class': 'xui-select obs-inp', 'style': 'width:100%;' }, [
+		E('option', { 'value': 'deny_in_window', 'selected': draft.mode === 'deny_in_window' ? 'selected' : null }, 'Ограничивать в окне (правило срабатывает внутри указанного времени)'),
+		E('option', { 'value': 'allow_only_in_window', 'selected': draft.mode === 'allow_only_in_window' ? 'selected' : null }, 'Разрешить только в окне (ограничивать всё время вне указанного интервала)')
+	]);
+	modeSel.addEventListener('change', function() {
+		draft.mode = modeSel.value === 'allow_only_in_window' ? 'allow_only_in_window' : 'deny_in_window';
+	});
+
+	// Action selector
+	var actionBlockBtn = E('button', {
+		'type': 'button',
+		'class': 'xui-seg-btn' + (draft.action === 'block' ? ' active' : ''),
+		'aria-pressed': draft.action === 'block' ? 'true' : 'false'
+	}, 'Заблокировать (сбросить соединения)');
+	var actionDirectBtn = E('button', {
+		'type': 'button',
+		'class': 'xui-seg-btn' + (draft.action === 'direct' ? ' active' : ''),
+		'aria-pressed': draft.action === 'direct' ? 'true' : 'false'
+	}, 'Напрямую (отключить прокси)');
+	var actionSeg = E('div', { 'class': 'xui-seg', 'role': 'group', 'aria-label': 'Действие' }, [actionBlockBtn, actionDirectBtn]);
+
+	function syncActionUi() {
+		var isBlock = draft.action === 'block';
+		actionBlockBtn.classList.toggle('active', isBlock);
+		actionBlockBtn.setAttribute('aria-pressed', isBlock ? 'true' : 'false');
+		actionDirectBtn.classList.toggle('active', !isBlock);
+		actionDirectBtn.setAttribute('aria-pressed', !isBlock ? 'true' : 'false');
+	}
+	actionBlockBtn.addEventListener('click', function() { draft.action = 'block'; syncActionUi(); });
+	actionDirectBtn.addEventListener('click', function() { draft.action = 'direct'; syncActionUi(); });
+
+	// Days of week chips + quick presets
+	var dayChipMap = {};
+	var daysChipsRow = E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;' }, utils.DAYS_ORDER.map(function(d) {
+		var active = draft.days.indexOf(d.key) >= 0;
+		var chip = E('button', {
+			'type': 'button',
+			'class': 'xui-chip' + (active ? ' active' : ''),
+			'aria-pressed': active ? 'true' : 'false',
+			'click': function() {
+				var idx = draft.days.indexOf(d.key);
+				if (idx >= 0) draft.days.splice(idx, 1);
+				else draft.days.push(d.key);
+				syncDaysUi();
+			}
+		}, d.label);
+		dayChipMap[d.key] = chip;
+		return chip;
+	}));
+
+	function syncDaysUi() {
+		utils.DAYS_ORDER.forEach(function(d) {
+			var on = draft.days.indexOf(d.key) >= 0;
+			var btn = dayChipMap[d.key];
+			if (!btn) return;
+			btn.classList.toggle('active', on);
+			btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+		});
+	}
+
+	var quickDaysRow = E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;' }, [
+		E('button', {
+			'type': 'button',
+			'class': 'xui-btn sm ghost',
+			'click': function() {
+				draft.days = utils.DAYS_ORDER.map(function(d) { return d.key; });
+				syncDaysUi();
+			}
+		}, 'Все'),
+		E('button', {
+			'type': 'button',
+			'class': 'xui-btn sm ghost',
+			'click': function() {
+				draft.days = ['mon', 'tue', 'wed', 'thu', 'fri'];
+				syncDaysUi();
+			}
+		}, 'Будни'),
+		E('button', {
+			'type': 'button',
+			'class': 'xui-btn sm ghost',
+			'click': function() {
+				draft.days = ['sat', 'sun'];
+				syncDaysUi();
+			}
+		}, 'Выходные')
+	]);
+
+	// Time inputs + wrap-around hint
+	var startTimeIn = E('input', {
+		'type': 'time',
+		'class': 'xui-inp obs-inp obs-mono',
+		'value': draft.start_time,
+		'style': 'width:130px;'
+	});
+	var endTimeIn = E('input', {
+		'type': 'time',
+		'class': 'xui-inp obs-inp obs-mono',
+		'value': draft.end_time,
+		'style': 'width:130px;'
+	});
+	var timeHintEl = E('span', { 'class': 'xui-form-hint' });
+	function syncTimeHint() {
+		var sm = parseTimeMinutes(draft.start_time);
+		var em = parseTimeMinutes(draft.end_time);
+		if (sm >= 0 && em >= 0 && sm > em) {
+			timeHintEl.textContent = 'Переход через полночь (' + draft.start_time + ' → ' + draft.end_time + ' следующего дня) поддерживается автоматически.';
+		} else {
+			timeHintEl.textContent = 'Поддерживается переход через полночь, например 22:00 → 07:00.';
+		}
+	}
+	startTimeIn.addEventListener('input', function() {
+		draft.start_time = startTimeIn.value;
+		syncTimeHint();
+	});
+	endTimeIn.addEventListener('input', function() {
+		draft.end_time = endTimeIn.value;
+		syncTimeHint();
+	});
+	syncTimeHint();
+
+	var formEl = E('div', { 'class': 'xui-form' }, [
+		errorBanner,
+		formRow('Включено', enabledSw),
+		formRow('Название', nameIn, true),
+		formRow('Область', scopeSeg, true),
+		sectionsRow,
+		formRow('Клиенты', clientsCtrl, true),
+		formRow('Режим окна', modeSel, true),
+		formRow('Действие', actionSeg, true),
+		formRow('Дни недели', E('div', { 'style': 'width:100%;display:flex;flex-direction:column;gap:8px;' }, [
+			daysChipsRow,
+			quickDaysRow
+		]), true),
+		formRow('Интервал времени', E('div', { 'style': 'width:100%;display:flex;flex-direction:column;gap:6px;' }, [
+			E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;' }, [
+				E('span', { 'class': 'obs-label' }, 'Начало:'),
+				startTimeIn,
+				E('span', { 'class': 'obs-label' }, 'Окончание:'),
+				endTimeIn
+			]),
+			timeHintEl
+		]), true)
+	]);
+
+	var cancelBtn = E('button', { 'type': 'button', 'class': 'xui-btn' }, 'Отмена');
+	var saveBtn = E('button', { 'type': 'button', 'class': 'xui-btn primary' }, isNew ? 'Создать расписание' : 'Сохранить');
+	var modal = mountScheduleModal(isNew ? 'Новое расписание доступа' : 'Редактировать расписание', formEl, [cancelBtn, saveBtn]);
+	cancelBtn.addEventListener('click', modal.close);
+
+	saveBtn.addEventListener('click', function() {
+		showValidationError('');
+		var pendingClient = String(clientManualIn.value || '').trim();
+		if (pendingClient) {
+			draft.clients = uniqueTokens(draft.clients.concat(toArrayTokens(pendingClient)));
+			clientManualIn.value = '';
+			renderClientChips();
+		}
+
+		var stMin = parseTimeMinutes(draft.start_time);
+		var enMin = parseTimeMinutes(draft.end_time);
+		if (stMin < 0 || enMin < 0) {
+			showValidationError('Укажите корректное время начала и окончания в формате ЧЧ:ММ.');
+			return;
+		}
+		if (stMin === enMin) {
+			showValidationError('Время начала и время окончания не должны совпадать.');
+			return;
+		}
+		if (draft.scope === 'sections' && !draft.sections.length) {
+			showValidationError('Выберите хотя бы одну секцию маршрутизации для области «Выбранные секции».');
+			return;
+		}
+		var orderedDays = utils.DAYS_ORDER.map(function(d) { return d.key; }).filter(function(k) {
+			return draft.days.indexOf(k) >= 0;
+		});
+		if (!orderedDays.length) {
+			showValidationError('Выберите хотя бы один день недели.');
+			return;
+		}
+
+		var payload = Object.assign({}, item, {
+			id: isNew ? undefined : ruleId,
+			enabled: draft.enabled ? '1' : '0',
+			name: String(draft.name || '').trim() || ('Расписание ' + draft.start_time + '–' + draft.end_time),
+			scope: draft.scope,
+			sections: draft.scope === 'sections' ? draft.sections.slice() : [],
+			clients: draft.clients.slice(),
+			mode: draft.mode,
+			action: draft.action,
+			days: orderedDays.join(','),
+			start_time: draft.start_time,
+			end_time: draft.end_time
+		});
+
+		saveBtn.disabled = true;
+		truba_api.saveScheduleRule(payload).then(function(res) {
+			if (!res || res.ok === false)
+				throw new Error((res && (res.error || res.message)) || 'Не удалось сохранить расписание');
+			return truba_api.syncSchedules(false).catch(function() { return null; });
+		}).then(function() {
+			ui.addNotification(null, E('p', isNew ? 'Расписание создано' : 'Расписание сохранено'), 'info');
+			return refreshSchedulePanelsData(h);
+		}).then(function() {
+			modal.close();
+			if (typeof h.renderSubTabPanel === 'function') h.renderSubTabPanel();
+		}).catch(function(err) {
+			saveBtn.disabled = false;
+			var errMsg = (err && (err.detail || err.message)) || 'Ошибка сохранения расписания';
+			showValidationError(errMsg);
+			ui.addNotification(null, E('p', 'Ошибка сохранения расписания: ' + errMsg), 'danger');
+		});
+	});
+
+	return modal;
+}
+
+function buildProxySchedulesPanel(ctx, helpers) {
+	var h = helpers || {};
+	var state = (ctx && ctx.state) || {};
+	if (!state.trubaConfig && !state.trubaConfigLoading && typeof h.fetchTrubaConfig === 'function')
+		h.fetchTrubaConfig(false);
+	if (!state.trubaScheduleStatus && !state.trubaScheduleStatusLoading && !state.trubaScheduleStatusAttempted && typeof h.fetchScheduleStatus === 'function') {
+		state.trubaScheduleStatusAttempted = true;
+		h.fetchScheduleStatus(false);
+	}
+
+	var cfg = state.trubaConfig || {};
+	var tStat = state.trubaStatus || truba_api.getLastStatus() || {};
+	var schedStatus = state.trubaScheduleStatus || null;
+	var statusRules = (schedStatus && schedStatus.rules && typeof schedStatus.rules === 'object') ? schedStatus.rules : {};
+	var rules = Array.isArray(cfg.schedule_rules) ? cfg.schedule_rules : [];
+	var sections = Array.isArray(cfg.sections) ? cfg.sections : [];
+	var snapClients = (state.snapshot && Array.isArray(state.snapshot.clients)) ? state.snapshot.clients : [];
+
+	var sectionById = {};
+	sections.forEach(function(sec) {
+		if (!sec) return;
+		var sid = String(sec.id || sec['.name'] || '').trim();
+		if (sid) sectionById[sid] = sec;
+	});
+
+	var activeRulesCount = 0;
+	if (schedStatus && schedStatus.rules) {
+		rules.forEach(function(r) {
+			var rid = r && (r.id || r['.name']);
+			var rst = rid ? statusRules[rid] : null;
+			if (rst && (rst.state === 'active' || rst.active === true)) activeRulesCount++;
+		});
+	} else if (tStat.schedules_active_count != null) {
+		activeRulesCount = Number(tStat.schedules_active_count) || 0;
+	}
+
+	var routerTimeTxt = (schedStatus && schedStatus.router_time)
+		? (String(schedStatus.router_time) + (schedStatus.router_day ? (' (' + formatDayShort(schedStatus.router_day) + ')') : ''))
+		: (state.trubaScheduleStatusLoading ? '...' : '—');
+	var cronActive = schedStatus && schedStatus.cron_active != null
+		? !!schedStatus.cron_active
+		: !!tStat.schedule_cron_active;
+
+	var addBtn = E('button', {
+		'type': 'button',
+		'class': 'xui-btn primary',
+		'click': function() { openScheduleRuleModal(ctx, h, null); }
+	}, [icons.svg('plus', { size: 14, class: 'obs-inline-icon' }), 'Добавить расписание']);
+
+	var syncBtn = E('button', {
+		'type': 'button',
+		'class': 'xui-btn',
+		'disabled': state.trubaSchedulesSyncing ? 'disabled' : null,
+		'title': 'Немедленно пересчитать окна расписаний, обновить nftables/sing-box и сбросить попавшие под запрет соединения',
+		'click': function() {
+			if (state.trubaSchedulesSyncing) return;
+			state.trubaSchedulesSyncing = true;
+			if (typeof h.setActionBtnBusy === 'function') h.setActionBtnBusy(syncBtn, true);
+			else syncBtn.disabled = true;
+			truba_api.syncSchedules(true).then(function(res) {
+				state.trubaSchedulesSyncing = false;
+				if (typeof h.setActionBtnBusy === 'function') h.setActionBtnBusy(syncBtn, false);
+				else syncBtn.disabled = false;
+				if (!res || res.ok === false) {
+					var errMsg = (res && (res.detail || res.error || res.message)) || 'Не удалось синхронизировать расписания';
+					ui.addNotification(null, E('p', 'Ошибка синхронизации расписаний: ' + errMsg), 'danger');
+					return;
+				}
+				var msg = 'Расписания синхронизированы';
+				if (res.dropped_connections != null) msg += ' · сброшено соединений: ' + res.dropped_connections;
+				if (res.mode) msg += ' · режим: ' + res.mode;
+				ui.addNotification(null, E('p', msg), 'info');
+				return refreshSchedulePanelsData(h);
+			}).catch(function(err) {
+				state.trubaSchedulesSyncing = false;
+				if (typeof h.setActionBtnBusy === 'function') h.setActionBtnBusy(syncBtn, false);
+				else syncBtn.disabled = false;
+				ui.addNotification(null, E('p', 'Ошибка syncSchedules: ' + ((err && err.message) || err || '')), 'danger');
+			});
+		}
+	}, [icons.svg('refresh', { size: 14, class: 'obs-inline-icon' + (state.trubaSchedulesSyncing ? ' obs-icon-spin' : '') }), 'Синхронизировать сейчас']);
+
+	var timeBadge = E('span', {
+		'class': 'xui-tag count obs-mono',
+		'title': schedStatus && schedStatus.tz ? ('Часовой пояс роутера: ' + schedStatus.tz) : 'Текущее системное время роутера'
+	}, [icons.svg('clock', { size: 12, class: 'obs-inline-icon' }), 'Время роутера: ' + routerTimeTxt]);
+
+	var cronBadge = E('span', {
+		'class': 'xui-tag ' + (cronActive ? 'direct' : 'muted'),
+		'title': cronActive ? 'Фоновая проверка расписаний по cron активна' : 'Нет активных расписаний — cron-задача не требуется'
+	}, cronActive ? 'Cron активен' : 'Cron не требуется');
+
+	var activeBadge = E('span', {
+		'class': 'xui-tag ' + (activeRulesCount > 0 ? 'warn' : 'count')
+	}, 'Активно: ' + activeRulesCount + ' / ' + rules.length);
+
+	var toolbar = E('div', { 'class': 'xui-toolbar' }, [
+		E('div', { 'class': 'xui-toolbar-left' }, [addBtn, syncBtn]),
+		E('div', { 'class': 'xui-toolbar-right' }, [timeBadge, cronBadge, activeBadge])
+	]);
+
+	var bodyNode;
+	if (!rules.length) {
+		bodyNode = E('div', { 'class': 'xui-empty' }, [
+			E('div', { 'style': 'font-size:var(--xui-text-md);font-weight:600;color:var(--obs-text);margin-bottom:6px;' }, 'Расписания доступа пока не созданы'),
+			E('div', { 'style': 'max-width:560px;margin:0 auto 14px;color:var(--obs-text2);line-height:1.5;' },
+				'Создавайте временные окна для всего прокси или отдельных секций и устройств: например, ночную блокировку интернета/прокси для детских устройств или отключение прокси в рабочие часы.'),
+			E('button', {
+				'type': 'button',
+				'class': 'xui-btn primary',
+				'click': function() { openScheduleRuleModal(ctx, h, null); }
+			}, [icons.svg('plus', { size: 14, class: 'obs-inline-icon' }), 'Добавить расписание'])
+		]);
+	} else {
+		var rows = rules.map(function(rule) {
+			var rid = String(rule.id || rule['.name'] || '');
+			var enabled = isRuleEnabled(rule);
+			var st = (rid && statusRules[rid]) ? statusRules[rid] : null;
+			var ruleState = (st && st.state) ? String(st.state) : (enabled ? 'waiting' : 'disabled');
+			var action = rule.action === 'direct' ? 'direct' : 'block';
+			var mode = rule.mode === 'allow_only_in_window' ? 'allow_only_in_window' : 'deny_in_window';
+			var scope = rule.scope === 'sections' ? 'sections' : 'all_proxy';
+			var secIds = toArrayTokens(rule.sections);
+			var clients = toArrayTokens(rule.clients);
+			var startT = String(rule.start_time || '00:00');
+			var endT = String(rule.end_time || '23:59');
+			var wrapsMidnight = parseTimeMinutes(startT) > parseTimeMinutes(endT);
+
+			var toggleSw = makeScheduleSwitch(enabled, function(next, swBtn) {
+				swBtn.disabled = true;
+				var payload = Object.assign({}, rule, { id: rid, enabled: next ? '1' : '0' });
+				truba_api.saveScheduleRule(payload).then(function(res) {
+					if (!res || res.ok === false)
+						throw new Error((res && (res.error || res.message)) || 'Не удалось переключить расписание');
+					return truba_api.syncSchedules(false).catch(function() { return null; });
+				}).then(function() {
+					return refreshSchedulePanelsData(h);
+				}).catch(function(err) {
+					swBtn.disabled = false;
+					setScheduleSwitchState(swBtn, !next);
+					ui.addNotification(null, E('p', 'Ошибка переключения расписания: ' + ((err && err.message) || err || '')), 'danger');
+				});
+			}, 'Включить или отключить расписание');
+
+			var scopeCell;
+			if (scope === 'sections') {
+				if (secIds.length) {
+					scopeCell = E('div', { 'class': 'xui-cell-pills' }, secIds.map(function(sid) {
+						var sec = sectionById[sid];
+						var sName = sec ? (sec.name || sid) : sid;
+						return E('span', { 'class': 'xui-tag proto', 'title': sid }, sName);
+					}));
+				} else {
+					scopeCell = E('span', { 'class': 'xui-tag warn' }, 'Секции не выбраны');
+				}
+			} else {
+				scopeCell = E('span', { 'class': 'xui-tag net' }, 'Весь прокси');
+			}
+
+			var clientsCell;
+			if (!clients.length) {
+				clientsCell = E('span', { 'class': 'xui-tag muted' }, 'Все клиенты');
+			} else {
+				var resolved = clients.map(function(entry) {
+					return resolveClientDisplay(entry, snapClients);
+				});
+				var clientTags = resolved.slice(0, 3).map(function(info) {
+					return E('span', { 'class': 'xui-tag addr', 'title': info.title }, info.shortLabel || info.label);
+				});
+				if (resolved.length > 3) {
+					clientTags.push(E('span', {
+						'class': 'xui-tag count',
+						'title': resolved.slice(3).map(function(x) { return x.title; }).join('\n')
+					}, '+' + (resolved.length - 3)));
+				}
+				clientsCell = E('div', { 'class': 'xui-cell-pills' }, clientTags);
+			}
+
+			var modeActionCell = E('div', { 'class': 'xui-cell-pills' }, [
+				E('span', { 'class': 'xui-tag muted' }, mode === 'allow_only_in_window' ? 'Только в окне' : 'Запрет в окне'),
+				E('span', { 'class': 'xui-tag ' + (action === 'direct' ? 'direct' : 'block') }, action === 'direct' ? 'Напрямую' : 'Заблокировать')
+			]);
+
+			var daysText = utils.formatDaysLabel(Array.isArray(rule.days) ? rule.days.join(',') : String(rule.days || ''));
+			var scheduleCell = E('div', { 'style': 'display:flex;flex-direction:column;gap:3px;' }, [
+				E('div', { 'class': 'xui-cell-inline' }, utils.notNull([
+					E('span', { 'class': 'obs-mono', 'style': 'font-weight:600;' }, startT + ' – ' + endT),
+					wrapsMidnight ? E('span', { 'class': 'xui-tag warn', 'title': 'Временной интервал переходит через полночь' }, 'через полночь') : null
+				])),
+				E('div', { 'class': 'sm-text-muted', 'style': 'font-size:var(--xui-text-xs);' }, daysText)
+			]);
+
+			var statusTagCls = ruleState === 'active'
+				? (action === 'direct' ? 'warn' : 'block')
+				: (ruleState === 'waiting' ? 'net' : 'muted');
+			var statusLabel = ruleState === 'active'
+				? 'Активно сейчас'
+				: (ruleState === 'waiting' ? 'Ожидает' : 'Выключено');
+			var statusCell = E('div', { 'class': 'xui-cell-pills' }, utils.notNull([
+				E('span', { 'class': 'xui-tag ' + statusTagCls }, statusLabel),
+				(st && st.fast_nft) ? E('span', {
+					'class': 'xui-tag count',
+					'title': 'Применяется на уровне nftables (fast-path без нагрузки на sing-box)'
+				}, 'nft fast') : null
+			]));
+
+			var editBtn = E('button', {
+				'type': 'button',
+				'class': 'xui-icon-btn',
+				'title': 'Редактировать расписание',
+				'aria-label': 'Редактировать расписание',
+				'click': function() { openScheduleRuleModal(ctx, h, rule); }
+			}, icons.svg('edit', { size: 14 }));
+
+			var deleteBtn = E('button', {
+				'type': 'button',
+				'class': 'xui-icon-btn danger',
+				'title': 'Удалить расписание',
+				'aria-label': 'Удалить расписание',
+				'click': function() {
+					var label = rule.name || rid;
+					if (typeof window.confirm === 'function' && !window.confirm('Удалить расписание «' + label + '»?'))
+						return;
+					deleteBtn.disabled = true;
+					truba_api.deleteScheduleRule(rid).then(function(res) {
+						if (!res || res.ok === false)
+							throw new Error((res && (res.error || res.message)) || 'Не удалось удалить расписание');
+						return truba_api.syncSchedules(false).catch(function() { return null; });
+					}).then(function() {
+						ui.addNotification(null, E('p', 'Расписание «' + label + '» удалено'), 'info');
+						return refreshSchedulePanelsData(h);
+					}).catch(function(err) {
+						deleteBtn.disabled = false;
+						ui.addNotification(null, E('p', 'Ошибка удаления расписания: ' + ((err && err.message) || err || '')), 'danger');
+					});
+				}
+			}, icons.svg('trash', { size: 14 }));
+
+			return E('tr', {}, [
+				E('td', { 'class': 'xui-col-tight', 'data-label': 'Вкл' }, toggleSw),
+				E('td', { 'data-label': 'Название' }, E('strong', { 'style': 'font-weight:600;' }, rule.name || rid || '—')),
+				E('td', { 'data-label': 'Область' }, scopeCell),
+				E('td', { 'data-label': 'Клиенты' }, clientsCell),
+				E('td', { 'data-label': 'Режим и Действие' }, modeActionCell),
+				E('td', { 'data-label': 'Расписание' }, scheduleCell),
+				E('td', { 'data-label': 'Статус' }, statusCell),
+				E('td', { 'class': 'xui-col-tight', 'data-label': 'Действия' }, E('div', { 'class': 'xui-cell-inline' }, [editBtn, deleteBtn]))
+			]);
+		});
+
+		bodyNode = E('div', { 'class': 'xui-table-wrap' }, [
+			E('table', { 'class': 'xui-table' }, [
+				E('thead', {}, E('tr', {}, [
+					E('th', { 'class': 'xui-col-tight' }, 'Вкл'),
+					E('th', {}, 'Название'),
+					E('th', {}, 'Область'),
+					E('th', {}, 'Клиенты'),
+					E('th', {}, 'Режим и Действие'),
+					E('th', {}, 'Расписание'),
+					E('th', {}, 'Статус'),
+					E('th', { 'class': 'xui-col-tight' }, 'Действия')
+				])),
+				E('tbody', {}, rows)
+			])
+		]);
+	}
+
+	return E('div', { 'id': 'sm-proxy-schedules-panel', 'class': 'xui-wrap', 'style': 'display:flex;flex-direction:column;gap:12px;' }, [
+		E('section', { 'class': 'xui-card' }, [
+			E('div', { 'class': 'xui-card-body' }, toolbar),
+			bodyNode
+		])
+	]);
+}
+
 return baseclass.extend({
 	drawProxyLiveChart: drawProxyLiveChart,
 	buildProxyRulesPanel: buildProxyRulesPanel,
 	buildProxyProvidersPanel: buildProxyProvidersPanel,
-	buildProxyLogsPanel: buildProxyLogsPanel
+	buildProxyLogsPanel: buildProxyLogsPanel,
+	buildProxySchedulesPanel: buildProxySchedulesPanel
 });

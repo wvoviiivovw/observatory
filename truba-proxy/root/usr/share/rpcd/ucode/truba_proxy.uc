@@ -19,6 +19,8 @@ import {
 	delete_port_rule,
 	save_client_policy,
 	delete_client_policy,
+	save_schedule_rule,
+	delete_schedule_rule,
 	save_custom_ruleset,
 	delete_custom_ruleset,
 	save_geo_asset,
@@ -147,6 +149,21 @@ const methods = {
 	getStatus: {
 		call: function() {
 			return run_cli('status');
+		}
+	},
+
+	getScheduleStatus: {
+		call: function() {
+			return run_cli('schedule-status');
+		}
+	},
+
+	runDiagnostics: {
+		args: { live_probes: true },
+		call: function(req) {
+			let a = req.args || {};
+			let live = !(a.live_probes === false || a.live_probes == 0 || a.live_probes == '0' || a.live_probes == 'false');
+			return run_cli(live ? 'diagnostics' : 'diagnostics --no-live');
 		}
 	},
 
@@ -471,6 +488,40 @@ const methods = {
 		call: function(req) {
 			let a = req.args || {};
 			return delete_client_policy(a.id);
+		}
+	},
+
+	saveScheduleRule: {
+		args: { schedule_rule: {}, rule: {} },
+		call: function(req) {
+			let a = req.args || {};
+			let payload = (type(a.schedule_rule) == 'object') ? a.schedule_rule : ((type(a.rule) == 'object') ? a.rule : a);
+			let res = save_schedule_rule(payload);
+			if (res && res.ok) {
+				try { run_cli('sync-cron'); } catch (e) {}
+			}
+			return res;
+		}
+	},
+
+	deleteScheduleRule: {
+		args: { id: '' },
+		call: function(req) {
+			let a = req.args || {};
+			let res = delete_schedule_rule(a.id);
+			if (res && res.ok) {
+				try { run_cli('sync-cron'); } catch (e) {}
+			}
+			return res;
+		}
+	},
+
+	syncSchedules: {
+		args: { force: false },
+		call: function(req) {
+			let a = req.args || {};
+			let force = (a.force == true || a.force == 1 || a.force == '1' || a.force == 'true');
+			return run_cli(force ? 'sync-schedules --force' : 'sync-schedules');
 		}
 	},
 

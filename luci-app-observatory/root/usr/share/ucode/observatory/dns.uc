@@ -4,7 +4,6 @@ import * as fs from 'fs';
 import * as uci from 'uci';
 import { DNS_PROBE_CACHE_TTL_SEC, MAX_CNAME_MAP, MAX_DNS_HISTORY, MAX_IP_DNS_MAP, S } from 'observatory.state';
 import { find_bin, get_active_dnsmasq_conf_dirs, is_fake_ip_addr, is_loopback_ip, is_self_ip, is_valid_ip, is_valid_ipv4, normalize_ip, now_ms, parse_float_2, read_small_conf, round2, run_cmd, strip_dot } from 'observatory.common';
-import { flush_pending_dom_block_ips, load_per_device_domain_rules, maybe_queue_dom_block_ip } from 'observatory.qos_bridge';
 function file_has_log_queries(path) {
 	let raw = read_small_conf(path);
 	if (!raw) return false;
@@ -203,7 +202,6 @@ function record_ip_dns(ip, domain, cname, client_ip, qtype, ts) {
 		qtype: qtype,
 		ts: ts
 	};
-	maybe_queue_dom_block_ip(nip_raw, dom, cn, qtype);
 }
 
 function seed_static_hosts() {
@@ -293,7 +291,6 @@ function hms_to_sec(str) {
 }
 
 function parse_dns_logs() {
-	load_per_device_domain_rules(false);
 	seed_static_hosts();
 	let deep_seed = (S.last_dns_watermark == '');
 	let lines = read_dns_log_lines(deep_seed);
@@ -627,7 +624,6 @@ function parse_dns_logs() {
 	}
 	prune_cname_map();
 	prune_ip_dns_map();
-	flush_pending_dom_block_ips();
 }
 
 function parse_dns_addr_port(raw) {

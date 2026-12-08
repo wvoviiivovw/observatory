@@ -2,8 +2,8 @@
 
 import * as fs from 'fs';
 import * as uci from 'uci';
-import { PING_CACHE_TTL_SEC, QOS_STATE_PATH, SCHEMA_VERSION, S } from 'observatory.state';
-import { calc_cpu_pct, classify_iface_kind, compute_iface_role, ensure_acct_enabled, ensure_uci_file, find_bin, is_neigh_alive, is_valid_ip, is_valid_ipv4, is_valid_ipv6, lookup_map_ip, now_ms, parse_float_2, parse_nud_state, read_basic_sys_metrics, read_cpu_stat, read_observatory_proxy_settings, read_sysfs_phy, read_trimmed, run_cmd, url_encode_component } from 'observatory.common';
+import { PING_CACHE_TTL_SEC, SCHEMA_VERSION, S } from 'observatory.state';
+import { calc_cpu_detail, calc_cpu_pct, classify_iface_kind, compute_iface_role, ensure_acct_enabled, ensure_uci_file, find_bin, is_neigh_alive, is_valid_ip, is_valid_ipv4, is_valid_ipv6, lookup_map_ip, now_ms, parse_float_2, parse_json_relaxed, parse_nud_state, read_basic_sys_metrics, read_cpu_detail, read_cpu_stat, read_observatory_proxy_settings, read_softnet_stats, read_sysfs_phy, read_trimmed, round1, run_cmd, url_encode_component } from 'observatory.common';
 import { get_history_path } from 'observatory.history';
 import { get_router_net_meta, get_wg_dump_cached, get_wg_meta_cached } from 'observatory.net_meta';
 import { build_clash_status, compute_clash_ui_url, curl_clash_api, detect_proxy_meta_cached, probe_clash_api, scan_listening_ports } from 'observatory.proxy';
@@ -14,20 +14,6 @@ function read_uci_bool(cur, opt, def_val) {
 		return def_val;
 	let l = lc(trim('' + raw));
 	return !(l == '0' || l == 'false' || l == 'no' || l == 'off');
-}
-
-function read_qos_state_cached() {
-	if (S.qos_status_cache && type(S.qos_status_cache.data) == 'object')
-		return S.qos_status_cache.data;
-	let raw = fs.readfile(QOS_STATE_PATH);
-	if (raw && trim(raw) != '') {
-		try {
-			let obj = json(raw);
-			if (type(obj) == 'object')
-				return obj;
-		} catch (e) {}
-	}
-	return null;
 }
 
 function get_router_info(pinfo, use_status_cpu) {
@@ -81,9 +67,6 @@ function get_router_info(pinfo, use_status_cpu) {
 	if (daemon_bind == '')
 		daemon_bind = '0.0.0.0';
 	let daemon_installed = fs.access('/usr/sbin/observatory_d', 'x') ? true : false;
-	let qos_engine = lc(trim('' + (cur.get('observatory', 'settings', 'qos_engine') || 'auto')));
-	if (qos_engine != 'tc' && qos_engine != 'nft')
-		qos_engine = 'auto';
 	let alerts_enabled = read_uci_bool(cur, 'alerts_enabled', true);
 	let alert_syslog = read_uci_bool(cur, 'alert_syslog', true);
 	let alert_webhook_url = trim('' + (cur.get('observatory', 'settings', 'alert_webhook_url') || ''));
@@ -97,23 +80,11 @@ function get_router_info(pinfo, use_status_cpu) {
 	if (alert_ct_pct < 10) alert_ct_pct = 10;
 	if (alert_ct_pct > 99) alert_ct_pct = 99;
 
-	let qos_st = read_qos_state_cached() || {};
-	let qos_engine_configured = qos_st.qos_engine_configured || qos_engine;
-	let qos_engine_active = qos_st.qos_engine_active || ((qos_engine != 'nft' && has_tc) ? 'tc_htb' : 'nft_police');
-	let qos_fallback_reason = exists(qos_st, 'qos_fallback_reason') ? qos_st.qos_fallback_reason : null;
-	let has_fq_codel = qos_st.has_fq_codel ? true : false;
-	let has_cake = qos_st.has_cake ? true : false;
-	let tc_devs = (type(qos_st.tc_devs) == 'array') ? qos_st.tc_devs : [];
-
 	let fo_sw = (cur.get('firewall', '@defaults[0]', 'flow_offloading') == '1');
 	let fo_hw = (cur.get('firewall', '@defaults[0]', 'flow_offloading_hw') == '1');
 	diagnostics.acct_enabled = acct_ok;
 	diagnostics.flow_offloading = fo_sw;
 	diagnostics.flow_offloading_hw = fo_hw;
-	diagnostics.qos_engine_configured = qos_engine_configured;
-	diagnostics.qos_engine_active = qos_engine_active;
-	diagnostics.has_fq_codel = has_fq_codel;
-	diagnostics.has_cake = has_cake;
 
 	return {
 		schema_version: SCHEMA_VERSION,
@@ -133,17 +104,10 @@ function get_router_info(pinfo, use_status_cpu) {
 		has_conntrack: has_conntrack,
 		has_nft: has_nft,
 		has_tc: has_tc,
-		has_fq_codel: has_fq_codel,
-		has_cake: has_cake,
 		has_bridge_fdb: has_bridge_fdb,
 		has_iwinfo: has_iwinfo,
 		has_wg: has_wg,
 		has_awg: has_awg,
-		qos_engine: qos_engine,
-		qos_engine_configured: qos_engine_configured,
-		qos_engine_active: qos_engine_active,
-		qos_fallback_reason: qos_fallback_reason,
-		tc_devs: tc_devs,
 		alerts_enabled: alerts_enabled,
 		alert_syslog: alert_syslog,
 		alert_webhook_url: alert_webhook_url,
@@ -970,7 +934,7 @@ function push_incident_event(ts_s, source, severity, tag, message) {
 		S.incident_events = slice(S.incident_events, length(S.incident_events) - 80);
 }
 
-function record_state_incidents(uplink_health, cstatus, kernel_net) {
+function record_state_incidents(uplink_health, cstatus, kernel_net, data_plane) {
 	let now_s = time();
 	let cur_up = {};
 	for (let i = 0; i < length(uplink_health || []); i++) {
@@ -1009,6 +973,16 @@ function record_state_incidents(uplink_health, cstatus, kernel_net) {
 			retx_high ? ('Высокие TCP-ретрансмиты: ' + kernel_net.retrans_pct + '%') : 'TCP-ретрансмиты вернулись в норму');
 	}
 	S.prev_incident_state.retx_high = retx_high;
+
+	if (data_plane && data_plane.softnet && data_plane.softnet.dropped_delta > 0) {
+		let last_sn_ts = S.prev_incident_state.softnet_drop_ts || 0;
+		if (S.prev_incident_state.initialized && (now_s - last_sn_ts) >= 60) {
+			let dd = data_plane.softnet.dropped_delta;
+			push_incident_event(now_s, 'state', (dd >= 10) ? 'err' : 'warn', 'softnet',
+				'Дропы очереди softnet: +' + dd + ' (всего ' + (data_plane.softnet.dropped_total || 0) + ')');
+			S.prev_incident_state.softnet_drop_ts = now_s;
+		}
+	}
 
 	S.prev_incident_state.initialized = true;
 }
@@ -1233,6 +1207,366 @@ function read_kernel_net_health() {
 	};
 }
 
+function is_net_proc_comm(comm) {
+	if (!comm || comm == '')
+		return false;
+	let lc_c = lc(comm);
+	if (substr(lc_c, 0, 8) == 'sing-box' || substr(lc_c, 0, 13) == 'podkop-engine' ||
+		lc_c == 'openvpn' || lc_c == 'xray' || lc_c == 'mihomo' ||
+		lc_c == 'dnsmasq' || lc_c == 'observatory_d' || lc_c == 'clash' || lc_c == 'clash-meta' ||
+		lc_c == 'hysteria' || lc_c == 'v2ray' || lc_c == 'tailscaled' || lc_c == 'zerotier-one' ||
+		lc_c == 'pppd')
+		return true;
+	if (substr(lc_c, 0, 5) == 'napi/' || substr(lc_c, 0, 10) == 'ksoftirqd/' ||
+		substr(lc_c, 0, 8) == 'wg-crypt' || substr(lc_c, 0, 9) == 'awg-crypt' ||
+		substr(lc_c, 0, 2) == 'wg' || substr(lc_c, 0, 3) == 'awg' || substr(lc_c, 0, 3) == 'tun')
+		return true;
+	return false;
+}
+
+function read_top_net_procs(cores) {
+	let now_t = now_ms();
+	if (S.prev_net_procs_ts_ms > 0 && (now_t - S.prev_net_procs_ts_ms) >= 0 && (now_t - S.prev_net_procs_ts_ms) < 1000)
+		return S.net_procs_cache || [];
+
+	let entries = fs.lsdir('/proc');
+	if (!entries)
+		return S.net_procs_cache || [];
+
+	let dt_sec = (S.prev_net_procs_ts_ms > 0) ? ((now_t - S.prev_net_procs_ts_ms) / 1000.0) : 0.0;
+	let dt_ticks = dt_sec * 100.0;
+	let n_cores = (cores && cores > 0) ? cores : 1;
+	let new_prev = {};
+	let out = [];
+
+	for (let i = 0; i < length(entries); i++) {
+		let pid_str = entries[i];
+		if (!match(pid_str, /^[0-9]+$/))
+			continue;
+		let s = fs.readfile('/proc/' + pid_str + '/stat');
+		if (!s)
+			continue;
+		let lp = index(s, '(');
+		let rp = rindex(s, ')');
+		if (lp < 0 || rp <= lp)
+			continue;
+		let comm = substr(s, lp + 1, rp - lp - 1);
+		if (!is_net_proc_comm(comm))
+			continue;
+		let tail = trim(substr(s, rp + 2));
+		if (tail == '')
+			continue;
+		let fields = split(tail, /[ \t]+/);
+		if (length(fields) <= 19)
+			continue;
+		let ticks = int(fields[11] || 0) + int(fields[12] || 0);
+		let starttime = '' + (fields[19] || '0');
+		new_prev[pid_str] = { ticks: ticks, starttime: starttime };
+
+		if (dt_ticks > 0.5 && exists(S.prev_net_procs, pid_str)) {
+			let pr = S.prev_net_procs[pid_str];
+			if (pr && pr.starttime == starttime && ticks >= pr.ticks) {
+				let cpu_pct = round1(((ticks - pr.ticks) * 100.0) / dt_ticks);
+				let max_cap = n_cores * 100.0;
+				if (cpu_pct < 0.0) cpu_pct = 0.0;
+				if (cpu_pct > max_cap) cpu_pct = max_cap;
+				let cpu_tot = round1(cpu_pct / n_cores);
+				if (cpu_tot < 0.0) cpu_tot = 0.0;
+				if (cpu_tot > 100.0) cpu_tot = 100.0;
+				push(out, {
+					pid: int(pid_str),
+					name: comm,
+					cpu_pct: cpu_pct,
+					cpu_total_pct: cpu_tot
+				});
+			}
+		}
+	}
+
+	S.prev_net_procs = new_prev;
+	S.prev_net_procs_ts_ms = now_t;
+
+	sort(out, function(a, b) {
+		if (b.cpu_pct != a.cpu_pct)
+			return (b.cpu_pct > a.cpu_pct) ? 1 : -1;
+		return a.pid - b.pid;
+	});
+	if (length(out) > 8)
+		out = slice(out, 0, 8);
+	S.net_procs_cache = out;
+	return out;
+}
+
+function empty_fastpath_stats(truba_active, intercept_mode, intercept_scope, effective_scope, dns_mode) {
+	return {
+		available: false,
+		truba_active: truba_active ? true : false,
+		intercept_mode: intercept_mode || 'tproxy',
+		intercept_scope: intercept_scope || 'selective',
+		effective_scope: effective_scope,
+		dns_mode: dns_mode,
+		tproxy_bytes_delta: 0,
+		fastpath_bytes_delta: 0,
+		wan_bytes_delta: 0,
+		tproxy_pkts_delta: 0,
+		fastpath_pkts_delta: 0,
+		proxy_new_delta: 0,
+		fastpath_new_delta: 0,
+		fastpath_pct: 0.0,
+		tproxy_pct: 0.0,
+		tproxy_vs_wan_pct: 0.0,
+		hits: { fakeip: 0, cidr: 0, dyn: 0, client: 0, port: 0, sched_block: 0 }
+	};
+}
+
+function read_fastpath_stats(wan_bytes_total) {
+	let now_s = time();
+	if (S.truba_nft_cache.data != null && S.truba_nft_cache.ts > 0 && (now_s - S.truba_nft_cache.ts) < 4)
+		return S.truba_nft_cache.data;
+
+	let truba_active = false;
+	let intercept_mode = '';
+	let intercept_scope = 'selective';
+	if (fs.stat('/etc/config/truba_proxy') != null) {
+		try {
+			let cur = uci.cursor();
+			if (cur) {
+				let mode = trim('' + (cur.get('truba_proxy', 'settings', 'mode') || ''));
+				let en = lc(trim('' + (cur.get('truba_proxy', 'settings', 'enabled') || '1')));
+				let im = lc(trim('' + (cur.get('truba_proxy', 'settings', 'intercept_mode') || '')));
+				let isc = lc(trim('' + (cur.get('truba_proxy', 'settings', 'intercept_scope') || '')));
+				if (im != '') intercept_mode = im;
+				if (isc != '') intercept_scope = isc;
+				truba_active = (mode == 'managed' && en != '0' && en != 'false' && en != 'no' && en != 'off');
+			}
+		} catch (e) {}
+	}
+
+	let effective_scope = null;
+	let dns_mode = null;
+	let net_raw = fs.readfile('/tmp/truba_proxy/net.json');
+	if (net_raw) {
+		let nj = parse_json_relaxed(net_raw);
+		if (type(nj) == 'object') {
+			if (nj.effective_scope != null && nj.effective_scope != '')
+				effective_scope = '' + nj.effective_scope;
+			if (nj.dns_mode != null && nj.dns_mode != '')
+				dns_mode = '' + nj.dns_mode;
+			if (intercept_mode == '' && nj.mode != null && nj.mode != '')
+				intercept_mode = lc('' + nj.mode);
+			else if (intercept_mode == '' && nj.intercept_mode != null && nj.intercept_mode != '')
+				intercept_mode = lc('' + nj.intercept_mode);
+		}
+	}
+	if (intercept_mode == '')
+		intercept_mode = 'tproxy';
+	if (effective_scope == null && truba_active)
+		effective_scope = intercept_scope;
+
+	let wan_bytes_delta = 0;
+	if (wan_bytes_total != null) {
+		if (S.prev_dp_wan_bytes != null && wan_bytes_total >= S.prev_dp_wan_bytes)
+			wan_bytes_delta = wan_bytes_total - S.prev_dp_wan_bytes;
+		S.prev_dp_wan_bytes = wan_bytes_total;
+	}
+
+	let fp = empty_fastpath_stats(truba_active, intercept_mode, intercept_scope, effective_scope, dns_mode);
+	fp.wan_bytes_delta = wan_bytes_delta;
+
+	let nft_bin = find_bin(['/usr/sbin/nft', '/sbin/nft', '/usr/bin/nft', '/bin/nft']);
+	if (!nft_bin) {
+		S.prev_truba_nft = null;
+		S.truba_nft_cache = { ts: now_s, data: fp };
+		return fp;
+	}
+
+	let raw = run_cmd(nft_bin + ' -j list counters table inet truba_proxy 2>/dev/null');
+	if (!raw || trim(raw) == '') {
+		S.prev_truba_nft = null;
+		S.truba_nft_cache = { ts: now_s, data: fp };
+		return fp;
+	}
+
+	let parsed = parse_json_relaxed(raw);
+	if (type(parsed) != 'object' || type(parsed.nftables) != 'array') {
+		S.prev_truba_nft = null;
+		S.truba_nft_cache = { ts: now_s, data: fp };
+		return fp;
+	}
+
+	let cur_c = {};
+	let found_any = false;
+	for (let i = 0; i < length(parsed.nftables); i++) {
+		let item = parsed.nftables[i];
+		if (type(item) != 'object' || type(item.counter) != 'object')
+			continue;
+		let c = item.counter;
+		if (c.name != null && c.name != '') {
+			found_any = true;
+			cur_c['' + c.name] = {
+				packets: int(c.packets || 0),
+				bytes: int(c.bytes || 0)
+			};
+		}
+	}
+	if (!found_any) {
+		S.prev_truba_nft = null;
+		S.truba_nft_cache = { ts: now_s, data: fp };
+		return fp;
+	}
+
+	fp.available = true;
+	let d_pkts = function(k) {
+		if (!exists(cur_c, k)) return 0;
+		if (S.prev_truba_nft == null) return 0;
+		let pv = exists(S.prev_truba_nft, k) ? S.prev_truba_nft[k].packets : 0;
+		let cv = cur_c[k].packets;
+		return (cv >= pv) ? (cv - pv) : cv;
+	};
+	let d_bytes = function(k) {
+		if (!exists(cur_c, k)) return 0;
+		if (S.prev_truba_nft == null) return 0;
+		let pv = exists(S.prev_truba_nft, k) ? S.prev_truba_nft[k].bytes : 0;
+		let cv = cur_c[k].bytes;
+		return (cv >= pv) ? (cv - pv) : cv;
+	};
+
+	if (S.prev_truba_nft != null) {
+		let tp_b = d_bytes('cnt_proxy_pkts') + d_bytes('cnt_proxy_output');
+		let fp_b = d_bytes('cnt_fastpath_pkts') + d_bytes('cnt_fastpath_bypass');
+		let tp_p = d_pkts('cnt_proxy_pkts') + d_pkts('cnt_proxy_output');
+		let fp_p = d_pkts('cnt_fastpath_pkts') + d_pkts('cnt_fastpath_bypass');
+		let tp_n = d_pkts('cnt_proxy_new');
+		let fp_n = d_pkts('cnt_fastpath_new');
+
+		fp.tproxy_bytes_delta = tp_b;
+		fp.fastpath_bytes_delta = fp_b;
+		fp.tproxy_pkts_delta = tp_p;
+		fp.fastpath_pkts_delta = fp_p;
+		fp.proxy_new_delta = tp_n;
+		fp.fastpath_new_delta = fp_n;
+
+		let tot_b = tp_b + fp_b;
+		if (tot_b > 0) {
+			fp.tproxy_pct = round1((tp_b * 100.0) / tot_b);
+			fp.fastpath_pct = round1(100.0 - fp.tproxy_pct);
+		}
+		if (wan_bytes_delta > 0) {
+			let tvw = round1((tp_b * 100.0) / wan_bytes_delta);
+			fp.tproxy_vs_wan_pct = (tvw > 100.0) ? 100.0 : tvw;
+		}
+		fp.hits = {
+			fakeip: d_pkts('cnt_hit_fakeip'),
+			cidr: d_pkts('cnt_hit_cidr'),
+			dyn: d_pkts('cnt_hit_dyn'),
+			client: d_pkts('cnt_hit_client'),
+			port: d_pkts('cnt_hit_port'),
+			sched_block: d_pkts('cnt_sched_block')
+		};
+	}
+
+	S.prev_truba_nft = cur_c;
+	S.truba_nft_cache = { ts: now_s, data: fp };
+	return fp;
+}
+
+function build_data_plane_hints(dp) {
+	let hints = [];
+	if (!dp)
+		return hints;
+	let sn = dp.softnet || {};
+	let cpu = dp.cpu || {};
+	let fp = dp.fastpath || {};
+	let procs = dp.top_net_procs || [];
+
+	if ((sn.dropped_delta || 0) > 0) {
+		push(hints, {
+			id: 'softnet_dropped',
+			severity: ((sn.dropped_delta || 0) >= 10) ? 'err' : 'warn',
+			title: 'Дропы очереди softnet (+' + sn.dropped_delta + ', всего ' + (sn.dropped_total || 0) + ')',
+			detail: 'Переполнение netdev backlog при обработке входящих пакетов. Увеличьте net.core.netdev_max_backlog, включите RPS/XPS или Selective Fast Path.'
+		});
+	}
+	if ((sn.time_squeeze_delta || 0) > 0) {
+		push(hints, {
+			id: 'softnet_squeeze',
+			severity: 'warn',
+			title: 'Нехватка бюджета NAPI softnet (+' + sn.time_squeeze_delta + ')',
+			detail: 'SoftIRQ не успевает обработать очередь за один цикл NAPI. Проверьте загрузку ядер или увеличьте net.core.netdev_budget.'
+		});
+	}
+
+	let sb_cpu = 0.0;
+	for (let i = 0; i < length(procs); i++) {
+		if (procs[i]) {
+			let pn = lc(procs[i].name || '');
+			if ((substr(pn, 0, 8) == 'sing-box' || substr(pn, 0, 13) == 'podkop-engine') && (procs[i].cpu_pct || 0.0) > sb_cpu) {
+				sb_cpu = procs[i].cpu_pct || 0.0;
+			}
+		}
+	}
+	let is_all_scope = (fp.intercept_scope == 'all' || fp.effective_scope == 'all' || fp.effective_scope == 'all_fallback');
+	if (sb_cpu > 70.0 && fp.truba_active && is_all_scope) {
+		let det = (fp.effective_scope == 'all_fallback')
+			? 'Весь трафик идёт через userspace sing-box (активен all_fallback из-за DNS-режима). Включите FakeIP и Selective (Fast Path) в настройках Proxy.'
+			: 'Весь LAN-трафик перехватывается в userspace. Включите Selective (Fast Path) в настройках Proxy для обхода прямого трафика через ядро.';
+		push(hints, {
+			id: 'singbox_high_cpu_all',
+			severity: 'warn',
+			title: 'Высокая нагрузка sing-box (' + sb_cpu + '% ядра) в режиме All',
+			detail: det
+		});
+	}
+
+	if ((cpu.max_core_busy_pct || 0.0) >= 85.0 && (cpu.softirq_pct || 0.0) >= 35.0) {
+		push(hints, {
+			id: 'softirq_saturation',
+			severity: 'warn',
+			title: 'Насыщение SoftIRQ (ядро #' + (cpu.max_core_idx || 0) + ': ' + cpu.max_core_busy_pct + '%, SoftIRQ ' + cpu.softirq_pct + '%)',
+			detail: 'Сетевые прерывания перегружают ядро CPU. Проверьте IRQ affinity / RPS или включите Selective (Fast Path) в настройках Proxy.'
+		});
+	}
+
+	return hints;
+}
+
+function read_data_plane_health(wan_bytes_total) {
+	let cur_cpu_d = read_cpu_detail();
+	let cpu = null;
+	if (cur_cpu_d && S.prev_cpu_detail && S.last_cpu_detail_res != null &&
+		cur_cpu_d.total.sum <= S.prev_cpu_detail.total.sum) {
+		cpu = S.last_cpu_detail_res;
+	} else {
+		cpu = calc_cpu_detail(S.prev_cpu_detail, cur_cpu_d);
+		if (cur_cpu_d) {
+			S.prev_cpu_detail = cur_cpu_d;
+			S.last_cpu_detail_res = cpu;
+		}
+	}
+	let softnet = read_softnet_stats();
+	let top_net_procs = read_top_net_procs(cpu.cores);
+	let fastpath = read_fastpath_stats(wan_bytes_total);
+	let dp = {
+		cpu: cpu,
+		softnet: softnet,
+		top_net_procs: top_net_procs,
+		fastpath: fastpath,
+		hints: []
+	};
+	dp.hints = build_data_plane_hints(dp);
+	return dp;
+}
+
+function refresh_data_plane_meta(dp, wan_bytes_total) {
+	if (type(dp) != 'object')
+		return dp;
+	let cores = (dp.cpu && dp.cpu.cores) ? dp.cpu.cores : 1;
+	dp.top_net_procs = read_top_net_procs(cores);
+	dp.fastpath = read_fastpath_stats(wan_bytes_total);
+	dp.hints = build_data_plane_hints(dp);
+	return dp;
+}
+
 function parse_ping_ttl_hop_raw(raw, ttl, elapsed) {
 	if (!raw)
 		return { ttl: ttl, ip: null, rtt_ms: null, reached: false };
@@ -1341,6 +1675,7 @@ function run_outage_triage(force) {
 	let clash_info = probe_clash_api(proxy_info, listen_ports);
 	let cstatus = build_clash_status(proxy_info);
 	let kernel_net = read_kernel_net_health();
+	let data_plane = read_data_plane_health(null);
 
 	let wan_dev = meta.default_wan_dev || '';
 	if (wan_dev == '' && meta.dev_meta) {
@@ -1516,6 +1851,28 @@ function run_outage_triage(force) {
 		: '';
 	let dns_summary = dns_ok ? ('dnsmasq 127.0.0.1: ' + dns_p.local_ms + 'ms' + probe_str + ping_str) : 'Локальный DNS не отвечает';
 
+	// Step 8: Data Plane / CPU
+	let dp_cpu = data_plane.cpu || {};
+	let dp_sn = data_plane.softnet || {};
+	let dp_fp = data_plane.fastpath || {};
+	let dp_hints = data_plane.hints || [];
+	let dp_status = 'ok';
+	for (let i = 0; i < length(dp_hints); i++) {
+		if (dp_hints[i].severity == 'err') {
+			dp_status = 'err';
+			break;
+		}
+		if (dp_hints[i].severity == 'warn')
+			dp_status = 'warn';
+	}
+	let dp_summary = 'CPU ' + (dp_cpu.busy_pct || 0) + '% (SoftIRQ ' + (dp_cpu.softirq_pct || 0) + '%, Max #' + (dp_cpu.max_core_idx || 0) + ' ' + (dp_cpu.max_core_busy_pct || 0) + '%)';
+	if (dp_fp.truba_active && dp_fp.available)
+		dp_summary += ' · Fast Path ' + (dp_fp.fastpath_pct || 0) + '%';
+	if ((dp_sn.dropped_delta || 0) > 0)
+		dp_summary += ' · softnet drop +' + dp_sn.dropped_delta;
+	if ((dp_sn.time_squeeze_delta || 0) > 0)
+		dp_summary += ' · squeeze +' + dp_sn.time_squeeze_delta;
+
 	// Verdict
 	let verdict = { severity: 'ok', layer: 'OK', title: 'Все слои сети работают штатно', detail: 'Физика, шлюз, маршрут, внешний WAN, DNS и туннель в норме.' };
 	if (l1_status == 'err') {
@@ -1535,6 +1892,14 @@ function run_outage_triage(force) {
 		verdict = { severity: 'warn', layer: 'MTU', title: 'Обнаружен PMTUD / MTU Blackhole', detail: 'Мелкие пакеты проходят, а 1472B DF теряются — уменьшите MTU/MSS на WAN или туннеле.' };
 	} else if (kernel_net.conntrack_pct >= 90 || kernel_net.retrans_pct >= 5.0) {
 		verdict = { severity: 'warn', layer: 'KERNEL', title: 'Деградация на уровне ядра (Retransmit/Conntrack)', detail: 'Ретрансмиты TCP: ' + kernel_net.retrans_pct + '%, Conntrack: ' + kernel_net.conntrack_pct + '%.' };
+	} else if (dp_status == 'err' || dp_status == 'warn') {
+		let dp_h = (length(dp_hints) > 0) ? dp_hints[0] : null;
+		verdict = {
+			severity: dp_status,
+			layer: 'DATA_PLANE',
+			title: dp_h ? dp_h.title : 'Перегрузка Data Plane / CPU роутера',
+			detail: dp_h ? dp_h.detail : dp_summary
+		};
 	}
 
 	let out = {
@@ -1546,6 +1911,7 @@ function run_outage_triage(force) {
 		hops: hops,
 		mtu: mtu_res,
 		kernel_net: kernel_net,
+		data_plane: data_plane,
 		verdict: verdict,
 		steps: [
 			{ id: 'l1_link', title: 'L1 Физика', status: l1_status, summary: l1_summary },
@@ -1554,7 +1920,8 @@ function run_outage_triage(force) {
 			{ id: 'bypass_wan', title: 'WAN Выход', status: bypass_status, summary: bypass_summary },
 			{ id: 'mtu', title: 'MTU / DF', status: mtu_status, summary: mtu_summary },
 			{ id: 'dns', title: 'DNS', status: dns_status, summary: dns_summary },
-			{ id: 'tunnel', title: 'Proxy / VPN', status: tunnel_status, summary: tunnel_summary }
+			{ id: 'tunnel', title: 'Proxy / VPN', status: tunnel_status, summary: tunnel_summary },
+			{ id: 'dataplane', title: 'Data Plane / CPU', status: dp_status, summary: dp_summary }
 		]
 	};
 	if (truba_st != null)
@@ -1563,4 +1930,4 @@ function run_outage_triage(force) {
 	return out;
 }
 
-export { get_router_info, build_topology_payload, record_uplink_sli_sample, compute_uplink_sli, parse_ping_probe_raw, poll_async_uplink_ping, probe_uplink_ping, build_uplink_health, read_qdisc_stats, push_incident_event, record_state_incidents, read_system_incidents, parse_proc_kv_pair, read_kernel_net_health, parse_ping_ttl_hop_raw, probe_ping_ttl_hop, probe_ping_ttl_hops_parallel, probe_mtu_df, run_outage_triage };
+export { get_router_info, build_topology_payload, record_uplink_sli_sample, compute_uplink_sli, parse_ping_probe_raw, poll_async_uplink_ping, probe_uplink_ping, build_uplink_health, read_qdisc_stats, push_incident_event, record_state_incidents, read_system_incidents, parse_proc_kv_pair, read_kernel_net_health, read_top_net_procs, read_fastpath_stats, build_data_plane_hints, read_data_plane_health, refresh_data_plane_meta, parse_ping_ttl_hop_raw, probe_ping_ttl_hop, probe_ping_ttl_hops_parallel, probe_mtu_df, run_outage_triage };

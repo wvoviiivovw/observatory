@@ -792,10 +792,6 @@ function createFirewallTab(ctx) {
 	}
 
 	function updateFirewallInPlace() {
-		if ((state.firewallSubtab || 'fw') === 'qos') {
-			if (ctx.updateLimitsInPlace) ctx.updateLimitsInPlace();
-			return;
-		}
 		if (ctx.hasOpenModal && ctx.hasOpenModal()) {
 			return;
 		}
@@ -813,48 +809,11 @@ function createFirewallTab(ctx) {
 	}
 
 	function buildFirewallTab() {
-		var subtab = state.firewallSubtab || 'fw';
-
-		var subSwitcher = E('div', {
-			'style': 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:14px;'
-		}, [
-			E('button', {
-				'type': 'button',
-				'class': 'obs-chip',
-				'aria-pressed': subtab !== 'qos' ? 'true' : 'false',
-				'click': function() {
-					if (state.firewallSubtab === 'fw') return;
-					state.firewallSubtab = 'fw';
-					if (!state.firewallData && !state.firewallLoading) ensureFirewallData(false);
-					if (ctx.renderTab) ctx.renderTab();
-				}
-			}, 'Фаервол (fw4)'),
-			E('button', {
-				'type': 'button',
-				'class': 'obs-chip',
-				'aria-pressed': subtab === 'qos' ? 'true' : 'false',
-				'click': function() {
-					if (state.firewallSubtab === 'qos') return;
-					state.firewallSubtab = 'qos';
-					if (ctx.fetchLimits) ctx.fetchLimits();
-					if (ctx.renderTab) ctx.renderTab();
-				}
-			}, 'Ограничения и расписание (QoS)')
-		]);
-
-		if (subtab === 'qos') {
-			var limitsEl = ctx.buildLimitsTab ? ctx.buildLimitsTab() : E('div', {}, 'QoS Limits недоступны');
-			return E('div', {}, [subSwitcher, limitsEl]);
-		}
-
 		if (!state.firewallData && !state.firewallLoading) {
 			setTimeout(function() { ensureFirewallData(false); }, 0);
 		}
 
-		return E('div', {}, [
-			subSwitcher,
-			E('div', { 'id': 'sm-fw-body' }, renderFwBodyContent())
-		]);
+		return E('div', { 'id': 'sm-fw-body' }, renderFwBodyContent());
 	}
 
 	return {

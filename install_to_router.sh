@@ -6,6 +6,9 @@ ACTION="install"
 ARCH=""
 KEEP_CONFIG=0
 NO_BUILD=0
+NO_CACHE=0
+REFRESH_SDK=0
+UPDATE_FEEDS=0
 WITH_TRUBA_PROXY=""
 DISABLE_DNS_LOG=0
 ASSUME_YES=0
@@ -37,6 +40,9 @@ Install options:
                         Default: auto-detected from /etc/openwrt_release & /etc/apk/arch
   --no-build            Use already built .apk packages in dist/packages/ without
                         running ./build_packages.sh
+  --no-cache            Disable persistent SDK Docker volume cache during build
+  --refresh-sdk         Recreate cached SDK volume (fresh OpenWrt SDK download)
+  --update-feeds        Force OpenWrt feeds update inside cached SDK before build
   --keep-config         Preserve existing /etc/config/observatory and /etc/config/truba_proxy
                         (default is a clean 0-config fresh installation)
   --purge-config        Alias for default clean 0-config mode
@@ -87,6 +93,15 @@ while [ $# -gt 0 ]; do
 			;;
 		--no-build)
 			NO_BUILD=1
+			;;
+		--no-cache)
+			NO_CACHE=1
+			;;
+		--refresh-sdk)
+			REFRESH_SDK=1
+			;;
+		--update-feeds)
+			UPDATE_FEEDS=1
 			;;
 		--disable-dns-log)
 			DISABLE_DNS_LOG=1
@@ -453,6 +468,9 @@ fi
 
 if [ "${NO_BUILD}" -ne 1 ]; then
 	BUILD_ARGS=(--arch "${ARCH}")
+	[ "${NO_CACHE}" -eq 1 ] && BUILD_ARGS+=(--no-cache)
+	[ "${REFRESH_SDK}" -eq 1 ] && BUILD_ARGS+=(--refresh-sdk)
+	[ "${UPDATE_FEEDS}" -eq 1 ] && BUILD_ARGS+=(--update-feeds)
 	if ! "${SCRIPT_DIR}/build_packages.sh" --list | awk 'NR>2 {print $1}' | grep -qx "${ARCH}"; then
 		if [ -n "${ROUTER_TARGET}" ]; then
 			SDK_TARGET="${ROUTER_TARGET//\//-}"
@@ -619,7 +637,6 @@ fi
 if command -v ucode >/dev/null 2>&1; then
 	echo "==> Checking ucode syntax..."
 	ucode -c -o /dev/null /usr/share/rpcd/ucode/observatory.uc </dev/null || { echo "ERROR: ucode syntax check failed for observatory.uc" >&2; exit 1; }
-	ucode -c -o /dev/null /usr/libexec/observatory_qos.uc </dev/null || { echo "ERROR: ucode syntax check failed for observatory_qos.uc" >&2; exit 1; }
 	if [ -f /usr/libexec/observatory_vpn_worker.uc ]; then
 		ucode -c -o /dev/null /usr/libexec/observatory_vpn_worker.uc </dev/null || { echo "ERROR: ucode syntax check failed for observatory_vpn_worker.uc" >&2; exit 1; }
 	fi
