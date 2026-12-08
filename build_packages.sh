@@ -16,6 +16,16 @@ SKIP_EXISTING=0
 CONTINUE_ON_ERROR=0
 CUSTOM_SDKS=()
 
+if [ -n "${OBSERVATORY_SDK_CACHE:-}" ]; then
+	USE_SDK_CACHE="${OBSERVATORY_SDK_CACHE}"
+elif [ "${CI:-}" = "true" ]; then
+	USE_SDK_CACHE=0
+else
+	USE_SDK_CACHE=1
+fi
+REFRESH_SDK=0
+UPDATE_FEEDS=0
+
 # All supported OpenWrt package architectures -> SDK image target-subtarget
 # Format: ARCH_ID|SDK_TARGET|TIER|DESCRIPTION
 PLATFORMS=(
@@ -69,6 +79,9 @@ Options:
   --parallel <N>            Concurrent SDK container builds (default: 1)
   --engine <tool>           Container runtime: docker or podman (default: auto-detect)
   --pull                    Pull latest openwrt/sdk image before building each target
+  --no-cache                Disable persistent Docker/Podman SDK volume cache (/builder)
+  --refresh-sdk             Recreate cached SDK volume for selected targets (fresh download)
+  --update-feeds            Force OpenWrt feeds (base, luci) update inside cached SDK
   --skip-existing           Skip target if observatory-daemon package already exists in --out
   --continue-on-error       Keep building remaining targets if one SDK fails
   --dry-run                 Validate arguments and print commands without launching containers
@@ -143,6 +156,15 @@ while [ $# -gt 0 ]; do
 			;;
 		--pull)
 			PULL_IMAGE=1
+			;;
+		--no-cache)
+			USE_SDK_CACHE=0
+			;;
+		--refresh-sdk)
+			REFRESH_SDK=1
+			;;
+		--update-feeds)
+			UPDATE_FEEDS=1
 			;;
 		--skip-existing)
 			SKIP_EXISTING=1
@@ -297,11 +319,21 @@ has_existing_truba_pkg() {
 	find "${dir}" -maxdepth 1 -type f \( -name 'truba-proxy*.apk' -o -name 'truba-proxy*.ipk' \) -print -quit 2>/dev/null | grep -q .
 }
 
+sdk_cache_volume_name() {
+	local target="$1"
+	local tag="$2"
+	local clean
+	clean="$(printf '%s-%s' "${target}" "${tag}" | tr -c 'a-zA-Z0-9_.-' '-')"
+	clean="${clean%-}"
+	printf 'observatory-sdk-%s' "${clean}"
+}
+
 run_single_target() {
 	local entry="$1"
 	local build_luci="$2"
 	local log_file="${3:-}"
-	local arch target tier desc image
+	local arch target tier desc image cache_vol
+	local run_args=()
 	IFS='|' read -r arch target tier desc <<< "${entry}"
 	image="openwrt/sdk:${target}-${TAG}"
 
@@ -313,26 +345,46 @@ run_single_target() {
 		fi
 	fi
 
+	run_args=(
+		run --rm
+		-e ARCH_ID="${arch}"
+		-e BUILD_LUCI="${build_luci}"
+		-e JOBS="${JOBS}"
+		-e UPDATE_FEEDS="${UPDATE_FEEDS}"
+		-v "${SCRIPT_DIR}:/src:ro"
+		-v "${OUT_DIR_ABS}:/out"
+		-v "${SDK_WORKER}:/build_sdk.sh:ro"
+	)
+
+	if [ "${USE_SDK_CACHE}" = "1" ]; then
+		cache_vol="$(sdk_cache_volume_name "${target}" "${TAG}")"
+		if [ "${REFRESH_SDK}" -eq 1 ]; then
+			if [ -n "${log_file}" ]; then
+				echo "    Refreshing SDK cache volume: ${cache_vol}" >>"${log_file}"
+			else
+				echo "    Refreshing SDK cache volume: ${cache_vol}"
+			fi
+			"${ENGINE}" volume rm "${cache_vol}" >/dev/null 2>&1 || true
+		fi
+		run_args+=(-v "${cache_vol}:/builder")
+	fi
+
+	run_args+=("${image}" bash /build_sdk.sh)
+
 	if [ -n "${log_file}" ]; then
-		"${ENGINE}" run --rm \
-			-e ARCH_ID="${arch}" \
-			-e BUILD_LUCI="${build_luci}" \
-			-e JOBS="${JOBS}" \
-			-v "${SCRIPT_DIR}:/src:ro" \
-			-v "${OUT_DIR_ABS}:/out" \
-			-v "${SDK_WORKER}:/build_sdk.sh:ro" \
-			"${image}" bash /build_sdk.sh >>"${log_file}" 2>&1
+		"${ENGINE}" "${run_args[@]}" >>"${log_file}" 2>&1
 	else
-		"${ENGINE}" run --rm \
-			-e ARCH_ID="${arch}" \
-			-e BUILD_LUCI="${build_luci}" \
-			-e JOBS="${JOBS}" \
-			-v "${SCRIPT_DIR}:/src:ro" \
-			-v "${OUT_DIR_ABS}:/out" \
-			-v "${SDK_WORKER}:/build_sdk.sh:ro" \
-			"${image}" bash /build_sdk.sh
+		"${ENGINE}" "${run_args[@]}"
 	fi
 }
+
+if [ "${USE_SDK_CACHE}" = "1" ]; then
+	cache_desc="enabled (named volume)"
+	[ "${REFRESH_SDK}" -eq 1 ] && cache_desc="${cache_desc}, refresh"
+	[ "${UPDATE_FEEDS}" -eq 1 ] && cache_desc="${cache_desc}, update-feeds"
+else
+	cache_desc="disabled"
+fi
 
 echo "==> Observatory Multi-Platform Package Build"
 echo "    Engine          : ${ENGINE}"
@@ -340,6 +392,7 @@ echo "    SDK Tag         : ${TAG}"
 echo "    Arch Filter     : ${ARCH_FILTER} (${#SELECTED[@]} target(s))"
 echo "    Output          : ${OUT_DIR_ABS}"
 echo "    Parallelism     : ${PARALLEL} container(s) × ${JOBS} job(s)"
+echo "    SDK Cache       : ${cache_desc}"
 [ "${SKIP_EXISTING}" -eq 1 ] && echo "    Skip existing   : yes"
 [ "${CONTINUE_ON_ERROR}" -eq 1 ] && echo "    Continue on err : yes"
 
@@ -354,12 +407,21 @@ if [ "${DRY_RUN}" -eq 1 ]; then
 		image="openwrt/sdk:${target}-${TAG}"
 		build_luci=0
 		[ "${idx}" -eq 0 ] && build_luci=1
+		vol_opt=""
+		cache_vol=""
+		if [ "${USE_SDK_CACHE}" = "1" ]; then
+			cache_vol="$(sdk_cache_volume_name "${target}" "${TAG}")"
+			vol_opt=" -v ${cache_vol}:/builder"
+		fi
 		echo ""
 		echo "==> [$((idx + 1))/${#SELECTED[@]}] ${arch} (${target}, ${tier}) — ${desc}"
 		if [ "${SKIP_EXISTING}" -eq 1 ] && has_existing_daemon_pkg "${arch}"; then
 			echo "    [dry-run skip] existing daemon package found in ${OUT_DIR_ABS}/${arch}"
 		else
-			echo "    [dry-run] ${ENGINE} run --rm -e ARCH_ID=${arch} -e BUILD_LUCI=${build_luci} -e JOBS=${JOBS} -v ${SCRIPT_DIR}:/src:ro -v ${OUT_DIR_ABS}:/out -v ${SDK_WORKER}:/build_sdk.sh:ro ${image} bash /build_sdk.sh"
+			if [ "${USE_SDK_CACHE}" = "1" ] && [ "${REFRESH_SDK}" -eq 1 ]; then
+				echo "    [dry-run] ${ENGINE} volume rm ${cache_vol}"
+			fi
+			echo "    [dry-run] ${ENGINE} run --rm -e ARCH_ID=${arch} -e BUILD_LUCI=${build_luci} -e JOBS=${JOBS} -e UPDATE_FEEDS=${UPDATE_FEEDS} -v ${SCRIPT_DIR}:/src:ro -v ${OUT_DIR_ABS}:/out -v ${SDK_WORKER}:/build_sdk.sh:ro${vol_opt} ${image} bash /build_sdk.sh"
 		fi
 		idx=$((idx + 1))
 	done
