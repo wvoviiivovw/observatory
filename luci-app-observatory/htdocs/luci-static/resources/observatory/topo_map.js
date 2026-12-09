@@ -321,7 +321,7 @@ function rebuildNetworkMapData() {
 				id: 'gw:internet',
 				kind: 'gateway',
 				shape: 'card',
-				w: 150, h: 44,
+				w: 196, h: 48,
 				label: 'Internet / ISP',
 				sub: 'Default Uplink',
 				state: 'up',
@@ -809,13 +809,14 @@ function rebuildNetworkMapData() {
 					: (pDev && fdbVerified ? pDev : (isVpnPeer ? 'VPN peer' : unverifiedSub)));
 			var cardHealthSub = isAnomaly ? ('⚠ ' + anomalyTxt) : upShort;
 
+			var hasHostname = !!(c.hostname && c.hostname !== c.ip);
 			return pushNode({
 				id: 'cli:' + c.ip,
 				kind: 'client',
 				shape: 'card',
 				w: 184, h: cardHealthSub ? 50 : 44,
-				label: (c.hostname && c.hostname !== c.ip) ? c.hostname : c.ip,
-				sub: c.ip + (wifiSub ? (' · ' + wifiSub) : ''),
+				label: hasHostname ? c.hostname : c.ip,
+				sub: hasHostname ? (c.ip + (wifiSub ? (' · ' + wifiSub) : '')) : (wifiSub || c.ip),
 				healthSub: cardHealthSub,
 				healthStatus: isAnomaly ? 'warn' : null,
 				dohSuspect: !!c.doh_suspect,
@@ -1164,21 +1165,18 @@ function rebuildNetworkMapData() {
 			});
 
 			// 3. FDB-miss / Bridge-direct clients in this bridge (outer right of bridge)
-			var fdbNodes = (fdbMissByBridge[brDev] || []).map(function(cObj) {
+			var fdbRawList = fdbMissByBridge[brDev] || [];
+			var brHidden = hiddenByBridge[brDev] || [];
+			var fdbNodes = fdbRawList.map(function(cObj) {
 				var cn = makeClientCardNode(cObj, brDev);
 				brNodeIds.push(cn.id);
-				clientEdgeSpecs.push({
-					fromNode: routerNode,
-					toNode: cn,
-					edgeOpts: { isFdbMiss: true, isDashed: true, label: 'Порт не опр.' }
-				});
 				return cn;
 			});
 
 			// Append per-bridge +N overflow card to this specific bridge
-			var brHidden = hiddenByBridge[brDev] || [];
+			var aggNode = null;
 			if (brHidden.length > 0) {
-				var aggNode = makeHiddenAggNode(
+				aggNode = makeHiddenAggNode(
 					'cli:__more__:' + brDev,
 					'+' + brHidden.length + ' ещё (' + brDev + ')',
 					brDev,
@@ -1186,26 +1184,85 @@ function rebuildNetworkMapData() {
 				);
 				brNodeIds.push(aggNode.id);
 				fdbNodes.push(aggNode);
-				clientEdgeSpecs.push({
-					fromNode: routerNode,
-					toNode: aggNode,
-					edgeOpts: { isDashed: true, label: '+' + brHidden.length + ' кл.' }
-				});
 			}
 
-			if (fdbNodes.length > 0) {
-				var fCols = gridColsFor(fdbNodes.length);
-				var fRows = Math.ceil(fdbNodes.length / fCols);
+			if (fdbNodes.length === 1) {
+				var singleFdb = fdbNodes[0];
+				clientEdgeSpecs.push({
+					fromNode: routerNode,
+					toNode: singleFdb,
+					edgeOpts: {
+						isFdbMiss: singleFdb !== aggNode,
+						isDashed: true,
+						label: singleFdb === aggNode ? ('+' + brHidden.length + ' кл.') : 'Порт не опр.'
+					}
+				});
 				clusters.push({
 					parentNode: null,
 					children: fdbNodes,
-					cols: fCols,
-					rows: fRows,
-					w: fCols * CLIENT_W + (fCols - 1) * GRID_GAP_X,
-					h: fRows * CLIENT_H + (fRows - 1) * GRID_GAP_Y,
+					cols: 1,
+					rows: 1,
+					w: CLIENT_W,
+					h: CLIENT_H,
 					sortGroup: 3,
 					sortOrder: 0
 				});
+			} else if (fdbNodes.length >= 2) {
+				// Use a bridge L2 hub parent so gutter-routed edges never cut through lower-row client cards
+				// and the "Порт не опр." label appears once on the trunk instead of stacking per client.
+				var fdbRxSum = 0, fdbTxSum = 0;
+				fdbNodes.forEach(function(fn) {
+					fdbRxSum += Number(fn.rx_bps) || 0;
+					fdbTxSum += Number(fn.tx_bps) || 0;
+				});
+				var brIfObj = ifByName[brDev] || null;
+				var fdbHub = pushNode({
+					id: 'acc:fdb:' + brDev,
+					kind: 'bridge',
+					shape: 'card',
+					w: 204, h: 46,
+					label: brDev + ' · FDB не опр.',
+					sub: fdbNodes.length + ' кл. · общий L2 мост',
+					state: (brIfObj && brIfObj.state) ? brIfObj.state : 'up',
+					rx_bps: fdbRxSum,
+					tx_bps: fdbTxSum,
+					isLanSide: true,
+					dev: brDev,
+					bridgeDev: brDev,
+					meta: { bridge: br, iface: brIfObj, fdbTool: fdbTool, clients: fdbRawList }
+				});
+				brNodeIds.push(fdbHub.id);
+				accessEdgeSpecs.push({
+					fromNode: routerNode,
+					toNode: fdbHub,
+					edgeOpts: { isFdbMiss: true, isDashed: true, label: 'Порт не опр.' }
+				});
+				var fCols = gridColsFor(fdbNodes.length);
+				var fRows = Math.ceil(fdbNodes.length / fCols);
+				var fGridW = fCols * CLIENT_W + (fCols - 1) * GRID_GAP_X;
+				var fdbClusterObj = {
+					parentNode: fdbHub,
+					children: fdbNodes,
+					cols: fCols,
+					rows: fRows,
+					w: Math.max(fdbHub.w, fGridW),
+					h: fdbHub.h + PARENT_CHILD_GAP_Y + fRows * CLIENT_H + (fRows - 1) * GRID_GAP_Y,
+					sortGroup: 3,
+					sortOrder: 0
+				};
+				fdbNodes.forEach(function(fn) {
+					clientEdgeSpecs.push({
+						fromNode: fdbHub,
+						toNode: fn,
+						clusterRef: fdbClusterObj,
+						edgeOpts: {
+							isFdbMiss: fn !== aggNode,
+							isDashed: true,
+							label: fn === aggNode ? ('+' + brHidden.length + ' кл.') : ''
+						}
+					});
+				});
+				clusters.push(fdbClusterObj);
 			}
 
 			clusters.sort(function(a, b) {
@@ -1345,15 +1402,11 @@ function rebuildNetworkMapData() {
 			var unvNodes = unverifiedClients.map(function(cObj) {
 				var cn = makeClientCardNode(cObj, null);
 				unvNodeIds.push(cn.id);
-				clientEdgeSpecs.push({
-					fromNode: routerNode,
-					toNode: cn,
-					edgeOpts: { isFdbMiss: true, isDashed: true, label: 'Не определён' }
-				});
 				return cn;
 			});
+			var unvAggNode = null;
 			if (hiddenUnverified.length > 0) {
-				var unvAggNode = makeHiddenAggNode(
+				unvAggNode = makeHiddenAggNode(
 					'cli:__more__:unverified',
 					'+' + hiddenUnverified.length + ' ещё (не опр.)',
 					null,
@@ -1361,27 +1414,75 @@ function rebuildNetworkMapData() {
 				);
 				unvNodeIds.push(unvAggNode.id);
 				unvNodes.push(unvAggNode);
+			}
+			var unvClusters = [];
+			if (unvNodes.length === 1) {
+				var singleUnv = unvNodes[0];
 				clientEdgeSpecs.push({
 					fromNode: routerNode,
-					toNode: unvAggNode,
-					edgeOpts: { isFdbMiss: true, isDashed: true, label: '+' + hiddenUnverified.length + ' кл.' }
+					toNode: singleUnv,
+					edgeOpts: { isFdbMiss: true, isDashed: true, label: singleUnv === unvAggNode ? ('+' + hiddenUnverified.length + ' кл.') : 'Не определён' }
 				});
+				unvClusters.push({
+					parentNode: null,
+					children: unvNodes,
+					cols: 1,
+					rows: 1,
+					w: CLIENT_W,
+					h: CLIENT_H
+				});
+			} else if (unvNodes.length >= 2) {
+				var unvRxSum = 0, unvTxSum = 0;
+				unvNodes.forEach(function(un) {
+					unvRxSum += Number(un.rx_bps) || 0;
+					unvTxSum += Number(un.tx_bps) || 0;
+				});
+				var unvHub = pushNode({
+					id: 'acc:fdb:__unverified__',
+					kind: 'bridge',
+					shape: 'card',
+					w: 204, h: 46,
+					label: 'Порт / bridge не опр.',
+					sub: unvNodes.length + ' кл. · без FDB',
+					state: 'up',
+					rx_bps: unvRxSum,
+					tx_bps: unvTxSum,
+					isLanSide: true,
+					meta: { fdbTool: fdbTool, clients: unverifiedClients }
+				});
+				unvNodeIds.push(unvHub.id);
+				accessEdgeSpecs.push({
+					fromNode: routerNode,
+					toNode: unvHub,
+					edgeOpts: { isFdbMiss: true, isDashed: true, label: 'Не определён' }
+				});
+				var uCols = gridColsFor(unvNodes.length);
+				var uRows = Math.ceil(unvNodes.length / uCols);
+				var uGridW = uCols * CLIENT_W + (uCols - 1) * GRID_GAP_X;
+				var unvClusterObj = {
+					parentNode: unvHub,
+					children: unvNodes,
+					cols: uCols,
+					rows: uRows,
+					w: Math.max(unvHub.w, uGridW),
+					h: unvHub.h + PARENT_CHILD_GAP_Y + uRows * CLIENT_H + (uRows - 1) * GRID_GAP_Y
+				};
+				unvNodes.forEach(function(un) {
+					clientEdgeSpecs.push({
+						fromNode: unvHub,
+						toNode: un,
+						clusterRef: unvClusterObj,
+						edgeOpts: { isFdbMiss: true, isDashed: true, label: un === unvAggNode ? ('+' + hiddenUnverified.length + ' кл.') : '' }
+					});
+				});
+				unvClusters.push(unvClusterObj);
 			}
-			var uCols = gridColsFor(unvNodes.length);
-			var uRows = Math.ceil(unvNodes.length / uCols);
 			bridgeGroups.push({
 				kind: 'unverified',
 				id: 'dombox:__unverified__',
 				label: 'Порт / bridge не определён',
 				nodeIds: unvNodeIds,
-				clusters: [{
-					parentNode: null,
-					children: unvNodes,
-					cols: uCols,
-					rows: uRows,
-					w: uCols * CLIENT_W + (uCols - 1) * GRID_GAP_X,
-					h: uRows * CLIENT_H + (uRows - 1) * GRID_GAP_Y
-				}]
+				clusters: unvClusters
 			});
 		}
 

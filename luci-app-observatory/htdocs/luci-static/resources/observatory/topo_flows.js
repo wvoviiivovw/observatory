@@ -7,6 +7,8 @@ return baseclass.extend({
 		env = env || (ctx && ctx._topoEnv) || {};
 		var graphCtrl = env.graphCtrl || (ctx && ctx.graphCtrl) || { customPos: {}, nodes: [], edges: [], nodeMap: {}, domainBoxes: [], domainBoxRects: {}, ssidBoxes: [] };
 
+		function rebuildGraphData(opts) { if (env.rebuildGraphData) return env.rebuildGraphData(opts); }
+		function fitGraphToContent() { if (env.fitGraphToContent) return env.fitGraphToContent(); }
 		function syncRouterChassisGeometry(rNode) { if (env.syncRouterChassisGeometry) return env.syncRouterChassisGeometry(rNode); }
 		function isReducedMotion() { return env.isReducedMotion ? env.isReducedMotion() : false; }
 		function stopGraphAnim() { if (env.stopGraphAnim) return env.stopGraphAnim(); }

@@ -449,14 +449,16 @@ function parse_dns_logs() {
 					e.status = 'FORWARDED';
 			} else {
 				let dom_clean = strip_dot(fm[1]);
+				S.dns_seq_counter++;
 				let syn = {
-					id: ++S.dns_seq,
+					id: S.dns_seq_counter,
 					serial: serial,
 					ts: entry_ts,
 					last_fwd_ts: entry_ts,
 					time_str: time_str,
-					query_ms_of_day: ms_of_day,
-					query_has_subsec: has_subsec,
+					query_sec: line_sec,
+					query_ms: line_ms,
+					query_has_subsec: line_has_subsec,
 					duration_ms: null,
 					duration_precise: false,
 					duration_coarse: false,
@@ -472,9 +474,9 @@ function parse_dns_logs() {
 					is_synthetic_forward: true
 				};
 				push(S.dns_history, syn);
-				if (length(S.dns_history) > 1200)
-					S.dns_history = slice(S.dns_history, length(S.dns_history) - 900);
-				if (serial != null)
+				if (length(S.dns_history) > MAX_DNS_HISTORY)
+					S.dns_history = slice(S.dns_history, length(S.dns_history) - MAX_DNS_HISTORY);
+				if (serial)
 					S.dns_pending_by_serial[serial] = syn;
 				pending_by_domain[dom_clean] = syn;
 			}
@@ -937,9 +939,9 @@ function discover_configured_upstreams(proxy_info) {
 	if (tp) {
 		let lines = split(tp, '\n');
 		for (let i = 0; i < length(lines); i++) {
-			let m = match(trim(lines[i]), /^option[ \t]+(?:remote_dns|bootstrap_dns|dns_servers|direct_dns)[ \t]+['"]?([^'"#]+)['"]?/);
+			let m = match(trim(lines[i]), /^(option|list)[ \t]+(remote_dns|bootstrap_dns|dns_servers|direct_dns)[ \t]+['"]?([^'"#]+)['"]?/);
 			if (m) {
-				let toks = split(trim(m[1]), /[ \t,]+/);
+				let toks = split(trim(m[3]), /[ \t,]+/);
 				for (let j = 0; j < length(toks); j++)
 					add_u(toks[j]);
 			}
@@ -1343,7 +1345,7 @@ function build_dns_payload(clients_by_ip, do_probe, router_ips, proxy_info, clas
 			count: forwarded_upstream_counts[srv]
 		});
 	}
-	sort(upstreams_list, (a, b) => b.count - a.count);
+	sort(upstreams_list, function(a, b) { return b.count - a.count; });
 	let configured_upstreams = discover_configured_upstreams(proxy_info);
 
 	let bypass_summary = build_dns_bypass_summary(clients_by_ip, ct_res, non_noise_total, length(keys(client_counts)));

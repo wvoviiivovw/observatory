@@ -961,7 +961,7 @@ return baseclass.extend({
 			var activeExtras = [];
 			var fwdMatchCount = 0;
 			var selfMatchCount = 0;
-			allQueries.forEach(function(q) {
+			allQ.forEach(function(q) {
 				if (!q || (!ctx.state.dnsShowNoise && q.is_local_noise)) return;
 				if (isDnsQueryForwarded(q)) fwdMatchCount++;
 				if (q.is_self_client) selfMatchCount++;
@@ -2253,12 +2253,24 @@ return baseclass.extend({
 						upBtn.textContent = ctx.state.dnsShowRouterUpstream ? 'Роутер → DNS: ВКЛ' : 'Роутер → DNS: ВЫКЛ';
 					}
 					var livePanel = document.getElementById('sm-dns-live-panel');
+					var upstreamChanged = false;
 					if (livePanel) {
-						livePanel.classList.toggle('show-upstream', !!ctx.state.dnsShowRouterUpstream);
+						var wantUp = !!ctx.state.dnsShowRouterUpstream;
+						var hadUp = livePanel.classList.contains('show-upstream');
+						if (hadUp !== wantUp) {
+							livePanel.classList.toggle('show-upstream', wantUp);
+							upstreamChanged = true;
+						}
 					}
 					var streamEl = document.getElementById('sm-dns-stream');
 					var pagerEl = document.getElementById('sm-dns-pager');
-					if (streamEl && streamEl.isConnected && pagerEl && pagerEl.isConnected) {
+					if (upstreamChanged) {
+						var sHost = document.getElementById('sm-dns-stream-host');
+						if (sHost) {
+							sHost.innerHTML = '';
+							sHost.appendChild(buildDnsStreamContent());
+						}
+					} else if (streamEl && streamEl.isConnected && pagerEl && pagerEl.isConnected) {
 						populateDnsStream(streamEl, pagerEl, true);
 					} else {
 						var sHost = document.getElementById('sm-dns-stream-host');

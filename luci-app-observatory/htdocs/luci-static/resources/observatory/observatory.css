@@ -2231,31 +2231,19 @@
 .sm-wrap .obs-dash-mini-ctrl { padding: 1px 6px !important; min-height: 22px !important; font-size: var(--obs-text-2xs) !important; }
 .sm-wrap .obs-dash-size-pill { font-size: var(--obs-text-2xs); padding: 1px 6px; }
 .sm-wrap .obs-dash-float-bar {
-  display: flex;
+  display: none;
   align-items: center;
   gap: 6px;
-  padding: 2px 6px;
-  margin-bottom: 4px;
+  padding: 3px 8px;
+  margin-bottom: 5px;
   border: 1px dashed var(--obs-line2);
   border-radius: var(--obs-r-sm);
   background: var(--obs-bg1);
-  opacity: 0;
-  max-height: 0;
-  overflow: hidden;
-  padding-top: 0;
-  padding-bottom: 0;
-  margin-bottom: 0;
-  border-width: 0;
-  transition: opacity 0.14s ease, max-height 0.14s ease;
-}
-.sm-wrap .sm-dash-sec:hover > .obs-dash-float-bar,
-.sm-wrap .obs-dash-float-bar.is-visible {
-  opacity: 1;
-  max-height: 36px;
-  padding: 3px 8px;
-  margin-bottom: 5px;
-  border-width: 1px;
   cursor: grab;
+}
+.sm-wrap .sm-dash-grid.is-edit-mode .obs-dash-float-bar,
+.sm-wrap .obs-dash-float-bar.is-visible {
+  display: flex;
 }
 .sm-wrap .obs-dash-float-bar .obs-dash-mini-ctrl { margin-left: auto; }
 

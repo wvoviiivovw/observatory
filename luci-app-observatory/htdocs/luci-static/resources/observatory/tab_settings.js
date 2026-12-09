@@ -1178,19 +1178,18 @@ return baseclass.extend({
 				}
 			});
 
-			var dnsRouterUpstreamSw = makeObsSwitch(
-				'sm-set-dns-router-upstream',
-				!!ctx.state.dnsShowRouterUpstream,
-				'Показаны',
-				'Скрыты',
-				function() {
-					var nextVal = !ctx.state.dnsShowRouterUpstream;
-					if (ctx.setDnsShowRouterUpstream) ctx.setDnsShowRouterUpstream(nextVal);
-					else ctx.state.dnsShowRouterUpstream = nextVal;
+			var dnsRouterUpstreamSw = makeSwitchBtn({
+				id: 'sm-set-dns-router-upstream',
+				checked: !!ctx.state.dnsShowRouterUpstream,
+				onLabel: 'Показаны',
+				offLabel: 'Скрыты',
+				title: 'Показывать во вкладке DNS запросы роутера к настроенному upstream DNS-серверу (столбец Upstream, пересылки и L4-сессии conntrack)',
+				onChange: function(next) {
+					if (ctx.setDnsShowRouterUpstream) ctx.setDnsShowRouterUpstream(next);
+					else ctx.state.dnsShowRouterUpstream = next;
 					syncBrowserPrefControls();
-				},
-				'Показывать во вкладке DNS запросы роутера к настроенному upstream DNS-серверу (столбец Upstream, пересылки и L4-сессии conntrack)'
-			);
+				}
+			});
 
 			var secTelemetry = E('section', { 'class': 'obs-panel obs-set-section', 'data-set-cat': 'telemetry', 'id': 'obs-set-sec-telemetry' }, utils.notNull([
 				E('div', { 'class': 'obs-panel-head' }, [
