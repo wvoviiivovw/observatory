@@ -14,6 +14,7 @@ PULL_IMAGE=0
 DRY_RUN=0
 SKIP_EXISTING=0
 CONTINUE_ON_ERROR=0
+DAEMON_ONLY=0
 CUSTOM_SDKS=()
 
 if [ -n "${OBSERVATORY_SDK_CACHE:-}" ]; then
@@ -83,6 +84,7 @@ Options:
   --refresh-sdk             Recreate cached SDK volume for selected targets (fresh download)
   --update-feeds            Force OpenWrt feeds (base, luci) update inside cached SDK
   --skip-existing           Skip target if observatory-daemon package already exists in --out
+  --daemon-only             Build only arch-specific observatory-daemon (skip luci-app-observatory / truba-proxy)
   --continue-on-error       Keep building remaining targets if one SDK fails
   --dry-run                 Validate arguments and print commands without launching containers
   -h, --help                Show this help message
@@ -168,6 +170,9 @@ while [ $# -gt 0 ]; do
 			;;
 		--skip-existing)
 			SKIP_EXISTING=1
+			;;
+		--daemon-only)
+			DAEMON_ONLY=1
 			;;
 		--continue-on-error)
 			CONTINUE_ON_ERROR=1
@@ -406,7 +411,7 @@ if [ "${DRY_RUN}" -eq 1 ]; then
 		IFS='|' read -r arch target tier desc <<< "${entry}"
 		image="openwrt/sdk:${target}-${TAG}"
 		build_luci=0
-		[ "${idx}" -eq 0 ] && build_luci=1
+		[ "${DAEMON_ONLY}" -ne 1 ] && [ "${idx}" -eq 0 ] && build_luci=1
 		vol_opt=""
 		cache_vol=""
 		if [ "${USE_SDK_CACHE}" = "1" ]; then
@@ -449,12 +454,14 @@ if [ "${PARALLEL}" -le 1 ]; then
 		IFS='|' read -r arch target tier desc <<< "${entry}"
 		image="openwrt/sdk:${target}-${TAG}"
 		build_luci=0
-		if [ "${idx}" -eq 0 ]; then
-			if [ "${SKIP_EXISTING}" -ne 1 ] || ! has_existing_luci_pkg || { [ -d "${SCRIPT_DIR}/truba-proxy" ] && ! has_existing_truba_pkg; }; then
+		if [ "${DAEMON_ONLY}" -ne 1 ]; then
+			if [ "${idx}" -eq 0 ]; then
+				if [ "${SKIP_EXISTING}" -ne 1 ] || ! has_existing_luci_pkg || { [ -d "${SCRIPT_DIR}/truba-proxy" ] && ! has_existing_truba_pkg; }; then
+					build_luci=1
+				fi
+			elif ! has_existing_luci_pkg || { [ -d "${SCRIPT_DIR}/truba-proxy" ] && ! has_existing_truba_pkg; }; then
 				build_luci=1
 			fi
-		elif ! has_existing_luci_pkg || { [ -d "${SCRIPT_DIR}/truba-proxy" ] && ! has_existing_truba_pkg; }; then
-			build_luci=1
 		fi
 		log_file="${OUT_DIR_ABS}/logs/${arch}.log"
 		: > "${log_file}"
@@ -523,7 +530,7 @@ else
 		IFS='|' read -r arch target tier desc <<< "${entry}"
 		image="openwrt/sdk:${target}-${TAG}"
 		build_luci=0
-		if [ "${idx}" -eq 0 ]; then
+		if [ "${DAEMON_ONLY}" -ne 1 ] && [ "${idx}" -eq 0 ]; then
 			if [ "${SKIP_EXISTING}" -ne 1 ] || ! has_existing_luci_pkg || { [ -d "${SCRIPT_DIR}/truba-proxy" ] && ! has_existing_truba_pkg; }; then
 				build_luci=1
 			fi
@@ -544,7 +551,7 @@ else
 	done
 
 	# Ensure all-arch luci-app-observatory and truba-proxy are built even if idx=0 failed under --continue-on-error
-	if { ! has_existing_luci_pkg || { [ -d "${SCRIPT_DIR}/truba-proxy" ] && ! has_existing_truba_pkg; }; } && [ "${#BUILT_ARCHES[@]}" -gt 0 ]; then
+	if [ "${DAEMON_ONLY}" -ne 1 ] && { ! has_existing_luci_pkg || { [ -d "${SCRIPT_DIR}/truba-proxy" ] && ! has_existing_truba_pkg; }; } && [ "${#BUILT_ARCHES[@]}" -gt 0 ]; then
 		fallback_arch="${BUILT_ARCHES[0]}"
 		for entry in "${QUEUE[@]}"; do
 			IFS='|' read -r arch _ _ _ <<< "${entry}"

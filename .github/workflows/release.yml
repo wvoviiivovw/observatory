@@ -18,6 +18,7 @@ jobs:
   build-apk-2512:
     name: OpenWrt 25.12 (.apk) — ${{ matrix.arch }}
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -39,7 +40,11 @@ jobs:
         run: |
           chmod +x build_packages.sh packaging/docker/build_sdk.sh
           mkdir -p dist/packages && chmod 0777 dist/packages
-          ./build_packages.sh --arch "${{ matrix.arch }}" --tag openwrt-25.12 --out dist/packages
+          extra_flags=""
+          if [ "${{ matrix.arch }}" != "aarch64_cortex-a53" ]; then
+            extra_flags="--daemon-only"
+          fi
+          ./build_packages.sh --arch "${{ matrix.arch }}" --tag openwrt-25.12 --out dist/packages ${extra_flags}
 
       - name: Stage flat release assets (.apk)
         run: |
@@ -67,6 +72,7 @@ jobs:
   build-ipk-2410:
     name: OpenWrt 24.10 (.ipk) — ${{ matrix.arch }}
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -85,7 +91,11 @@ jobs:
         run: |
           chmod +x build_packages.sh packaging/docker/build_sdk.sh
           mkdir -p dist/packages && chmod 0777 dist/packages
-          ./build_packages.sh --arch "${{ matrix.arch }}" --tag openwrt-24.10 --out dist/packages
+          extra_flags=""
+          if [ "${{ matrix.arch }}" != "aarch64_cortex-a53" ]; then
+            extra_flags="--daemon-only"
+          fi
+          ./build_packages.sh --arch "${{ matrix.arch }}" --tag openwrt-24.10 --out dist/packages ${extra_flags}
 
       - name: Stage flat release assets (.ipk)
         run: |
@@ -111,26 +121,36 @@ jobs:
   publish-release:
     name: Publish GitHub Release
     needs: [build-apk-2512, build-ipk-2410]
-    if: always() && (needs.build-apk-2512.result == 'success' || needs.build-ipk-2410.result == 'success')
+    if: ${{ !cancelled() && (needs.build-apk-2512.result != 'skipped' || needs.build-ipk-2410.result != 'skipped') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
+        continue-on-error: true
         with:
           path: all-artifacts
           merge-multiple: true
 
       - name: Generate SHA256SUMS
+        id: sums
         run: |
+          mkdir -p all-artifacts
           cd all-artifacts
+          has_pkgs=false
+          if ls luci-app-observatory* >/dev/null 2>&1 && ls observatory-daemon* >/dev/null 2>&1; then
+            has_pkgs=true
+          fi
           if ls *.apk >/dev/null 2>&1; then
             sha256sum *.apk | LC_ALL=C sort > SHA256SUMS-apk.txt
           fi
           if ls *.ipk >/dev/null 2>&1; then
             sha256sum *.ipk | LC_ALL=C sort > SHA256SUMS-ipk.txt
           fi
+          echo "has_pkgs=${has_pkgs}" >> "$GITHUB_OUTPUT"
           ls -lh
+          [ "$has_pkgs" = "true" ] || { echo "ERROR: Missing core release packages (luci-app-observatory / observatory-daemon)." >&2; exit 1; }
 
       - name: Publish Release
+        if: steps.sums.outputs.has_pkgs == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.tag_name || github.ref_name }}

@@ -25,13 +25,29 @@ bootstrap_openwrt_sdk() {
 	if grep -q 'DOWNLOAD_FILE' ./setup.sh && grep -q 'sha256sums' ./setup.sh; then
 		local target="${TARGET:-x86/64}"
 		local version_path="${VERSION_PATH:-snapshots}"
-		local file_host="${UPSTREAM_URL:-${FILE_HOST:-https://downloads.openwrt.org}}"
-		file_host="${file_host%/}"
+		local primary_host="${UPSTREAM_URL:-https://downloads.openwrt.org}"
+		primary_host="${primary_host%/}"
+		local fallback_host="${FILE_HOST:-https://mirror-03.infra.openwrt.org}"
+		case "${fallback_host}" in
+			http://*|https://*) ;;
+			*) fallback_host="https://${fallback_host}" ;;
+		esac
+		fallback_host="${fallback_host%/}"
+		local file_host="${primary_host}"
 		local download_file="${DOWNLOAD_FILE:-sdk-.*.Linux-x86_64.tar.[xz|zst]}"
 		local download_path="${version_path}/targets/${target}"
 
-		wget -nv --tries=5 --timeout=30 "${file_host}/${download_path}/sha256sums" -O sha256sums
-		wget -nv --tries=5 --timeout=30 "${file_host}/${download_path}/sha256sums.asc" -O sha256sums.asc
+		if ! wget -nv --tries=3 --timeout=20 --read-timeout=30 "${file_host}/${download_path}/sha256sums" -O sha256sums \
+			|| ! wget -nv --tries=3 --timeout=20 --read-timeout=30 "${file_host}/${download_path}/sha256sums.asc" -O sha256sums.asc; then
+			if [ "${fallback_host}" != "${file_host}" ]; then
+				echo "WARN: ${file_host} unreachable, falling back to ${fallback_host}..." >&2
+				file_host="${fallback_host}"
+				wget -nv --tries=4 --timeout=30 --read-timeout=45 "${file_host}/${download_path}/sha256sums" -O sha256sums
+				wget -nv --tries=4 --timeout=30 --read-timeout=45 "${file_host}/${download_path}/sha256sums.asc" -O sha256sums.asc
+			else
+				exit 1
+			fi
+		fi
 
 		if ls .observatory_keys/*.asc >/dev/null 2>&1; then
 			gpg --import .observatory_keys/*.asc
@@ -121,13 +137,19 @@ if [ ! -x ./scripts/feeds ]; then
 	exit 1
 fi
 
-echo "==> Staging Observatory package sources into ${SDK_DIR}/package/observatory..."
+echo "==> Staging Observatory package sources into ${SDK_DIR}/package/observatory (BUILD_LUCI=${BUILD_LUCI})..."
 rm -rf package/observatory
 mkdir -p package/observatory
-cp -a "${SRC_DIR}/luci-app-observatory" package/observatory/luci-app-observatory
 cp -a "${SRC_DIR}/observatory-daemon" package/observatory/observatory-daemon
-if [ -d "${SRC_DIR}/truba-proxy" ]; then
-	cp -a "${SRC_DIR}/truba-proxy" package/observatory/truba-proxy
+if [ "${BUILD_LUCI}" = "1" ]; then
+	cp -a "${SRC_DIR}/luci-app-observatory" package/observatory/luci-app-observatory
+	if [ -d "${SRC_DIR}/truba-proxy" ]; then
+		cp -a "${SRC_DIR}/truba-proxy" package/observatory/truba-proxy
+	fi
+else
+	# observatory-daemon Makefile copies ../luci-app-observatory/daemon during Build/Prepare
+	mkdir -p package/observatory/luci-app-observatory
+	cp -a "${SRC_DIR}/luci-app-observatory/daemon" package/observatory/luci-app-observatory/daemon
 fi
 rm -rf package/observatory/luci-app-observatory/daemon/build
 
@@ -147,29 +169,64 @@ if [ -d bin/packages ]; then
 	\) -delete 2>/dev/null || true
 fi
 
-if [ "${UPDATE_FEEDS}" = "1" ] \
-	|| [ ! -f ./.observatory_feeds_ready ] \
-	|| [ ! -f ./feeds/base.index ] \
-	|| [ ! -f ./feeds/luci.index ] \
-	|| [ ! -d ./package/feeds/luci ]; then
-	echo "==> Updating OpenWrt feeds (base, luci)..."
-	./scripts/feeds update base luci
+# Prefer fast GitHub mirrors over git.openwrt.org (which frequently throttles CI runners),
+# keeping a backup to fall back cleanly if needed.
+rewrite_feeds_to_github() {
+	[ -f feeds.conf.default ] || return 0
+	[ -f .feeds.conf.default.orig ] || cp feeds.conf.default .feeds.conf.default.orig
+	sed -i \
+		-e 's|https://git\.openwrt\.org/openwrt/openwrt\.git|https://github.com/openwrt/openwrt.git|g' \
+		-e 's|https://git\.openwrt\.org/project/luci\.git|https://github.com/openwrt/luci.git|g' \
+		-e 's|https://git\.openwrt\.org/feed/packages\.git|https://github.com/openwrt/packages.git|g' \
+		-e 's|https://git\.openwrt\.org/feed/routing\.git|https://github.com/openwrt/routing.git|g' \
+		-e 's|https://git\.openwrt\.org/feed/telephony\.git|https://github.com/openwrt/telephony.git|g' \
+		feeds.conf.default
+}
+
+NEED_FEEDS_UPDATE=0
+if [ "${UPDATE_FEEDS}" = "1" ] || [ ! -f ./feeds/base.index ]; then
+	NEED_FEEDS_UPDATE=1
+elif [ "${BUILD_LUCI}" = "1" ] && { [ ! -f ./feeds/luci.index ] || [ ! -d ./package/feeds/luci ] || [ ! -f ./.observatory_luci_feeds_ready ]; }; then
+	NEED_FEEDS_UPDATE=1
+elif [ ! -f ./.observatory_feeds_ready ]; then
+	NEED_FEEDS_UPDATE=1
+fi
+
+if [ "${NEED_FEEDS_UPDATE}" = "1" ]; then
+	rewrite_feeds_to_github
+	FEEDS_TO_UPDATE=(base)
+	FEED_PKGS=(ubus libubus libubox libblobmsg-json)
+	if [ "${BUILD_LUCI}" = "1" ]; then
+		FEEDS_TO_UPDATE+=(luci)
+		FEED_PKGS+=(ucode ucode-mod-fs ucode-mod-uci rpcd rpcd-mod-ucode luci-base)
+	fi
+
+	echo "==> Updating OpenWrt feeds (${FEEDS_TO_UPDATE[*]})..."
+	if ! ./scripts/feeds update "${FEEDS_TO_UPDATE[@]}"; then
+		echo "WARN: GitHub feed mirror update failed; restoring feeds.conf.default and retrying upstream..." >&2
+		[ -f .feeds.conf.default.orig ] && cp .feeds.conf.default.orig feeds.conf.default
+		./scripts/feeds update "${FEEDS_TO_UPDATE[@]}"
+	fi
 
 	echo "==> Installing feed dependencies..."
-	FEED_PKGS=(ubus libubus libubox libblobmsg-json ucode ucode-mod-fs ucode-mod-uci rpcd rpcd-mod-ucode luci-base)
 	for p in "${FEED_PKGS[@]}"; do
 		./scripts/feeds install "${p}" >/dev/null 2>&1 || ./scripts/feeds install "${p}" || true
 	done
 	touch ./.observatory_feeds_ready
+	[ "${BUILD_LUCI}" = "1" ] && touch ./.observatory_luci_feeds_ready || true
 else
-	echo "==> Using cached OpenWrt feeds (base, luci) — pass --update-feeds to refresh."
+	echo "==> Using cached OpenWrt feeds (${BUILD_LUCI}) — pass --update-feeds to refresh."
 fi
 
 echo "==> Running make defconfig..."
 make defconfig >/dev/null
 
 # Ensure packages are enabled (=m) in .config so dependencies and packaging rules resolve cleanly
-for pkg in CONFIG_PACKAGE_observatory-daemon CONFIG_PACKAGE_luci-app-observatory CONFIG_PACKAGE_truba-proxy; do
+CFG_PKGS=(CONFIG_PACKAGE_observatory-daemon)
+if [ "${BUILD_LUCI}" = "1" ]; then
+	CFG_PKGS+=(CONFIG_PACKAGE_luci-app-observatory CONFIG_PACKAGE_truba-proxy)
+fi
+for pkg in "${CFG_PKGS[@]}"; do
 	if grep -q "^# ${pkg} is not set" .config 2>/dev/null; then
 		sed -i "s/^# ${pkg} is not set/${pkg}=m/" .config
 	elif ! grep -q "^${pkg}=" .config 2>/dev/null; then
