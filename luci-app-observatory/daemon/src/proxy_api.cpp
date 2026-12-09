@@ -1011,7 +1011,8 @@ bool is_ssrf_blocked_ipv6(const struct in6_addr& a6, bool allow_fakeip = false) 
 	}
 	if (all_zero_15 && (a6.s6_addr[15] == 0 || a6.s6_addr[15] == 1)) return true;  // :: and ::1
 	if (a6.s6_addr[0] == 0xFE && (a6.s6_addr[1] & 0xC0) == 0x80) return true;     // fe80::/10
-	if ((a6.s6_addr[0] & 0xFE) == 0xFC) return true;                              // fc00::/7 ULA
+	bool is_fakeip_v6 = (a6.s6_addr[0] == 0xFC && a6.s6_addr[1] == 0x00 && (a6.s6_addr[2] & 0xC0) == 0x00); // fc00::/18 FakeIP
+	if ((a6.s6_addr[0] & 0xFE) == 0xFC && !(allow_fakeip && is_fakeip_v6)) return true; // fc00::/7 ULA
 	if (a6.s6_addr[0] == 0xFF) return true;                                       // ff00::/8 multicast
 	bool is_v4mapped = true;
 	for (int i = 0; i < 10; ++i) {

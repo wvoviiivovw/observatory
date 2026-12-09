@@ -40,12 +40,36 @@ var FONT_SIZES = [
 
 var KNOWN_FONT_SIZE_IDS = ['sm', 'md', 'lg', 'xl'];
 
+var ACCENT_PRESETS = [
+	{ id: 'auto',    name: 'Авто (OpenWrt)', hex: null },
+	{ id: '#2563eb', name: 'Синий',          hex: '#2563eb' },
+	{ id: '#0ea5e9', name: 'Небесный',       hex: '#0ea5e9' },
+	{ id: '#06b6d4', name: 'Бирюзовый',      hex: '#06b6d4' },
+	{ id: '#10b981', name: 'Изумрудный',     hex: '#10b981' },
+	{ id: '#8b5cf6', name: 'Фиолетовый',     hex: '#8b5cf6' },
+	{ id: '#ec4899', name: 'Розовый',        hex: '#ec4899' },
+	{ id: '#f97316', name: 'Оранжевый',      hex: '#f97316' },
+	{ id: '#ef4444', name: 'Красный',        hex: '#ef4444' },
+	{ id: '#eab308', name: 'Янтарный',       hex: '#eab308' }
+];
+
+function normalizeAccent(val) {
+	var s = String(val || '').trim().toLowerCase();
+	if (!s || s === 'auto' || s === 'default' || s === 'theme' || s === 'openwrt') return 'auto';
+	if (/^#[0-9a-f]{3}$/.test(s)) {
+		return '#' + s[1] + s[1] + s[2] + s[2] + s[3] + s[3];
+	}
+	if (/^#[0-9a-f]{6}$/.test(s)) return s;
+	return 'auto';
+}
+
 var _uiState = {
 	theme: DEFAULT_THEME_ID,
 	mode: 'light',
 	density: 'normal',
 	font: 'inherit',
 	fontSize: 'md',
+	accent: 'auto',
 	anim: true,
 	notifyAutoDismiss: true
 };
@@ -447,7 +471,7 @@ function computeThemeTokenVars(t) {
 	vars['--obs-bar-text'] = t.barText || t.text;
 	vars['--obs-bar-text2'] = t.barText2 || t.text2;
 	vars['--obs-bar-muted'] = t.barMuted || t.text3;
-	var barAccent = ensureContrastHex(t.cyan, vars['--obs-bar-bg'], 4.5, '#7cc4ff', '#0056b3');
+	var barAccent = ensureContrastHex(t.cyan, vars['--obs-bar-bg'], 4.5, '#ffffff', '#111827');
 	vars['--obs-bar-accent'] = barAccent;
 	vars['--obs-bar-accent-bg'] = hexToRgba(barAccent, 0.14);
 	vars['--obs-glow'] = 'transparent';
@@ -561,12 +585,24 @@ function buildFallbackResult(isDark) {
 		radius: '10px', radiusSm: '7px', cardShadow: 'none',
 		series: ['#0069d6', '#15803d', '#7c3aed', '#b45309', '#0d9488', '#4f46e5', '#dc2626', '#4d7c0f']
 	};
+	var customAccentHex = normalizeAccent(_uiState.accent);
+	var isCustomAccent = (customAccentHex !== 'auto');
+	if (isCustomAccent) {
+		desc.cyan = ensureContrastHex(customAccentHex, desc.bg1, 3.8, '#ffffff', '#111827');
+		desc.accentHover = mixColors(desc.cyan, isDark ? '#ffffff' : '#000000', 0.14);
+		var fbCyanObj = parseCssColor(desc.cyan) || { r: 37, g: 99, b: 235 };
+		desc.btnPrimaryFg = contrastRatio(fbCyanObj, { r: 15, g: 23, b: 42 }) >= contrastRatio(fbCyanObj, { r: 255, g: 255, b: 255 }) ? '#0f172a' : '#ffffff';
+		desc.series[0] = desc.cyan;
+	}
 	var vars = computeThemeTokenVars(desc);
 	var swatches = [desc.bg0, desc.bg1, desc.cyan, desc.line];
 	var details = {
 		pageBg: desc.bg0,
 		cardBg: desc.bg1,
 		accent: desc.cyan,
+		probedAccent: isDark ? '#3b82f6' : '#0069d6',
+		accentSetting: customAccentHex,
+		isCustomAccent: isCustomAccent,
 		border: desc.line,
 		radius: desc.radius,
 		fontFamily: 'system-ui',
@@ -685,7 +721,13 @@ function resolveOpenWrtThemeVars() {
 		sampleChromaticColor(btnActionEl, 'borderTopColor', bg1Obj);
 
 	var accentFallback = isDark ? '#3b82f6' : '#0069d6';
-	var cyan = ensureContrastHex(rawAccent || accentFallback, bg1, 3.8, '#60a5fa', '#0056b3');
+	var probedAccent = ensureContrastHex(rawAccent || accentFallback, bg1, 3.8, '#60a5fa', '#0056b3');
+	var customAccentHex = normalizeAccent(_uiState.accent);
+	var isCustomAccent = (customAccentHex !== 'auto');
+	// Preserve user-picked hue by shifting luminance toward neutral white/black rather than blue when adjusting contrast
+	var cyan = isCustomAccent
+		? ensureContrastHex(customAccentHex, bg1, 3.8, '#ffffff', '#111827')
+		: probedAccent;
 	var accentHover = mixColors(cyan, isDark ? '#ffffff' : '#000000', 0.14);
 	var cyanObj = parseCssColor(cyan) || { r: 0, g: 105, b: 214 };
 	var darkFgObj = { r: 15, g: 23, b: 42 };
@@ -725,6 +767,15 @@ function resolveOpenWrtThemeVars() {
 	var amber = ensureContrastHex(rawWarn || (isDark ? '#fbbf24' : '#b45309'), bg1, 3.6, '#fcd34d', '#92400e');
 	var red = ensureContrastHex(rawBad || (isDark ? '#f87171' : '#dc2626'), bg1, 3.6, '#fca5a5', '#b91c1c');
 	var magenta = ensureContrastHex(isDark ? '#a78bfa' : '#7c3aed', bg1, 3.6, '#c4b5fd', '#6d28d9');
+	// Avoid dual-series RX/TX collision when custom accent is close to green/mint
+	var chartTx = mint;
+	var mintObj = parseCssColor(mint);
+	if (mintObj) {
+		var txDr = mintObj.r - cyanObj.r, txDg = mintObj.g - cyanObj.g, txDb = mintObj.b - cyanObj.b;
+		if (Math.sqrt(txDr * txDr + txDg * txDg + txDb * txDb) < 82) {
+			chartTx = ensureContrastHex(isDark ? '#38bdf8' : '#0284c7', bg1, 3.6, '#7dd3fc', '#0369a1');
+		}
+	}
 
 	// Geometry & typography
 	var bodyFont = (csBody && csBody.fontFamily) ? String(csBody.fontFamily).trim() : 'inherit';
@@ -741,7 +792,7 @@ function resolveOpenWrtThemeVars() {
 		line: line, line2: line2, borderStrong: borderStrong,
 		barBg: bg1, barText: text, barText2: text2, barMuted: text3,
 		text: text, text2: text2, text3: text3,
-		cyan: cyan, mint: mint, amber: amber, red: red, magenta: magenta,
+		cyan: cyan, mint: mint, amber: amber, red: red, magenta: magenta, chartTx: chartTx,
 		accentHover: accentHover, btnPrimaryFg: btnPrimaryFg,
 		fontSans: 'inherit',
 		fontMono: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace',
@@ -766,6 +817,9 @@ function resolveOpenWrtThemeVars() {
 		pageBg: pageBgObj ? rgbToHex(pageBgObj.r, pageBgObj.g, pageBgObj.b) : bg0,
 		cardBg: bg1,
 		accent: cyan,
+		probedAccent: probedAccent,
+		accentSetting: customAccentHex,
+		isCustomAccent: isCustomAccent,
 		border: line,
 		radius: rPx + 'px',
 		fontFamily: bodyFont,
@@ -776,7 +830,7 @@ function resolveOpenWrtThemeVars() {
 	_openwrtThemeState.mode = mode;
 	_openwrtThemeState.swatches = swatches.slice();
 	_openwrtThemeState.details = Object.assign({}, details);
-	_openwrtThemeState.signature = [mode, bg0, bg1, text, line, cyan, mint, amber, red, rPx, rSmPx, cardShadow].join('|');
+	_openwrtThemeState.signature = [mode, bg0, bg1, text, line, cyan, isCustomAccent ? 'custom' : 'auto', mint, amber, red, rPx, rSmPx, cardShadow].join('|');
 
 	return {
 		mode: mode,
@@ -794,7 +848,7 @@ function writeThemeTokenStyle(vars, mode) {
 		st.id = 'obs-theme-tokens';
 		document.head.appendChild(st);
 	}
-	var lines = ['.sm-wrap, .xui-modal-backdrop, .xui-dropdown-portal {'];
+	var lines = ['.sm-wrap, .xui-modal-backdrop, .xui-dropdown-portal, .obs-dash-drag-ghost, .obs-resize-hud {'];
 	lines.push('  color-scheme: ' + (mode === 'light' ? 'light' : 'dark') + ';');
 	lines.push('  scrollbar-color: var(--obs-scrollbar) transparent;');
 	var keys = Object.keys(vars);
@@ -972,6 +1026,9 @@ function getProbeInfo() {
 		pageBg: det.pageBg,
 		cardBg: det.cardBg,
 		accent: det.accent,
+		probedAccent: det.probedAccent || det.accent,
+		accentSetting: det.accentSetting || _uiState.accent || 'auto',
+		isCustomAccent: !!det.isCustomAccent,
 		border: det.border,
 		radius: det.radius,
 		fontFamily: det.fontFamily,
@@ -1002,6 +1059,7 @@ function applyTheme(themeId, wrapEl) {
 			el.setAttribute('data-sm-density', _uiState.density);
 			el.setAttribute('data-sm-font', _uiState.font);
 			el.setAttribute('data-sm-font-size', _uiState.fontSize);
+			el.setAttribute('data-obs-accent-custom', normalizeAccent(_uiState.accent) !== 'auto' ? 'true' : 'false');
 		}
 		if (el.classList) {
 			el.classList.toggle('obs-anim-off', !_uiState.anim);
@@ -1070,6 +1128,14 @@ function applyFontSize(sizeId, wrapEl) {
 	return norm;
 }
 
+function applyAccent(accentVal, wrapEl) {
+	var norm = normalizeAccent(accentVal);
+	_uiState.accent = norm;
+	applyTheme(_uiState.theme, wrapEl);
+	notifyThemeListeners();
+	return norm;
+}
+
 function applyFullscreen() {
 	return false;
 }
@@ -1094,7 +1160,8 @@ function copyUiAttrs(el) {
 		'data-obs-mode': _uiState.mode,
 		'data-sm-density': _uiState.density,
 		'data-sm-font': _uiState.font,
-		'data-sm-font-size': _uiState.fontSize
+		'data-sm-font-size': _uiState.fontSize,
+		'data-obs-accent-custom': normalizeAccent(_uiState.accent) !== 'auto' ? 'true' : 'false'
 	};
 	var keys = Object.keys(attrs);
 	for (var i = 0; i < keys.length; i++) {
@@ -1378,7 +1445,7 @@ function injectStyles() {
 	} else {
 		href = '/luci-static/resources/observatory/observatory.css';
 	}
-	href += (href.indexOf('?') >= 0 ? '&' : '?') + 'obs=9';
+	href += (href.indexOf('?') >= 0 ? '&' : '?') + 'obs=10';
 
 	var link = document.createElement('link');
 	link.id = 'sm-native-styles';
@@ -1396,6 +1463,9 @@ return baseclass.extend({
 	DENSITIES: DENSITIES,
 	FONTS: FONTS,
 	FONT_SIZES: FONT_SIZES,
+	ACCENT_PRESETS: ACCENT_PRESETS,
+	normalizeAccent: normalizeAccent,
+	applyAccent: applyAccent,
 	getThemeMeta: getThemeMeta,
 	normalizeThemeId: normalizeThemeId,
 	resolveOpenWrtThemeVars: resolveOpenWrtThemeVars,

@@ -48,6 +48,7 @@ struct ConntrackFlow {
     bool is_underlay{false};
     bool is_ext_dns53{false};
     bool is_dot_doh{false};
+    bool is_router_dns{false};
     bool is_clash_proxied{false};
     std::string client_ip;
     std::string client_name;

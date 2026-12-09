@@ -1495,6 +1495,79 @@ function buildChartHoverHtml(pt, chartCfg, singleLabel) {
 	return tipHtml;
 }
 
+function resetPopoverPosition(popoverEl) {
+	if (!popoverEl || !popoverEl.style) return;
+	popoverEl.style.left = '';
+	popoverEl.style.right = '';
+	popoverEl.style.top = '';
+	popoverEl.style.bottom = '';
+	popoverEl.style.maxHeight = '';
+	popoverEl.style.maxWidth = '';
+}
+
+function positionAnchoredPopover(popoverEl, triggerEl, opts) {
+	if (!popoverEl || !triggerEl || typeof window === 'undefined') return;
+	opts = opts || {};
+	var pad = (opts.pad != null) ? Number(opts.pad) : 8;
+	var gap = (opts.gap != null) ? Number(opts.gap) : 6;
+	var preferAlign = opts.preferAlign || 'left';
+
+	resetPopoverPosition(popoverEl);
+
+	var vw = window.innerWidth || (document.documentElement && document.documentElement.clientWidth) || 1024;
+	var vh = window.innerHeight || (document.documentElement && document.documentElement.clientHeight) || 768;
+	var wrapEl = popoverEl.closest ? popoverEl.closest('.sm-wrap') : null;
+	var wrapRect = wrapEl ? wrapEl.getBoundingClientRect() : null;
+	var minLeft = Math.max(pad, wrapRect ? (wrapRect.left + pad) : pad);
+	var maxRight = Math.min(vw - pad, wrapRect ? (wrapRect.right - pad) : (vw - pad));
+	if (maxRight <= minLeft + 120) {
+		minLeft = pad;
+		maxRight = Math.max(pad + 160, vw - pad);
+	}
+	var availW = Math.max(180, maxRight - minLeft);
+
+	var popRect = popoverEl.getBoundingClientRect();
+	if (popRect.width > availW) {
+		popoverEl.style.maxWidth = Math.floor(availW) + 'px';
+		popRect = popoverEl.getBoundingClientRect();
+	}
+
+	var trigRect = triggerEl.getBoundingClientRect();
+	var opEl = popoverEl.offsetParent || triggerEl.parentElement || popoverEl.parentElement;
+	var opRect = opEl ? opEl.getBoundingClientRect() : { left: 0, top: 0, right: vw, bottom: vh };
+	var popW = Math.min(availW, popRect.width || popoverEl.offsetWidth || 280);
+	var popH = popRect.height || popoverEl.offsetHeight || 200;
+
+	var targetLeft;
+	if (preferAlign === 'right') {
+		targetLeft = trigRect.right - popW;
+		if (targetLeft < minLeft && (trigRect.left + popW) <= maxRight)
+			targetLeft = trigRect.left;
+	} else {
+		targetLeft = trigRect.left;
+		if ((targetLeft + popW) > maxRight && (trigRect.right - popW) >= minLeft)
+			targetLeft = trigRect.right - popW;
+	}
+	targetLeft = Math.max(minLeft, Math.min(targetLeft, maxRight - popW));
+
+	popoverEl.style.right = 'auto';
+	popoverEl.style.left = Math.round(targetLeft - opRect.left) + 'px';
+
+	var spaceBelow = Math.max(0, vh - trigRect.bottom - gap - pad);
+	var spaceAbove = Math.max(0, trigRect.top - gap - pad);
+	if (spaceBelow >= popH || spaceBelow >= spaceAbove) {
+		popoverEl.style.bottom = 'auto';
+		popoverEl.style.top = Math.round(trigRect.bottom + gap - opRect.top) + 'px';
+		if (popH > spaceBelow && spaceBelow >= 120)
+			popoverEl.style.maxHeight = Math.floor(spaceBelow) + 'px';
+	} else {
+		popoverEl.style.top = 'auto';
+		popoverEl.style.bottom = Math.round(opRect.bottom - (trigRect.top - gap)) + 'px';
+		if (popH > spaceAbove && spaceAbove >= 120)
+			popoverEl.style.maxHeight = Math.floor(spaceAbove) + 'px';
+	}
+}
+
 return baseclass.extend({
 	resolveZashboardUrl: resolveZashboardUrl,
 	fmtIsoDuration: fmtIsoDuration,
@@ -1577,5 +1650,7 @@ return baseclass.extend({
 	getChartPointX: getChartPointX,
 	getChartIndexAtRel: getChartIndexAtRel,
 	buildChartHoverHtml: buildChartHoverHtml,
+	positionAnchoredPopover: positionAnchoredPopover,
+	resetPopoverPosition: resetPopoverPosition,
 	lookupMacVendor: lookupMacVendor
 });

@@ -39,7 +39,7 @@ return baseclass.extend({
 			if (!graphCtrl.canvas || ctx.state.topoExpanded || ctx.state.topoTall) return;
 			var box = graphCtrl.canvas.parentElement;
 			if (!box) return;
-			applyDampedBoxHeight(box, desiredH, flowStab.height, ctx.state.topoMode === 'graph', true);
+			applyDampedBoxHeight(box, desiredH, flowStab.height, false, true);
 		}
 		env.applyTopoCanvasHeight = applyTopoCanvasHeight;
 		var modMap = topo_map.create(ctx, env);
@@ -52,7 +52,6 @@ return baseclass.extend({
 		var addOrthoEdge = modMap.addOrthoEdge;
 		var rebuildNetworkMapData = modMap.rebuildNetworkMapData;
 		var modFlows = topo_flows.create(ctx, env);
-		var rebuildFlowsGraphData = modFlows.rebuildFlowsGraphData;
 		var drawCardGlyph = modFlows.drawCardGlyph;
 		var roundRectPath = modFlows.roundRectPath;
 		var computeTopoFocusSet = modFlows.computeTopoFocusSet;
@@ -74,35 +73,48 @@ return baseclass.extend({
 		var populateA11yNodeSelect = modInspector.populateA11yNodeSelect;
 		var buildInspectorContent = modInspector.buildInspectorContent;
 		var updateInspectorInPlace = modInspector.updateInspectorInPlace;
-		function rebuildGraphData(opts) {
-			if (ctx.state.topoMode === 'map')
+		function rebuildGraphData() {
+			if (ctx.state.topoMode !== 'sankey')
 				rebuildNetworkMapData();
-			else if (ctx.state.topoMode === 'graph')
-				rebuildFlowsGraphData(opts);
 			populateA11yNodeSelect();
 		}
 		env.rebuildGraphData = rebuildGraphData;
 		var topoPopoverOutsideBound = false;
 		var topoPopoverClickHandler = null;
 		var topoPopoverKeyHandler = null;
+		var topoPopoverResizeHandler = null;
+		function positionTopoPopover() {
+			if (typeof document === 'undefined' || !ctx.state.topoPopoverOpen) return;
+			var pop = document.getElementById('sm-topo-popover');
+			var btn = document.getElementById('sm-topo-popover-btn');
+			if (pop && btn && pop.classList.contains('open'))
+				utils.positionAnchoredPopover(pop, btn, { preferAlign: 'left', gap: 6, pad: 8 });
+		}
 		function unbindTopoPopoverOutsideClose() {
 			if (!topoPopoverOutsideBound) return;
 			topoPopoverOutsideBound = false;
 			if (typeof document !== 'undefined' && document.removeEventListener) {
 				if (topoPopoverClickHandler) document.removeEventListener('click', topoPopoverClickHandler);
 				if (topoPopoverKeyHandler) document.removeEventListener('keydown', topoPopoverKeyHandler);
+				if (topoPopoverResizeHandler) document.removeEventListener('fullscreenchange', topoPopoverResizeHandler);
 			}
+			if (typeof window !== 'undefined' && window.removeEventListener && topoPopoverResizeHandler)
+				window.removeEventListener('resize', topoPopoverResizeHandler);
 			topoPopoverClickHandler = null;
 			topoPopoverKeyHandler = null;
+			topoPopoverResizeHandler = null;
 		}
 		function closeTopoPopoverDomOnly() {
 			ctx.state.topoPopoverOpen = false;
 			if (typeof document === 'undefined') return;
 			var pop = document.getElementById('sm-topo-popover');
-			if (pop) pop.className = 'sm-popover';
+			if (pop) {
+				pop.classList.remove('open');
+				utils.resetPopoverPosition(pop);
+			}
 			var btn = document.getElementById('sm-topo-popover-btn');
 			if (btn) {
-				btn.className = 'btn cbi-button sm-btn sm';
+				btn.classList.remove('is-active');
 				btn.setAttribute('aria-expanded', 'false');
 			}
 		}
@@ -140,10 +152,28 @@ return baseclass.extend({
 				if (ev && ev.key === 'Escape' && ctx.state.topoPopoverOpen)
 					closeTopoPopoverDomOnly();
 			};
+			var resizeRaf = 0;
+			topoPopoverResizeHandler = function() {
+				if (isTopoDetached()) {
+					unbindTopoPopoverOutsideClose();
+					return;
+				}
+				if (!ctx.state.topoPopoverOpen) return;
+				if (resizeRaf) return;
+				resizeRaf = requestAnimationFrame(function() {
+					resizeRaf = 0;
+					positionTopoPopover();
+				});
+			};
 			document.addEventListener('click', topoPopoverClickHandler);
 			document.addEventListener('keydown', topoPopoverKeyHandler);
+			document.addEventListener('fullscreenchange', topoPopoverResizeHandler);
+			if (typeof window !== 'undefined' && window.addEventListener)
+				window.addEventListener('resize', topoPopoverResizeHandler);
 		}
 		function buildTopologyTab() {
+			if (ctx.state.topoMode !== 'map' && ctx.state.topoMode !== 'sankey')
+				ctx.state.topoMode = 'map';
 			var snap = ctx.state.snapshot;
 			if (!snap)
 				return utils.renderEmptyState({
@@ -172,7 +202,6 @@ return baseclass.extend({
 			}
 			var modeBtns = [
 				{ id: 'map', label: 'Карта сети' },
-				{ id: 'graph', label: 'Потоки' },
 				{ id: 'sankey', label: 'Sankey' }
 			].map(function(m) {
 				return E('button', {
@@ -207,16 +236,6 @@ return baseclass.extend({
 						'click': function() { ctx.state.topoEdgeMetric = em.id; ctx.renderTab(); }
 					}, em.lbl);
 				})));
-			} else if (ctx.state.topoMode === 'graph') {
-				primaryGroupControls.push(makeSegGroup([
-					{ id: 'domain', lbl: 'По доменам' }, { id: 'ip', lbl: 'По IP' }, { id: 'service', lbl: 'По сервисам' }
-				].map(function(g) {
-					return E('button', {
-						'type': 'button',
-						'class': 'btn cbi-button sm-btn sm sm-seg-btn' + (ctx.state.graphGrouping === g.id ? ' is-active' : ''),
-						'click': function() { ctx.state.graphGrouping = g.id; graphCtrl.needsFit = true; ctx.renderTab(); }
-					}, g.lbl);
-				})));
 			} else {
 				primaryGroupControls.push(makeSegGroup([
 					{ id: '4col', lbl: '4 колонки' }, { id: 'uplink', lbl: 'По аплинку' }, { id: 'service', lbl: 'По сервису' }
@@ -229,7 +248,7 @@ return baseclass.extend({
 				})));
 			}
 			var flowCadenceControls = [];
-			if (ctx.state.topoMode === 'graph' || ctx.state.topoMode === 'sankey') {
+			if (ctx.state.topoMode === 'sankey') {
 				var curFlowMs = Number(ctx.state.topoFlowRefreshMs) || 3000;
 				flowCadenceControls.push(E('button', {
 					'type': 'button', 'id': 'sm-topo-pause-btn',
@@ -307,12 +326,6 @@ return baseclass.extend({
 					'title': 'Показать верхний слой активных доменов/сервисов на карте',
 					'click': function() { ctx.state.topoShowDomains = !ctx.state.topoShowDomains; graphCtrl.needsFit = true; ctx.renderTab(); }
 				}, '+ Домены')));
-			} else if (ctx.state.topoMode === 'graph') {
-				popFilterRows.push(makePopRow('Инкапсуляция VPN', E('button', {
-					'type': 'button', 'class': 'btn cbi-button sm-btn sm' + (ctx.state.showUnderlayFlows ? ' is-active' : ''),
-					'title': 'Показать/скрыть потоки инкапсуляции VPN (underlay)',
-					'click': function() { ctx.state.showUnderlayFlows = !ctx.state.showUnderlayFlows; graphCtrl.needsFit = true; ctx.renderTab(); }
-				}, 'Underlay')));
 			} else {
 				popFilterRows.push(makePopRow('Метрика Sankey', makeSegGroup([{ id: 'speed', lbl: 'Скорость' }, { id: 'bytes', lbl: 'Объём' }].map(function(m) {
 					return E('button', {
@@ -340,7 +353,7 @@ return baseclass.extend({
 				}, 'Underlay')));
 			}
 			var popViewRows = [];
-			if (ctx.state.topoMode === 'map' || ctx.state.topoMode === 'graph') {
+			if (ctx.state.topoMode === 'map') {
 				var reducedMotion = isReducedMotion();
 				var pulseActive = !reducedMotion && ctx.state.topoAnimMode === 'pulse';
 				popViewRows.push(makePopRow('Анимация линий', E('button', {
@@ -400,9 +413,13 @@ return baseclass.extend({
 					var currentlyOpen = pop ? pop.classList.contains('open') : !!ctx.state.topoPopoverOpen;
 					ctx.state.topoPopoverOpen = !currentlyOpen;
 					if (pop) {
-						pop.className = 'sm-popover' + (ctx.state.topoPopoverOpen ? ' open' : '');
-						popoverTriggerBtn.className = 'btn cbi-button sm-btn sm' + (ctx.state.topoPopoverOpen ? ' is-active' : '');
+						pop.classList.toggle('open', ctx.state.topoPopoverOpen);
+						popoverTriggerBtn.classList.toggle('is-active', ctx.state.topoPopoverOpen);
 						popoverTriggerBtn.setAttribute('aria-expanded', ctx.state.topoPopoverOpen ? 'true' : 'false');
+						if (ctx.state.topoPopoverOpen)
+							utils.positionAnchoredPopover(pop, popoverTriggerBtn, { preferAlign: 'left', gap: 6, pad: 8 });
+						else
+							utils.resetPopoverPosition(pop);
 					} else {
 						ctx.renderTab();
 					}
@@ -441,7 +458,7 @@ return baseclass.extend({
 				'class': 'sm-badge sm-mono ' + (dnsMatched > 0 ? 'ok' : (dnsExt > 0 ? 'warn' : 'info')),
 				'title': 'DNS-матчинг и инструмент FDB таблицы свитча' + (topo.fdb_tool === 'brctl' ? ' (установите apk add ip-bridge для точного L2 FDB)' : '')
 			}, 'DNS: ' + dnsMatched + '/' + dnsExt + ' · FDB: ' + fdbStatusLbl);
-			var emaWindowBadge = (ctx.state.topoMode === 'graph' || ctx.state.topoMode === 'sankey') ? E('span', {
+			var emaWindowBadge = (ctx.state.topoMode === 'sankey') ? E('span', {
 				'id': 'sm-topo-ema-badge', 'class': 'sm-badge muted sm-mono',
 				'title': 'Окно экспоненциального сглаживания скоростей (EMA τ ≈ 4с) и удержания узлов (Hold-TTL 12с)'
 			}, 'EMA ~4с') : null;
@@ -540,17 +557,7 @@ return baseclass.extend({
 					graphCtrl.dragging = true; graphCtrl.dragNode = hit || null; graphCtrl.dragMoved = false;
 					graphCtrl.lastMx = ev.clientX; graphCtrl.lastMy = ev.clientY;
 				});
-				canvasEl.addEventListener('mouseenter', function() {
-					if (ctx.state.topoMode === 'graph') {
-						graphCtrl.pointerInside = true; ctx.state.topoHoverPaused = true;
-						syncTopoPauseBadge();
-					}
-				});
 				canvasEl.addEventListener('mousemove', function(ev) {
-					if (ctx.state.topoMode === 'graph' && !graphCtrl.pointerInside) {
-						graphCtrl.pointerInside = true; ctx.state.topoHoverPaused = true;
-						syncTopoPauseBadge();
-					}
 					var rect = canvasEl.getBoundingClientRect();
 					var mx = ev.clientX - rect.left, my = ev.clientY - rect.top;
 					if (graphCtrl.dragging) {
@@ -603,8 +610,14 @@ return baseclass.extend({
 							(hit.subnetAnomaly ? ('<br><span class="sm-text-err" style="font-weight:700;">⚠ ' + utils.esc(hit.anomalyReason || 'IP вне подсети br-lan') + '</span>') : '') +
 							(hit.dohSuspect ? '<br><span class="sm-text-warn" style="font-weight:700;">⚠ Возможен DoH/DoT трафик</span>' : '');
 						tooltipEl.style.display = 'block';
-						tooltipEl.style.left = Math.min(rect.width - 260, mx + 12) + 'px';
-						tooltipEl.style.top = Math.min(rect.height - 95, Math.max(8, my - 8)) + 'px';
+						var tipW = tooltipEl.offsetWidth || 260;
+						var tipH = tooltipEl.offsetHeight || 95;
+						var tipLeft = mx + 12;
+						if (tipLeft + tipW + 8 > rect.width) tipLeft = mx - tipW - 12;
+						tipLeft = Math.max(8, Math.min(tipLeft, Math.max(8, rect.width - tipW - 8)));
+						var tipTop = Math.max(8, Math.min(my - 8, Math.max(8, rect.height - tipH - 8)));
+						tooltipEl.style.left = Math.round(tipLeft) + 'px';
+						tooltipEl.style.top = Math.round(tipTop) + 'px';
 					} else {
 						tooltipEl.style.display = 'none';
 					}
@@ -615,12 +628,7 @@ return baseclass.extend({
 					graphCtrl.dragging = false; graphCtrl.dragNode = null;
 					if (wasDragging && graphCtrl.pendingRebuildAfterDrag) {
 						graphCtrl.pendingRebuildAfterDrag = false;
-						if (ctx.state.topoMode === 'graph' && isTopoFlowPaused()) {
-							ctx.state.topoNeedsRefreshOnResume = true;
-							syncTopoPauseBadge();
-						} else {
-							rebuildGraphData(); scheduleGraphRedraw(); updateInspectorInPlace();
-						}
+						rebuildGraphData(); scheduleGraphRedraw(); updateInspectorInPlace();
 					}
 				}
 				canvasEl.addEventListener('mouseup', function() { finishCanvasDrag(); });
@@ -631,7 +639,6 @@ return baseclass.extend({
 					finishCanvasDrag();
 					tooltipEl.style.display = 'none';
 					if (hadHover) scheduleGraphRedraw();
-					if (ctx.state.topoMode === 'graph') { syncTopoPauseBadge(); flushTopoOnResumeIfReady(); }
 				});
 				canvasEl.addEventListener('click', function(ev) {
 					if (graphCtrl.dragMoved) return;
@@ -729,7 +736,7 @@ return baseclass.extend({
 			}
 			var matchedConnsAll = conns.filter(ctx.matchesFilters);
 			var nonMgmtConns = matchedConnsAll.filter(function(c) { return !utils.isManagementConn(c, topo); });
-			var showHiddenMgmtBanner = (ctx.state.topoMode === 'graph' || ctx.state.topoMode === 'sankey')
+			var showHiddenMgmtBanner = (ctx.state.topoMode === 'sankey')
 				&& !ctx.state.topoShowMgmt && matchedConnsAll.length > 0 && nonMgmtConns.length === 0;
 			var canvasNoteEl = E('div', {
 				'id': 'sm-topo-mgmt-note', 'class': 'sm-canvas-note',
@@ -822,6 +829,7 @@ return baseclass.extend({
 					drawSankey(canvasEl);
 				}
 				syncTopoPauseBadge();
+				positionTopoPopover();
 			}, 0);
 			return panel;
 		}
@@ -838,7 +846,6 @@ return baseclass.extend({
 			syncRouterChassisGeometry: syncRouterChassisGeometry,
 			addOrthoEdge: addOrthoEdge,
 			rebuildNetworkMapData: rebuildNetworkMapData,
-			rebuildFlowsGraphData: rebuildFlowsGraphData,
 			rebuildGraphData: rebuildGraphData,
 			syncA11yNodeSelect: syncA11yNodeSelect,
 			drawCardGlyph: drawCardGlyph,

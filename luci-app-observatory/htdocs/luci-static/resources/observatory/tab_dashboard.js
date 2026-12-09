@@ -401,8 +401,8 @@ return baseclass.extend({
 
 			var sel = E('select', {
 				'id': 'sm-chart-sel-' + cfg.id,
-				'class': 'obs-inp',
-				'style': 'max-width:210px;min-width:120px;padding:3px 8px;font-size:var(--obs-text-xs);',
+				'class': 'obs-inp obs-chart-mini-sel',
+				'style': 'max-width:210px;min-width:120px;',
 				'data-ifaces': ifaceKey,
 				'change': function(ev) {
 					cfg.iface = ev.target.value;
@@ -422,8 +422,7 @@ return baseclass.extend({
 
 			function makeMiniSelect(items, val, onChg, id) {
 				var attrs = {
-					'class': 'obs-inp',
-					'style': 'padding:3px 7px;font-size:var(--obs-text-xs);',
+					'class': 'obs-inp obs-chart-mini-sel',
 					'change': function() {
 						onChg(s.value);
 						syncChartCfgControls();
@@ -861,8 +860,7 @@ return baseclass.extend({
 			var canvas = E('canvas', {
 				'id': 'sm-chart-cnv-' + cfg.id,
 				'data-obs-primary': '1',
-				'class': 'sm-canvas',
-				'style': 'width:100%;height:' + (ctx.state.chartTall ? '340px' : '230px') + ';display:block;'
+				'class': 'sm-canvas obs-primary-canvas' + (ctx.state.chartTall ? ' is-tall' : '')
 			});
 			var hoverTip = E('div', {
 				'id': 'obs-traffic-tip',
@@ -1483,10 +1481,10 @@ return baseclass.extend({
 			]);
 
 			// 4. Alerts panel (independent customizable dashboard section)
-			var alertsSec = secById.alerts || { id: 'alerts', span: 'narrow', shape: 'list', visible: true, collapsed: false };
+			var alertsSec = secById.alerts || { id: 'alerts', span: 'narrow', cols: 4, shape: 'list', visible: true, collapsed: false };
 			var alertsShape = alertsSec.shape || 'list';
 			var alertsShapeMeta = presets.getAlertShapeMeta ? presets.getAlertShapeMeta(alertsShape) : { id: 'list', label: 'Список', title: 'Форма ленты' };
-			var alertsSpanLabel = (presets.SPAN_LABELS && presets.SPAN_LABELS[alertsSec.span]) || '33%';
+			var alertsSpanLabel = presets.formatColsPct ? presets.formatColsPct(alertsSec.cols || 4) : ((presets.SPAN_LABELS && presets.SPAN_LABELS[alertsSec.span]) || '33%');
 
 			var alertsShapeBtn = E('button', {
 				'type': 'button',
@@ -1508,15 +1506,11 @@ return baseclass.extend({
 				'type': 'button',
 				'class': 'obs-chip',
 				'style': 'padding:2px 6px;font-size:var(--obs-text-2xs);',
-				'aria-pressed': alertsSec.span !== 'narrow' ? 'true' : 'false',
-				'title': 'Ширина блока: 33% → 50% → 66% → 100% (порядок меняется в «Вид и пресеты ▾»)',
+				'aria-pressed': (alertsSec.cols || 4) !== 4 ? 'true' : 'false',
+				'title': 'Ширина блока в сетке (можно также тянуть за правый край/угол карточки)',
 				'click': function() {
-					alertsSec.span = presets.nextSectionSpan ? presets.nextSectionSpan('alerts', alertsSec.span) : 'full';
-					lay.preset = null;
-					ctx.state.dashPreset = null;
-					presets.persistDashLayout();
-					ctx.renderTab();
-					ctx.redrawActiveCanvasesAfterLayout();
+					var nextC = presets.nextSectionCols ? presets.nextSectionCols('alerts', alertsSec.cols || 4) : 12;
+					presets.setSectionSize('alerts', nextC, undefined, true);
 				}
 			}, alertsSpanLabel);
 
@@ -1771,6 +1765,12 @@ return baseclass.extend({
 			if (ctx.state.ifaceColsPopOpen)
 				renderColsPopover();
 
+			function positionColsPopover() {
+				if (!ctx.state.ifaceColsPopOpen || !colsPop || colsPop.style.display === 'none') return;
+				if (utils.positionAnchoredPopover)
+					utils.positionAnchoredPopover(colsPop, colsBtn, { preferAlign: 'right', gap: 5, pad: 8 });
+			}
+
 			var colsBtn = E('button', {
 				'id': 'sm-dash-cols-btn',
 				'type': 'button',
@@ -1780,18 +1780,31 @@ return baseclass.extend({
 					ev.stopPropagation();
 					var opening = !ctx.state.ifaceColsPopOpen || colsPop.style.display === 'none';
 					ctx.state.ifaceColsPopOpen = opening;
+					var ifPanel = document.getElementById('sm-dash-ifaces-panel');
 					if (opening) {
 						renderColsPopover();
 						colsPop.style.display = 'block';
+						if (ifPanel) {
+							ifPanel.style.zIndex = '45';
+							var ifSecOpen = ifPanel.closest ? ifPanel.closest('.sm-dash-sec') : null;
+							if (ifSecOpen) ifSecOpen.style.zIndex = '50';
+						}
+						positionColsPopover();
 					} else {
 						colsPop.style.display = 'none';
+						if (utils.resetPopoverPosition) utils.resetPopoverPosition(colsPop);
+						if (ifPanel) {
+							ifPanel.style.zIndex = '10';
+							var ifSecClose = ifPanel.closest ? ifPanel.closest('.sm-dash-sec') : null;
+							if (ifSecClose) ifSecClose.style.zIndex = '';
+						}
 					}
 				}
 			}, E('span', { 'class': 'obs-inline-icon' }, [icons.svg('menu'), 'Столбцы']));
 
-			var ifaceTable = E('div', { 'id': 'sm-dash-ifaces-panel', 'class': 'obs-panel', 'style': 'overflow:visible;position:relative;z-index:10;' }, [
+			var ifaceTable = E('div', { 'id': 'sm-dash-ifaces-panel', 'class': 'obs-panel', 'style': 'overflow:visible;position:relative;z-index:' + (ctx.state.ifaceColsPopOpen ? '45' : '10') + ';' }, [
 				E('div', { 'class': 'obs-panel-head', 'style': 'overflow:visible;' }, [
-					E('span', { 'style': 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' }, utils.notNull([
+					E('span', { 'style': 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;' }, utils.notNull([
 						E('span', { 'id': 'sm-dash-ifaces-title', 'class': 'label obs-label' },
 							'Интерфейсы и Wi-Fi радиомодули (' + upCnt + ' активных / ' + visIfaces.length + ' показано)'),
 						ctx.state.dashWifiFocus ? E('span', { 'class': 'obs-pill ok' }, 'Wi-Fi приоритет') : null,
@@ -1821,7 +1834,7 @@ return baseclass.extend({
 						E('span', { 'class': 'sm-col-picker-wrap' }, [colsBtn, colsPop])
 					])
 				]),
-				E('div', { 'style': 'overflow-x:auto;' }, [
+				E('div', { 'id': 'sm-dash-ifaces-scroll', 'class': 'obs-dash-ifaces-scroll' }, [
 					E('table', {
 						'id': 'sm-dash-ifaces-tbl',
 						'class': 'obs-tbl obs-tbl-fixed',
@@ -1881,13 +1894,48 @@ return baseclass.extend({
 			setTimeout(function() {
 				redrawDashboardCanvases();
 				ctx.syncChartAnimLoop();
+				positionColsPopover();
 			}, 0);
+
+			var isEditMode = !!ctx.state.dashEditMode;
+			var editModeBtn = E('button', {
+				'id': 'sm-dash-edit-btn',
+				'type': 'button',
+				'class': 'obs-chip' + (isEditMode ? ' obs-dash-edit-active' : ''),
+				'aria-pressed': isEditMode ? 'true' : 'false',
+				'title': isEditMode
+					? 'Завершить настройку макета'
+					: 'Перетаскивать блоки и менять их ширину/высоту мышью (как окна в Windows)',
+				'click': function() {
+					ctx.state.dashEditMode = !ctx.state.dashEditMode;
+					ctx.renderTab();
+					ctx.redrawActiveCanvasesAfterLayout();
+				}
+			}, isEditMode ? '✓ Готово' : 'Изменить макет');
+
+			var resetSizesBtn = isEditMode ? E('button', {
+				'type': 'button',
+				'class': 'obs-chip',
+				'title': 'Вернуть стандартную ширину и авто-высоту для всех секций',
+				'click': function() {
+					if (presets.resetAllSectionSizes) presets.resetAllSectionSizes();
+				}
+			}, 'Сбросить размеры') : null;
+
+			var editHintEl = isEditMode ? E('span', {
+				'class': 'obs-dash-edit-hint'
+			}, 'Перетаскивайте за ⋮⋮ и тяните края / правый нижний угол (двойной клик — сброс)') : null;
 
 			var dashToolbar = E('div', {
 				'id': 'sm-dash-toolbar',
-				'style': 'display:flex;justify-content:flex-end;align-items:center;margin-bottom:0;'
+				'class': 'obs-dash-toolbar-row' + (isEditMode ? ' is-edit-mode' : '')
 			}, [
-				buildEnhancedPresetPopoverControl()
+				E('div', { 'class': 'obs-dash-toolbar-left' }, utils.notNull([editHintEl])),
+				E('div', { 'class': 'obs-dash-toolbar-right' }, utils.notNull([
+					resetSizesBtn,
+					editModeBtn,
+					buildEnhancedPresetPopoverControl()
+				]))
 			]);
 
 			var sectionNodes = {
@@ -1903,17 +1951,265 @@ return baseclass.extend({
 				history: historyPanel
 			};
 
-			var spanColWeights = { narrow: 2, half: 3, wide: 4, full: 6 };
-			var spanClassMap = { narrow: 'span-narrow', half: 'span-half', wide: 'span-wide', full: 'span-full' };
+			// Build unified 12-column grid with Windows-like drag-and-drop reordering & edge/corner resizing
+			var unifiedGrid = E('div', {
+				'id': 'sm-dash-lower-grid',
+				'class': 'sm-dash-grid' + (isEditMode ? ' is-edit-mode' : '')
+			});
 
-			// Build ordered visible items and pack into 6-col rows so lone non-full items auto-expand cleanly (no orphan blank holes)
-			var orderedItems = [];
+			function createResizeHud(text, clientX, clientY) {
+				var hud = E('div', { 'class': 'obs-resize-hud obs-mono' }, text);
+				hud.style.left = Math.min((window.innerWidth || 1024) - 180, Math.max(8, clientX + 14)) + 'px';
+				hud.style.top = Math.min((window.innerHeight || 768) - 44, Math.max(8, clientY - 34)) + 'px';
+				(ctx.root || document.body).appendChild(hud);
+				return hud;
+			}
+
+			function moveResizeHud(hud, text, clientX, clientY) {
+				if (!hud) return;
+				hud.textContent = text;
+				hud.style.left = Math.min((window.innerWidth || 1024) - 190, Math.max(8, clientX + 14)) + 'px';
+				hud.style.top = Math.min((window.innerHeight || 768) - 44, Math.max(8, clientY - 34)) + 'px';
+			}
+
+			function syncSectionDomSizeBadge(secEl, cols, heightPx) {
+				if (!secEl) return;
+				var badge = secEl.querySelector('.obs-dash-size-pill');
+				if (badge) {
+					badge.textContent = cols + '/12' + (heightPx ? (' · ' + heightPx + 'px') : '');
+				}
+			}
+
+			function bindSectionResizeHandle(handleEl, secEl, sec, axis) {
+				handleEl.addEventListener('dblclick', function(ev) {
+					ev.preventDefault();
+					ev.stopPropagation();
+					var lim = presets.getSectionConstraints ? presets.getSectionConstraints(sec.id) : { defCols: 12 };
+					if (axis === 'e') {
+						presets.setSectionSize(sec.id, lim.defCols || 12, undefined, true);
+					} else {
+						presets.setSectionSize(sec.id, undefined, null, true);
+					}
+				});
+
+				handleEl.addEventListener('pointerdown', function(ev) {
+					if (ev.button !== 0 && ev.pointerType === 'mouse') return;
+					ev.preventDefault();
+					ev.stopPropagation();
+					var gridRect = unifiedGrid.getBoundingClientRect();
+					var startRect = secEl.getBoundingClientRect();
+					var gridW = Math.max(240, gridRect.width || 960);
+					var startX = ev.clientX;
+					var startY = ev.clientY;
+					var lim = presets.getSectionConstraints ? presets.getSectionConstraints(sec.id) : { minCols: 4, defCols: 12, minH: 160, maxH: 860 };
+					var startCols = presets.normalizeSectionCols ? presets.normalizeSectionCols(sec.id, sec.cols, sec.span) : (sec.cols || 12);
+					var startH = Math.round(startRect.height || lim.minH || 240);
+					var curCols = startCols;
+					var curH = sec.height || null;
+					var resizeHeightActive = (axis === 's' || axis === 'se');
+					var resizeWidthActive = (axis === 'e' || axis === 'se');
+					var drawRaf = 0;
+
+					secEl.classList.add('is-resizing');
+					unifiedGrid.classList.add('is-grid-resizing');
+					if (document.body) document.body.style.userSelect = 'none';
+
+					var hudText = curCols + '/12 (' + Math.round((curCols / 12) * 100) + '%)' + (curH ? (' · ' + curH + 'px') : ' · Авто');
+					var hud = createResizeHud(hudText, startX, startY);
+
+					function onMove(mv) {
+						var dx = mv.clientX - startX;
+						var dy = mv.clientY - startY;
+						var changed = false;
+						if (resizeWidthActive) {
+							var colDelta = Math.round((dx / gridW) * 12);
+							var nextCols = Math.max(lim.minCols, Math.min(12, startCols + colDelta));
+							if (nextCols !== curCols) {
+								curCols = nextCols;
+								secEl.style.setProperty('--dash-cols', String(curCols));
+								secEl.setAttribute('data-cols', String(curCols));
+								secEl.classList.remove('span-narrow', 'span-half', 'span-wide', 'span-full');
+								secEl.classList.add('span-' + (presets.colsToSpan ? presets.colsToSpan(curCols) : 'full'));
+								changed = true;
+							}
+						}
+						if (resizeHeightActive) {
+							var rawH = startH + dy;
+							var nextH = Math.max(lim.minH, Math.min(lim.maxH, Math.round(rawH / 16) * 16));
+							if (nextH !== curH) {
+								curH = nextH;
+								secEl.classList.add('has-custom-height');
+								secEl.style.setProperty('--dash-h', curH + 'px');
+								changed = true;
+							}
+						}
+						syncSectionDomSizeBadge(secEl, curCols, curH);
+						moveResizeHud(
+							hud,
+							curCols + '/12 (' + Math.round((curCols / 12) * 100) + '%)' + (curH ? (' · ' + curH + 'px') : ' · Авто'),
+							mv.clientX,
+							mv.clientY
+						);
+						if (changed && !drawRaf && (sec.id === 'charts' || sec.id === 'history')) {
+							drawRaf = requestAnimationFrame(function() {
+								drawRaf = 0;
+								redrawDashboardCanvases();
+							});
+						}
+					}
+
+					function onUp() {
+						window.removeEventListener('pointermove', onMove, true);
+						window.removeEventListener('pointerup', onUp, true);
+						window.removeEventListener('pointercancel', onUp, true);
+						secEl.classList.remove('is-resizing');
+						unifiedGrid.classList.remove('is-grid-resizing');
+						if (document.body) document.body.style.userSelect = '';
+						if (hud && hud.parentNode) hud.parentNode.removeChild(hud);
+						if (drawRaf) { cancelAnimationFrame(drawRaf); drawRaf = 0; }
+						presets.setSectionSize(sec.id, curCols, resizeHeightActive ? curH : undefined, false);
+						// Sync alerts width button text if resized via handle
+						if (sec.id === 'alerts' && alertsSpanBtn && presets.formatColsPct) {
+							alertsSpanBtn.textContent = presets.formatColsPct(curCols);
+							alertsSpanBtn.setAttribute('aria-pressed', curCols !== 4 ? 'true' : 'false');
+						}
+						redrawDashboardCanvases();
+					}
+
+					window.addEventListener('pointermove', onMove, true);
+					window.addEventListener('pointerup', onUp, true);
+					window.addEventListener('pointercancel', onUp, true);
+				});
+			}
+
+			function bindSectionDragHandle(triggerEl, secEl, sec) {
+				triggerEl.addEventListener('pointerdown', function(ev) {
+					if (ev.button !== 0 && ev.pointerType === 'mouse') return;
+					if (ev.target && ev.target.closest && ev.target.closest('button:not(.obs-dash-drag-grip), a, input, select, label, .obs-resize-handle')) {
+						return;
+					}
+					var startX = ev.clientX;
+					var startY = ev.clientY;
+					var started = false;
+					var ghost = null;
+					var offsetX = 16;
+					var offsetY = 16;
+
+					function beginDrag(mv) {
+						started = true;
+						var rect = secEl.getBoundingClientRect();
+						offsetX = Math.max(12, Math.min(180, mv.clientX - rect.left));
+						offsetY = Math.max(10, Math.min(36, mv.clientY - rect.top));
+						ghost = E('div', { 'class': 'obs-dash-drag-ghost' }, [
+							E('span', { 'class': 'obs-mono', 'style': 'color:var(--obs-accent);font-weight:700;' }, '⋮⋮'),
+							E('span', { 'style': 'font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' }, sec.label || sec.id),
+							E('span', { 'class': 'obs-pill info obs-mono' }, (sec.cols || 12) + '/12')
+						]);
+						ghost.style.left = Math.round(mv.clientX - offsetX) + 'px';
+						ghost.style.top = Math.round(mv.clientY - offsetY) + 'px';
+						(ctx.root || document.body).appendChild(ghost);
+						secEl.classList.add('is-drag-source');
+						unifiedGrid.classList.add('is-grid-dragging');
+						if (document.body) document.body.style.userSelect = 'none';
+					}
+
+					function onMove(mv) {
+						if (!started) {
+							if (Math.hypot(mv.clientX - startX, mv.clientY - startY) < 5) return;
+							beginDrag(mv);
+						}
+						mv.preventDefault();
+						if (ghost) {
+							ghost.style.left = Math.round(mv.clientX - offsetX) + 'px';
+							ghost.style.top = Math.round(mv.clientY - offsetY) + 'px';
+						}
+						// Find target sibling card under pointer and move placeholder live in grid
+						var siblings = unifiedGrid.children;
+						var hitEl = null;
+						var insertAfter = false;
+						for (var i = 0; i < siblings.length; i++) {
+							var el = siblings[i];
+							if (el === secEl) continue;
+							var sid = el.getAttribute('data-sec-id');
+							if (!sid || sid === 'extra-charts') continue;
+							var r = el.getBoundingClientRect();
+							if (mv.clientX >= r.left && mv.clientX <= r.right && mv.clientY >= r.top && mv.clientY <= r.bottom) {
+								hitEl = el;
+								// Same-row horizontal check vs vertical check
+								var relX = (mv.clientX - r.left) / Math.max(1, r.width);
+								var relY = (mv.clientY - r.top) / Math.max(1, r.height);
+								insertAfter = (r.width < unifiedGrid.clientWidth * 0.72) ? (relX > 0.5) : (relY > 0.5);
+								break;
+							}
+						}
+						if (hitEl) {
+							if (insertAfter) {
+								if (hitEl.nextSibling !== secEl)
+									unifiedGrid.insertBefore(secEl, hitEl.nextSibling);
+							} else {
+								if (hitEl !== secEl.nextSibling)
+									unifiedGrid.insertBefore(secEl, hitEl);
+							}
+						}
+					}
+
+					function onUp() {
+						window.removeEventListener('pointermove', onMove, true);
+						window.removeEventListener('pointerup', onUp, true);
+						window.removeEventListener('pointercancel', onUp, true);
+						if (!started) return;
+						secEl.classList.remove('is-drag-source');
+						unifiedGrid.classList.remove('is-grid-dragging');
+						if (document.body) document.body.style.userSelect = '';
+						if (ghost && ghost.parentNode) ghost.parentNode.removeChild(ghost);
+						// Persist new order from DOM while preserving hidden sections cleanly
+						var visibleOrder = [];
+						for (var i = 0; i < unifiedGrid.children.length; i++) {
+							var sid = unifiedGrid.children[i].getAttribute('data-sec-id');
+							if (sid && sid !== 'extra-charts') visibleOrder.push(sid);
+						}
+						if (visibleOrder.length > 1) {
+							var secMap = {};
+							lay.sections.forEach(function(s) { secMap[s.id] = s; });
+							var nextSections = [];
+							var used = {};
+							visibleOrder.forEach(function(id) {
+								if (secMap[id] && !used[id]) {
+									used[id] = true;
+									nextSections.push(secMap[id]);
+								}
+							});
+							lay.sections.forEach(function(s) {
+								if (s && !used[s.id]) nextSections.push(s);
+							});
+							lay.sections = nextSections;
+							lay.preset = null;
+							ctx.state.dashPreset = null;
+							presets.persistDashLayout();
+							// Keep extra-charts right after charts if present
+							var extraEl = unifiedGrid.querySelector('[data-sec-id="extra-charts"]');
+							var chartsEl = unifiedGrid.querySelector('[data-sec-id="charts"]');
+							if (extraEl && chartsEl && chartsEl.nextSibling !== extraEl) {
+								unifiedGrid.insertBefore(extraEl, chartsEl.nextSibling);
+							}
+							redrawDashboardCanvases();
+						}
+					}
+
+					window.addEventListener('pointermove', onMove, true);
+					window.addEventListener('pointerup', onUp, true);
+					window.addEventListener('pointercancel', onUp, true);
+				});
+			}
+
 			lay.sections.forEach(function(sec) {
 				if (!sec || !sec.visible) return;
 				var inner = sectionNodes[sec.id];
 				if (!inner) return;
-				var sp = spanClassMap[sec.span] ? sec.span : 'full';
-				var w = spanColWeights[sp] || 6;
+				var cols = presets.normalizeSectionCols ? presets.normalizeSectionCols(sec.id, sec.cols, sec.span) : (sec.cols || 12);
+				var heightPx = (!sec.collapsed && presets.normalizeSectionHeight) ? presets.normalizeSectionHeight(sec.id, sec.height) : null;
+				var sp = presets.colsToSpan ? presets.colsToSpan(cols) : (sec.span || 'full');
+
 				var nodeEl;
 				if (sec.collapsed) {
 					var collapsedBadges = (sec.id === 'triage')
@@ -1925,7 +2221,7 @@ return baseclass.extend({
 						: null;
 					nodeEl = E('div', { 'class': 'obs-panel' }, [
 						E('div', { 'class': 'obs-panel-head' }, [
-							E('div', { 'style': 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' },
+							E('div', { 'style': 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;' },
 								[E('span', { 'class': 'label obs-label' }, sec.label + ' (свёрнуто)')]
 									.concat(collapsedBadgesWrap ? [collapsedBadgesWrap] : collapsedBadges)),
 							E('div', { 'class': 'right' }, utils.notNull([
@@ -1951,53 +2247,103 @@ return baseclass.extend({
 				} else {
 					nodeEl = inner;
 				}
-				orderedItems.push({
-					id: sec.id,
-					w: w,
-					spanCls: spanClassMap[sp],
-					node: nodeEl,
-					wantsExtraCharts: (sec.id === 'charts' && !sec.collapsed && extraCharts.length > 0)
-				});
+
+				var secCls = 'sm-dash-sec span-' + sp + (heightPx ? ' has-custom-height' : '') + (sec.collapsed ? ' is-collapsed' : '');
+				var secEl = E('div', {
+					'class': secCls,
+					'data-sec-id': sec.id,
+					'data-cols': String(cols),
+					'style': '--dash-cols:' + cols + ';' + (heightPx ? ('--dash-h:' + heightPx + 'px;') : '')
+				}, [nodeEl]);
+
+				// Inject drag grip & optional Edit Mode controls cleanly into card header (or top chrome bar for headerless sections)
+				var dragGripBtn = E('button', {
+					'type': 'button',
+					'class': 'obs-dash-drag-grip obs-mono',
+					'title': 'Перетащите, чтобы изменить порядок блока «' + sec.label + '»',
+					'aria-label': 'Перетащить блок ' + sec.label
+				}, '⋮⋮');
+
+				var collapseQuickBtn = (!sec.collapsed && isEditMode) ? E('button', {
+					'type': 'button',
+					'class': 'obs-chip obs-dash-mini-ctrl',
+					'title': 'Свернуть блок',
+					'click': function(ev) {
+						ev.stopPropagation();
+						sec.collapsed = true;
+						presets.persistDashLayout();
+						ctx.renderTab();
+						ctx.redrawActiveCanvasesAfterLayout();
+					}
+				}, '▾') : null;
+
+				var sizePill = isEditMode ? E('span', {
+					'class': 'obs-pill dim obs-mono obs-dash-size-pill',
+					'title': 'Ширина (колонок из 12)' + (heightPx ? (' и высота ' + heightPx + 'px') : ' · авто-высота')
+				}, cols + '/12' + (heightPx ? (' · ' + heightPx + 'px') : '')) : null;
+
+				var directPanelHead = (nodeEl.classList && nodeEl.classList.contains('obs-panel'))
+					? nodeEl.querySelector(':scope > .obs-panel-head')
+					: null;
+
+				if (directPanelHead) {
+					var leadWrap = E('span', { 'class': 'obs-dash-head-grip-wrap' }, utils.notNull([dragGripBtn, sizePill]));
+					directPanelHead.insertBefore(leadWrap, directPanelHead.firstChild);
+					if (collapseQuickBtn) {
+						var rightBox = directPanelHead.querySelector(':scope > .right');
+						if (rightBox) rightBox.appendChild(collapseQuickBtn);
+						else directPanelHead.appendChild(E('div', { 'class': 'right' }, [collapseQuickBtn]));
+					}
+					bindSectionDragHandle(isEditMode ? directPanelHead : dragGripBtn, secEl, sec);
+				} else {
+					var floatBar = E('div', { 'class': 'obs-dash-float-bar' + (isEditMode ? ' is-visible' : '') }, utils.notNull([
+						dragGripBtn,
+						E('span', { 'class': 'obs-label', 'style': 'font-size:var(--obs-text-2xs);' }, sec.label),
+						sizePill,
+						collapseQuickBtn
+					]));
+					secEl.insertBefore(floatBar, secEl.firstChild);
+					bindSectionDragHandle(isEditMode ? floatBar : dragGripBtn, secEl, sec);
+				}
+
+				// Windows-like Edge & Corner Resize Handles
+				if (!sec.collapsed) {
+					var handleE = E('div', {
+						'class': 'obs-resize-handle obs-resize-e',
+						'title': 'Тяните за край для изменения ширины (двойной клик — сброс ширины)'
+					});
+					var handleS = E('div', {
+						'class': 'obs-resize-handle obs-resize-s',
+						'title': 'Тяните за нижний край для изменения высоты (двойной клик — Авто)'
+					});
+					var handleSE = E('div', {
+						'class': 'obs-resize-handle obs-resize-se',
+						'title': 'Тяните за угол для изменения ширины и высоты (двойной клик — Авто)'
+					});
+					bindSectionResizeHandle(handleE, secEl, sec, 'e');
+					bindSectionResizeHandle(handleS, secEl, sec, 's');
+					bindSectionResizeHandle(handleSE, secEl, sec, 'se');
+					secEl.appendChild(handleE);
+					secEl.appendChild(handleS);
+					secEl.appendChild(handleSE);
+				}
+
+				unifiedGrid.appendChild(secEl);
+
+				if (sec.id === 'charts' && !sec.collapsed && extraCharts.length > 0) {
+					unifiedGrid.appendChild(E('div', {
+						'class': 'sm-dash-sec span-full',
+						'data-sec-id': 'extra-charts',
+						'data-cols': '12',
+						'style': '--dash-cols:12;'
+					}, [extraChartsPanel]));
+				}
 			});
 
-			var gridChildren = [];
-			var curRow = [];
-			var curRowW = 0;
-			var rowNeedsExtraCharts = false;
-
-			function flushDashRow() {
-				if (!curRow.length) return;
-				// If a single block sits alone on a row (e.g. charts 66% after user moved/resized alerts to 100%), fill full width
-				if (curRow.length === 1 && curRow[0].w < 6 && curRow[0].id !== 'alerts') {
-					curRow[0].spanCls = 'span-full';
-				}
-				curRow.forEach(function(item) {
-					gridChildren.push(E('div', { 'class': 'sm-dash-sec ' + item.spanCls, 'data-sec-id': item.id }, [item.node]));
-				});
-				if (rowNeedsExtraCharts) {
-					gridChildren.push(E('div', { 'class': 'sm-dash-sec span-full', 'data-sec-id': 'extra-charts' }, [extraChartsPanel]));
-					rowNeedsExtraCharts = false;
-				}
-				curRow = [];
-				curRowW = 0;
-			}
-
-			orderedItems.forEach(function(item) {
-				if (curRow.length > 0 && (curRowW + item.w > 6)) {
-					flushDashRow();
-				}
-				curRow.push(item);
-				curRowW += item.w;
-				if (item.wantsExtraCharts) rowNeedsExtraCharts = true;
-				if (curRowW >= 6) flushDashRow();
-			});
-			flushDashRow();
-
-			var unifiedGrid = E('div', { 'id': 'sm-dash-lower-grid', 'class': 'sm-dash-grid' }, gridChildren);
 			var rootChildren = [dashToolbar, unifiedGrid];
 
 			var rootCls = 'sm-dash-root' + (lay.modernStyle ? ' sm-dash-modern' : '') + (lay.density === 'compact' ? ' sm-dash-compact' : '');
-			return E('div', { 'class': rootCls.trim() }, rootChildren);
+			return E('div', { 'id': 'sm-dash-root', 'class': rootCls.trim() }, rootChildren);
 		}
 
 		function fetchHistory(force) {

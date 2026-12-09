@@ -1021,8 +1021,8 @@ return baseclass.extend({
 					var srvBadgeCls = meta.isDown ? 'dim' : 'ok';
 					var srvStatusLbl = meta.isDown ? String(u.state || 'down').toUpperCase() : 'Сервер UP';
 					return E('div', { 'class': 'obs-zone', 'style': borderStyle }, utils.notNull([
-						E('div', { 'style': 'display:flex;align-items:center;justify-content:space-between;gap:6px;' }, [
-							E('div', { 'style': 'display:flex;align-items:center;gap:5px;flex-wrap:wrap;' }, utils.notNull([
+						E('div', { 'style': 'display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0;' }, [
+							E('div', { 'style': 'display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:0;' }, utils.notNull([
 								E('span', { 'class': 'zn' }, u.dev || '—'),
 								pillEl('violet', 'VPN Сервер'),
 								u.tool ? pillEl('dim', String(u.tool).toUpperCase()) : null
@@ -1057,8 +1057,8 @@ return baseclass.extend({
 					: null;
 
 				return E('div', { 'class': 'obs-zone', 'style': borderStyle }, utils.notNull([
-					E('div', { 'style': 'display:flex;align-items:center;justify-content:space-between;gap:6px;' }, [
-						E('div', { 'style': 'display:flex;align-items:center;gap:5px;flex-wrap:wrap;' }, utils.notNull([
+					E('div', { 'style': 'display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0;' }, [
+						E('div', { 'style': 'display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:0;' }, utils.notNull([
 							E('span', { 'class': 'zn' }, u.dev || '—'),
 							pillEl(meta.isVpn ? 'violet' : 'info', meta.isVpn ? 'VPN' : 'WAN'),
 							u.tool ? pillEl('dim', String(u.tool).toUpperCase()) : null,
@@ -1518,7 +1518,7 @@ return baseclass.extend({
 			if (ctx.state.triageLoading) {
 				els.push(E('div', { 'class': 'obs-alert info' }, [
 					E('span', { 'class': 'sev' }, 'SCAN'),
-					E('span', {}, 'Выполняется диагностика L1 → L7 (ARP, маршруты v4/v6, 3 хопа, MTU, Bypass vs Proxy, DNS)...')
+					E('span', { 'style': 'flex:1;min-width:0;word-break:break-word;' }, 'Выполняется диагностика L1 → L7 (ARP, маршруты v4/v6, 3 хопа, MTU, Bypass vs Proxy, DNS)...')
 				]));
 				return els;
 			}
@@ -1552,7 +1552,7 @@ return baseclass.extend({
 
 			var steps = Array.isArray(td.steps) ? td.steps : [];
 			if (steps.length) {
-				els.push(E('div', { 'style': 'display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:8px;padding:10px 14px;' }, steps.map(function(st) {
+				els.push(E('div', { 'class': 'obs-triage-steps-grid' }, steps.map(function(st) {
 					var sCls = (st.status === 'ok') ? 'ok' : ((st.status === 'err') ? 'crit' : ((st.status === 'warn') ? 'warn' : 'dim'));
 					return E('div', { 'class': 'obs-zone', 'style': 'padding:8px 10px;background:var(--obs-bg2);' }, [
 						E('div', { 'style': 'display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px;' }, [
@@ -1572,7 +1572,7 @@ return baseclass.extend({
 					hopContent.push('Hop ' + hop.ttl + ': ' + (hop.ip || '*') + (hop.rtt_ms != null ? (' (' + hop.rtt_ms + 'ms)') : ''));
 					if (hop.reached) hopContent.push(' ', icons.svg('check', { class: 'obs-inline-icon' }));
 				});
-				els.push(E('div', { 'class': 'obs-mono', 'style': 'padding:0 14px 12px;font-size:var(--obs-text-xs);color:var(--obs-text3);' }, hopContent));
+				els.push(E('div', { 'class': 'obs-mono', 'style': 'padding:0 14px 12px;font-size:var(--obs-text-xs);color:var(--obs-text3);overflow-wrap:anywhere;word-break:break-word;' }, hopContent));
 			}
 
 			return els;
@@ -1672,7 +1672,7 @@ return baseclass.extend({
 				return els;
 			}
 
-			els.push(E('div', { 'class': 'obs-alerts-scroll', 'style': 'max-height:220px;' }, deduped.map(function(entry) {
+			els.push(E('div', { 'class': 'obs-alerts-scroll obs-incidents-scroll' }, deduped.map(function(entry) {
 				var ev = entry.ev;
 				var sevCls = (ev.severity === 'err') ? 'crit' : ((ev.severity === 'warn') ? 'warn' : ((ev.severity === 'ok') ? 'ok' : 'info'));
 				var tsSec = Number(ev.ts || 0);
@@ -1792,7 +1792,7 @@ return baseclass.extend({
 			}).slice(0, 40);
 
 			if (!filtered.length) {
-				return [E('div', { 'style': 'padding:18px 14px;color:var(--obs-text3);font-size:var(--obs-text-sm);text-align:center;' },
+				return [E('div', { 'style': 'grid-column:1 / -1;padding:18px 14px;color:var(--obs-text3);font-size:var(--obs-text-sm);text-align:center;' },
 					onlyImportant ? 'Важных алертов сейчас нет' : 'Событий и алертов пока нет')];
 			}
 
@@ -2093,13 +2093,13 @@ return baseclass.extend({
 					: (effectiveMode === 'flows' ? (sv.count + ' пот.') : utils.fmtBitsSpeed(sv.bps));
 				var color = palette[idx % palette.length];
 				return E('div', buttonA11yAttrs({
-					'class': 'obs-bar-row',
+					'class': 'obs-bar-row obs-svc-bar-row',
 					'style': 'cursor:pointer;',
 					'title': 'Открыть инспектор сервиса ' + sv.name + ' · Потоки: ' + sv.count + ' · ↓' + utils.fmtBitsSpeed(sv.rx_bps) + ' ↑' + utils.fmtBitsSpeed(sv.tx_bps) + ' · Объём: ' + utils.fmtBytes(sv.bytes)
 				}, function() { ctx.openEntityDrawer('service', sv.name, 'Сервис: ' + sv.name, sv); }), [
-					E('span', { 'class': 'bl', 'style': 'flex:0 0 112px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', 'title': sv.name }, sv.name),
+					E('span', { 'class': 'bl', 'title': sv.name }, sv.name),
 					E('span', { 'class': 'bt' }, E('span', { 'class': 'bf', 'style': 'width:' + pctBar + '%;background:' + color + ';' })),
-					E('span', { 'class': 'bv', 'style': 'flex:0 0 124px;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;' }, valLabel + ' · ' + sharePct + '%')
+					E('span', { 'class': 'bv' }, valLabel + ' · ' + sharePct + '%')
 				]);
 			});
 		}
@@ -2249,7 +2249,7 @@ return baseclass.extend({
 					pillEl('dim', 'WAN интерф. + conntrack', null, 'Объёмы графика/аплинков — по счётчикам WAN/VPN интерфейсов; топ клиентов и доменов — по conntrack/DNS'),
 					hd.storage_bytes != null ? pillEl('dim', (hd.history_path ? (hd.history_path + ' · ') : '') + utils.fmtBytes(hd.storage_bytes), 'margin-left:auto;') : null
 				])),
-				E('div', { 'class': 'obs-panel-body obs-chart-wrap', 'style': 'height:185px;' }, [hCanvas, hTip]),
+				E('div', { 'class': 'obs-panel-body obs-chart-wrap obs-history-chart-wrap' }, [hCanvas, hTip]),
 				E('div', { 'class': 'sm-grid-3', 'style': 'padding:10px 14px 12px;border-top:1px solid var(--obs-line);' }, [
 					E('div', {}, [
 						E('div', { 'class': 'obs-label', 'style': 'margin-bottom:6px;' }, 'Топ клиенты (' + (hd.range || ctx.state.historyRange) + ')'),

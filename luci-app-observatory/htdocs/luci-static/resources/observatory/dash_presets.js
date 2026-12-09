@@ -3,18 +3,19 @@
 'require observatory.utils as utils';
 
 var PRESET_STORAGE_KEY = 'sm_dash_preset_v1';
-var LAYOUT_STORAGE_KEY = 'sm_dash_layout_v1';
+var LAYOUT_STORAGE_KEY = 'sm_dash_layout_v2';
+var LEGACY_LAYOUT_STORAGE_KEY = 'sm_dash_layout_v1';
 
 var PRESET_DEFS = [
 	{
 		id: 'noc',
 		label: 'NOC / Всё сразу',
-		desc: '2 колонки, KPI, графики WAN и Всего, аплинки, интерфейсы, клиенты, история, L1→L7 и инциденты'
+		desc: '12-колоночная сетка: KPI, аплинки, Data Plane, графики + алерты, клиенты, интерфейсы, история, L1→L7 и инциденты'
 	},
 	{
 		id: 'compact',
 		label: 'Компактный',
-		desc: '2 колонки без лишнего: KPI, основные графики, Топ клиентов и интерфейсы'
+		desc: 'Только главное: KPI, графики + компактные алерты, Топ клиентов и интерфейсы'
 	},
 	{
 		id: 'wifi',
@@ -24,18 +25,72 @@ var PRESET_DEFS = [
 ];
 
 var VALID_SPANS = ['narrow', 'half', 'wide', 'full'];
-var SPAN_LABELS = { narrow: '33%', half: '50%', wide: '66%', full: '100%' };
+var SPAN_LABELS = { narrow: '33%', half: '50%', wide: '67%', full: '100%' };
+var SPAN_TO_COLS = { narrow: 4, half: 6, wide: 8, full: 12 };
+var SECTION_CONSTRAINTS = {
+	kpi:       { minCols: 4, defCols: 12, minH: 140, maxH: 640 },
+	uplinks:   { minCols: 4, defCols: 12, minH: 160, maxH: 760 },
+	dataplane: { minCols: 4, defCols: 12, minH: 200, maxH: 860 },
+	charts:    { minCols: 4, defCols: 8,  minH: 220, maxH: 820 },
+	alerts:    { minCols: 3, defCols: 4,  minH: 160, maxH: 860 },
+	bottom:    { minCols: 6, defCols: 12, minH: 220, maxH: 920 },
+	ifaces:    { minCols: 6, defCols: 12, minH: 200, maxH: 920 },
+	history:   { minCols: 6, defCols: 12, minH: 260, maxH: 920 },
+	triage:    { minCols: 4, defCols: 6,  minH: 170, maxH: 860 },
+	incidents: { minCols: 4, defCols: 6,  minH: 170, maxH: 860 }
+};
 var ALERT_SHAPES = [
 	{ id: 'list', label: 'Список', title: 'Классическая лента событий' },
 	{ id: 'compact', label: 'Компакт', title: 'Компактная невысокая полоса' },
 	{ id: 'tall', label: 'Высокий', title: 'Высокая развёрнутая лента' },
-	{ id: 'cards', label: 'Карточки', title: 'Сетка карточек (удобно для 66%/100%)' }
+	{ id: 'cards', label: 'Карточки', title: 'Сетка карточек (удобно для 67%/100%)' }
 ];
+
+function getSectionConstraints(secId) {
+	return SECTION_CONSTRAINTS[secId] || { minCols: 4, defCols: 12, minH: 160, maxH: 860 };
+}
+
+function colsToSpan(cols) {
+	var c = Number(cols) || 12;
+	if (c <= 4) return 'narrow';
+	if (c <= 6) return 'half';
+	if (c <= 9) return 'wide';
+	return 'full';
+}
+
+function formatColsPct(cols) {
+	var c = Math.max(1, Math.min(12, Math.round(Number(cols) || 12)));
+	return Math.round((c / 12) * 100) + '%';
+}
+
+function normalizeSectionCols(secId, rawCols, rawSpan, fallbackCols) {
+	var lim = getSectionConstraints(secId);
+	var c = Number(rawCols);
+	if (!isFinite(c) || c < 1) {
+		c = (rawSpan && SPAN_TO_COLS[rawSpan]) ? SPAN_TO_COLS[rawSpan] : (Number(fallbackCols) || lim.defCols || 12);
+	}
+	c = Math.round(c);
+	return Math.max(lim.minCols, Math.min(12, c));
+}
+
+function normalizeSectionHeight(secId, rawHeight) {
+	if (rawHeight == null || rawHeight === '' || rawHeight === 0 || rawHeight === 'auto') return null;
+	var h = Number(rawHeight);
+	if (!isFinite(h) || h <= 0) return null;
+	var lim = getSectionConstraints(secId);
+	return Math.max(lim.minH, Math.min(lim.maxH, Math.round(h / 16) * 16));
+}
+
+function getAllowedColsForSection(secId) {
+	var lim = getSectionConstraints(secId);
+	var steps = [3, 4, 6, 8, 9, 12];
+	return steps.filter(function(c) { return c >= lim.minCols; });
+}
 
 function getAllowedSpansForSection(secId) {
 	if (secId === 'alerts') return ['narrow', 'half', 'wide', 'full'];
-	if (secId === 'kpi' || secId === 'dataplane') return ['half', 'wide', 'full'];
-	return ['half', 'wide', 'full'];
+	if (secId === 'bottom' || secId === 'ifaces' || secId === 'history') return ['half', 'wide', 'full'];
+	return ['narrow', 'half', 'wide', 'full'];
 }
 
 function normalizeSectionSpan(secId, rawSpan, fallbackSpan) {
@@ -59,6 +114,15 @@ function getAlertShapeMeta(shapeId) {
 	return ALERT_SHAPES[0];
 }
 
+function nextSectionCols(secId, curCols) {
+	var allowed = getAllowedColsForSection(secId);
+	var c = normalizeSectionCols(secId, curCols);
+	for (var i = 0; i < allowed.length; i++) {
+		if (allowed[i] > c) return allowed[i];
+	}
+	return allowed[0];
+}
+
 function nextSectionSpan(secId, curSpan) {
 	var allowed = getAllowedSpansForSection(secId);
 	var idx = allowed.indexOf(curSpan);
@@ -75,16 +139,16 @@ function nextAlertShape(curShape) {
 
 function defaultDashSections() {
 	return [
-		{ id: 'kpi', label: 'Сводка KPI', visible: true, collapsed: false, span: 'full' },
-		{ id: 'uplinks', label: 'Здоровье аплинков и VPN', visible: true, collapsed: false, span: 'full' },
-		{ id: 'dataplane', label: 'Data Plane Health (CPU / SoftIRQ / Fast Path)', visible: true, collapsed: false, span: 'full' },
-		{ id: 'charts', label: 'Трафик WAN и графики', visible: true, collapsed: false, span: 'wide' },
-		{ id: 'alerts', label: 'События и алерты', visible: true, collapsed: false, span: 'narrow', shape: 'list' },
-		{ id: 'bottom', label: 'Топ клиентов и сервисов', visible: true, collapsed: false, span: 'full' },
-		{ id: 'ifaces', label: 'Сетевые интерфейсы', visible: true, collapsed: false, span: 'full' },
-		{ id: 'history', label: 'Историческая аналитика', visible: true, collapsed: false, span: 'full' },
-		{ id: 'triage', label: 'Диагностика L1 → L7 и TCP', visible: true, collapsed: false, span: 'half' },
-		{ id: 'incidents', label: 'Лента инцидентов и SQM', visible: true, collapsed: false, span: 'half' }
+		{ id: 'kpi',       label: 'Сводка KPI',                                   visible: true, collapsed: false, span: 'full',   cols: 12, height: null },
+		{ id: 'uplinks',   label: 'Здоровье аплинков и VPN',                      visible: true, collapsed: false, span: 'full',   cols: 12, height: null },
+		{ id: 'dataplane', label: 'Data Plane Health (CPU / SoftIRQ / Fast Path)',visible: true, collapsed: false, span: 'full',   cols: 12, height: null },
+		{ id: 'charts',    label: 'Трафик WAN и графики',                         visible: true, collapsed: false, span: 'wide',   cols: 8,  height: null },
+		{ id: 'alerts',    label: 'События и алерты',                             visible: true, collapsed: false, span: 'narrow', cols: 4,  height: null, shape: 'list' },
+		{ id: 'bottom',    label: 'Топ клиентов и сервисов',                      visible: true, collapsed: false, span: 'full',   cols: 12, height: null },
+		{ id: 'ifaces',    label: 'Сетевые интерфейсы',                           visible: true, collapsed: false, span: 'full',   cols: 12, height: null },
+		{ id: 'history',   label: 'Историческая аналитика',                       visible: true, collapsed: false, span: 'full',   cols: 12, height: null },
+		{ id: 'triage',    label: 'Диагностика L1 → L7 и TCP',                    visible: true, collapsed: false, span: 'half',   cols: 6,  height: null },
+		{ id: 'incidents', label: 'Лента инцидентов и SQM',                       visible: true, collapsed: false, span: 'half',   cols: 6,  height: null }
 	];
 }
 
@@ -114,10 +178,11 @@ function buildPresetLayout(presetId) {
 			var s = byId[id];
 			s.visible = true;
 			s.collapsed = false;
-			if (id === 'charts') s.span = 'wide';
-			else if (id === 'alerts') { s.span = 'narrow'; s.shape = 'list'; }
-			else if (id === 'triage' || id === 'incidents') s.span = 'half';
-			else s.span = 'full';
+			s.height = null;
+			if (id === 'charts') { s.cols = 8; s.span = 'wide'; }
+			else if (id === 'alerts') { s.cols = 4; s.span = 'narrow'; s.shape = 'list'; }
+			else if (id === 'triage' || id === 'incidents') { s.cols = 6; s.span = 'half'; }
+			else { s.cols = 12; s.span = 'full'; }
 			return s;
 		});
 	} else if (pid === 'compact') {
@@ -127,9 +192,10 @@ function buildPresetLayout(presetId) {
 			var s = byId[id];
 			s.visible = (id === 'kpi' || id === 'charts' || id === 'alerts' || id === 'bottom' || id === 'ifaces');
 			s.collapsed = false;
-			if (id === 'charts') s.span = 'wide';
-			else if (id === 'alerts') { s.span = 'narrow'; s.shape = 'compact'; }
-			else s.span = 'full';
+			s.height = null;
+			if (id === 'charts') { s.cols = 8; s.span = 'wide'; }
+			else if (id === 'alerts') { s.cols = 4; s.span = 'narrow'; s.shape = 'compact'; }
+			else { s.cols = 12; s.span = 'full'; }
 			return s;
 		});
 	} else if (pid === 'wifi') {
@@ -138,10 +204,11 @@ function buildPresetLayout(presetId) {
 			var s = byId[id];
 			s.visible = (id !== 'history');
 			s.collapsed = (id === 'incidents');
-			if (id === 'charts') s.span = 'wide';
-			else if (id === 'alerts') { s.span = 'narrow'; s.shape = 'list'; }
-			else if (id === 'triage' || id === 'uplinks') s.span = 'half';
-			else s.span = 'full';
+			s.height = null;
+			if (id === 'charts') { s.cols = 8; s.span = 'wide'; }
+			else if (id === 'alerts') { s.cols = 4; s.span = 'narrow'; s.shape = 'list'; }
+			else if (id === 'triage' || id === 'uplinks') { s.cols = 6; s.span = 'half'; }
+			else { s.cols = 12; s.span = 'full'; }
 			return s;
 		});
 	}
@@ -193,7 +260,9 @@ return baseclass.extend({
 			var storedPreset = readStoredPreset();
 			var def = buildPresetLayout(storedPreset || 'noc');
 			try {
-				var raw = window.localStorage ? window.localStorage.getItem(LAYOUT_STORAGE_KEY) : null;
+				var raw = window.localStorage
+					? (window.localStorage.getItem(LAYOUT_STORAGE_KEY) || window.localStorage.getItem(LEGACY_LAYOUT_STORAGE_KEY))
+					: null;
 				if (raw) {
 					var parsed = JSON.parse(raw);
 					if (parsed && Array.isArray(parsed.sections)) {
@@ -204,12 +273,15 @@ return baseclass.extend({
 						parsed.sections.forEach(function(s) {
 							if (s && byId[s.id] && !seen[s.id]) {
 								seen[s.id] = true;
+								var cols = normalizeSectionCols(s.id, s.cols, s.span, byId[s.id].cols);
 								var entry = {
 									id: s.id,
 									label: byId[s.id].label,
 									visible: s.visible !== false,
 									collapsed: !!s.collapsed,
-									span: normalizeSectionSpan(s.id, s.span, byId[s.id].span)
+									cols: cols,
+									span: colsToSpan(cols),
+									height: normalizeSectionHeight(s.id, s.height)
 								};
 								if (s.id === 'alerts') entry.shape = normalizeAlertShape(s.shape);
 								merged.push(entry);
@@ -324,10 +396,84 @@ return baseclass.extend({
 			ctx.redrawActiveCanvasesAfterLayout();
 		}
 
+		function reorderSectionById(fromId, toId, insertAfter) {
+			var lay = ensureDashLayout();
+			var arr = lay.sections;
+			var fromIdx = -1;
+			var toIdx = -1;
+			for (var i = 0; i < arr.length; i++) {
+				if (arr[i].id === fromId) fromIdx = i;
+				if (arr[i].id === toId) toIdx = i;
+			}
+			if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return false;
+			var item = arr.splice(fromIdx, 1)[0];
+			if (fromIdx < toIdx) toIdx--;
+			if (insertAfter) toIdx++;
+			toIdx = Math.max(0, Math.min(arr.length, toIdx));
+			arr.splice(toIdx, 0, item);
+			lay.preset = null;
+			ctx.state.dashPreset = null;
+			persistDashLayout();
+			return true;
+		}
+
+		function setSectionSize(secId, cols, heightPx, shouldRender) {
+			var lay = ensureDashLayout();
+			var sec = null;
+			for (var i = 0; i < lay.sections.length; i++) {
+				if (lay.sections[i].id === secId) { sec = lay.sections[i]; break; }
+			}
+			if (!sec) return null;
+			if (cols !== undefined) {
+				sec.cols = normalizeSectionCols(secId, cols, null, sec.cols);
+				sec.span = colsToSpan(sec.cols);
+			}
+			if (heightPx !== undefined) {
+				sec.height = normalizeSectionHeight(secId, heightPx);
+			}
+			lay.preset = null;
+			ctx.state.dashPreset = null;
+			persistDashLayout();
+			if (shouldRender) {
+				ctx.renderTab();
+				ctx.redrawActiveCanvasesAfterLayout();
+			}
+			return sec;
+		}
+
+		function resetAllSectionSizes() {
+			var lay = ensureDashLayout();
+			var defs = {};
+			defaultDashSections().forEach(function(d) { defs[d.id] = d; });
+			lay.sections.forEach(function(s) {
+				var d = defs[s.id];
+				if (d) {
+					s.cols = d.cols;
+					s.span = d.span;
+				}
+				s.height = null;
+			});
+			persistDashLayout();
+			ctx.renderTab();
+			ctx.redrawActiveCanvasesAfterLayout();
+		}
+
+		function positionPresetPopover() {
+			if (typeof document === 'undefined' || !ctx.state.dashCustomizerOpen) return;
+			var pop = document.getElementById('sm-dash-preset-popover');
+			var btn = document.getElementById('sm-dash-preset-btn');
+			if (pop && btn && pop.classList.contains('open') && utils.positionAnchoredPopover) {
+				utils.positionAnchoredPopover(pop, btn, { preferAlign: 'right', gap: 6, pad: 8 });
+			}
+		}
+
 		function closePopoverDomOnly() {
 			ctx.state.dashCustomizerOpen = false;
 			var pop = document.getElementById('sm-dash-preset-popover');
-			if (pop) pop.className = 'sm-popover';
+			if (pop) {
+				pop.classList.remove('open');
+				if (utils.resetPopoverPosition) utils.resetPopoverPosition(pop);
+			}
 			var btn = document.getElementById('sm-dash-preset-btn');
 			if (btn) {
 				btn.className = 'obs-chip';
@@ -361,6 +507,18 @@ return baseclass.extend({
 					closePopoverDomOnly();
 				}
 			};
+			var resizeRaf = 0;
+			var onWinResize = function() {
+				if (ctx.root && !ctx.root.isConnected) {
+					cleanupOutsideClose();
+					return;
+				}
+				if (!ctx.state.dashCustomizerOpen || resizeRaf) return;
+				resizeRaf = requestAnimationFrame(function() {
+					resizeRaf = 0;
+					positionPresetPopover();
+				});
+			};
 			function cleanupOutsideClose() {
 				if (!outsideBound) return;
 				outsideBound = false;
@@ -368,9 +526,15 @@ return baseclass.extend({
 					document.removeEventListener('click', onDocClick);
 					document.removeEventListener('keydown', onDocKeydown);
 				}
+				if (typeof window !== 'undefined' && window.removeEventListener) {
+					window.removeEventListener('resize', onWinResize);
+				}
 			}
 			document.addEventListener('click', onDocClick);
 			document.addEventListener('keydown', onDocKeydown);
+			if (typeof window !== 'undefined' && window.addEventListener) {
+				window.addEventListener('resize', onWinResize);
+			}
 		}
 
 		function getPresetMeta(pid) {
@@ -398,9 +562,11 @@ return baseclass.extend({
 					ctx.state.dashCustomizerOpen = !ctx.state.dashCustomizerOpen;
 					var pop = document.getElementById('sm-dash-preset-popover');
 					if (pop) {
-						pop.className = 'sm-popover' + (ctx.state.dashCustomizerOpen ? ' open' : '');
+						pop.classList.toggle('open', ctx.state.dashCustomizerOpen);
 						triggerBtn.setAttribute('aria-pressed', ctx.state.dashCustomizerOpen ? 'true' : 'false');
 						triggerBtn.setAttribute('aria-expanded', ctx.state.dashCustomizerOpen ? 'true' : 'false');
+						if (ctx.state.dashCustomizerOpen) positionPresetPopover();
+						else if (utils.resetPopoverPosition) utils.resetPopoverPosition(pop);
 					} else {
 						ctx.renderTab();
 					}
@@ -476,17 +642,31 @@ return baseclass.extend({
 							'type': 'button',
 							'class': 'obs-chip',
 							'style': 'padding:2px 7px;font-size:var(--obs-text-2xs);',
-							'aria-pressed': sec.span !== 'full' ? 'true' : 'false',
-							'title': 'Ширина блока в сетке (' + getAllowedSpansForSection(sec.id).map(function(sp) { return SPAN_LABELS[sp]; }).join(' / ') + ')',
+							'aria-pressed': (sec.cols || 12) < 12 ? 'true' : 'false',
+							'title': 'Ширина блока в 12-колоночной сетке (' + getAllowedColsForSection(sec.id).map(formatColsPct).join(' / ') + ') — можно также тянуть за край карточки',
 							'click': function() {
-								sec.span = nextSectionSpan(sec.id, sec.span);
+								sec.cols = nextSectionCols(sec.id, sec.cols);
+								sec.span = colsToSpan(sec.cols);
 								lay.preset = null;
 								ctx.state.dashPreset = null;
 								persistDashLayout();
 								ctx.renderTab();
 								ctx.redrawActiveCanvasesAfterLayout();
 							}
-						}, SPAN_LABELS[sec.span] || '100%'),
+						}, formatColsPct(sec.cols || 12)),
+						sec.height ? E('button', {
+							'type': 'button',
+							'class': 'obs-chip',
+							'style': 'padding:2px 6px;font-size:var(--obs-text-2xs);',
+							'aria-pressed': 'true',
+							'title': 'Пользовательская высота ' + sec.height + 'px (нажмите, чтобы сбросить на Авто)',
+							'click': function() {
+								sec.height = null;
+								persistDashLayout();
+								ctx.renderTab();
+								ctx.redrawActiveCanvasesAfterLayout();
+							}
+						}, sec.height + 'px ✕') : null,
 						E('button', {
 							'type': 'button',
 							'class': 'obs-chip',
@@ -614,6 +794,10 @@ return baseclass.extend({
 				'title': activeMeta ? activeMeta.desc : 'Пользовательская конфигурация блоков'
 			}, activeMeta ? activeMeta.label : 'Свой вид');
 
+			if (isOpen) {
+				setTimeout(positionPresetPopover, 0);
+			}
+
 			return E('div', {
 				'id': 'sm-dash-preset-wrap',
 				'class': 'sm-popover-wrap',
@@ -625,6 +809,12 @@ return baseclass.extend({
 			PRESET_DEFS: PRESET_DEFS,
 			SPAN_LABELS: SPAN_LABELS,
 			ALERT_SHAPES: ALERT_SHAPES,
+			getSectionConstraints: getSectionConstraints,
+			normalizeSectionCols: normalizeSectionCols,
+			normalizeSectionHeight: normalizeSectionHeight,
+			colsToSpan: colsToSpan,
+			formatColsPct: formatColsPct,
+			nextSectionCols: nextSectionCols,
 			getAlertShapeMeta: getAlertShapeMeta,
 			nextSectionSpan: nextSectionSpan,
 			nextAlertShape: nextAlertShape,
@@ -634,6 +824,9 @@ return baseclass.extend({
 			persistDashLayout: persistDashLayout,
 			applyDashPreset: applyDashPreset,
 			moveDashSection: moveDashSection,
+			reorderSectionById: reorderSectionById,
+			setSectionSize: setSectionSize,
+			resetAllSectionSizes: resetAllSectionSizes,
 			buildDashCustomizer: buildPresetPopoverControl,
 			buildPresetPopoverControl: buildPresetPopoverControl
 		};

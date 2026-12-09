@@ -126,6 +126,9 @@ try {
 			var rawDnsSum = window.localStorage ? window.localStorage.getItem('sm_dns_summary_v1') : null;
 			if (rawDnsSum === '0') savedDnsShowSummary = false;
 
+			var rawDnsRouterUp = window.localStorage ? window.localStorage.getItem('sm_dns_router_upstream_v1') : null;
+			if (rawDnsRouterUp === '1') savedDnsShowRouterUpstream = true;
+
 			var rawSankeyScale = window.localStorage ? window.localStorage.getItem('sm_sankey_scale_v1') : null;
 			if (rawSankeyScale === 'linear' || rawSankeyScale === 'sqrt')
 				savedSankeyScale = rawSankeyScale;
@@ -145,6 +148,8 @@ var savedUiTheme = 'openwrt';
 var savedUiDensity = 'normal';
 var savedUiFont = 'inherit';
 var savedUiFontSize = 'md';
+var savedUiAccent = 'auto';
+var savedDnsShowRouterUpstream = false;
 var savedObsAnim = true;
 var savedShowTicker = false;
 var savedShowAlerts = true;
@@ -173,6 +178,9 @@ try {
 			var rawFontSize = window.localStorage ? window.localStorage.getItem('sm_ui_font_size_v1') : null;
 			if (rawFontSize)
 				savedUiFontSize = styles.normalizeFontSizeId ? styles.normalizeFontSizeId(rawFontSize) : rawFontSize;
+			var rawAccent = window.localStorage ? window.localStorage.getItem('sm_ui_accent_v1') : null;
+			if (rawAccent)
+				savedUiAccent = styles.normalizeAccent ? styles.normalizeAccent(rawAccent) : rawAccent;
 			var rawAnim = window.localStorage ? window.localStorage.getItem('obs_anim_v1') : null;
 			if (rawAnim === '0') savedObsAnim = false;
 			var rawShowTicker = window.localStorage ? window.localStorage.getItem('sm_show_ticker_v2') : null;
@@ -185,7 +193,7 @@ try {
 			if (rawRange === 'live' || rawRange === '1h' || rawRange === '24h' || rawRange === '7d')
 				savedObsRange = rawRange;
 			var rawLayout = window.localStorage ? window.localStorage.getItem('obs_topo_layout_v1') : null;
-			if (rawLayout === 'hier' || rawLayout === 'radial' || rawLayout === 'flows')
+			if (rawLayout === 'hier' || rawLayout === 'radial')
 				savedTopoLayout = rawLayout;
 		} catch (e) {}
 
@@ -221,9 +229,8 @@ var smStore = store.createStore({
 			lastError: initData && initData.error ? initData.error : null,
 			lastUpdatedMs: 0,
 			activeTab: initialHashTab ? initialHashTab.tab : 'dashboard', // dashboard | topology | clients | connections | proxy | dns | firewall | settings
-			topoMode: (initialHashTab && initialHashTab.topoMode) ? initialHashTab.topoMode : (savedTopoLayout === 'flows' ? 'graph' : 'map'), // map | graph | sankey
-			topoLayout: savedTopoLayout, // hier | radial | flows
-			graphGrouping: 'domain', // domain | ip | service
+			topoMode: (initialHashTab && initialHashTab.topoMode === 'sankey') ? 'sankey' : 'map', // map | sankey
+			topoLayout: savedTopoLayout, // hier | radial
 			topoShowInactive: false,
 			topoShowDomains: false,
 			topoShowMgmt: false,
@@ -397,6 +404,10 @@ var smStore = store.createStore({
 			uiDensity: savedUiDensity,
 			uiFont: savedUiFont,
 			uiFontSize: savedUiFontSize,
+			uiAccent: savedUiAccent,
+			dnsShowRouterUpstream: savedDnsShowRouterUpstream,
+			dnsUpstreamOnlyFilter: false,
+			dashEditMode: false,
 			uiTheme: savedUiTheme
 		});
 
@@ -727,7 +738,8 @@ function redrawActiveCanvasesAfterLayout() {
 
 var root = E('div', { 'class': 'cbi-map sm-wrap obs-native-shell' });
 
-styles.applyTheme('openwrt', root);
+if (styles.applyAccent) styles.applyAccent(savedUiAccent, root);
+else styles.applyTheme('openwrt', root);
 if (styles.applyDensity) styles.applyDensity(savedUiDensity, root);
 if (styles.applyFont) styles.applyFont(savedUiFont, root);
 if (savedUiFont === 'inherit' && root && root.setAttribute) root.setAttribute('data-sm-font', 'inherit');
@@ -763,7 +775,7 @@ function reprobeAndRedrawTheme() {
 			if (state.activeTab === 'topology') {
 				if (ctx && ctx.updateTopologyInPlace) ctx.updateTopologyInPlace();
 				else if (ctx && ctx.renderTab) renderTab();
-			} else if (state.activeTab === 'dashboard' && ctx && ctx.updateDashboardInPlace && document.getElementById('sm-dash-kpi')) {
+			} else if (state.activeTab === 'dashboard' && ctx && ctx.updateDashboardInPlace && document.getElementById('sm-dash-root')) {
 				ctx.updateDashboardInPlace(true);
 			} else if (state.activeTab === 'settings' && ctx && ctx.updateSettingsInPlace) {
 				ctx.updateSettingsInPlace();
@@ -783,11 +795,46 @@ function setUiTheme(themeId, opts) {
 			if (state.activeTab === 'topology') {
 				if (ctx && ctx.updateTopologyInPlace) ctx.updateTopologyInPlace();
 				else if (ctx && ctx.renderTab) renderTab();
-			} else if (state.activeTab === 'dashboard' && ctx && ctx.updateDashboardInPlace && document.getElementById('sm-dash-kpi')) {
+			} else if (state.activeTab === 'dashboard' && ctx && ctx.updateDashboardInPlace && document.getElementById('sm-dash-root')) {
 				// Refresh chart legend swatches & primary legend colors
 				ctx.updateDashboardInPlace(true);
 			}
 			return norm;
+		}
+
+function setUiAccent(accentVal, opts) {
+			opts = opts || {};
+			var norm = styles.applyAccent ? styles.applyAccent(accentVal, root) : (accentVal || 'auto');
+			state.uiAccent = norm;
+			if (!opts.skipPersist) {
+				smStore.persist('uiAccent', norm);
+			}
+			utils.invalidateThemeCache();
+			syncShellFooterTheme();
+			redrawActiveCanvasesAfterLayout();
+			if (state.activeTab === 'topology') {
+				if (ctx && ctx.updateTopologyInPlace) ctx.updateTopologyInPlace();
+				else if (ctx && ctx.renderTab) renderTab();
+			} else if (state.activeTab === 'dashboard' && ctx && ctx.updateDashboardInPlace && document.getElementById('sm-dash-root')) {
+				ctx.updateDashboardInPlace(true);
+			} else if (state.activeTab === 'settings' && ctx && ctx.updateSettingsInPlace) {
+				ctx.updateSettingsInPlace();
+			}
+			return norm;
+		}
+
+function setDnsShowRouterUpstream(enabled, opts) {
+			opts = opts || {};
+			var on = Boolean(enabled);
+			state.dnsShowRouterUpstream = on;
+			if (!on) state.dnsUpstreamOnlyFilter = false;
+			if (!opts.skipPersist) {
+				smStore.persist('dnsShowRouterUpstream', on);
+			}
+			if (state.activeTab === 'dns' && ctx && ctx.updateDnsInPlace) {
+				ctx.updateDnsInPlace();
+			}
+			return on;
 		}
 
 function setUiDensity(densityId, opts) {
@@ -951,9 +998,9 @@ function resetLocalPrefs() {
 			[
 				'sm_dash_charts_v1', 'sm_dash_cols_v1', 'sm_dash_tall_v1', 'sm_topo_tall_v1',
 				'sm_iface_cols_v1', 'sm_iface_sort_v1', 'sm_dash_smooth_v1',
-				'sm_dash_svc_mode_v1', 'sm_dns_summary_v1', 'sm_sankey_scale_v1',
+				'sm_dash_svc_mode_v1', 'sm_dns_summary_v1', 'sm_dns_router_upstream_v1', 'sm_sankey_scale_v1',
 				'sm_poll_ms_v1', 'sm_theme_v1', 'sm_theme_v2', 'sm_ui_theme_v1', 'sm_ui_density_v1',
-				'sm_ui_font_v1', 'sm_ui_font_v2', 'sm_ui_font_size_v1',
+				'sm_ui_font_v1', 'sm_ui_font_v2', 'sm_ui_font_size_v1', 'sm_ui_accent_v1',
 				'obs_fullscreen_v1', 'obs_anim_v1',
 				'sm_show_ticker_v1', 'sm_show_ticker_v2', 'sm_show_alerts_v1', 'sm_notify_auto_v1',
 				'obs_range_v1', 'obs_topo_layout_v1',
@@ -980,9 +1027,12 @@ function resetLocalPrefs() {
 			state.topoMode = 'map';
 			state.dashLayout = null;
 			state.dashPreset = null;
+			state.dashEditMode = false;
 			state.dashWifiFocus = false;
 			state.obsFullscreen = false;
 			smStore.persist('topoLayout', 'hier');
+			setDnsShowRouterUpstream(false);
+			setUiAccent('auto');
 			setUiTheme('openwrt');
 			setUiDensity('normal');
 			setUiFont('inherit');
@@ -1077,6 +1127,11 @@ function syncShellActions() {
 			shellActionsToggleBtn.setAttribute('aria-expanded', shellActionsOpen ? 'true' : 'false');
 			shellActionsToggleBtn.setAttribute('aria-label', shellActionsOpen ? 'Закрыть действия Observatory' : 'Открыть действия Observatory');
 			setButtonIconLabel(shellActionsToggleBtn, shellActionsOpen ? 'close' : 'menu', 'Действия');
+			if (shellActionsCompact && shellActionsOpen && utils.positionAnchoredPopover) {
+				utils.positionAnchoredPopover(shellActionsMenuEl, shellActionsToggleBtn, { preferAlign: 'right', gap: 6, pad: 8 });
+			} else if (utils.resetPopoverPosition) {
+				utils.resetPopoverPosition(shellActionsMenuEl);
+			}
 			if (restoreShellFocus) {
 				var nextFocusEl = shellActionsCompact ? shellActionsToggleBtn : shellActionsMenuEl.querySelector('button');
 				if (nextFocusEl && typeof nextFocusEl.focus === 'function') nextFocusEl.focus();
@@ -1143,7 +1198,7 @@ var unsubOpenWrtTheme = (styles.onOpenWrtThemeChange) ? styles.onOpenWrtThemeCha
 			if (state.activeTab === 'topology') {
 				if (ctx && ctx.updateTopologyInPlace) ctx.updateTopologyInPlace();
 				else if (ctx && ctx.renderTab) renderTab();
-			} else if (state.activeTab === 'dashboard' && ctx && ctx.updateDashboardInPlace && document.getElementById('sm-dash-kpi')) {
+			} else if (state.activeTab === 'dashboard' && ctx && ctx.updateDashboardInPlace && document.getElementById('sm-dash-root')) {
 				ctx.updateDashboardInPlace(true);
 			} else if (state.activeTab === 'settings' && ctx && ctx.updateSettingsInPlace) {
 				ctx.updateSettingsInPlace();
@@ -1546,6 +1601,8 @@ root.appendChild(shortcutBackdropEl);
 		ctx.drawProxyLiveChartFrame = modProxy.drawProxyLiveChartFrame;
 		ctx.getProxyAnimPhase = getProxyAnimPhase;
 		ctx.setUiTheme = setUiTheme;
+		ctx.setUiAccent = setUiAccent;
+		ctx.setDnsShowRouterUpstream = setDnsShowRouterUpstream;
 		ctx.setUiDensity = setUiDensity;
 		ctx.setUiFont = setUiFont;
 		ctx.setUiFontSize = setUiFontSize;
@@ -2425,7 +2482,7 @@ function refreshCurrentTabDataOnly(opts) {
 			if (state.drawerEntity && ctx.updateEntityDrawerInPlace)
 				ctx.updateEntityDrawerInPlace();
 			if (state.activeTab === 'dashboard') {
-				if (document.getElementById('sm-dash-kpi')) {
+				if (document.getElementById('sm-dash-root')) {
 					var tFullDom0 = perfNowMs();
 					ctx.updateDashboardInPlace();
 					recordPerfSample('fullDom', perfNowMs() - tFullDom0);
@@ -2468,7 +2525,7 @@ function refreshCurrentTabDataOnly(opts) {
 				}
 			}
 			if (state.activeTab === 'topology') {
-				var isFlowOrSankey = (state.topoMode === 'graph' || state.topoMode === 'sankey');
+				var isFlowOrSankey = (state.topoMode === 'sankey');
 				var isFromLive = !!opts.fromLive && !opts.force;
 				if (isFlowOrSankey && isFromLive) {
 					if (ctx.isTopoFlowPaused && ctx.isTopoFlowPaused()) {
@@ -3325,7 +3382,7 @@ function bootstrapFastRing() {
 					if (res.router && state.snapshot.router && res.router.cpu_pct !== undefined)
 						state.snapshot.router.cpu_pct = res.router.cpu_pct;
 					updateTopbar();
-					if (state.activeTab === 'dashboard' && document.getElementById('sm-dash-kpi'))
+					if (state.activeTab === 'dashboard' && document.getElementById('sm-dash-root'))
 						ctx.updateDashboardFastInPlace();
 				}
 			}).catch(function(err) {
@@ -3364,7 +3421,7 @@ function fastPollOnce() {
 					state.lastUpdatedMs = Date.now();
 					recordIfaceHistory(state.snapshot, res);
 					updateTopbar();
-					if (state.activeTab === 'dashboard' && document.getElementById('sm-dash-kpi')) {
+					if (state.activeTab === 'dashboard' && document.getElementById('sm-dash-root')) {
 						var tFastDom0 = perfNowMs();
 						ctx.updateDashboardFastInPlace();
 						recordPerfSample('fastDom', perfNowMs() - tFastDom0);
@@ -3662,7 +3719,10 @@ function onDocKeyDown(ev) {
 					if (state.dashCustomizerOpen) {
 						state.dashCustomizerOpen = false;
 						var presetPop = document.getElementById('sm-dash-preset-popover');
-						if (presetPop) presetPop.className = 'sm-popover';
+						if (presetPop) {
+							presetPop.classList.remove('open');
+							if (utils.resetPopoverPosition) utils.resetPopoverPosition(presetPop);
+						}
 						var presetBtn = document.getElementById('sm-dash-preset-btn');
 						if (presetBtn) {
 							presetBtn.className = 'obs-chip';
@@ -3673,7 +3733,16 @@ function onDocKeyDown(ev) {
 					if (state.ifaceColsPopOpen) {
 						state.ifaceColsPopOpen = false;
 						var colsPop = document.getElementById('sm-dash-cols-pop');
-						if (colsPop) colsPop.style.display = 'none';
+						if (colsPop) {
+							colsPop.style.display = 'none';
+							if (utils.resetPopoverPosition) utils.resetPopoverPosition(colsPop);
+						}
+						var ifPanelEsc = document.getElementById('sm-dash-ifaces-panel');
+						if (ifPanelEsc) {
+							ifPanelEsc.style.zIndex = '10';
+							var ifSecEsc = ifPanelEsc.closest ? ifPanelEsc.closest('.sm-dash-sec') : null;
+							if (ifSecEsc) ifSecEsc.style.zIndex = '';
+						}
 					}
 					return;
 				}
@@ -3751,7 +3820,16 @@ function onDocClickOutside(ev) {
 			if (!inside) {
 				state.ifaceColsPopOpen = false;
 				var pop = document.getElementById('sm-dash-cols-pop');
-				if (pop) pop.style.display = 'none';
+				if (pop) {
+					pop.style.display = 'none';
+					if (utils.resetPopoverPosition) utils.resetPopoverPosition(pop);
+				}
+				var ifPanelOut = document.getElementById('sm-dash-ifaces-panel');
+				if (ifPanelOut) {
+					ifPanelOut.style.zIndex = '10';
+					var ifSecOut = ifPanelOut.closest ? ifPanelOut.closest('.sm-dash-sec') : null;
+					if (ifSecOut) ifSecOut.style.zIndex = '';
+				}
 			}
 		}
 
@@ -3831,6 +3909,12 @@ function onStorageThemeChange(ev) {
 			} else if (ev.key === 'sm_ui_font_size_v1') {
 				var normS = styles.normalizeFontSizeId ? styles.normalizeFontSizeId(ev.newValue || 'md') : (ev.newValue || 'md');
 				if (normS !== state.uiFontSize) setUiFontSize(normS, { skipPersist: true });
+			} else if (ev.key === 'sm_ui_accent_v1') {
+				var normA = styles.normalizeAccent ? styles.normalizeAccent(ev.newValue || 'auto') : (ev.newValue || 'auto');
+				if (normA !== state.uiAccent) setUiAccent(normA, { skipPersist: true });
+			} else if (ev.key === 'sm_dns_router_upstream_v1') {
+				var onRu = ev.newValue === '1';
+				if (onRu !== state.dnsShowRouterUpstream) setDnsShowRouterUpstream(onRu, { skipPersist: true });
 			} else if (ev.key === 'sm_notify_auto_v1') {
 				var onN = ev.newValue !== '0';
 				if (onN !== state.notifyAutoDismiss) setNotifyAutoDismiss(onN, { skipPersist: true });
@@ -4165,7 +4249,7 @@ if (shellActionsMedia) {
 						state.lastUpdatedMs = Date.now();
 						recordIfaceHistory(state.snapshot, res);
 						updateTopbar();
-						if (state.activeTab === 'dashboard' && document.getElementById('sm-dash-kpi')) {
+						if (state.activeTab === 'dashboard' && document.getElementById('sm-dash-root')) {
 							var tFastDom0 = perfNowMs();
 							ctx.updateDashboardFastInPlace();
 							recordPerfSample('fastDom', perfNowMs() - tFastDom0);
@@ -4317,7 +4401,7 @@ if (shellActionsMedia) {
 					if (state.activeTab === 'dashboard' || state.activeTab === 'clients' || state.activeTab === 'connections') {
 						refreshCurrentTabDataOnly({ fromLive: true });
 					} else if (state.activeTab === 'topology') {
-						if (state.topoMode === 'graph' || state.topoMode === 'sankey') {
+						if (state.topoMode === 'sankey') {
 							refreshCurrentTabDataOnly({ fromLive: true });
 						} else if ((nowMs - lastConntrackTabRefreshMs) >= 1000) {
 							lastConntrackTabRefreshMs = nowMs;
@@ -4470,7 +4554,7 @@ if (shellActionsMedia) {
 					if (state.drawerEntity && ctx.updateEntityDrawerInPlace)
 						ctx.updateEntityDrawerInPlace();
 					if (state.activeTab === 'dashboard') {
-						if (document.getElementById('sm-dash-kpi'))
+						if (document.getElementById('sm-dash-root'))
 							refreshCurrentTabDataOnly();
 					} else if (state.activeTab === 'topology') {
 						refreshCurrentTabDataOnly({ fromLive: true });

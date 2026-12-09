@@ -527,6 +527,7 @@ function mapDaemonConnections(conns) {
 			underlay_for: f.underlay_for || (f.is_underlay ? 'vpn' : null),
 			is_ext_dns53: !!f.is_ext_dns53,
 			is_dot_doh: !!f.is_dot_doh,
+			is_router_dns: !!f.is_router_dns,
 			via_proxy: !!f.is_clash_proxied,
 			domain: f.domain || '',
 			service: f.service || '',
@@ -769,6 +770,9 @@ function normalizeDaemonDnsStats(dns, probe, prevStats) {
 		if (dns.log_source !== undefined) out.log_source = dns.log_source || '';
 		if (dns.active_upstream !== undefined) out.active_upstream = dns.active_upstream || '';
 		if (Array.isArray(dns.upstreams)) out.upstreams = dns.upstreams;
+		if (Array.isArray(dns.configured_upstreams)) out.configured_upstreams = dns.configured_upstreams;
+		if (dns.forwarded_count != null) out.forwarded_count = Number(dns.forwarded_count) || 0;
+		if (dns.self_count != null) out.self_count = Number(dns.self_count) || 0;
 
 		var nowSecDns = (dns.timestamp_ms != null && Number(dns.timestamp_ms) > 0)
 			? Math.floor(Number(dns.timestamp_ms) / 1000)
@@ -890,18 +894,27 @@ function mapDaemonDnsQueries(rawQueries, clients, routerInfo) {
 		if (!q || typeof q !== 'object') return q;
 		var tStr = q.time_str || q.time || formatUnixSecHHMMSS(q.ts);
 		var answers = Array.isArray(q.answers) ? q.answers : [];
-		var resolvedName = q.client_name || (q.client_ip ? (clientNameByIp[q.client_ip] || '') : '');
+		var cipStr = String(q.client_ip || '').trim().toLowerCase();
 		var isSelf = (q.is_self_client !== undefined)
 			? !!q.is_self_client
-			: !!(q.client_ip && routerIpSet[q.client_ip]);
+			: (!cipStr || !!routerIpSet[cipStr] || cipStr.indexOf('127.') === 0 || cipStr.indexOf('::ffff:127.') === 0);
+		var resolvedName = q.client_name || (isSelf ? 'OpenWRT (self)' : (q.client_ip ? (clientNameByIp[q.client_ip] || '') : ''));
 		var hasFake = (q.has_fake_ip !== undefined)
 			? !!q.has_fake_ip
 			: answers.some(function(a) { return /^198\.(18|19)\./.test(String(a || '')); });
+		var upList = Array.isArray(q.upstreams) ? q.upstreams : [];
+		var wasFwd = (q.was_forwarded !== undefined)
+			? !!q.was_forwarded
+			: !!(upList.length > 0 || (q.upstream && q.upstream !== 'Local Cache' && q.upstream !== 'Local Policy' && q.upstream !== 'Local Config'));
 		return Object.assign({}, q, {
 			time_str: tStr,
 			time: q.time || tStr,
 			client_name: resolvedName,
 			is_self_client: isSelf,
+			is_local_noise: !!q.is_local_noise,
+			was_forwarded: wasFwd,
+			is_synthetic_forward: !!q.is_synthetic_forward,
+			upstreams: upList.length ? upList : (wasFwd && q.upstream ? [q.upstream] : []),
 			has_fake_ip: hasFake,
 			repeat_count: q.repeat_count || 1
 		});
@@ -1192,11 +1205,11 @@ function selectProxyNodeAccelerated(group, node) {
 }
 
 function testProxyDelayAccelerated(name, url, timeout) {
-	var u = url || 'http://www.gstatic.com/generate_204';
-	var t = (timeout != null && timeout !== '') ? Number(timeout) : 5000;
-	var bodyTimeout = (isFinite(t) && t > 0) ? t : 5000;
-	return daemonPostJson('/api/proxy/delay', { name: name, url: u, timeout: bodyTimeout }, 'proxy_delay', Math.max(3500, bodyTimeout + 1500)).catch(function() {
-		return callTestProxyDelayRpc(name, url, timeout);
+	var u = url || 'https://www.gstatic.com/generate_204';
+	var t = (timeout != null && timeout !== '') ? Number(timeout) : 4000;
+	var bodyTimeout = (isFinite(t) && t > 0) ? t : 4000;
+	return daemonPostJson('/api/proxy/delay', { name: name, url: u, timeout: bodyTimeout }, 'proxy_delay', Math.max(4500, bodyTimeout + 3000)).catch(function() {
+		return callTestProxyDelayRpc(name, u, bodyTimeout);
 	});
 }
 

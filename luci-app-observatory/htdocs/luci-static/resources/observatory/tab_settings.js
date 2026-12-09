@@ -189,14 +189,19 @@ return baseclass.extend({
 			var radiusStr = (typeof radiusRaw === 'number' || /^\d+(\.\d+)?$/.test(String(radiusRaw).trim()))
 				? (String(radiusRaw).trim() + 'px')
 				: String(radiusRaw).trim();
+			var probedAccent = (probe && probe.probedAccent) || accent;
+			var isCustomAccent = !!(probe && probe.isCustomAccent);
 			return {
 				isLight: isLight,
 				modeLabel: isLight ? 'Светлая тема' : 'Тёмная тема',
 				radiusStr: radiusStr || '12px',
+				accent: accent,
+				probedAccent: probedAccent,
+				isCustomAccent: isCustomAccent,
 				swatches: [
 					{ label: 'Фон', color: bg0 },
 					{ label: 'Карточка', color: bg1 },
-					{ label: 'Акцент', color: accent },
+					{ label: isCustomAccent ? 'Акцент (свой)' : 'Акцент', color: accent },
 					{ label: 'Граница', color: border }
 				]
 			};
@@ -206,10 +211,11 @@ return baseclass.extend({
 			var info = resolveThemeProbeInfo();
 			return [
 				E('div', { 'class': 'obs-theme-status-head', 'style': 'display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;' }, [
-					E('div', { 'style': 'display:flex;align-items:center;flex-wrap:wrap;gap:6px;' }, [
+					E('div', { 'style': 'display:flex;align-items:center;flex-wrap:wrap;gap:6px;' }, utils.notNull([
 						E('span', { 'class': 'obs-pill ' + (info.isLight ? 'info' : 'dim') }, info.modeLabel),
-						E('span', { 'class': 'obs-pill dim obs-mono' }, 'Скругление: ' + info.radiusStr)
-					]),
+						E('span', { 'class': 'obs-pill dim obs-mono' }, 'Скругление: ' + info.radiusStr),
+						info.isCustomAccent ? E('span', { 'class': 'obs-pill info obs-mono' }, 'Акцент: ' + info.accent) : null
+					])),
 					E('button', {
 						'type': 'button',
 						'id': 'sm-set-reprobe-btn',
@@ -277,12 +283,36 @@ return baseclass.extend({
 					sBtns[si].setAttribute('aria-pressed', sid === curSize ? 'true' : 'false');
 				}
 			}
+			var accentCtrlEl = document.getElementById('sm-set-accent-ctrl');
+			if (accentCtrlEl) {
+				var curAccent = styles.normalizeAccent ? styles.normalizeAccent(ctx.state.uiAccent) : (ctx.state.uiAccent || 'auto');
+				var probeInf = resolveThemeProbeInfo();
+				var aBtns = accentCtrlEl.querySelectorAll('[data-accent-id]');
+				for (var ai = 0; ai < aBtns.length; ai++) {
+					var aid = aBtns[ai].getAttribute('data-accent-id');
+					aBtns[ai].setAttribute('aria-pressed', aid === curAccent ? 'true' : 'false');
+				}
+				var autoDot = accentCtrlEl.querySelector('.obs-accent-auto-dot');
+				if (autoDot && probeInf.probedAccent) autoDot.style.background = probeInf.probedAccent;
+				var picker = document.getElementById('sm-set-accent-picker');
+				var hexVal = (curAccent !== 'auto') ? curAccent : (probeInf.accent || '#2563eb');
+				if (picker && /^#[0-9a-f]{6}$/i.test(hexVal) && document.activeElement !== picker) {
+					picker.value = hexVal;
+				}
+				var hexLbl = document.getElementById('sm-set-accent-hex');
+				if (hexLbl) {
+					hexLbl.textContent = (curAccent === 'auto') ? ('авто · ' + (probeInf.probedAccent || hexVal)) : curAccent;
+				}
+				var resetBtn = document.getElementById('sm-set-accent-reset');
+				if (resetBtn) resetBtn.style.display = (curAccent === 'auto') ? 'none' : '';
+			}
 			setSwitchState(document.getElementById('sm-set-smooth'), !!ctx.state.chartSmoothAnim, 'Вкл (60 FPS)', 'Выкл');
 			setSwitchState(document.getElementById('sm-set-anim'), ctx.state.obsAnim !== false, 'Включены', 'Отключены');
 			setSwitchState(document.getElementById('sm-set-ticker'), !!ctx.state.showTicker, 'Показана', 'Скрыта');
 			setSwitchState(document.getElementById('sm-set-alerts'), ctx.state.showAlerts !== false, 'Показаны', 'Скрыты');
 			setSwitchState(document.getElementById('sm-set-notify-auto'), ctx.state.notifyAutoDismiss !== false, 'Вкл', 'Выкл');
 			setSwitchState(document.getElementById('sm-set-live'), !ctx.state.paused, 'Активны', 'На паузе');
+			setSwitchState(document.getElementById('sm-set-dns-router-upstream'), !!ctx.state.dnsShowRouterUpstream, 'Показаны', 'Скрыты');
 
 			var pollSel = document.getElementById('sm-set-poll');
 			var nextPollVal = String(Number(ctx.state.pollMs) || 2000);
@@ -787,6 +817,87 @@ return baseclass.extend({
 				}, s.name + (s.pct ? (' · ' + s.pct) : ''));
 			}));
 
+			var curAccentInit = styles.normalizeAccent ? styles.normalizeAccent(ctx.state.uiAccent) : (ctx.state.uiAccent || 'auto');
+			var probeInfoInit = resolveThemeProbeInfo();
+			var accentPresets = Array.isArray(styles.ACCENT_PRESETS) ? styles.ACCENT_PRESETS : [
+				{ id: 'auto', name: 'Авто (OpenWrt)', hex: null },
+				{ id: '#2563eb', name: 'Синий', hex: '#2563eb' },
+				{ id: '#0ea5e9', name: 'Небесный', hex: '#0ea5e9' },
+				{ id: '#10b981', name: 'Изумрудный', hex: '#10b981' },
+				{ id: '#8b5cf6', name: 'Фиолетовый', hex: '#8b5cf6' },
+				{ id: '#f97316', name: 'Оранжевый', hex: '#f97316' },
+				{ id: '#ef4444', name: 'Красный', hex: '#ef4444' }
+			];
+			function applyUserAccent(val) {
+				if (ctx.setUiAccent) ctx.setUiAccent(val);
+				else {
+					var normA = styles.normalizeAccent ? styles.normalizeAccent(val) : (val || 'auto');
+					ctx.state.uiAccent = normA;
+					if (styles.applyAccent) styles.applyAccent(normA, ctx.root);
+					if (utils.invalidateThemeCache) utils.invalidateThemeCache();
+				}
+				syncBrowserPrefControls();
+			}
+			var accentColorPicker = E('input', {
+				'type': 'color',
+				'id': 'sm-set-accent-picker',
+				'class': 'obs-accent-picker',
+				'aria-label': 'Выбрать произвольный цвет акцента',
+				'title': 'Выбрать произвольный цвет акцента',
+				'value': (curAccentInit !== 'auto') ? curAccentInit : (probeInfoInit.accent || '#2563eb'),
+				'input': function(ev) {
+					if (ev && ev.target && ev.target.value) applyUserAccent(ev.target.value);
+				},
+				'change': function(ev) {
+					if (ev && ev.target && ev.target.value) applyUserAccent(ev.target.value);
+				}
+			});
+			var accentControlEl = E('div', { 'id': 'sm-set-accent-ctrl', 'class': 'obs-accent-ctrl' }, [
+				E('div', { 'class': 'obs-accent-swatches', 'role': 'group', 'aria-label': 'Цвет акцента' }, accentPresets.map(function(p) {
+					if (p.id === 'auto') {
+						return E('button', {
+							'type': 'button',
+							'class': 'obs-chip obs-accent-auto-btn',
+							'data-accent-id': 'auto',
+							'aria-pressed': curAccentInit === 'auto' ? 'true' : 'false',
+							'title': 'Использовать акцент активной темы OpenWrt / LuCI',
+							'click': function() { applyUserAccent('auto'); }
+						}, [
+							E('span', {
+								'class': 'obs-accent-auto-dot',
+								'aria-hidden': 'true',
+								'style': 'background:' + (probeInfoInit.probedAccent || '#2563eb') + ';'
+							}),
+							E('span', {}, 'Авто')
+						]);
+					}
+					return E('button', {
+						'type': 'button',
+						'class': 'obs-accent-swatch',
+						'data-accent-id': p.id,
+						'aria-label': p.name,
+						'aria-pressed': curAccentInit === p.id ? 'true' : 'false',
+						'title': p.name + ' (' + p.hex + ')',
+						'style': '--swatch-bg:' + p.hex + ';',
+						'click': function() { applyUserAccent(p.id); }
+					});
+				})),
+				E('div', { 'class': 'obs-accent-custom' }, [
+					E('label', { 'class': 'obs-accent-picker-wrap', 'for': 'sm-set-accent-picker', 'title': 'Свой цвет (HEX)' }, [
+						accentColorPicker,
+						E('span', { 'id': 'sm-set-accent-hex', 'class': 'obs-mono obs-accent-hex' }, curAccentInit === 'auto' ? ('авто · ' + (probeInfoInit.probedAccent || '#2563eb')) : curAccentInit)
+					]),
+					E('button', {
+						'type': 'button',
+						'id': 'sm-set-accent-reset',
+						'class': 'obs-chip',
+						'style': curAccentInit === 'auto' ? 'display:none;' : '',
+						'title': 'Вернуть цвет акцента темы OpenWrt',
+						'click': function() { applyUserAccent('auto'); }
+					}, 'Сбросить')
+				])
+			]);
+
 			var secUi = E('section', { 'class': 'obs-panel obs-set-section', 'data-set-cat': 'ui', 'id': 'obs-set-sec-ui' }, [
 				E('div', { 'class': 'obs-panel-head' }, [
 					E('span', { 'class': 'obs-label' }, 'Оформление и интерфейс')
@@ -795,6 +906,12 @@ return baseclass.extend({
 					'Синхронизация с темой OpenWrt',
 					'Observatory автоматически наследует палитру, режим (светлый/тёмный) и скругление активной темы LuCI.',
 					themeStatusEl,
+					{ stacked: true }
+				),
+				makeSettingRow(
+					'Цвет акцента',
+					'Переопределяет основной акцентный цвет активных вкладок, кнопок, переключателей, фокуса и графиков (с автоматической коррекцией контраста).',
+					accentControlEl,
 					{ stacked: true }
 				),
 				makeSettingRow(
@@ -944,14 +1061,19 @@ return baseclass.extend({
 					[
 						'sm_dash_charts_v1', 'sm_dash_cols_v1', 'sm_dash_tall_v1', 'sm_topo_tall_v1',
 						'sm_iface_cols_v1', 'sm_iface_sort_v1', 'sm_dash_smooth_v1',
-						'sm_dash_svc_mode_v1', 'sm_dns_summary_v1', 'sm_sankey_scale_v1',
-						'sm_poll_ms_v1', 'sm_theme_v1', 'sm_theme_v2', 'sm_ui_theme_v1', 'sm_ui_density_v1', 'sm_ui_font_v1', 'sm_ui_font_v2', 'sm_ui_font_size_v1',
+						'sm_dash_svc_mode_v1', 'sm_dns_summary_v1', 'sm_dns_router_upstream_v1', 'sm_sankey_scale_v1',
+						'sm_poll_ms_v1', 'sm_theme_v1', 'sm_theme_v2', 'sm_ui_theme_v1', 'sm_ui_density_v1', 'sm_ui_font_v1', 'sm_ui_font_v2', 'sm_ui_font_size_v1', 'sm_ui_accent_v1',
+						'sm_dash_layout_v1', 'sm_dash_layout_v2', 'sm_dash_preset_v1',
 						'obs_fullscreen_v1', 'obs_anim_v1',
 						'sm_show_ticker_v1', 'sm_show_ticker_v2', 'sm_show_alerts_v1', 'sm_notify_auto_v1'
 					].forEach(function(k) {
 						try { if (window.localStorage) window.localStorage.removeItem(k); } catch (e) {}
 					});
 					var defaultTheme = styles.DEFAULT_THEME_ID || 'openwrt';
+					if (ctx.setUiAccent) ctx.setUiAccent('auto');
+					else if (styles.applyAccent) styles.applyAccent('auto', ctx.root);
+					if (ctx.setDnsShowRouterUpstream) ctx.setDnsShowRouterUpstream(false);
+					else ctx.state.dnsShowRouterUpstream = false;
 					if (ctx.setUiTheme) ctx.setUiTheme(defaultTheme);
 					else styles.applyTheme(defaultTheme, ctx.root);
 					if (ctx.setUiDensity) ctx.setUiDensity('normal');
@@ -1001,7 +1123,7 @@ return baseclass.extend({
 				perfPanelWrap,
 				makeSettingRow(
 					'Локальное хранилище браузера (localStorage)',
-					'Плотность, шрифт, масштаб, период опроса, тикер, видимость алертов и расположение топологии сохраняются локально в этом браузере и применяются сразу.',
+					'Цвет акцента, плотность, шрифт, масштаб, макет Обзора, фильтр DNS роутера, период опроса, тикер и алерты сохраняются локально в этом браузере.',
 					resetLocalBtn
 				)
 			]);
@@ -1056,6 +1178,20 @@ return baseclass.extend({
 				}
 			});
 
+			var dnsRouterUpstreamSw = makeObsSwitch(
+				'sm-set-dns-router-upstream',
+				!!ctx.state.dnsShowRouterUpstream,
+				'Показаны',
+				'Скрыты',
+				function() {
+					var nextVal = !ctx.state.dnsShowRouterUpstream;
+					if (ctx.setDnsShowRouterUpstream) ctx.setDnsShowRouterUpstream(nextVal);
+					else ctx.state.dnsShowRouterUpstream = nextVal;
+					syncBrowserPrefControls();
+				},
+				'Показывать во вкладке DNS запросы роутера к настроенному upstream DNS-серверу (столбец Upstream, пересылки и L4-сессии conntrack)'
+			);
+
 			var secTelemetry = E('section', { 'class': 'obs-panel obs-set-section', 'data-set-cat': 'telemetry', 'id': 'obs-set-sec-telemetry' }, utils.notNull([
 				E('div', { 'class': 'obs-panel-head' }, [
 					E('span', { 'class': 'obs-label' }, 'Телеметрия и DNS (UCI)'),
@@ -1076,6 +1212,11 @@ return baseclass.extend({
 					'Логирование DNS-запросов (log-queries=extra)',
 					'Включает расширенное логирование в dnsmasq (при сохранении dnsmasq кратковременно перезапускается на 1–2 с).',
 					dnsSw
+				),
+				makeSettingRow(
+					'Запросы роутера к настроенному DNS-серверу',
+					'Отображает во вкладке DNS исходящие запросы роутера к upstream-серверу: отдельный столбец Upstream, сводку пересылок и активные L4-соединения роутера к DNS/DoT/DoH (дублирует кнопку во вкладке DNS).',
+					dnsRouterUpstreamSw
 				),
 				makeSettingRow(
 					'Путь хранения истории трафика',

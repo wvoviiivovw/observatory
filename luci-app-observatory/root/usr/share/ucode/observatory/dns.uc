@@ -434,14 +434,49 @@ function parse_dns_logs() {
 		};
 
 		// 2) forwarded <domain> to <upstream>
-		let fm = match(body, /^forwarded[ \t]+([^ \t]+)[ \t]+to[ \t]+([^ \t]+)$/);
+		let fm = match(body, /^forwarded[ \t]+([^ \t]+)[ \t]+to[ \t]+([^ \t]+)/);
 		if (fm) {
 			let e = find_entry(fm[1]);
 			if (e) {
+				e.was_forwarded = true;
 				e.upstream = fm[2];
+				if (type(e.upstreams) != 'array')
+					e.upstreams = [];
+				if (index(e.upstreams, fm[2]) < 0 && length(e.upstreams) < 8)
+					push(e.upstreams, fm[2]);
 				e.last_fwd_ts = entry_ts;
 				if (e.status == 'PENDING' || e.status == 'TIMEOUT')
 					e.status = 'FORWARDED';
+			} else {
+				let dom_clean = strip_dot(fm[1]);
+				let syn = {
+					id: ++S.dns_seq,
+					serial: serial,
+					ts: entry_ts,
+					last_fwd_ts: entry_ts,
+					time_str: time_str,
+					query_ms_of_day: ms_of_day,
+					query_has_subsec: has_subsec,
+					duration_ms: null,
+					duration_precise: false,
+					duration_coarse: false,
+					client_ip: extra_client || '127.0.0.1',
+					qtype: 'FWD',
+					domain: dom_clean,
+					status: 'FORWARDED',
+					answers: [],
+					cname_chain: [],
+					upstream: fm[2],
+					upstreams: [fm[2]],
+					was_forwarded: true,
+					is_synthetic_forward: true
+				};
+				push(S.dns_history, syn);
+				if (length(S.dns_history) > 1200)
+					S.dns_history = slice(S.dns_history, length(S.dns_history) - 900);
+				if (serial != null)
+					S.dns_pending_by_serial[serial] = syn;
+				pending_by_domain[dom_clean] = syn;
 			}
 			continue;
 		}
@@ -886,6 +921,64 @@ function build_dns_bypass_summary(clients_by_ip, ct_res, dnsmasq_queries, dnsmas
 	};
 }
 
+function discover_configured_upstreams(proxy_info) {
+	let out = [];
+	let seen = {};
+	let add_u = function(val) {
+		if (!val || type(val) != 'string') return;
+		let s = trim(val);
+		if (s == '' || s == 'local' || s == 'system' || seen[s] || length(out) >= 16) return;
+		seen[s] = true;
+		push(out, s);
+	};
+	if (proxy_info && proxy_info.dns_upstream)
+		add_u(proxy_info.dns_upstream);
+	let tp = fs.readfile('/etc/config/truba_proxy');
+	if (tp) {
+		let lines = split(tp, '\n');
+		for (let i = 0; i < length(lines); i++) {
+			let m = match(trim(lines[i]), /^option[ \t]+(?:remote_dns|bootstrap_dns|dns_servers|direct_dns)[ \t]+['"]?([^'"#]+)['"]?/);
+			if (m) {
+				let toks = split(trim(m[1]), /[ \t,]+/);
+				for (let j = 0; j < length(toks); j++)
+					add_u(toks[j]);
+			}
+		}
+	}
+	let dfiles = ['/etc/dnsmasq.conf'];
+	let ve = fs.lsdir('/var/etc') || [];
+	for (let i = 0; i < length(ve); i++) {
+		if (substr(ve[i], 0, 12) == 'dnsmasq.conf')
+			push(dfiles, '/var/etc/' + ve[i]);
+	}
+	for (let f = 0; f < length(dfiles); f++) {
+		let txt = fs.readfile(dfiles[f]);
+		if (!txt) continue;
+		let lines = split(txt, '\n');
+		for (let i = 0; i < length(lines); i++) {
+			let l = trim(lines[i]);
+			if (substr(l, 0, 7) == 'server=' && substr(l, 7, 1) != '/') {
+				let v = trim(substr(l, 7));
+				let sp = index(v, ' ');
+				if (sp >= 0) v = trim(substr(v, 0, sp));
+				add_u(v);
+			}
+		}
+	}
+	let rfiles = ['/tmp/resolv.conf.d/resolv.conf.auto', '/etc/resolv.conf'];
+	for (let f = 0; f < length(rfiles); f++) {
+		let txt = fs.readfile(rfiles[f]);
+		if (!txt) continue;
+		let lines = split(txt, '\n');
+		for (let i = 0; i < length(lines); i++) {
+			let m = match(trim(lines[i]), /^nameserver[ \t]+([^ \t#]+)/);
+			if (m && m[1] != '127.0.0.1' && m[1] != '::1')
+				add_u(m[1]);
+		}
+	}
+	return out;
+}
+
 function build_dns_payload(clients_by_ip, do_probe, router_ips, proxy_info, clash_info, ct_res) {
 	if (!do_probe && S.dns_payload_cache.data != null) {
 		let cached_stats = S.dns_payload_cache.data.stats;
@@ -905,12 +998,15 @@ function build_dns_payload(clients_by_ip, do_probe, router_ips, proxy_info, clas
 	let client_counts = {};
 	let qtype_counts = {};
 	let upstream_counts = {};
+	let forwarded_upstream_counts = {};
 	let blocked_err_counts = {};
 	let non_noise_entries = [];
 
 	let non_noise_total = 0;
 	let noise_count = 0;
 	let qpm_count = 0;
+	let forwarded_total_count = 0;
+	let self_total_count = 0;
 	let cached_count = 0;
 	let resolved_count = 0;
 	let blocked_count = 0;
@@ -970,7 +1066,9 @@ function build_dns_payload(clients_by_ip, do_probe, router_ips, proxy_info, clas
 			}
 		}
 
-		let is_self = is_self_ip(q.client_ip, router_ips);
+		let is_self = !!q.is_synthetic_forward || is_self_ip(q.client_ip, router_ips);
+		let was_fwd = !!(q.was_forwarded || (q.upstream && q.upstream != 'Local Cache' && q.upstream != 'Local Policy' && q.upstream != 'Local Config'));
+		let upstreams_arr = (type(q.upstreams) == 'array' && length(q.upstreams) > 0) ? q.upstreams : (was_fwd && q.upstream ? [q.upstream] : []);
 		let is_noise = is_local_noise_query(q.domain, st);
 		let c_obj = (!is_self && q.client_ip && exists(clients_by_ip, q.client_ip)) ? clients_by_ip[q.client_ip] : null;
 		let cname = is_self ? 'OpenWRT (self)' : (c_obj ? c_obj.hostname : (q.client_ip || 'OpenWRT (self)'));
@@ -1018,6 +1116,8 @@ function build_dns_payload(clients_by_ip, do_probe, router_ips, proxy_info, clas
 			noise_count++;
 		} else {
 			non_noise_total++;
+			if (was_fwd) forwarded_total_count++;
+			if (is_self) self_total_count++;
 			if ((now_s - q.ts) <= 60)
 				qpm_count++;
 			if (c_obj)
@@ -1038,6 +1138,9 @@ function build_dns_payload(clients_by_ip, do_probe, router_ips, proxy_info, clas
 			qtype_counts[qt] = (qtype_counts[qt] || 0) + 1;
 			let upk = upstream_label || q.upstream || (st == 'CACHED' ? 'Local Cache' : 'System');
 			upstream_counts[upk] = (upstream_counts[upk] || 0) + 1;
+			if (was_fwd && q.upstream && q.upstream != 'Local Cache' && q.upstream != 'Local Policy' && q.upstream != 'Local Config') {
+				forwarded_upstream_counts[q.upstream] = (forwarded_upstream_counts[q.upstream] || 0) + 1;
+			}
 
 			let cip_key = is_self ? 'self' : (q.client_ip || 'self');
 			let ckey = cip_key + '|' + cname;
@@ -1112,7 +1215,10 @@ function build_dns_payload(clients_by_ip, do_probe, router_ips, proxy_info, clas
 				real_ips: real_ips,
 				proxy_outbound: proxy_outbound,
 				upstream: q.upstream,
-				upstream_label: upstream_label
+				upstream_label: upstream_label,
+				was_forwarded: was_fwd,
+				is_synthetic_forward: !!q.is_synthetic_forward,
+				upstreams: upstreams_arr
 			});
 		}
 	}
@@ -1227,6 +1333,19 @@ function build_dns_payload(clients_by_ip, do_probe, router_ips, proxy_info, clas
 	let error_count = nxdomain_count + servfail_count + refused_count + timeout_count;
 	let fwd_count = resolved_count + pending_fwd_count;
 
+	let upstreams_list = [];
+	let uk = keys(forwarded_upstream_counts);
+	for (let i = 0; i < length(uk); i++) {
+		let srv = uk[i];
+		push(upstreams_list, {
+			server: srv,
+			label: format_upstream_label(srv, 'RESOLVED') || srv,
+			count: forwarded_upstream_counts[srv]
+		});
+	}
+	sort(upstreams_list, (a, b) => b.count - a.count);
+	let configured_upstreams = discover_configured_upstreams(proxy_info);
+
 	let bypass_summary = build_dns_bypass_summary(clients_by_ip, ct_res, non_noise_total, length(keys(client_counts)));
 
 	let dns_out = {
@@ -1282,7 +1401,11 @@ function build_dns_payload(clients_by_ip, do_probe, router_ips, proxy_info, clas
 			top_blocked_errors: top_blocked_errors,
 			timeline_buckets: timeline_buckets,
 			qtype_counts: qtype_counts,
-			upstream_counts: upstream_counts
+			upstream_counts: upstream_counts,
+			forwarded_count: forwarded_total_count,
+			self_count: self_total_count,
+			upstreams: upstreams_list,
+			configured_upstreams: configured_upstreams
 		}
 	};
 	S.dns_payload_cache = {

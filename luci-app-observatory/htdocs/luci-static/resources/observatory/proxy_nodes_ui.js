@@ -536,18 +536,95 @@ function outboundTraffic(ctx, ob) {
 	return null;
 }
 
+function resolveCompiledClashTag(ctx, ob) {
+	if (!ob || typeof ob !== 'object') return '';
+	if (ob._compiledClashTag) return String(ob._compiledClashTag);
+	var ref = String(ob.ref || '');
+	var id = outboundId(ob);
+	// Subscription nodes are compiled under their deduplicated tag, not subnode:<id>:<idx>
+	if (ref.indexOf('subnode:') === 0) {
+		var rawTag = String(ob.tag || ob.name || '').trim();
+		if (rawTag) return rawTag;
+		var srv = String(ob.server || '').trim();
+		var prt = ob.server_port || ob.port || '';
+		return srv ? (srv + ':' + prt) : ref;
+	}
+	// UCI outbounds, endpoints, selectors, urltests, interfaces are always compiled under o.id
+	return id || String(ob.tag || ob.name || '');
+}
+
+function isProxyCoreReachable(ctx) {
+	var st = (ctx && ctx.state) || {};
+	var pdata = st.proxyData || {};
+	if (pdata.status === 'ok' || pdata.reachable === true) return true;
+	if (pdata.nodes_delay && Object.keys(pdata.nodes_delay).length > 0) return true;
+	if (Array.isArray(pdata.groups) && pdata.groups.length > 0) return true;
+	var ts = st.trubaStatus || {};
+	if (ts.running === true || ts.service_running === true) return true;
+	return false;
+}
+
+function classifyDelayErrorCode(res) {
+	if (!res) return 'timeout';
+	var raw = String(res.error || res.message || res.msg || '').toLowerCase();
+	var httpCode = Number(res.http_code || res.code || 0);
+	if (httpCode === 404 || raw.indexOf('404') >= 0 || raw.indexOf('not_found') >= 0 || raw.indexOf('not found') >= 0 || raw.indexOf('proxy not found') >= 0)
+		return 'not_found_in_core';
+	if (raw.indexOf('interface_down') >= 0 || raw.indexOf('interface_missing') >= 0 || raw.indexOf('invalid_interface') >= 0)
+		return 'interface_down';
+	if (raw.indexOf('api_offline') >= 0 || raw.indexOf('connection refused') >= 0 || raw.indexOf('not reachable') >= 0 || raw.indexOf('clash api') >= 0 || raw.indexOf('disabled') >= 0 || raw.indexOf('401') >= 0 || raw.indexOf('403') >= 0)
+		return 'api_offline';
+	if (raw.indexOf('no_server') >= 0)
+		return 'no_server';
+	return 'timeout';
+}
+
+function delayErrorMeta(errCode) {
+	switch (String(errCode || 'timeout')) {
+	case 'not_found_in_core':
+		return { text: 'не в ядре', cls: 'warn', title: 'Исходящий не загружен в активном ядре (нажмите «Применить» или включите его)' };
+	case 'api_offline':
+		return { text: 'API выкл', cls: 'warn', title: 'Ядро прокси остановлено или Clash API недоступен' };
+	case 'interface_down':
+		return { text: 'интерф. DOWN', cls: 'err', title: 'Сетевой интерфейс не активен' };
+	case 'no_server':
+		return { text: 'нет адреса', cls: 'warn', title: 'Не удалось определить адрес сервера для прямого TCP-теста' };
+	default:
+		return { text: 'timeout', cls: 'err', title: 'Превышено время ожидания ответа (4 с)' };
+	}
+}
+
 function getStoredDelay(ctx, ob) {
 	var ref = String((ob && ob.ref) || '');
 	var id = outboundId(ob);
+	var clashTag = resolveCompiledClashTag(ctx, ob);
 	var name = String((ob && (ob.name || ob.tag)) || id);
 	var own = ctx.state.proxyOutboundDelays || {};
 	var live = (ctx.state.proxyData && ctx.state.proxyData.nodes_delay) || {};
+	var isTcp = (ctx.state.proxyOutboundTestMode === 'tcp');
+	if (isTcp) {
+		if (ref && own[ref] != null) return own[ref];
+		if (own[id] != null) return own[id];
+		if (clashTag && own[clashTag] != null) return own[clashTag];
+		if (own[name] != null) return own[name];
+	}
+	// In real/Clash mode (default), prioritize live Clash API nodes_delay by compiled tag so Dashboard & Outbounds stay 100% synced
+	if (clashTag && live[clashTag] != null) return live[clashTag];
+	if (id && live[id] != null) return live[id];
 	if (ref && own[ref] != null) return own[ref];
 	if (own[id] != null) return own[id];
-	if (own[name] != null) return own[name];
+	if (clashTag && own[clashTag] != null) return own[clashTag];
 	if (ref && live[ref] != null) return live[ref];
-	if (live[id] != null) return live[id];
+	if (own[name] != null) return own[name];
 	return live[name];
+}
+
+function getStoredDelayError(ctx, ob) {
+	var errs = (ctx && ctx.state && ctx.state.proxyOutboundErrors) || {};
+	var ref = String((ob && ob.ref) || '');
+	var id = outboundId(ob);
+	var clashTag = resolveCompiledClashTag(ctx, ob);
+	return (ref && errs[ref]) || (clashTag && errs[clashTag]) || (id && errs[id]) || '';
 }
 
 function testDelayFromResponse(res) {
@@ -563,26 +640,73 @@ function testDelayFromResponse(res) {
 
 function runOutboundTest(ctx, helpers, ob, quiet) {
 	var id = String((ob && ob.ref) || outboundId(ob) || '');
+	var clashTag = resolveCompiledClashTag(ctx, ob);
 	var label = String((ob && (ob.name || ob.tag)) || id);
 	if (!id || isBuiltinOutbound(ob)) return Promise.resolve(null);
 	if (!ctx.state.proxyOutboundTesting) ctx.state.proxyOutboundTesting = {};
 	if (!ctx.state.proxyOutboundDelays) ctx.state.proxyOutboundDelays = {};
+	if (!ctx.state.proxyOutboundErrors) ctx.state.proxyOutboundErrors = {};
 	if (ctx.state.proxyOutboundTesting[id]) return Promise.resolve(null);
-	var mode = ctx.state.proxyOutboundTestMode || 'tcp';
+	var obType = String((ob && ob.type) || '').toLowerCase();
+	var rawMode = ctx.state.proxyOutboundTestMode || 'real';
+	var mode = (rawMode === 'tcp') ? 'tcp' : 'real';
+	var useClashDirect = (mode !== 'tcp' || obType === 'selector' || obType === 'urltest') &&
+		typeof helpers.runProxyDelayTest === 'function' && !!clashTag;
+
 	ctx.state.proxyOutboundTesting[id] = true;
 	renderPanel(helpers);
-	return truba_api.testOutbound(id, mode).then(function(res) {
-		ctx.state.proxyOutboundDelays[id] = testDelayFromResponse(res);
+
+	var runPromise;
+	if (useClashDirect) {
+		runPromise = helpers.runProxyDelayTest(clashTag, { skipFetch: true, timeout: 4000, quiet: true }).then(function(res) {
+			var delay = testDelayFromResponse(res);
+			var errCode = delay > 0 ? '' : classifyDelayErrorCode(res);
+			// If Clash API is offline (core stopped) and not a selector/urltest, fall back cleanly to truba_api direct test
+			if (!(delay > 0) && errCode === 'api_offline' && obType !== 'selector' && obType !== 'urltest') {
+				return truba_api.testOutbound(id, 'real').then(function(fbRes) {
+					var fbDelay = testDelayFromResponse(fbRes);
+					var fbErr = fbDelay > 0 ? '' : classifyDelayErrorCode(fbRes);
+					return { delay: fbDelay, error: fbErr, raw: fbRes };
+				});
+			}
+			return { delay: delay, error: errCode, raw: res };
+		});
+	} else {
+		runPromise = truba_api.testOutbound(id, mode).then(function(res) {
+			var delay = testDelayFromResponse(res);
+			var errCode = delay > 0 ? '' : classifyDelayErrorCode(res);
+			return { delay: delay, error: errCode, raw: res };
+		});
+	}
+
+	return runPromise.then(function(outcome) {
+		var delay = outcome && outcome.delay > 0 ? outcome.delay : 0;
+		var errCode = delay > 0 ? '' : ((outcome && outcome.error) || 'timeout');
 		if (!ctx.state.proxyData) ctx.state.proxyData = {};
 		if (!ctx.state.proxyData.nodes_delay) ctx.state.proxyData.nodes_delay = {};
-		ctx.state.proxyData.nodes_delay[id] = ctx.state.proxyOutboundDelays[id];
-		if (!quiet) {
-			var delay = ctx.state.proxyOutboundDelays[id];
-			ui.addNotification(null, E('p', label + ': ' + (delay > 0 ? Math.round(delay) + ' ms' : 'таймаут')), delay > 0 ? 'info' : 'warning');
+		if (useClashDirect) {
+			ctx.state.proxyData.nodes_delay[clashTag] = delay;
+			delete ctx.state.proxyOutboundDelays[id];
+			delete ctx.state.proxyOutboundDelays[clashTag];
+		} else {
+			ctx.state.proxyOutboundDelays[id] = delay;
+			if (clashTag && delay > 0) ctx.state.proxyData.nodes_delay[clashTag] = delay;
 		}
-		return res;
+		if (errCode) {
+			ctx.state.proxyOutboundErrors[id] = errCode;
+			if (clashTag) ctx.state.proxyOutboundErrors[clashTag] = errCode;
+		} else {
+			delete ctx.state.proxyOutboundErrors[id];
+			if (clashTag) delete ctx.state.proxyOutboundErrors[clashTag];
+		}
+		if (!quiet) {
+			var meta = delayErrorMeta(errCode);
+			ui.addNotification(null, E('p', label + ': ' + (delay > 0 ? Math.round(delay) + ' мс' : meta.text)), delay > 0 ? 'info' : 'warning');
+		}
+		return outcome ? outcome.raw : null;
 	}).catch(function(err) {
 		ctx.state.proxyOutboundDelays[id] = 0;
+		ctx.state.proxyOutboundErrors[id] = 'api_offline';
 		if (!quiet) ui.addNotification(null, E('p', 'Ошибка теста ' + label + ': ' + (err ? err.message : '')), 'danger');
 		return null;
 	}).then(function(result) {
@@ -2894,8 +3018,10 @@ function buildOutboundRow(ctx, helpers, ob, index) {
 	var id = outboundId(ob);
 	var name = ob.name || id;
 	var builtin = isBuiltinOutbound(ob);
-	var testing = !!((state.proxyOutboundTesting || {})[id]);
+	var clashTag = resolveCompiledClashTag(ctx, ob);
+	var testing = !!((state.proxyOutboundTesting || {})[id]) || !!((state.proxyDelaysTesting || {})[clashTag]);
 	var delay = getStoredDelay(ctx, ob);
+	var delayErr = getStoredDelayError(ctx, ob);
 	var showExit = !!state.proxyOutboundShowExitIp;
 	var exitIp = outboundExitIp(ctx, ob);
 	var traffic = outboundTraffic(ctx, ob);
@@ -2930,14 +3056,7 @@ function buildOutboundRow(ctx, helpers, ob, index) {
 			{ label: 'Удалить', icon: 'trash', danger: true, onClick: function() { deleteOutbound(ctx, helpers, ob); } }
 		], true));
 	}
-	var delayEl;
-	if (testing) delayEl = E('span', { 'class': 'xui-latency warn' }, [icons.svg('spinner', { size: 12, class: 'obs-icon-spin' }), ' …']);
-	else if (delay == null || delay === '') delayEl = E('span', { 'class': 'sm-text-muted' }, '—');
-	else if (!(Number(delay) > 0)) delayEl = E('span', { 'class': 'xui-latency err' }, 'timeout');
-	else {
-		var n = Number(delay);
-		delayEl = E('span', { 'class': 'xui-latency ' + (n < 150 ? 'ok' : (n < 350 ? 'warn' : 'err')) }, Math.round(n) + ' ms');
-	}
+	var delayEl = renderDelayEl(testing, delay, delayErr);
 	var testBtn = E('button', {
 		'type': 'button',
 		'class': 'xui-icon-btn bolt' + (builtin ? ' disabled' : ''),
@@ -2961,22 +3080,39 @@ function buildOutboundRow(ctx, helpers, ob, index) {
 	]);
 }
 
-function renderDelayEl(testing, delay) {
+function renderDelayEl(testing, delay, errCode) {
 	if (testing) return E('span', { 'class': 'xui-latency warn' }, [icons.svg('spinner', { size: 12, class: 'obs-icon-spin' }), ' …']);
 	if (delay == null || delay === '') return E('span', { 'class': 'sm-text-muted' }, '—');
-	if (!(Number(delay) > 0)) return E('span', { 'class': 'xui-latency err' }, 'timeout');
+	if (!(Number(delay) > 0)) {
+		var meta = delayErrorMeta(errCode);
+		return E('span', { 'class': 'xui-latency ' + meta.cls, 'title': meta.title }, meta.text);
+	}
 	var n = Number(delay);
-	return E('span', { 'class': 'xui-latency ' + (n < 150 ? 'ok' : (n < 350 ? 'warn' : 'err')) }, Math.round(n) + ' ms');
+	return E('span', { 'class': 'xui-latency ' + (n < 120 ? 'ok' : (n <= 350 ? 'warn' : 'err')) }, Math.round(n) + ' мс');
 }
 
-function collectSubscriptionNodes(subscriptions) {
+function collectSubscriptionNodes(subscriptions, configuredOutbounds) {
 	var nodes = [];
+	var reserved = { direct: true, block: true };
+	(Array.isArray(configuredOutbounds) ? configuredOutbounds : []).forEach(function(o) {
+		var oid = outboundId(o);
+		if (oid) reserved[oid] = true;
+	});
 	(subscriptions || []).forEach(function(sub) {
 		var subId = outboundId(sub);
 		var subName = sub.name || subId || 'Подписка';
+		var used = {};
 		(Array.isArray(sub.nodes) ? sub.nodes : []).forEach(function(node, idx) {
 			if (!node || typeof node !== 'object') return;
-			var ref = String(node.ref || node.id || (subId ? ('sub:' + subId + ':' + idx) : (node.tag || ('node_' + idx))));
+			var ref = String(node.ref || node.id || (subId ? ('subnode:' + subId + ':' + idx) : (node.tag || ('node_' + idx))));
+			var baseTag = String(node.tag || ((node.server || '') + ':' + (node.server_port || node.port || ''))).trim() || ('node_' + idx);
+			var compiledTag = baseTag;
+			var c = 1;
+			while (used[compiledTag] || reserved[compiledTag]) {
+				c++;
+				compiledTag = baseTag + ' #' + c;
+			}
+			used[compiledTag] = true;
 			nodes.push({
 				sub: sub,
 				subName: subName,
@@ -2985,7 +3121,8 @@ function collectSubscriptionNodes(subscriptions) {
 				testTarget: Object.assign({}, node, {
 					ref: ref,
 					id: ref,
-					name: node.tag || node.name || ref
+					name: node.tag || node.name || compiledTag,
+					_compiledClashTag: compiledTag
 				})
 			});
 		});
@@ -3001,8 +3138,10 @@ function buildSubscriptionNodesCard(ctx, helpers, subNodes) {
 		var target = item.testTarget;
 		var ref = item.ref;
 		var tagLabel = node.tag || node.name || ref || '—';
-		var testing = !!((state.proxyOutboundTesting || {})[ref]);
+		var clashTag = resolveCompiledClashTag(ctx, target);
+		var testing = !!((state.proxyOutboundTesting || {})[ref]) || !!((state.proxyDelaysTesting || {})[clashTag]);
 		var delay = getStoredDelay(ctx, target);
+		var delayErr = getStoredDelayError(ctx, target);
 		var traffic = outboundTraffic(ctx, target);
 		var pseudo = {
 			type: node.type,
@@ -3033,7 +3172,7 @@ function buildSubscriptionNodesCard(ctx, helpers, subNodes) {
 				E('span', { 'class': 'up' }, '↑ ' + utils.fmtBytes(traffic.up)),
 				E('span', { 'class': 'down' }, '↓ ' + utils.fmtBytes(traffic.down))
 			]) : E('span', { 'class': 'sm-text-muted' }, '—')),
-			E('td', {}, renderDelayEl(testing, delay)),
+			E('td', {}, renderDelayEl(testing, delay, delayErr)),
 			E('td', { 'class': 'xui-col-tight' }, testBtn)
 		]);
 	});
@@ -3117,9 +3256,10 @@ function buildProxyNodesPanel(ctx, helpers) {
 	var h = helpers || {};
 	var state = ctx.state || {};
 	if (!state.trubaConfig && !state.trubaConfigLoading && typeof h.fetchTrubaConfig === 'function') h.fetchTrubaConfig(false);
-	if (!state.proxyOutboundTestMode) state.proxyOutboundTestMode = 'tcp';
+	if (!state.proxyOutboundTestMode || state.proxyOutboundTestMode === 'http') state.proxyOutboundTestMode = 'real';
 	if (!state.proxyOutboundTesting) state.proxyOutboundTesting = {};
 	if (!state.proxyOutboundDelays) state.proxyOutboundDelays = {};
+	if (!state.proxyOutboundErrors) state.proxyOutboundErrors = {};
 	var cfg = state.trubaConfig || {};
 	if (!Array.isArray(cfg.system_interfaces) && !state.trubaSysIfaces && !state.trubaSysIfacesLoading && typeof truba_api.getSystemInterfaces === 'function') {
 		state.trubaSysIfacesLoading = true;
@@ -3140,7 +3280,7 @@ function buildProxyNodesPanel(ctx, helpers) {
 	var sysIfaces = Array.isArray(cfg.system_interfaces) ? cfg.system_interfaces : (Array.isArray(state.trubaSysIfaces) ? state.trubaSysIfaces : []);
 	var configured = Array.isArray(cfg.outbounds) ? cfg.outbounds : [];
 	var subscriptions = Array.isArray(cfg.subscriptions) ? cfg.subscriptions : [];
-	var subNodes = collectSubscriptionNodes(subscriptions);
+	var subNodes = collectSubscriptionNodes(subscriptions, configured);
 	var outbounds = configured.filter(function(ob) { return !isBuiltinOutbound(ob); });
 	var direct = configured.filter(function(ob) { return isBuiltinKind(ob, 'direct'); })[0] || { id: 'direct', name: 'Direct', type: 'direct', enabled: '1' };
 	var blocked = configured.filter(function(ob) { return isBuiltinKind(ob, 'block'); })[0] || { id: 'blocked', name: 'Blocked', type: 'block', enabled: '1' };
@@ -3154,15 +3294,15 @@ function buildProxyNodesPanel(ctx, helpers) {
 		{ label: 'Экспорт исходящих', icon: 'download', onClick: openExportModal }
 	]);
 	var testModes = [
-		{ id: 'tcp', label: 'TCP' },
-		{ id: 'http', label: 'HTTP' },
-		{ id: 'real', label: 'Реальная задержка' }
+		{ id: 'real', label: 'Реальный (Clash)', title: 'Сквозной тест через активное ядро (единый с Дашбордом)' },
+		{ id: 'tcp', label: 'TCP (прямой)', title: 'Прямое TCP/ICMP подключение с роутера без туннеля (для диагностики)' }
 	];
 	var modeSeg = E('div', { 'class': 'xui-seg', 'role': 'group', 'aria-label': 'Режим проверки задержки' }, testModes.map(function(item) {
 		return E('button', {
 			'type': 'button',
 			'class': 'xui-seg-btn' + (state.proxyOutboundTestMode === item.id ? ' active' : ''),
 			'aria-pressed': state.proxyOutboundTestMode === item.id ? 'true' : 'false',
+			'title': item.title || null,
 			'click': function() { state.proxyOutboundTestMode = item.id; renderPanel(h); }
 		}, item.label);
 	}));
@@ -3178,16 +3318,21 @@ function buildProxyNodesPanel(ctx, helpers) {
 			}
 			state.proxyOutboundTestingAll = true;
 			renderPanel(h);
-			function next() {
-				if (!queue.length) {
-					state.proxyOutboundTestingAll = false;
-					ui.addNotification(null, E('p', 'Проверка всех исходящих завершена'), 'info');
-					renderPanel(h);
-					return Promise.resolve();
-				}
-				return runOutboundTest(ctx, h, queue.shift(), true).then(next);
+			var idx = 0;
+			var concurrency = Math.min(5, queue.length);
+			function worker() {
+				if (idx >= queue.length || (ctx.root && !ctx.root.isConnected)) return Promise.resolve();
+				var item = queue[idx++];
+				return runOutboundTest(ctx, h, item, true).then(worker, worker);
 			}
-			next();
+			var workers = [];
+			for (var wi = 0; wi < concurrency; wi++) workers.push(worker());
+			Promise.all(workers).then(function() {
+				state.proxyOutboundTestingAll = false;
+				if (typeof h.fetchProxyData === 'function') h.fetchProxyData(true);
+				ui.addNotification(null, E('p', 'Проверка всех исходящих завершена'), 'info');
+				renderPanel(h);
+			});
 		}
 	}, state.proxyOutboundTestingAll ? 'Тестирование…' : '▶ Тестировать все');
 	var refreshBtn = E('button', {

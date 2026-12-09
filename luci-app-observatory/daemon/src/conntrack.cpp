@@ -1289,6 +1289,15 @@ void ConntrackCollector::classify_and_enrich_flow(
                 ++summary_opt->dot_doh_flows;
             }
         }
+        // Router-originated outbound queries to configured external DNS / DoT / DoQ / DoH servers
+        if (src_is_router && !dst_is_router && !dst_is_lan && !dst_is_vpn && !f.is_management && !f.is_local_service) {
+            std::string dst_low = to_lower_ascii(f.orig_dst);
+            bool dst_lb = (dst_low == "::1" || starts_with(dst_low, "127.") || starts_with(dst_low, "::ffff:127."));
+            if (!dst_lb && (f.orig_dport == 53 || f.orig_dport == 853 ||
+                            (f.orig_dport == 443 && (is_known_doh_ip(f.orig_dst) || is_doh_domain(f.domain))))) {
+                f.is_router_dns = true;
+            }
+        }
 
         // Separated KPI accumulation
         if (!f.is_management && !f.is_local_service) {
@@ -1545,9 +1554,16 @@ void ConntrackCollector::merge_netlink_and_ebpf(
             if (sit != sni_by_tuple.end()) {
                 f.domain = std::string(sit->second);
                 f.attr_source = "ebpf_sni";
-                if (!f.is_dot_doh && f.remote_port == 443 && is_doh_domain(f.domain)) {
-                    f.is_dot_doh = true;
-                    ++snap.summary.dot_doh_flows;
+                if (f.remote_port == 443 && is_doh_domain(f.domain)) {
+                    bool flow_is_router = (f.client_ip.empty() || fast.local_ips.empty())
+                        ? false
+                        : (std::find(fast.local_ips.begin(), fast.local_ips.end(), f.client_ip) != fast.local_ips.end());
+                    if (flow_is_router) {
+                        f.is_router_dns = true;
+                    } else if (!f.is_dot_doh) {
+                        f.is_dot_doh = true;
+                        ++snap.summary.dot_doh_flows;
+                    }
                 }
             }
         }
@@ -1628,9 +1644,13 @@ void ConntrackCollector::merge_netlink_and_ebpf(
                 if (sit != sni_by_tuple.end()) {
                     f.domain = std::string(sit->second);
                     f.attr_source = "ebpf_sni";
-                    if (!f.is_dot_doh && f.remote_port == 443 && is_doh_domain(f.domain)) {
-                        f.is_dot_doh = true;
-                        ++snap.summary.dot_doh_flows;
+                    if (f.remote_port == 443 && is_doh_domain(f.domain)) {
+                        if (client_is_router) {
+                            f.is_router_dns = true;
+                        } else if (!f.is_dot_doh) {
+                            f.is_dot_doh = true;
+                            ++snap.summary.dot_doh_flows;
+                        }
                     }
                 }
             }
@@ -1953,6 +1973,7 @@ void ConntrackCollector::write_conntrack_json(JsonWriter& w, const ConntrackSnap
         w.kv_string("underlay_for", f.underlay_for);
         w.kv_bool("is_ext_dns53", f.is_ext_dns53);
         w.kv_bool("is_dot_doh", f.is_dot_doh);
+        w.kv_bool("is_router_dns", f.is_router_dns);
         w.kv_bool("is_clash_proxied", f.is_clash_proxied);
         w.kv_string("domain", f.domain);
         w.kv_string("service", f.service_name);

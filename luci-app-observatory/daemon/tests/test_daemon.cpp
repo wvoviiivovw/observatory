@@ -4041,6 +4041,75 @@ void test_data_plane_health() {
     std::printf("[PASS] test_data_plane_health\n");
 }
 
+void test_dns_router_upstream_and_self() {
+    sm::DnsLogCollector dns;
+    const int64_t now_sec = 1700001000;
+    dns.ingest_lines_for_test(
+        "Nov 15 12:10:01.100 dnsmasq[123]: 101 192.168.1.50/55100 query[A] example.org from 192.168.1.50\n"
+        "Nov 15 12:10:01.105 dnsmasq[123]: 101 192.168.1.50/55100 forwarded example.org to 1.1.1.1\n"
+        "Nov 15 12:10:01.108 dnsmasq[123]: 101 192.168.1.50/55100 forwarded example.org to 8.8.8.8\n"
+        "Nov 15 12:10:01.125 dnsmasq[123]: 101 192.168.1.50/55100 reply example.org is 93.184.216.34\n"
+        "Nov 15 12:10:02.000 dnsmasq[123]: 102 192.168.1.1/55101 query[AAAA] time.cloudflare.com from 192.168.1.1\n"
+        "Nov 15 12:10:02.005 dnsmasq[123]: 102 192.168.1.1/55101 forwarded time.cloudflare.com to 127.0.0.1#5300\n"
+        "Nov 15 12:10:02.020 dnsmasq[123]: 102 192.168.1.1/55101 reply time.cloudflare.com is 2606:4700:f1::1\n"
+        "Nov 15 12:10:03.000 dnsmasq[123]: forwarded orphan.example.net to 9.9.9.9\n"
+        "Nov 15 12:10:03.015 dnsmasq[123]: reply orphan.example.net is 198.51.100.7\n"
+        "Nov 15 12:10:04.000 dnsmasq[123]: query[A] localhost from 127.0.0.1\n"
+        "Nov 15 12:10:04.000 dnsmasq[123]: /etc/hosts localhost is 127.0.0.1\n",
+        now_sec);
+
+    std::unordered_set<std::string> local_ips = {"192.168.1.1", "127.0.0.1"};
+    auto snap = dns.poll_and_snapshot(150, 25, now_sec + 1, local_ips);
+
+    assert(snap.total_queries == 3);
+    assert(snap.noise_count == 1);
+    assert(snap.forwarded_count == 3);
+    assert(snap.self_count == 2);  // 192.168.1.1 + orphan synthetic forward
+    assert(snap.queries.size() == 4);  // includes localhost noise row for UI noise toggle
+
+    bool saw_client = false, saw_router_lan = false, saw_orphan = false, saw_noise = false;
+    for (const auto& q : snap.queries) {
+        if (q.domain == "example.org") {
+            saw_client = true;
+            assert(!q.is_self_client);
+            assert(q.was_forwarded);
+            assert(!q.is_synthetic_forward);
+            assert(q.upstreams.size() == 2);
+            assert(q.upstreams[0] == "1.1.1.1");
+            assert(q.upstreams[1] == "8.8.8.8");
+        } else if (q.domain == "time.cloudflare.com") {
+            saw_router_lan = true;
+            assert(q.is_self_client);
+            assert(q.was_forwarded);
+            assert(q.upstream == "127.0.0.1#5300");
+        } else if (q.domain == "orphan.example.net") {
+            saw_orphan = true;
+            assert(q.is_self_client);
+            assert(q.was_forwarded);
+            assert(q.is_synthetic_forward);
+            assert(q.status == "RESOLVED");
+            assert(q.upstream == "9.9.9.9");
+        } else if (q.domain == "localhost") {
+            saw_noise = true;
+            assert(q.is_local_noise);
+            assert(q.is_self_client);
+        }
+    }
+    assert(saw_client && saw_router_lan && saw_orphan && saw_noise);
+
+    sm::JsonWriter w;
+    sm::DnsLogCollector::write_dns_json(w, snap);
+    auto js = w.view();
+    assert(js.find("\"forwarded_count\":3") != std::string_view::npos);
+    assert(js.find("\"self_count\":2") != std::string_view::npos);
+    assert(js.find("\"configured_upstreams\":[") != std::string_view::npos);
+    assert(js.find("\"was_forwarded\":true") != std::string_view::npos);
+    assert(js.find("\"is_self_client\":true") != std::string_view::npos);
+    assert(js.find("\"is_local_noise\":true") != std::string_view::npos);
+    assert(js.find("\"upstreams\":[\"1.1.1.1\",\"8.8.8.8\"]") != std::string_view::npos);
+    std::printf("[PASS] test_dns_router_upstream_and_self\n");
+}
+
 }  // namespace
 
 int main() {
@@ -4066,6 +4135,7 @@ int main() {
     test_wave1_fixes();
     test_dns_timeline_buckets();
     test_data_plane_health();
+    test_dns_router_upstream_and_self();
     std::printf("ALL C++ DAEMON TESTS PASSED!\n");
     return 0;
 }

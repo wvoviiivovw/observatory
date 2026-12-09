@@ -2098,20 +2098,46 @@ return baseclass.extend({
 				renderSubTabPanel();
 		}
 
+		function clearOutboundDelayShadow(targetName) {
+			if (!targetName) return;
+			if (ctx.state.proxyOutboundDelays && ctx.state.proxyOutboundDelays[targetName] != null)
+				delete ctx.state.proxyOutboundDelays[targetName];
+			if (ctx.state.proxyOutboundErrors && ctx.state.proxyOutboundErrors[targetName] != null)
+				delete ctx.state.proxyOutboundErrors[targetName];
+			var cfg = ctx.state.trubaConfig || {};
+			var subs = Array.isArray(cfg.subscriptions) ? cfg.subscriptions : [];
+			subs.forEach(function(sub) {
+				var sid = String((sub && (sub.id || sub['.name'])) || '');
+				var nodes = Array.isArray(sub && sub.nodes) ? sub.nodes : [];
+				nodes.forEach(function(n, idx) {
+					if (!n || typeof n !== 'object') return;
+					var ref = String(n.ref || n.id || (sid ? ('subnode:' + sid + ':' + idx) : ''));
+					if (ref && (n.tag === targetName || n.name === targetName)) {
+						if (ctx.state.proxyOutboundDelays) delete ctx.state.proxyOutboundDelays[ref];
+						if (ctx.state.proxyOutboundErrors) delete ctx.state.proxyOutboundErrors[ref];
+					}
+				});
+			});
+		}
+
 		function runProxyDelayTest(targetName, opts) {
 			var options = opts || {};
 			if (!isClashMonitoringEnabled()) {
-				ui.addNotification(null, E('p', 'Мониторинг Clash API отключён'), 'info');
-				return Promise.resolve(null);
+				if (!options.quiet)
+					ui.addNotification(null, E('p', 'Мониторинг Clash API отключён'), 'info');
+				return Promise.resolve({ status: 'error', error: 'api_offline', delay: 0 });
 			}
 			if (!targetName || ctx.state.proxyDelaysTesting[targetName]) return Promise.resolve(null);
+			var timeoutMs = (options.timeout != null && Number(options.timeout) > 0) ? Number(options.timeout) : 4000;
+			var testUrl = options.url || 'https://www.gstatic.com/generate_204';
 			ctx.state.proxyDelaysTesting[targetName] = true;
 			refreshAfterDelayUpdate();
-			return api.callTestProxyDelay(targetName, 'https://www.gstatic.com/generate_204', 3000).then(function(res) {
+			return api.callTestProxyDelay(targetName, testUrl, timeoutMs).then(function(res) {
 				delete ctx.state.proxyDelaysTesting[targetName];
 				if (!ctx.root.isConnected) return res;
 				if (!ctx.state.proxyData) ctx.state.proxyData = {};
 				if (!ctx.state.proxyData.nodes_delay) ctx.state.proxyData.nodes_delay = {};
+				clearOutboundDelayShadow(targetName);
 				if (res && res.status === 'ok' && res.delay != null && Number(res.delay) > 0) {
 					ctx.state.proxyData.nodes_delay[targetName] = Number(res.delay);
 				} else {
@@ -2120,14 +2146,15 @@ return baseclass.extend({
 				refreshAfterDelayUpdate();
 				if (!options.skipFetch) fetchProxyData(true);
 				return res;
-			}).catch(function() {
+			}).catch(function(err) {
 				delete ctx.state.proxyDelaysTesting[targetName];
-				if (!ctx.root.isConnected) return null;
+				if (!ctx.root.isConnected) return { status: 'error', error: (err && err.message) || 'request_failed', delay: 0 };
 				if (!ctx.state.proxyData) ctx.state.proxyData = {};
 				if (!ctx.state.proxyData.nodes_delay) ctx.state.proxyData.nodes_delay = {};
+				clearOutboundDelayShadow(targetName);
 				ctx.state.proxyData.nodes_delay[targetName] = 0;
 				refreshAfterDelayUpdate();
-				return null;
+				return { status: 'error', error: (err && err.message) || 'request_failed', delay: 0 };
 			});
 		}
 

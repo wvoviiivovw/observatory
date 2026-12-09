@@ -2281,9 +2281,9 @@ function test_iface_dev(id, tag, dev, m) {
 		emit({ ok: true, id: id, tag: tag || dev, mode: m, delay_ms: 0, reachable: false, interface_up: false, error: exists ? 'interface_down' : 'interface_missing' });
 		return;
 	}
-	let curl_if = find_bin(['/usr/bin/curl']);
+	let curl_if = find_bin(['/usr/bin/curl', '/bin/curl', '/opt/bin/curl']);
 	if (curl_if) {
-		let t_out = trim(run_cmd(sh_quote(curl_if) + ' --interface ' + sh_quote(dev) + ' -sS --connect-timeout 3 --max-time 4 -o /dev/null -w "%{time_connect}" https://www.gstatic.com/generate_204 2>/dev/null') || '');
+		let t_out = trim(run_cmd(sh_quote(curl_if) + ' --noproxy ' + sh_quote('*') + ' --interface ' + sh_quote(dev) + ' -sS --connect-timeout 3 --max-time 4 -o /dev/null -w "%{time_connect}" https://www.gstatic.com/generate_204 2>/dev/null') || '');
 		let tm = match(t_out, /^([0-9]+)\.([0-9]+)/);
 		if (tm) {
 			let ms = int(tm[1]) * 1000 + int(substr(tm[2] + '000', 0, 3));
@@ -2489,8 +2489,36 @@ function extract_raw_json_endpoint(raw_json) {
 	return res;
 }
 
+function resolve_subnode_compiled_tag(cfg, snodes, target_idx) {
+	let reserved = { direct: true, block: true };
+	let obs = (cfg && type(cfg.outbounds) == 'array') ? cfg.outbounds : [];
+	for (let i = 0; i < length(obs); i++) {
+		if (obs[i] && obs[i].id)
+			reserved[obs[i].id] = true;
+	}
+	let used = {};
+	for (let k = 0; k < length(snodes); k++) {
+		let n = snodes[k];
+		if (type(n) != 'object')
+			continue;
+		let base = '' + (n.tag || ((n.server || '') + ':' + (n.server_port || n.port || '')));
+		if (base == '' || base == ':')
+			base = 'node_' + k;
+		let ntag = base;
+		let c = 1;
+		while (used[ntag] || reserved[ntag]) {
+			c++;
+			ntag = base + ' #' + c;
+		}
+		used[ntag] = true;
+		if (k == target_idx)
+			return ntag;
+	}
+	return null;
+}
+
 function cmd_test_outbound(id, mode) {
-	let m = (mode == 'http' || mode == 'real') ? mode : 'tcp';
+	let m = (mode == 'tcp') ? 'tcp' : ((mode == 'http') ? 'http' : 'real');
 	if (!id || id == '') {
 		emit({ ok: false, error: 'id_required' });
 		return;
@@ -2507,17 +2535,25 @@ function cmd_test_outbound(id, mode) {
 	let cfg = get_raw_config();
 	let g = cfg.global || {};
 	let ob = null;
-	let tag = id;
+	let clash_tag = id;
+	let display_tag = id;
 	let ob_type = '';
 	let server = '';
 	let port = 0;
 	let sm = match(id, /^subnode:([A-Za-z0-9_]{1,48}):([0-9]{1,4})$/);
 	if (sm) {
 		let snodes = read_json_file(sub_nodes_path(sm[1]));
+		if (type(snodes) != 'array') {
+			let pdir = resolve_persist_subs_dir(g);
+			if (pdir && pdir != '')
+				snodes = read_json_file(pdir + '/' + sm[1] + '.nodes.json');
+		}
 		let idx = int(sm[2]);
 		if (type(snodes) == 'array' && idx >= 0 && idx < length(snodes) && type(snodes[idx]) == 'object') {
 			let sn = snodes[idx];
-			tag = sn.tag || id;
+			let compiled = resolve_subnode_compiled_tag(cfg, snodes, idx);
+			clash_tag = compiled || sn.tag || id;
+			display_tag = sn.tag || clash_tag;
 			ob_type = sn.type || '';
 			server = sn.server || '';
 			port = int(sn.server_port || sn.port || 0);
@@ -2538,12 +2574,10 @@ function cmd_test_outbound(id, mode) {
 				break;
 			}
 		}
-		tag = ob ? (ob.name || ob.id) : id;
+		// compiler.uc always compiles UCI outbounds, endpoints, selectors, and urltests with tag = o.id
+		clash_tag = ob ? (ob.id || id) : id;
+		display_tag = ob ? (ob.name || ob.id || id) : id;
 		ob_type = ob ? (ob.type || '') : '';
-		if (ob && (ob_type == 'interface' || (ob.bind_interface && ob.bind_interface != ''))) {
-			test_iface_dev(id, tag, ob.bind_interface || ob.server || '', m);
-			return;
-		}
 		server = ob ? (ob.server || '') : '';
 		port = ob && ob.port ? int(ob.port) : 0;
 		if (ob && ob.raw_json != null && ob.raw_json != '' && (server == '' || port <= 0)) {
@@ -2578,53 +2612,70 @@ function cmd_test_outbound(id, mode) {
 			}
 		}
 	}
-	let curl = find_bin(['/usr/bin/curl']);
-	// Try Clash API real/http delay when requested or for selector/urltest groups
-	if ((m == 'http' || m == 'real' || ob_type == 'selector' || ob_type == 'urltest') && curl) {
-		let listen = g.clash_api_listen || '127.0.0.1:9090';
-		let secret = g.clash_api_secret || '';
-		let hdr = secret != '' ? (' -H ' + sh_quote('Authorization: Bearer ' + secret)) : '';
-		let api_url = 'http://' + listen + '/proxies/' + url_encode_simple(tag) + '/delay?timeout=4000&url=https%3A%2F%2Fwww.gstatic.com%2Fgenerate_204';
-		let resp = run_cmd(sh_quote(curl) + ' -sS --max-time 5' + hdr + ' ' + sh_quote(api_url) + ' 2>/dev/null');
-		if (resp) {
-			let j = null;
-			try { j = json(trim(resp)); } catch (e) { j = null; }
-			if (type(j) == 'object' && j.delay != null && int(j.delay) > 0) {
-				emit({ ok: true, id: id, tag: tag, mode: m, delay_ms: int(j.delay), reachable: true, source: 'clash_api' });
-				return;
-			}
+	let curl = find_bin(['/usr/bin/curl', '/bin/curl', '/opt/bin/curl']);
+	let want_clash = (m != 'tcp' || ob_type == 'selector' || ob_type == 'urltest');
+	let clash_err = '';
+	if (want_clash && curl) {
+		let delay_path = '/proxies/' + url_encode_simple(clash_tag) + '/delay?timeout=4000&url=https%3A%2F%2Fwww.gstatic.com%2Fgenerate_204';
+		let cres = clash_api_request(cfg, 'GET', delay_path, 6);
+		if (cres.ok && type(cres.data) == 'object' && cres.data.delay != null && int(cres.data.delay) > 0) {
+			emit({ ok: true, id: id, tag: clash_tag, label: display_tag, mode: m, delay_ms: int(cres.data.delay), reachable: true, source: 'clash_api' });
+			return;
+		}
+		if (cres.http_code == 404) {
+			clash_err = 'not_found_in_core';
+		} else if (cres.http_code == 504 || cres.http_code == 503 || cres.http_code == 408 || cres.http_code == 500 || (cres.ok && cres.data)) {
+			// Clash API was reachable and the tag exists, so this is a real proxy timeout/failure
+			emit({ ok: true, id: id, tag: clash_tag, label: display_tag, mode: m, delay_ms: 0, reachable: false, source: 'clash_api', error: 'timeout' });
+			return;
+		} else {
+			clash_err = 'api_offline';
+		}
+		// In explicit real/http mode or for selector/urltest groups, do not silently fake a raw TCP ping when core rejected/missed the tag
+		if (ob_type == 'selector' || ob_type == 'urltest') {
+			emit({ ok: true, id: id, tag: clash_tag, label: display_tag, mode: m, delay_ms: 0, reachable: false, source: 'clash_api', error: clash_err || 'timeout' });
+			return;
 		}
 	}
-	if (server == '') {
-		emit({ ok: true, id: id, tag: tag, mode: m, delay_ms: 0, reachable: false, error: 'no_server_or_api_offline' });
+	// Genuine interface outbounds fall back to curl --interface when Clash API is offline or in TCP mode
+	if (ob && ob_type == 'interface') {
+		test_iface_dev(id, clash_tag, ob.bind_interface || ob.server || '', m);
 		return;
 	}
-	// UDP-native protocols: use ICMP ping RTT when Clash API is offline
-	if (ob_type == 'wireguard' || ob_type == 'amneziawg' || ob_type == 'warp' || ob_type == 'hysteria2' || ob_type == 'tuic' || ob_type == 'masque') {
+	if (want_clash && clash_err != '' && server == '') {
+		emit({ ok: true, id: id, tag: clash_tag, label: display_tag, mode: m, delay_ms: 0, reachable: false, error: clash_err });
+		return;
+	}
+	if (server == '') {
+		emit({ ok: true, id: id, tag: clash_tag, label: display_tag, mode: m, delay_ms: 0, reachable: false, error: 'no_server_or_api_offline' });
+		return;
+	}
+	// UDP-native protocols: use ICMP ping RTT in TCP/direct mode or when Clash API is offline
+	if (ob_type == 'wireguard' || ob_type == 'amneziawg' || ob_type == 'warp' || ob_type == 'hysteria' || ob_type == 'hysteria2' || ob_type == 'tuic' || ob_type == 'masque') {
 		let pout = run_cmd('ping -c 1 -W 2 ' + sh_quote(server) + ' 2>/dev/null') || '';
 		let pm = match(pout, /time=([0-9]+(?:\.[0-9]+)?)/);
 		if (pm) {
 			let ms = int(pm[1]);
 			if (ms < 1) ms = 1;
-			emit({ ok: true, id: id, tag: tag, mode: m, delay_ms: ms, reachable: true, source: 'icmp_fallback' });
+			emit({ ok: true, id: id, tag: clash_tag, label: display_tag, mode: m, delay_ms: ms, reachable: true, source: 'icmp_fallback' });
 			return;
 		}
 	}
 	if (curl && port > 0) {
 		let host_url = (index(server, ':') >= 0 && substr(server, 0, 1) != '[') ? ('[' + server + ']') : server;
-		let t_out = trim(run_cmd(sh_quote(curl) + ' -sS --connect-timeout 3 --max-time 4 -o /dev/null -w "%{time_connect}" ' + sh_quote('http://' + host_url + ':' + port + '/') + ' 2>/dev/null') || '');
+		let t_out = trim(run_cmd(sh_quote(curl) + ' --noproxy ' + sh_quote('*') + ' -sS --connect-timeout 3 --max-time 4 -o /dev/null -w "%{time_connect}" ' + sh_quote('http://' + host_url + ':' + port + '/') + ' 2>/dev/null') || '');
 		let tm = match(t_out, /^([0-9]+)\.([0-9]+)/);
 		if (tm) {
 			let sec = int(tm[1]);
 			let frac = substr(tm[2] + '000', 0, 3);
 			let ms = sec * 1000 + int(frac);
 			if (ms > 0) {
-				emit({ ok: true, id: id, tag: tag, mode: m, delay_ms: ms, reachable: true, source: 'tcp_connect' });
+				emit({ ok: true, id: id, tag: clash_tag, label: display_tag, mode: m, delay_ms: ms, reachable: true, source: 'tcp_connect' });
 				return;
 			}
 		}
 	}
-	emit({ ok: true, id: id, tag: tag, mode: m, delay_ms: 0, reachable: false, error: 'timeout' });
+	emit({ ok: true, id: id, tag: clash_tag, label: display_tag, mode: m, delay_ms: 0, reachable: false, error: clash_err != '' ? clash_err : 'timeout' });
 }
 
 function rt_domain_matches(target, list) {
@@ -3501,12 +3552,37 @@ function cmd_stop_proxy() {
 
 let clash_req_seq = 0;
 
+function normalize_clash_listen_base(raw_listen) {
+	let listen = trim('' + (raw_listen || '127.0.0.1:9090'));
+	if (listen == '')
+		return '';
+	let scheme = 'http://';
+	let sm = match(listen, /^(https?:\/\/)(.*)$/i);
+	if (sm) {
+		scheme = lc(sm[1]);
+		listen = sm[2];
+	}
+	// Strip trailing path/slash if provided
+	let sl = index(listen, '/');
+	if (sl >= 0)
+		listen = substr(listen, 0, sl);
+	if (substr(listen, 0, 1) == ':')
+		listen = '127.0.0.1' + listen;
+	else if (substr(listen, 0, 8) == '0.0.0.0:')
+		listen = '127.0.0.1:' + substr(listen, 8);
+	else if (substr(listen, 0, 5) == '[::]:')
+		listen = '127.0.0.1:' + substr(listen, 5);
+	else if (substr(listen, 0, 3) == ':::' || substr(listen, 0, 2) == '*:')
+		listen = '127.0.0.1:' + substr(listen, substr(listen, 0, 3) == ':::' ? 3 : 2);
+	return scheme + listen;
+}
+
 function clash_api_request(cfg, method, path, timeout_s) {
 	let g = (cfg && cfg.global) ? cfg.global : {};
-	let listen = trim('' + (g.clash_api_listen || '127.0.0.1:9090'));
-	if (listen == '')
+	let base = normalize_clash_listen_base(g.clash_api_listen || '127.0.0.1:9090');
+	if (base == '')
 		return { ok: false, http_code: 0, data: null, error: 'clash_api_disabled' };
-	let curl = find_bin(['/usr/bin/curl', '/bin/curl']);
+	let curl = find_bin(['/usr/bin/curl', '/bin/curl', '/opt/bin/curl']);
 	if (!curl)
 		return { ok: false, http_code: 0, data: null, error: 'curl_missing' };
 	let secret = '' + (g.clash_api_secret || '');
@@ -3516,7 +3592,7 @@ function clash_api_request(cfg, method, path, timeout_s) {
 	let p = '' + (path || '/');
 	if (substr(p, 0, 1) != '/')
 		p = '/' + p;
-	let url = 'http://' + listen + p;
+	let url = base + p;
 	let cfg_path = null;
 	let extra = '';
 	if (secret != '') {
@@ -3542,8 +3618,9 @@ function clash_api_request(cfg, method, path, timeout_s) {
 		}
 		extra = ' -K ' + sh_quote(cfg_path);
 	}
+	let ipv4_flag = (index(base, '://127.0.0.1') >= 0) ? ' -4' : '';
 	let m = (method && method != '') ? method : 'GET';
-	let cmd = sh_quote(curl) + ' -sS --noproxy ' + sh_quote('*') +
+	let cmd = sh_quote(curl) + ipv4_flag + ' -sS --noproxy ' + sh_quote('*') +
 		' --connect-timeout 2 --max-time ' + t +
 		' -X ' + sh_quote(m) + extra +
 		' -w ' + sh_quote('\n__TRUBA_CLASH_HTTP__:%{http_code}') + ' ' + sh_quote(url) + ' 2>/dev/null';

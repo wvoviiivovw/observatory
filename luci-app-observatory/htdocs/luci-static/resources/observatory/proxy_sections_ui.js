@@ -170,7 +170,14 @@ function mountModal(title, bodyEl, footerEl, wide) {
 	return { backdrop: backdrop, modal: modal, close: close };
 }
 
-var activeDropdownClose = null;
+function getActiveDropdownClose() {
+	return (typeof window !== 'undefined' && typeof window._xuiActiveDropdownClose === 'function')
+		? window._xuiActiveDropdownClose : null;
+}
+
+function setActiveDropdownClose(fn) {
+	if (typeof window !== 'undefined') window._xuiActiveDropdownClose = fn || null;
+}
 
 function buildDropdown(triggerContent, items, opts) {
 	opts = opts || {};
@@ -216,7 +223,7 @@ function buildDropdown(triggerContent, items, opts) {
 		if (portal && portal.parentNode) portal.parentNode.removeChild(portal);
 		portal = null;
 		trigger.setAttribute('aria-expanded', 'false');
-		if (activeDropdownClose === close) activeDropdownClose = null;
+		if (getActiveDropdownClose() === close) setActiveDropdownClose(null);
 	}
 
 	function buildPortalMenu() {
@@ -269,14 +276,15 @@ function buildDropdown(triggerContent, items, opts) {
 			close();
 			return;
 		}
-		if (typeof activeDropdownClose === 'function') activeDropdownClose();
+		var prevClose = getActiveDropdownClose();
+		if (typeof prevClose === 'function') prevClose();
 		portal = buildPortalMenu();
 		portal.style.visibility = 'hidden';
 		document.body.appendChild(portal);
 		positionPortal(portal);
 		portal.style.visibility = '';
 		isOpen = true;
-		activeDropdownClose = close;
+		setActiveDropdownClose(close);
 		trigger.setAttribute('aria-expanded', 'true');
 
 		docMouseDownHandler = function(e) {
@@ -295,7 +303,11 @@ function buildDropdown(triggerContent, items, opts) {
 				close();
 			}
 		};
-		scrollResizeHandler = function() {
+		scrollResizeHandler = function(ev) {
+			if (ev && ev.type === 'scroll' && ev.target && portal &&
+				(ev.target === portal || (portal.contains && portal.contains(ev.target)))) {
+				return;
+			}
 			close();
 		};
 		setTimeout(function() {

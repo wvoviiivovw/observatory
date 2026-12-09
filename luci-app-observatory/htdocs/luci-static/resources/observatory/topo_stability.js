@@ -59,14 +59,12 @@ return baseclass.extend({
 			];
 			if (mode === 'sankey') {
 				base.push(s.sankeyGrouping || '4col', s.sankeyMetric || 'speed', s.sankeyShowIdle ? '1' : '0');
-			} else {
-				base.push(s.graphGrouping || 'domain');
 			}
 			return base.join('|');
 		}
 
 		function resetTopoStability(mode) {
-			if (!mode || mode === 'graph') {
+			if (!mode || mode === 'map') {
 				initFlowStabState(flowStab);
 			}
 			if (!mode || mode === 'sankey') {
@@ -195,14 +193,7 @@ return baseclass.extend({
 		}
 
 		function getTopoPauseReason() {
-			var graphCtrl = env.graphCtrl || (ctx && ctx.graphCtrl) || {};
 			var mode = ctx.state.topoMode;
-			if (mode === 'graph') {
-				if (ctx.state.topoManualPaused) return 'manual';
-				if (graphCtrl.dragging) return 'drag';
-				if (graphCtrl.pointerInside || ctx.state.topoHoverPaused) return 'hover';
-				return null;
-			}
 			if (mode === 'sankey') {
 				if (ctx.state.topoManualPaused) return 'manual';
 				var cnv = ctx.contentEl ? ctx.contentEl.querySelector('canvas') : null;
@@ -223,7 +214,7 @@ return baseclass.extend({
 			var btn = typeof document !== 'undefined' ? document.getElementById('sm-topo-pause-btn') : null;
 			var reason = getTopoPauseReason();
 			if (badge) {
-				if (ctx.state.topoMode !== 'graph' && ctx.state.topoMode !== 'sankey') {
+				if (ctx.state.topoMode !== 'sankey') {
 					badge.style.display = 'none';
 				} else if (!reason) {
 					badge.className = 'sm-badge sm-mono obs-pause-pill is-live';
@@ -257,10 +248,6 @@ return baseclass.extend({
 			ctx.state.topoNeedsRefreshOnResume = false;
 			if (ctx.refreshCurrentTabDataOnly) {
 				ctx.refreshCurrentTabDataOnly({ force: true });
-			} else if (ctx.state.topoMode === 'graph') {
-				if (env.rebuildGraphData) env.rebuildGraphData();
-				if (env.scheduleGraphRedraw) env.scheduleGraphRedraw();
-				if (env.updateInspectorInPlace) env.updateInspectorInPlace();
 			} else if (ctx.state.topoMode === 'sankey') {
 				var cnv = ctx.contentEl ? ctx.contentEl.querySelector('canvas') : null;
 				if (cnv && env.drawSankey) env.drawSankey(cnv);

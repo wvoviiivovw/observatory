@@ -12,6 +12,14 @@ return baseclass.extend({
 			if (document.getElementById('obs-dns-stream-grid-style')) return;
 			var css = [
 				'.sm-wrap { --obs-dns-stream-columns: 68px 86px 52px minmax(180px, 1fr) minmax(130px, 190px) 152px minmax(110px, 160px) 58px; --obs-dns-stream-min: 920px; }',
+				'.sm-wrap .obs-dns-live-panel.show-upstream { --obs-dns-stream-columns: 68px 86px 52px minmax(165px, 1fr) minmax(120px, 170px) minmax(115px, 165px) 148px minmax(100px, 145px) 58px; --obs-dns-stream-min: 1040px; }',
+				'.sm-wrap .obs-dns-cell-upstream { display:flex;align-items:center;gap:4px;overflow:hidden;font-family:var(--obs-mono);font-size:var(--obs-text-xs); }',
+				'.sm-wrap .obs-dns-cell-upstream .obs-pill { max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }',
+				'.sm-wrap .obs-dns-upstream-strip { padding:10px 14px;border-bottom:1px solid var(--obs-line);background:var(--obs-bg2);display:flex;flex-direction:column;gap:8px; }',
+				'.sm-wrap .obs-dns-upstream-row { display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:var(--obs-text-xs); }',
+				'.sm-wrap .obs-dns-upstream-lbl { font-weight:700;color:var(--obs-text2);white-space:nowrap; }',
+				'.sm-wrap .obs-dns-rflows { display:flex;flex-wrap:wrap;gap:6px; }',
+				'.sm-wrap .obs-dns-rflow-card { display:inline-flex;align-items:center;gap:6px;padding:3px 8px;border:1px solid var(--obs-line2);border-radius:var(--obs-r-sm);background:var(--obs-bg1);font-family:var(--obs-mono);font-size:var(--obs-text-2xs); }',
 				'.sm-wrap .obs-dns-summary-grid { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--obs-gap);align-items:stretch;margin-bottom:14px; }',
 				'.sm-wrap .obs-dns-summary-grid > .obs-panel { display:flex;flex-direction:column;min-width:0;overflow:hidden; }',
 				'.sm-wrap .obs-dns-summary-grid .obs-panel-body { min-height:0;max-height:292px;overflow-y:auto; }',
@@ -55,7 +63,7 @@ return baseclass.extend({
 				'.obs-dns-proxy-status { padding:12px 6px;text-align:center;color:var(--obs-text3); }',
 				'.obs-dns-proxy-status.err { color:var(--obs-red); }',
 				'.obs-dns-proxy-foot { margin-top:8px;padding:8px 4px 0;border-top:1px solid var(--obs-line);color:var(--obs-text3);font-size:var(--obs-text-xs); }',
-				'@media (max-width:900px) { .sm-wrap { --obs-dns-stream-columns:60px 80px 44px minmax(150px,1fr) minmax(105px,145px) 136px minmax(90px,120px) 52px;--obs-dns-stream-min:780px; } .sm-wrap .obs-dns-summary-grid { grid-template-columns:1fr; } .sm-wrap .obs-dns-stream-grid, .sm-wrap .obs-stream .obs-dns-row.obs-dns-stream-grid { column-gap:6px; } }',
+				'@media (max-width:900px) { .sm-wrap { --obs-dns-stream-columns:60px 80px 44px minmax(150px,1fr) minmax(105px,145px) 136px minmax(90px,120px) 52px;--obs-dns-stream-min:780px; } .sm-wrap .obs-dns-live-panel.show-upstream { --obs-dns-stream-columns:60px 80px 44px minmax(140px,1fr) minmax(95px,130px) minmax(95px,130px) 132px minmax(85px,115px) 52px;--obs-dns-stream-min:890px; } .sm-wrap .obs-dns-summary-grid { grid-template-columns:1fr; } .sm-wrap .obs-dns-stream-grid, .sm-wrap .obs-stream .obs-dns-row.obs-dns-stream-grid { column-gap:6px; } }',
 				'@media (max-width:640px) { .obs-dns-proxy-popover { max-height:calc(100vh - 16px); } }'
 			].join('\n');
 			document.head.appendChild(E('style', { 'id': 'obs-dns-stream-grid-style' }, css));
@@ -411,15 +419,48 @@ return baseclass.extend({
 			return 'noerror';
 		}
 
+		function isDnsQueryForwarded(q) {
+			if (!q) return false;
+			if (q.was_forwarded) return true;
+			if (Array.isArray(q.upstreams) && q.upstreams.length > 0) return true;
+			var u = String(q.upstream || '').trim();
+			return !!(u && u !== 'Local Cache' && u !== 'Local Policy' && u !== 'Local Config');
+		}
+
+		function formatDnsUpstreamShort(q, proxyInfo) {
+			if (!q) return { text: '—', title: 'Нет пересылки', forwarded: false };
+			var upList = Array.isArray(q.upstreams) ? q.upstreams.filter(Boolean) : [];
+			var raw = String(q.upstream || '').trim();
+			var lbl = String(q.upstream_label || '').trim();
+			var forwarded = isDnsQueryForwarded(q);
+			if (!forwarded) {
+				var loc = lbl || raw || (q.status === 'CACHED' ? 'Кэш' : (q.status === 'LOCAL' ? 'Локально' : '—'));
+				return { text: loc === 'Local Cache' ? 'Кэш' : loc, title: loc, forwarded: false };
+			}
+			var disp = lbl || raw || upList[0] || 'Upstream';
+			if (!lbl && raw && proxyInfo && proxyInfo.detected && proxyInfo.dns_upstream && raw.indexOf(proxyInfo.dns_upstream) >= 0) {
+				disp = (proxyInfo.engine || proxyInfo.name || 'proxy') + ' (' + raw + ')';
+			}
+			var title = upList.length > 1 ? ('Переслано на: ' + upList.join(', ')) : ('Переслано на: ' + disp);
+			return {
+				text: '→ ' + disp + (upList.length > 1 ? (' (+' + (upList.length - 1) + ')') : ''),
+				title: title,
+				forwarded: true
+			};
+		}
+
 		function getDnsFilteredQueries(snap) {
 			var allQueries = (snap && snap.dns_queries) || [];
 			var localQ = String(ctx.state.dnsSearch || '').trim().toLowerCase();
+			var showRouterUp = !!ctx.state.dnsShowRouterUpstream;
 			return allQueries.filter(function(q) {
 				if (!ctx.state.dnsShowNoise && q.is_local_noise) return false;
+				if (!showRouterUp && q.is_synthetic_forward) return false;
 				if (ctx.state.dnsSelfFilter && !q.is_self_client) return false;
+				if (ctx.state.dnsUpstreamOnlyFilter && !isDnsQueryForwarded(q)) return false;
 				if (!ctx.matchesFilters(q)) return false;
 				if (localQ) {
-					var hay = [q.domain, q.client_name, q.client_ip, q.qtype, q.status, q.upstream, q.proxy_outbound, (q.answers || []).join(' ')].join(' ').toLowerCase();
+					var hay = [q.domain, q.client_name, q.client_ip, q.qtype, q.status, q.upstream, q.upstream_label, (q.upstreams || []).join(' '), q.proxy_outbound, (q.answers || []).join(' ')].join(' ').toLowerCase();
 					if (hay.indexOf(localQ) < 0) return false;
 				}
 				if (ctx.state.dnsTypeFilter !== 'ALL' && q.qtype !== ctx.state.dnsTypeFilter) return false;
@@ -918,7 +959,39 @@ return baseclass.extend({
 			});
 
 			var activeExtras = [];
-			if (ctx.state.dnsSelfFilter) {
+			var fwdMatchCount = 0;
+			var selfMatchCount = 0;
+			allQueries.forEach(function(q) {
+				if (!q || (!ctx.state.dnsShowNoise && q.is_local_noise)) return;
+				if (isDnsQueryForwarded(q)) fwdMatchCount++;
+				if (q.is_self_client) selfMatchCount++;
+			});
+			if (ctx.state.dnsShowRouterUpstream) {
+				activeExtras.push(E('button', {
+					'type': 'button',
+					'class': 'obs-chip',
+					'style': compactChipPad,
+					'aria-pressed': ctx.state.dnsUpstreamOnlyFilter ? 'true' : 'false',
+					'title': 'Показать только запросы, отправленные роутером на внешний/upstream DNS-сервер',
+					'click': function() {
+						ctx.state.dnsUpstreamOnlyFilter = !ctx.state.dnsUpstreamOnlyFilter;
+						ctx.state.dnsDisplayLimit = 200;
+						refreshDnsTableOnly();
+					}
+				}, 'К Upstream' + (fwdMatchCount > 0 ? (' ' + fwdMatchCount) : '')));
+				activeExtras.push(E('button', {
+					'type': 'button',
+					'class': 'obs-chip',
+					'style': compactChipPad,
+					'aria-pressed': ctx.state.dnsSelfFilter ? 'true' : 'false',
+					'title': 'Показать только запросы, инициированные самим роутером (OpenWRT self)',
+					'click': function() {
+						ctx.state.dnsSelfFilter = !ctx.state.dnsSelfFilter;
+						ctx.state.dnsDisplayLimit = 200;
+						refreshDnsTableOnly();
+					}
+				}, 'От роутера' + (selfMatchCount > 0 ? (' ' + selfMatchCount) : '')));
+			} else if (ctx.state.dnsSelfFilter) {
 				activeExtras.push(E('button', {
 					'type': 'button',
 					'class': 'obs-chip',
@@ -927,7 +1000,7 @@ return baseclass.extend({
 					'click': function() { ctx.state.dnsSelfFilter = false; refreshDnsTableOnly(); }
 				}, ['Клиент: OpenWRT (self) ', icons.svg('close', { class: 'obs-inline-icon' })]));
 			}
-			if (ctx.state.dnsStatusFilter !== 'ALL' || ctx.state.dnsTypeFilter !== 'ALL' || ctx.state.dnsSelfFilter || ctx.state.dnsFilter !== 'all' || ctx.state.dnsSearch) {
+			if (ctx.state.dnsStatusFilter !== 'ALL' || ctx.state.dnsTypeFilter !== 'ALL' || ctx.state.dnsSelfFilter || ctx.state.dnsUpstreamOnlyFilter || ctx.state.dnsFilter !== 'all' || ctx.state.dnsSearch) {
 				activeExtras.push(E('button', {
 					'type': 'button',
 					'class': 'obs-chip danger',
@@ -938,6 +1011,7 @@ return baseclass.extend({
 						ctx.state.dnsTypeFilter = 'ALL';
 						ctx.state.dnsFilter = 'all';
 						ctx.state.dnsSelfFilter = false;
+						ctx.state.dnsUpstreamOnlyFilter = false;
 						ctx.state.dnsSearch = '';
 						var sIn = document.getElementById('sm-dns-search');
 						if (sIn) sIn.value = '';
@@ -976,6 +1050,8 @@ return baseclass.extend({
 		function getDnsFilterSig() {
 			return [
 				ctx.state.dnsShowNoise ? '1' : '0',
+				ctx.state.dnsShowRouterUpstream ? '1' : '0',
+				ctx.state.dnsUpstreamOnlyFilter ? '1' : '0',
 				ctx.state.dnsSelfFilter ? '1' : '0',
 				ctx.state.dnsSearch || '',
 				ctx.state.dnsTypeFilter || 'ALL',
@@ -1021,7 +1097,7 @@ return baseclass.extend({
 								return pill;
 							}))
 						) : null,
-						E('div', { 'class': 'obs-mono', 'style': 'font-size:var(--obs-text-xs);' }, 'Upstream: ' + upText + (q.proxy_outbound ? (' · Proxy outbound: ' + q.proxy_outbound) : '')),
+						E('div', { 'class': 'obs-mono', 'style': 'font-size:var(--obs-text-xs);' }, 'Upstream: ' + upText + ((Array.isArray(q.upstreams) && q.upstreams.length > 1) ? (' (все: ' + q.upstreams.join(', ') + ')') : '') + (q.proxy_outbound ? (' · Proxy outbound: ' + q.proxy_outbound) : '')),
 						q.domain ? E('div', { 'style': 'display:flex;gap:5px;flex-wrap:wrap;margin-top:6px;' }, utils.notNull([
 							E('button', {
 								'type': 'button',
@@ -1158,6 +1234,15 @@ return baseclass.extend({
 				'click': function(ev) { ev.stopPropagation(); runTrubaQuickAdd(q.domain, 'direct'); }
 			}, '+ Direct') : E('span', { 'aria-hidden': 'true' });
 
+			var showUpCol = !!ctx.state.dnsShowRouterUpstream;
+			var upCell = null;
+			if (showUpCol) {
+				var upShort = formatDnsUpstreamShort(q, proxyInfo);
+				upCell = E('span', { 'class': 'obs-dns-cell obs-dns-cell-upstream', 'title': upShort.title }, [
+					E('span', { 'class': 'obs-pill ' + (upShort.forwarded ? 'info' : 'dim') }, utils.middleTruncate(upShort.text, 22))
+				]);
+			}
+
 			var rowCls = 'row obs-dns-row obs-dns-stream-grid' + (isNew ? ' is-new' : '') + (q.status === 'BLOCKED' ? ' blocked' : '');
 			var rowEl = E('div', {
 				'class': rowCls,
@@ -1174,19 +1259,20 @@ return baseclass.extend({
 						toggleDnsRow(true);
 					}
 				}
-			}, [
+			}, utils.notNull([
 				timeEl,
 				E('span', { 'class': 'obs-dns-cell obs-dns-cell-status' }, E('span', { 'class': 'obs-rcode ' + rcCls }, q.status || 'FORWARDED')),
 				E('span', { 'class': 'obs-dns-cell obs-dns-cell-type' }, q.qtype || 'A'),
 				domainCell,
 				answerCell,
+				upCell,
 				E('span', { 'class': 'obs-dns-cell obs-dns-cell-actions' }, [
 					E('span', { 'class': 'obs-dns-action-slot' }, proxyBtn),
 					E('span', { 'class': 'obs-dns-action-slot' }, directBtn)
 				]),
 				E('span', { 'class': 'obs-dns-cell obs-dns-cell-client' }, clientNode),
 				E('span', { 'class': 'obs-dns-cell obs-dns-cell-latency', 'title': durInfo.title }, durInfo.text)
-			]);
+			]));
 
 			var detailEl = isExp ? buildDnsDetailEl(q, snap, activeIps, dstats, proxyInfo, rep) : null;
 			return {
@@ -1371,21 +1457,82 @@ return baseclass.extend({
 			updateDnsPagerEl(pager, shown.length, totalFiltered, allQueries.length, cap);
 		}
 
+		function buildRouterUpstreamStrip(snap) {
+			if (!ctx.state.dnsShowRouterUpstream) return null;
+			var dstats = (snap && snap.dns_stats) || {};
+			var cfgUps = Array.isArray(dstats.configured_upstreams) ? dstats.configured_upstreams : [];
+			var observedUps = Array.isArray(dstats.upstreams) ? dstats.upstreams : [];
+			var routerDnsConns = ((snap && snap.connections) || []).filter(function(c) { return c && c.is_router_dns; });
+
+			var cfgRow = E('div', { 'class': 'obs-dns-upstream-row' }, [
+				E('span', { 'class': 'obs-dns-upstream-lbl' }, 'Настроенные DNS-серверы: ')
+			].concat(cfgUps.length ? cfgUps.map(function(srv) {
+				return E('span', { 'class': 'obs-pill dim obs-mono', 'title': 'Настроенный upstream DNS-сервер маршрутизатора' }, srv);
+			}) : [E('span', { 'style': 'color:var(--obs-text3);' }, dstats.active_upstream || 'системный резолвер / DHCP WAN')]));
+
+			var obsRow = E('div', { 'class': 'obs-dns-upstream-row' }, [
+				E('span', { 'class': 'obs-dns-upstream-lbl' }, 'Пересылки dnsmasq → сервер: ')
+			].concat(observedUps.length ? observedUps.slice(0, 8).map(function(u) {
+				var srv = (u && u.server) ? String(u.server) : '';
+				var lbl = (u && u.label) ? String(u.label) : srv;
+				var cnt = (u && u.count != null) ? Number(u.count) : 0;
+				var active = ctx.state.dnsSearch && ctx.state.dnsSearch.toLowerCase() === srv.toLowerCase();
+				return E('button', {
+					'type': 'button',
+					'class': 'obs-chip obs-mono',
+					'style': 'padding:2px 8px;font-size:var(--obs-text-2xs);',
+					'aria-pressed': active ? 'true' : 'false',
+					'title': 'Фильтровать поток по upstream-серверу ' + lbl,
+					'click': function() {
+						ctx.state.dnsSearch = active ? '' : srv;
+						var sIn = document.getElementById('sm-dns-search');
+						if (sIn) sIn.value = ctx.state.dnsSearch;
+						ctx.state.dnsDisplayLimit = 200;
+						refreshDnsTableOnly();
+					}
+				}, lbl + ' · ' + cnt);
+			}) : [E('span', { 'style': 'color:var(--obs-text3);' }, 'пока нет пересылок (ответы идут из кэша или лог пуст)')]));
+
+			var rFlowsRow = E('div', { 'class': 'obs-dns-upstream-row' }, [
+				E('span', { 'class': 'obs-dns-upstream-lbl' }, 'Соединения роутера → DNS (conntrack): '),
+				routerDnsConns.length ? E('div', { 'class': 'obs-dns-rflows' }, routerDnsConns.slice(0, 10).map(function(c) {
+					var pr = String(c.proto || 'udp').toUpperCase();
+					var port = Number(c.remote_port || c.dport || 0);
+					var tag = port === 853 ? (pr === 'UDP' ? 'DoQ/853' : 'DoT/853') : (port === 443 ? (pr === 'UDP' ? 'DoH3/443' : 'DoH/443') : (pr + '/' + port));
+					var tgt = (c.domain ? (c.domain + ' (' + c.remote_ip + ')') : c.remote_ip);
+					var dev = c.egress_dev ? (' · ' + c.egress_dev) : '';
+					var bytes = (Number(c.rx_bytes) || 0) + (Number(c.tx_bytes) || 0);
+					return E('span', {
+						'class': 'obs-dns-rflow-card',
+						'title': 'Исходящее соединение роутера к внешнему DNS-серверу (' + tag + ')'
+					}, [
+						E('span', { 'class': 'obs-pill info', 'style': 'padding:0 5px;font-size:var(--obs-text-2xs);' }, tag),
+						E('span', {}, utils.middleTruncate(tgt, 34) + dev),
+						bytes > 0 ? E('span', { 'style': 'color:var(--obs-text3);' }, utils.fmtBytes(bytes)) : null
+					]);
+				})) : E('span', { 'style': 'color:var(--obs-text3);' }, 'нет активных L4-сессий к внешним DNS-серверам в данный момент')
+			]);
+
+			return E('div', { 'class': 'obs-dns-upstream-strip' }, [cfgRow, obsRow, rFlowsRow]);
+		}
+
 		function buildDnsStreamContent() {
 			ensureDnsStreamStyles();
+			var showUpCol = !!ctx.state.dnsShowRouterUpstream;
 			var streamHeader = E('div', {
 				'class': 'obs-dns-stream-grid obs-dns-stream-head',
 				'role': 'row'
-			}, [
+			}, utils.notNull([
 				E('span', { 'role': 'columnheader' }, 'Время'),
 				E('span', { 'role': 'columnheader', 'class': 'obs-dns-head-center' }, 'Статус'),
 				E('span', { 'role': 'columnheader', 'class': 'obs-dns-head-center' }, 'Тип'),
 				E('span', { 'role': 'columnheader' }, 'Домен'),
 				E('span', { 'role': 'columnheader' }, 'Ответ / IP'),
+				showUpCol ? E('span', { 'role': 'columnheader' }, 'Upstream (Роутер → DNS)') : null,
 				E('span', { 'role': 'columnheader', 'class': 'obs-dns-head-center' }, 'Действия'),
 				E('span', { 'role': 'columnheader' }, 'Клиент'),
 				E('span', { 'role': 'columnheader', 'class': 'obs-dns-head-right' }, 'Задержка')
-			]);
+			]));
 			var streamEl = E('div', {
 				'class': 'obs-stream obs-dns-list',
 				'id': 'sm-dns-stream',
@@ -2094,6 +2241,21 @@ return baseclass.extend({
 						cWrap.innerHTML = '';
 						cWrap.appendChild(buildDnsChipBar(snap));
 					}
+					var upHost = document.getElementById('sm-dns-upstream-host');
+					if (upHost) {
+						var upStrip = buildRouterUpstreamStrip(snap);
+						upHost.innerHTML = '';
+						if (upStrip) upHost.appendChild(upStrip);
+					}
+					var upBtn = document.getElementById('sm-dns-router-upstream-btn');
+					if (upBtn) {
+						upBtn.setAttribute('aria-pressed', ctx.state.dnsShowRouterUpstream ? 'true' : 'false');
+						upBtn.textContent = ctx.state.dnsShowRouterUpstream ? 'Роутер → DNS: ВКЛ' : 'Роутер → DNS: ВЫКЛ';
+					}
+					var livePanel = document.getElementById('sm-dns-live-panel');
+					if (livePanel) {
+						livePanel.classList.toggle('show-upstream', !!ctx.state.dnsShowRouterUpstream);
+					}
 					var streamEl = document.getElementById('sm-dns-stream');
 					var pagerEl = document.getElementById('sm-dns-pager');
 					if (streamEl && streamEl.isConnected && pagerEl && pagerEl.isConnected) {
@@ -2217,10 +2379,48 @@ return baseclass.extend({
 				}
 			});
 
+			var routerUpstreamToggleBtn = E('button', {
+				'id': 'sm-dns-router-upstream-btn',
+				'type': 'button',
+				'class': 'obs-chip',
+				'aria-pressed': ctx.state.dnsShowRouterUpstream ? 'true' : 'false',
+				'title': 'Показывать запросы роутера к настроенному upstream DNS-серверу (столбец Upstream, статистика пересылок и L4-соединения роутера к DNS)',
+				'click': function() {
+					var nextVal = !ctx.state.dnsShowRouterUpstream;
+					if (typeof ctx.setDnsShowRouterUpstream === 'function') {
+						ctx.setDnsShowRouterUpstream(nextVal);
+					} else {
+						ctx.state.dnsShowRouterUpstream = nextVal;
+						if (!nextVal) ctx.state.dnsUpstreamOnlyFilter = false;
+					}
+					routerUpstreamToggleBtn.setAttribute('aria-pressed', ctx.state.dnsShowRouterUpstream ? 'true' : 'false');
+					routerUpstreamToggleBtn.textContent = ctx.state.dnsShowRouterUpstream ? 'Роутер → DNS: ВКЛ' : 'Роутер → DNS: ВЫКЛ';
+					streamPanel.classList.toggle('show-upstream', !!ctx.state.dnsShowRouterUpstream);
+					var upHost = document.getElementById('sm-dns-upstream-host');
+					if (upHost) {
+						var upStrip = buildRouterUpstreamStrip(ctx.state.snapshot || {});
+						upHost.innerHTML = '';
+						if (upStrip) upHost.appendChild(upStrip);
+					}
+					var cWrap2 = document.getElementById('sm-dns-chips');
+					if (cWrap2) {
+						cWrap2.innerHTML = '';
+						cWrap2.appendChild(buildDnsChipBar(ctx.state.snapshot || {}));
+					}
+					var sHost = document.getElementById('sm-dns-stream-host');
+					if (sHost) {
+						sHost.innerHTML = '';
+						sHost.appendChild(buildDnsStreamContent());
+					}
+				}
+			}, ctx.state.dnsShowRouterUpstream ? 'Роутер → DNS: ВКЛ' : 'Роутер → DNS: ВЫКЛ');
+
 			var chipsWrap = E('div', { 'id': 'sm-dns-chips', 'style': 'flex:0 0 auto;' }, [buildDnsChipBar(snap)]);
+			var upStripInit = buildRouterUpstreamStrip(snap);
+			var upstreamHost = E('div', { 'id': 'sm-dns-upstream-host', 'style': 'flex:0 0 auto;' }, upStripInit ? [upStripInit] : []);
 			var streamHost = E('div', { 'id': 'sm-dns-stream-host', 'style': 'display:flex;flex-direction:column;flex:1 1 auto;min-height:0;' }, [buildDnsStreamContent()]);
 
-			var streamPanel = E('div', { 'class': 'obs-panel obs-dns-live-panel', 'style': 'display:flex;flex-direction:column;width:100%;min-width:0;overflow:hidden;' }, [
+			var streamPanel = E('div', { 'id': 'sm-dns-live-panel', 'class': 'obs-panel obs-dns-live-panel' + (ctx.state.dnsShowRouterUpstream ? ' show-upstream' : ''), 'style': 'display:flex;flex-direction:column;width:100%;min-width:0;overflow:hidden;' }, [
 				E('div', { 'class': 'obs-panel-head', 'style': 'flex:0 0 auto;' }, [
 					E('div', { 'style': 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' }, [
 						E('span', { 'class': 'obs-label' }, 'Живой поток запросов · dnsmasq'),
@@ -2228,12 +2428,14 @@ return baseclass.extend({
 					]),
 					E('div', { 'class': 'right' }, [
 						searchInput,
+						routerUpstreamToggleBtn,
 						manualPauseBtn,
 						dnsLogToggleBtn,
 						clearBtn
 					])
 				]),
 				chipsWrap,
+				upstreamHost,
 				streamHost
 			]);
 

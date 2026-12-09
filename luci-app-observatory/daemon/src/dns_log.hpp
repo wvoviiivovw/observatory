@@ -10,6 +10,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace sm {
@@ -32,6 +33,11 @@ struct DnsQueryEntry {
     std::vector<std::string> answers;
     std::vector<std::string> cname_chain;
     std::string upstream;
+    std::vector<std::string> upstreams;
+    bool is_self_client{false};
+    bool is_local_noise{false};
+    bool was_forwarded{false};
+    bool is_synthetic_forward{false};
 };
 
 struct IpDnsRecord {
@@ -75,6 +81,8 @@ struct DnsSnapshot {
     size_t ip_map_size{0};
     uint64_t cached_queries{0};
     uint64_t forwarded_queries{0};
+    uint64_t forwarded_count{0};
+    uint64_t self_count{0};
     uint64_t blocked_queries{0};
     uint64_t nxdomain_queries{0};
     uint64_t nodata_queries{0};
@@ -89,6 +97,7 @@ struct DnsSnapshot {
     double p95_log_rtt_ms{-1.0};
     size_t rtt_sample_count{0};
     std::string active_upstream;
+    std::vector<std::string> configured_upstreams;
     std::vector<DnsQueryEntry> queries;
     std::vector<DomainStat> top_domains;
     std::vector<std::pair<std::string, uint64_t>> upstreams;
@@ -101,7 +110,8 @@ public:
 
     // Incremental update; safe to call every ~1s
     DnsSnapshot poll_and_snapshot(size_t max_queries = 150, size_t max_top_domains = 25,
-                                    int64_t override_now_sec = 0);
+                                    int64_t override_now_sec = 0,
+                                    const std::unordered_set<std::string>& local_ips = {});
 
     // Force immediate re-discovery of dnsmasq log-queries/conf-dir config (e.g. after setConfig)
     void invalidate_config_cache();
@@ -134,6 +144,7 @@ private:
     bool logging_enabled_{false};
     std::string log_path_;
     std::string log_source_{"none"};
+    std::vector<std::string> configured_upstreams_;
     uint64_t tail_dev_{0};
     uint64_t tail_ino_{0};
     uint64_t tail_offset_{0};

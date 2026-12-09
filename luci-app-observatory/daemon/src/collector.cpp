@@ -814,7 +814,7 @@ void CollectorEngine::start() {
         ProcNetCollector::write_fast_json(fw, *fsnap, true, &ring);
 
         int64_t td0 = now_steady_us();
-        auto dsnap = dns_.poll_and_snapshot();
+        auto dsnap = dns_.poll_and_snapshot(150, 25, 0, fsnap->local_ips);
         perf_dns_.record(static_cast<double>(now_steady_us() - td0) / 1000.0);
         JsonWriter dw;
         DnsLogCollector::write_dns_json(dw, dsnap);
@@ -1130,7 +1130,7 @@ void CollectorEngine::run_ct_dns_loop(std::stop_token st) {
                 bool ran_dns = false;
                 if (want_dns) {
                     int64_t td0 = now_steady_us();
-                    auto dsnap = dns_.poll_and_snapshot();
+                    auto dsnap = dns_.poll_and_snapshot(150, 25, 0, fsnap->local_ips);
                     perf_dns_.record(static_cast<double>(now_steady_us() - td0) / 1000.0);
 
                     JsonWriter dw;
@@ -2307,7 +2307,11 @@ HttpResponse CollectorEngine::handle_rpc(const HttpRequest& req) {
         load_uci_settings();
         apply_set_config_json(param_json);
         dns_.invalidate_config_cache();
-        auto dsnap = dns_.poll_and_snapshot();
+        std::unordered_set<std::string> cur_local_ips;
+        if (auto fcur = proc_.collect_fast(false); !fcur.local_ips.empty()) {
+            cur_local_ips = std::move(fcur.local_ips);
+        }
+        auto dsnap = dns_.poll_and_snapshot(150, 25, 0, cur_local_ips);
         JsonWriter dw;
         DnsLogCollector::write_dns_json(dw, dsnap);
         std::string fresh_dns = dw.take();

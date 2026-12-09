@@ -999,6 +999,14 @@ function parse_conntrack(dt_sec, now_t, clients_by_ip, meta, wifi_by_mac, fdb_by
 		let is_dot_853 = is_dot_doh && (remote_port == 853);
 		let is_doh_443 = is_dot_doh && (remote_port != 853);
 		let dns_bypass_type = is_ext_dns53 ? 'ext_dns53' : (is_dot_853 ? 'dot' : (is_doh_443 ? 'doh' : null));
+		let is_router_dns = is_router_flow && !is_local_service && !is_management &&
+			lookup_map_ip(router_ips, remote_ip) == null &&
+			!is_private_ip(remote_ip) &&
+			!is_multicast_or_bcast(remote_ip) && (
+				remote_port == 53 ||
+				remote_port == 853 ||
+				(remote_port == 443 && (exists(KNOWN_DOH_IPS, remote_ip) || exists(KNOWN_DOH_IPS, rip_norm) || (domain != null && is_doh_domain(domain))))
+			);
 
 		if (!is_local_service && !is_underlay && !is_proxy_egress_dup && !is_private_ip(remote_ip) && lookup_map_ip(router_ips, remote_ip) == null) {
 			dns_external_conns++;
@@ -1181,6 +1189,7 @@ function parse_conntrack(dt_sec, now_t, clients_by_ip, meta, wifi_by_mac, fdb_by
 			service: service_label(proto, remote_port),
 			is_dot_doh: is_dot_doh,
 			is_ext_dns53: is_ext_dns53,
+			is_router_dns: is_router_dns,
 			dns_bypass_type: dns_bypass_type,
 			is_local_service: is_local_service,
 			is_management: is_management,
