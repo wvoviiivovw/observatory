@@ -3,9 +3,9 @@
 
 import * as fs from 'fs';
 import * as uci from 'uci';
-import { find_bin, run_cmd, run_cmd_status, run_cmd_capture, sh_quote, read_trimmed, write_if_changed, ensure_dir, free_kb_for_dir, stage_file_to_ram, persist_file_from_ram, read_memtotal_kb, is_low_ram_effective, resolve_effective_gomemlimit, is_valid_ip, is_valid_ipv4, is_valid_ipv6, is_valid_cidr, normalize_ports_spec, normalize_domain_token, normalize_domains_list, now_ms, expand_mirror_urls, http_fetch_detailed, panel_log, read_panel_logs, clear_panel_logs, write_active_op, clear_active_op, read_active_op, read_engine_logs, get_router_clock, eval_schedule_rule } from 'truba_proxy.common';
+import { find_bin, run_cmd, run_cmd_status, run_cmd_capture, sh_quote, read_trimmed, write_if_changed, ensure_dir, free_kb_for_dir, stage_file_to_ram, persist_file_from_ram, read_memtotal_kb, is_low_ram_effective, resolve_effective_gomemlimit, is_valid_ip, is_valid_ipv4, is_valid_ipv6, is_valid_cidr, normalize_ports_spec, normalize_domain_token, normalize_domains_list, now_ms, expand_mirror_urls, http_error_code, http_fetch_detailed, panel_log, read_panel_logs, clear_panel_logs, write_active_op, clear_active_op, read_active_op, read_engine_logs, get_router_clock, eval_schedule_rule } from 'truba_proxy.common';
 import { parse_proxy_uri, parse_subscription_payload } from 'truba_proxy.uri_parser';
-import { ENGINE_ALLOWLIST, ENGINE_REPO_VARIANTS, ENGINE_RAW_VARIANTS, raw_arch_key, raw_asset_suffix, select_release_asset, select_openwrt_asset } from 'truba_proxy.engines';
+import { ENGINE_ALLOWLIST, ENGINE_REPO_VARIANTS, ENGINE_RAW_VARIANTS, ENGINE_CATALOG, normalize_engine_version, compare_engine_versions, raw_arch_key, raw_asset_suffix, select_release_asset, select_openwrt_asset } from 'truba_proxy.engines';
 import { get_raw_config, save_outbound, merge_geo_assets, reset_default_geofiles, resolve_persist_geo_dir, resolve_persist_rs_dir, resolve_persist_subs_dir, as_list, sub_meta_path, sub_nodes_path, SUBS_DIR, RAM_GEO_DIR, GEO_PATH_PREFIXES } from 'truba_proxy.config';
 import { gather_ctx, prepare_rulesets, stage_persistent_assets, load_catalog, list_to_ruleset, http_get, is_srs, is_real_srs, write_ruleset_meta, mark_real_ruleset, resolve_ru_direct_ruleset, parse_geo_token, resolve_geo_file_path, detect_ipv6_available, inspect_dnsmasq, detect_dnsmasq_nftset, collect_neighbors, expand_clients, compute_schedule_plan, diagnose_scope, build as compile_build, RUN_DIR, RS_DIR, OBSERVATORY_D, TPROXY_MARK, TUN_MARK, SINGBOX_MARK, TPROXY_TABLE, TUN_TABLE } from 'truba_proxy.compiler';
 
@@ -30,6 +30,8 @@ const SINGBOX_BINS = ['/usr/bin/sing-box-extended', '/usr/bin/podkop-engine', '/
 const ENGINE_INSTALL_STATUS_PATH = RUN_DIR + '/engine_install.json';
 const ENGINE_RAW_META_PATH = '/etc/truba_proxy/engine_raw.json';
 const ENGINE_VERSION_CACHE_PATH = '/etc/truba_proxy/engine_version.json';
+const ENGINE_UPDATES_CACHE_PATH = RUN_DIR + '/engine_updates.json';
+const ENGINE_UPDATES_TTL = 600;
 const ENGINE_BACKUP_PATH = RUN_DIR + '/engine_backup.gz';
 const STAGE_FILES = ['config.json', 'truba_proxy.nft', 'truba_proxy_dns.conf', 'net.json'];
 
@@ -197,7 +199,7 @@ function engine_version_output(bin) {
 }
 
 function detect_engine() {
-	let r = { found: false, path: null, version: null, version_family: null, engine_variant: null, tags: [], features: {} };
+	let r = { found: false, path: null, version: null, version_family: null, engine_variant: null, release: null, tags: [], features: {} };
 	let bin = find_singbox();
 	if (!bin)
 		return r;
@@ -239,6 +241,7 @@ function detect_engine() {
 	let is_tiny = is_pkg_installed('sing-box-tiny');
 	if (raw_meta) {
 		r.engine_variant = raw_meta.variant;
+		r.release = raw_meta.release || null;
 	} else if (is_ext) {
 		r.engine_variant = is_lite ? 'sing-box-extended-lite' : 'sing-box-extended';
 	} else if (is_lx) {
@@ -403,6 +406,187 @@ function sync_fw4_tun_rules(net, actions, op) {
 	}
 }
 
+function remove_fw4_offload_rules(actions) {
+	let out = run_cmd('nft -a list chain inet fw4 forward 2>/dev/null') || '';
+	let lines = split(out, '\n');
+	let removed = 0;
+	for (let k = 0; k < length(lines); k++) {
+		if (index(lines[k], 'comment "truba_proxy_offload"') < 0)
+			continue;
+		let h = match(lines[k], / handle ([0-9]+)[ \t]*$/);
+		if (h && run_cmd_status('nft delete rule inet fw4 forward handle ' + h[1] + ' >/dev/null 2>&1') == 0)
+			removed++;
+	}
+	if (removed > 0 && type(actions) == 'array')
+		push(actions, 'nft: removed ' + removed + ' truba_proxy_offload fw4 rules');
+}
+
+function sync_fw4_offload_rules(net, actions, op) {
+	if (!fw4_table_exists())
+		return;
+	remove_fw4_offload_rules(actions);
+	let omode = (net && net.offload_mode) ? net.offload_mode : 'auto';
+	if (omode == 'off')
+		return;
+	let fw4_dump = run_cmd('nft list table inet fw4 2>/dev/null') || '';
+	let has_ft = (index(fw4_dump, 'flowtable ') >= 0);
+	let uci_sw = false;
+	try {
+		let fc = uci.cursor();
+		uci_sw = (fc.get('firewall', '@defaults[0]', 'flow_offloading') == '1');
+	} catch (e) {}
+	if (omode == 'auto' && !has_ft && !uci_sw)
+		return;
+	let rules = [
+		'ct mark & ' + MARK_MASK_HEX + ' != 0 ct state established,related accept',
+		'meta mark & ' + MARK_MASK_HEX + ' != 0 ct state established,related accept'
+	];
+	if (net && net.fakeip_v4 && is_valid_cidr(net.fakeip_v4)) {
+		push(rules, 'ip daddr ' + net.fakeip_v4 + ' ct state established,related accept');
+		push(rules, 'ip saddr ' + net.fakeip_v4 + ' ct state established,related accept');
+	}
+	if (net && net.fakeip_v6 && is_valid_cidr(net.fakeip_v6)) {
+		push(rules, 'ip6 daddr ' + net.fakeip_v6 + ' ct state established,related accept');
+		push(rules, 'ip6 saddr ' + net.fakeip_v6 + ' ct state established,related accept');
+	}
+	let ok_cnt = 0;
+	let fail_cnt = 0;
+	for (let i = 0; i < length(rules); i++) {
+		let res = run_cmd_capture('nft ' + sh_quote('insert rule inet fw4 forward ' + rules[i] + ' comment "truba_proxy_offload"') + ' 2>&1');
+		if (res.rc == 0) {
+			ok_cnt++;
+			if (type(actions) == 'array')
+				push(actions, 'nft: inserted fw4 forward ' + rules[i]);
+		} else {
+			fail_cnt++;
+			if (type(actions) == 'array')
+				push(actions, 'nft: failed to insert fw4 forward ' + rules[i]);
+		}
+	}
+	panel_log(op || 'apply-net', 'fw4-offload', fail_cnt > 0 ? 'warn' : 'ok',
+		'Правила обхода fw4 offload: добавлено ' + ok_cnt + (fail_cnt > 0 ? (', ошибок ' + fail_cnt) : '') + ' (режим ' + omode + ')', '');
+}
+
+function detect_offload_state(cfg, net) {
+	let g = (cfg && cfg.global) ? cfg.global : {};
+	let mode_cfg = (net && net.offload_mode) ? net.offload_mode : (g.offload_mode || 'auto');
+	let active_mode = (net && net.mode) ? net.mode : (g.intercept_mode || 'tproxy');
+
+	let fw_sw = false;
+	let fw_hw = false;
+	try {
+		let fc = uci.cursor();
+		fw_sw = (fc.get('firewall', '@defaults[0]', 'flow_offloading') == '1');
+		fw_hw = (fc.get('firewall', '@defaults[0]', 'flow_offloading_hw') == '1');
+	} catch (e) {}
+
+	let fw4_dump = run_cmd('nft list table inet fw4 2>/dev/null') || '';
+	let fw4_flowtable = (index(fw4_dump, 'flowtable ') >= 0);
+	let fw4_hw_flag = (index(fw4_dump, 'flags offload') >= 0);
+
+	let fwd_out = run_cmd('nft -a list chain inet fw4 forward 2>/dev/null') || '';
+	let fwd_lines = split(fwd_out, '\n');
+	let fw4_bypass_count = 0;
+	for (let i = 0; i < length(fwd_lines); i++) {
+		if (index(fwd_lines[i], 'comment "truba_proxy_offload"') >= 0)
+			fw4_bypass_count++;
+	}
+	let fw4_bypass_active = (fw4_bypass_count > 0);
+
+	let offload_conns = 0;
+	let hw_offload_conns = 0;
+	let ct_raw = null;
+	try { ct_raw = fs.readfile('/proc/net/nf_conntrack'); } catch (e) { ct_raw = null; }
+	if (type(ct_raw) == 'string' && ct_raw != '') {
+		let ct_lines = split(ct_raw, '\n');
+		for (let i = 0; i < length(ct_lines); i++) {
+			let l = ct_lines[i];
+			if (index(l, '[OFFLOAD]') >= 0)
+				offload_conns++;
+			if (index(l, '[HW_OFFLOAD]') >= 0)
+				hw_offload_conns++;
+		}
+	}
+
+	let cpu_raw = '';
+	try { cpu_raw = fs.readfile('/proc/cpuinfo') || ''; } catch (e) { cpu_raw = ''; }
+	let cpu_lines = split(cpu_raw, '\n');
+	let crypto_caps = [];
+	let crypto_seen = {};
+	let cap_names = ['aes', 'pmull', 'sha1', 'sha2', 'avx2', 'aesni'];
+	for (let i = 0; i < length(cpu_lines); i++) {
+		let cl = lc(cpu_lines[i]);
+		if (index(cl, 'features') < 0 && index(cl, 'flags') < 0)
+			continue;
+		let toks = split(cl, /[ \t:]+/);
+		for (let k = 0; k < length(toks); k++) {
+			let tok = toks[k];
+			for (let j = 0; j < length(cap_names); j++) {
+				let cn = cap_names[j];
+				if (tok == cn && !exists(crypto_seen, cn)) {
+					crypto_seen[cn] = true;
+					push(crypto_caps, uc(cn));
+				}
+			}
+		}
+	}
+	let hw_crypto = (length(crypto_caps) > 0);
+	let hw_crypto_label = hw_crypto ? join(', ', crypto_caps) : 'Нет';
+
+	let tfo_raw = read_trimmed('/proc/sys/net/ipv4/tcp_fastopen');
+	let tcp_fastopen_sysctl = (tfo_raw != null && tfo_raw != '') ? int(tfo_raw) : 0;
+	let congestion_control = read_trimmed('/proc/sys/net/ipv4/tcp_congestion_control') || '';
+
+	let offload_enabled = (fw_sw || fw_hw || fw4_flowtable);
+	let compatible = true;
+	let verdict = 'ok';
+	let note = 'Flow Offloading выключен в OpenWrt — конфликтов с перехватом нет.';
+	if (offload_enabled) {
+		if (mode_cfg == 'off') {
+			compatible = !fw_hw;
+			verdict = 'warn';
+			note = 'Flow Offloading активен в fw4, но адаптация offload_mode=off отключена — трафик может обходить прокси.';
+		} else if (!fw4_bypass_active) {
+			compatible = false;
+			verdict = 'warn';
+			note = 'Flow Offloading активен, но защитные правила truba_proxy_offload в fw4 отсутствуют (нажмите «Применить»).';
+		} else if (fw_hw || fw4_hw_flag) {
+			compatible = (active_mode == 'tun');
+			verdict = (active_mode == 'tproxy') ? 'warn' : 'ok';
+			note = (active_mode == 'tproxy')
+				? ('Активирован HW Flow Offload + правила обхода (' + fw4_bypass_count + '), но аппаратный offload может конфликтовать с TPROXY — при проблемах используйте TUN или отключите HW Offload.')
+				: ('HW Flow Offload активен с правилами обхода truba_proxy_offload (' + fw4_bypass_count + ') в режиме TUN.');
+		} else {
+			compatible = true;
+			verdict = 'ok';
+			note = 'SW Flow Offload активен; правила обхода truba_proxy_offload (' + fw4_bypass_count + ') защищают прокси-потоки.';
+		}
+	} else if (fw4_bypass_active) {
+		compatible = true;
+		verdict = 'ok';
+		note = 'Принудительные правила обхода offload активны (' + fw4_bypass_count + '), flowtable в fw4 не обнаружен.';
+	}
+
+	return {
+		mode_cfg: mode_cfg,
+		fw_sw: fw_sw,
+		fw_hw: fw_hw,
+		fw4_flowtable: fw4_flowtable,
+		fw4_hw_flag: fw4_hw_flag,
+		fw4_bypass_active: fw4_bypass_active,
+		fw4_bypass_count: fw4_bypass_count,
+		offload_conns: offload_conns,
+		hw_offload_conns: hw_offload_conns,
+		hw_crypto: hw_crypto,
+		hw_crypto_label: hw_crypto_label,
+		tcp_fastopen_sysctl: tcp_fastopen_sysctl,
+		congestion_control: congestion_control,
+		compatible: compatible,
+		verdict: verdict,
+		note: note
+	};
+}
+
 function copy_file_atomic(src, dst) {
 	let data = null;
 	try { data = fs.readfile(src); } catch (e) { data = null; }
@@ -424,6 +608,12 @@ function active_dnsmasq_dirs() {
 		push(dirs, '/tmp/dnsmasq.d');
 	}
 	return dirs;
+}
+
+// Older net.json snapshots may not report the global RU rule.
+function ru_direct_changed(net, g) {
+	let rb = (net.scope_diag || {}).ru_bypass || {};
+	return rb.exclude_ru_default != null && rb.exclude_ru_default != (g.exclude_ru_default != '0');
 }
 
 function cmd_status() {
@@ -453,6 +643,7 @@ function cmd_status() {
 		if ((net.dns_mode || 'fakeip') != cfg_dns_mode) applied_match = false;
 		if ((net.skip_dnsmasq == true) != (g.skip_dnsmasq == '1')) applied_match = false;
 		if ((net.dns_hijack == true) != (g.dns_hijack != '0')) applied_match = false;
+		if (ru_direct_changed(net, g)) applied_match = false;
 	}
 	let sched_rules = full.schedule_rules || [];
 	let sched_active_cnt = 0;
@@ -484,6 +675,12 @@ function cmd_status() {
 		schedules_active_count: sched_active_cnt,
 		schedule_cron_active: sched_cron_act,
 		engine: eng,
+		arch: detect_openwrt_arch(),
+		pkg_mgr: detect_pkg_mgr(),
+		flash_free_kb: free_kb_for_dir('/etc'),
+		engine_catalog: ENGINE_CATALOG,
+		engine_updates: read_json_file(ENGINE_UPDATES_CACHE_PATH),
+		offload: detect_offload_state(full, net),
 		mem_total_kb: read_memtotal_kb(),
 		low_ram_mode: g.low_ram_mode || 'auto',
 		low_ram_effective: low_eff,
@@ -517,8 +714,10 @@ function remove_nft(actions) {
 		if (run_cmd_status('nft delete table inet ' + NFT_TABLE + ' >/dev/null 2>&1') == 0)
 			push(actions, 'nft: deleted table inet ' + NFT_TABLE);
 	}
-	if (fw4_table_exists())
+	if (fw4_table_exists()) {
 		remove_fw4_tun_rules(actions);
+		remove_fw4_offload_rules(actions);
+	}
 }
 
 function table_in_range(n) {
@@ -766,6 +965,11 @@ function apply_nft(nft_path, actions, net, op) {
 	push(actions, 'nft: applied inet ' + NFT_TABLE);
 	panel_log(op_name, 'nft-apply', 'ok', 'Применена таблица nftables inet ' + NFT_TABLE, '');
 	sync_fw4_tun_rules(net, actions, op_name);
+	sync_fw4_offload_rules(net, actions, op_name);
+	if (net && net.tcp_fast_open == true) {
+		if (run_cmd_status('sysctl -w net.ipv4.tcp_fastopen=3 >/dev/null 2>&1') == 0)
+			push(actions, 'sysctl: tcp_fastopen=3');
+	}
 	return { ok: true };
 }
 
@@ -1264,18 +1468,81 @@ function cmd_apply(op_name) {
 
 // ---------- updates & geo ----------
 
-function http_fetch_with_headers(url, body_out, hdr_out, ua, timeout_sec, fast_fail, g) {
+function sub_head_is_html(path) {
+	let raw = '';
+	try {
+		let f = fs.open(path, 'r');
+		if (!f)
+			return false;
+		try { raw = f.read(512) || ''; } catch (e) { raw = ''; }
+		try { f.close(); } catch (e) {}
+	} catch (e) { raw = ''; }
+	if (type(raw) != 'string' || raw == '')
+		return false;
+	return match(lc(raw), /<!doctype[ \t]+html|<html|<title>/) != null;
+}
+
+function sub_sanitize_snippet(body, max_len) {
+	let s = replace('' + (body || ''), /<[^>]+>/g, ' ');
+	s = replace(s, /[ \t\r\n]+/g, ' ');
+	s = trim(s);
+	let lim = max_len || 200;
+	if (length(s) > lim)
+		s = substr(s, 0, lim);
+	return s;
+}
+
+function http_fetch_with_headers_detailed(url, body_out, hdr_out, ua, timeout_sec, fast_fail, g) {
 	let res = http_fetch_detailed(url, body_out, {
 		fast: fast_fail == true,
 		user_agent: (type(ua) == 'string' && ua != '') ? ua : 'sing-box',
 		header_path: hdr_out,
 		update_proxy: (g && g.geo_update_outbound && g.geo_update_outbound != '' && g.geo_update_outbound != 'direct')
 	});
-	if (!res.ok)
-		return false;
-	try { return fs.rename(res.path, body_out) == true; } catch (e) {}
-	try { fs.unlink(res.path); } catch (e) {}
-	return false;
+	if (!res.ok) {
+		return {
+			ok: false,
+			http_code: int(res.http_code || 0),
+			exit_code: int(res.exit_code || 0),
+			error_code: res.error_code || http_error_code(res.exit_code, res.http_code),
+			error_detail: res.error_detail || '',
+			attempts_summary: res.attempts_summary || '',
+			response_snippet: res.response_snippet || '',
+			used_proxy: res.used_proxy == true,
+			elapsed_ms: int(res.elapsed_ms || 0)
+		};
+	}
+	let moved = false;
+	try { moved = (fs.rename(res.path, body_out) == true); } catch (e) { moved = false; }
+	if (!moved) {
+		try { fs.unlink(res.path); } catch (e) {}
+		return {
+			ok: false,
+			http_code: int(res.http_code || 0),
+			exit_code: int(res.exit_code || 0),
+			error_code: 'write_failed',
+			error_detail: 'Не удалось сохранить тело ответа подписки во временный файл',
+			attempts_summary: res.attempts_summary || '',
+			response_snippet: '',
+			used_proxy: res.used_proxy == true,
+			elapsed_ms: int(res.elapsed_ms || 0)
+		};
+	}
+	return {
+		ok: true,
+		http_code: int(res.http_code || 200),
+		exit_code: int(res.exit_code || 0),
+		error_code: '',
+		error_detail: '',
+		attempts_summary: res.attempts_summary || '',
+		response_snippet: '',
+		used_proxy: res.used_proxy == true,
+		elapsed_ms: int(res.elapsed_ms || 0)
+	};
+}
+
+function http_fetch_with_headers(url, body_out, hdr_out, ua, timeout_sec, fast_fail, g) {
+	return http_fetch_with_headers_detailed(url, body_out, hdr_out, ua, timeout_sec, fast_fail, g).ok == true;
 }
 
 function filter_sub_nodes(nodes, inc, exc) {
@@ -1305,7 +1572,10 @@ function do_update_subs(target_id, respect_interval) {
 	let cfg = get_raw_config();
 	let persist_subs = resolve_persist_subs_dir(cfg.global || {});
 	let results = [];
+	let warnings = [];
 	let any_ok = false;
+	let first_err = null;
+	let first_detail = '';
 	let now_ts = time();
 	for (let i = 0; i < length(cfg.subscriptions); i++) {
 		let s = cfg.subscriptions[i];
@@ -1332,27 +1602,115 @@ function do_update_subs(target_id, respect_interval) {
 		}
 		let body_tmp = SUBS_DIR + '/' + s.id + '.body.tmp';
 		let hdr_tmp = SUBS_DIR + '/' + s.id + '.hdr.tmp';
-		let ua = (s.format == 'clash') ? 'clash-verge/v1.7.7' : 'sing-box';
-		let fetched = http_fetch_with_headers(s.url, body_tmp, hdr_tmp, ua, 60, false, cfg.global || {});
+		try { fs.unlink(body_tmp); } catch (e) {}
+		try { fs.unlink(hdr_tmp); } catch (e) {}
+		let sub_fmt = s.format || 'auto';
+		let ua = (sub_fmt == 'clash') ? 'clash-verge/v1.7.7' : 'sing-box';
+		let res = http_fetch_with_headers_detailed(s.url, body_tmp, hdr_tmp, ua, 60, false, cfg.global || {});
+		if (sub_fmt == 'auto' &&
+			((!res.ok && (res.http_code == 400 || res.http_code == 403 || res.http_code == 406)) ||
+			 (res.ok && sub_head_is_html(body_tmp)))) {
+			let reason_note = !res.ok ? ('HTTP ' + res.http_code) : 'HTML в ответе';
+			panel_log('update-subs', 'retry-ua', 'info', 'Повторный запрос подписки ' + (s.name || s.id) + ' с User-Agent clash-verge/v1.7.7 (' + reason_note + ')', s.url);
+			try { fs.unlink(body_tmp); } catch (e) {}
+			try { fs.unlink(hdr_tmp); } catch (e) {}
+			res = http_fetch_with_headers_detailed(s.url, body_tmp, hdr_tmp, 'clash-verge/v1.7.7', 60, false, cfg.global || {});
+		}
 		let r = { id: s.id, ok: false, node_count: 0 };
-		if (!fetched) {
-			r.error = 'download_failed';
-			write_if_changed(sub_meta_path(s.id), sprintf('%.2J\n', { last_updated: time(), node_count: 0, last_error: r.error }));
-			panel_log('update-subs', 'download', 'error', 'Не удалось скачать подписку ' + (s.name || s.id), s.url);
+		if (!res.ok) {
+			let err_msg = (res.error_detail && res.error_detail != '')
+				? res.error_detail
+				: (res.http_code > 0 ? ('Ошибка HTTP ' + res.http_code) : 'Не удалось скачать подписку (download_failed)');
+			let det_lines = ['URL: ' + (s.url || '')];
+			if (res.attempts_summary != '')
+				push(det_lines, 'Попытки: ' + res.attempts_summary);
+			push(det_lines, 'HTTP код: ' + int(res.http_code || 0) + ' · curl exit: ' + int(res.exit_code || 0));
+			if (res.response_snippet != '')
+				push(det_lines, 'Фрагмент ответа: ' + res.response_snippet);
+			let det_txt = join('\n', det_lines);
+			r.error = err_msg;
+			r.detail = det_txt;
+			r.http_code = int(res.http_code || 0);
+			r.error_code = res.error_code || 'download_failed';
+			if (first_err == null) {
+				first_err = r.error;
+				first_detail = r.detail;
+			}
+			let err_meta = {
+				last_updated: time(),
+				node_count: 0,
+				total_parsed: 0,
+				last_error: r.error,
+				last_error_detail: r.detail,
+				last_http_code: int(res.http_code || 0)
+			};
+			write_if_changed(sub_meta_path(s.id), sprintf('%.2J\n', err_meta));
+			if (persist_subs)
+				persist_file_from_ram(sub_meta_path(s.id), persist_subs + '/' + s.id + '.meta.json', 2048);
+			panel_log('update-subs', 'download', 'error', 'Ошибка скачивания подписки ' + (s.name || s.id) + ': ' + r.error, r.detail);
 		} else {
 			let body = null;
 			let hdr = '';
 			try { body = fs.readfile(body_tmp); } catch (e) { body = null; }
 			try { hdr = fs.readfile(hdr_tmp) || ''; } catch (e) { hdr = ''; }
-			let parsed = parse_subscription_payload(body || '', hdr, s.format || 'auto');
+			let parsed = parse_subscription_payload(body || '', hdr, sub_fmt);
 			if (!parsed.ok) {
-				r.error = length(parsed.errors) ? (parsed.errors[0].error || 'parse_failed') : 'parse_failed';
-				write_if_changed(sub_meta_path(s.id), sprintf('%.2J\n', { last_updated: time(), node_count: 0, last_error: r.error, sub_info: parsed.sub_info }));
-				panel_log('update-subs', 'parse', 'error', 'Ошибка разбора подписки ' + (s.name || s.id), r.error);
+				let low_head = lc(substr('' + (body || ''), 0, 4096));
+				let is_cf = (index(low_head, 'cloudflare') >= 0 || index(low_head, 'just a moment') >= 0 || index(low_head, 'attention required') >= 0);
+				let is_html = (index(low_head, '<!doctype html') >= 0 || index(low_head, '<html') >= 0);
+				if (is_cf)
+					r.error = 'Сервер вернул страницу защиты Cloudflare / anti-bot вместо подписки (HTTP ' + int(res.http_code || 0) + ')';
+				else if (is_html)
+					r.error = 'Сервер вернул HTML-страницу вместо данных подписки (HTTP ' + int(res.http_code || 0) + ')';
+				else
+					r.error = length(parsed.errors) ? ('Ошибка разбора подписки: ' + (parsed.errors[0].error || 'parse_failed')) : 'Не удалось разобрать содержимое подписки (parse_failed)';
+				let p_lines = [];
+				let perrs = parsed.errors || [];
+				for (let k = 0; k < length(perrs) && k < 5; k++) {
+					let pe = perrs[k];
+					push(p_lines, (pe.line != null ? ('line ' + pe.line + ': ') : '') + (pe.error || ''));
+				}
+				let snip = sub_sanitize_snippet(body || '', 200);
+				if (snip != '')
+					push(p_lines, 'Ответ (первые 200 символов): ' + snip);
+				push(p_lines, 'HTTP код: ' + int(res.http_code || 0) + ' · Формат: ' + sub_fmt + ' (определён: ' + (parsed.format || 'unknown') + ')');
+				r.detail = join('\n', p_lines);
+				r.http_code = int(res.http_code || 0);
+				if (first_err == null) {
+					first_err = r.error;
+					first_detail = r.detail;
+				}
+				let parse_meta = {
+					last_updated: time(),
+					node_count: 0,
+					total_parsed: 0,
+					last_error: r.error,
+					last_error_detail: r.detail,
+					last_http_code: int(res.http_code || 0),
+					sub_info: parsed.sub_info
+				};
+				write_if_changed(sub_meta_path(s.id), sprintf('%.2J\n', parse_meta));
+				if (persist_subs)
+					persist_file_from_ram(sub_meta_path(s.id), persist_subs + '/' + s.id + '.meta.json', 2048);
+				panel_log('update-subs', 'parse', 'error', 'Ошибка разбора подписки ' + (s.name || s.id) + ': ' + r.error, r.detail);
 			} else {
 				let filtered = filter_sub_nodes(parsed.outbounds, s.filter_include, s.filter_exclude);
+				if (length(parsed.outbounds) > 0 && length(filtered) == 0) {
+					r.warning = 'Фильтры включения/исключения отсеяли все ' + length(parsed.outbounds) + ' узлов';
+					push(warnings, (s.name || s.id) + ': ' + r.warning);
+					panel_log('update-subs', 'filter', 'warn', 'Подписка ' + (s.name || s.id) + ': ' + r.warning, '');
+				}
 				write_if_changed(sub_nodes_path(s.id), sprintf('%.2J\n', filtered));
-				let meta = { last_updated: time(), node_count: length(filtered), total_parsed: length(parsed.outbounds), format: parsed.format, sub_info: parsed.sub_info, last_error: null };
+				let meta = {
+					last_updated: time(),
+					node_count: length(filtered),
+					total_parsed: length(parsed.outbounds),
+					format: parsed.format,
+					sub_info: parsed.sub_info,
+					last_error: null,
+					last_error_detail: '',
+					last_http_code: int(res.http_code || 200)
+				};
 				write_if_changed(sub_meta_path(s.id), sprintf('%.2J\n', meta));
 				if (persist_subs) {
 					persist_file_from_ram(sub_nodes_path(s.id), persist_subs + '/' + s.id + '.nodes.json', 2048);
@@ -1360,6 +1718,8 @@ function do_update_subs(target_id, respect_interval) {
 				}
 				r.ok = true;
 				r.node_count = length(filtered);
+				r.total_parsed = length(parsed.outbounds);
+				r.http_code = int(res.http_code || 200);
 				r.format = parsed.format;
 				r.sub_info = parsed.sub_info;
 				any_ok = true;
@@ -1372,9 +1732,16 @@ function do_update_subs(target_id, respect_interval) {
 	}
 	if (target_id && !length(results)) {
 		panel_log('update-subs', 'error', 'error', 'Подписка не найдена: ' + target_id, '');
-		return { ok: false, error: 'subscription_not_found', id: target_id };
+		return { ok: false, error: 'subscription_not_found', detail: 'Подписка с ID ' + target_id + ' не найдена', id: target_id };
 	}
-	return { ok: length(results) == 0 ? true : any_ok, results: results };
+	let all_ok = (length(results) == 0) ? true : any_ok;
+	return {
+		ok: all_ok,
+		results: results,
+		error: (!all_ok && first_err != null) ? first_err : null,
+		detail: (!all_ok && first_detail != '') ? first_detail : '',
+		warnings: warnings
+	};
 }
 
 function cmd_update_subs(target_id) {
@@ -3207,6 +3574,258 @@ function cmd_test_dns(args) {
 	emit(do_test_dns_impl(args[0] || 'doh', slice(args, 1), null));
 }
 
+function dns_status_code_name(code) {
+	let c = int(code);
+	if (c == 0) return 'NOERROR';
+	if (c == 1) return 'FORMERR';
+	if (c == 2) return 'SERVFAIL';
+	if (c == 3) return 'NXDOMAIN';
+	if (c == 4) return 'NOTIMP';
+	if (c == 5) return 'REFUSED';
+	return 'RCODE_' + c;
+}
+
+function parse_nslookup_answers(out, qtype) {
+	let answers = [];
+	let seen = {};
+	let lines = split('' + (out || ''), '\n');
+	let after_name = false;
+	for (let i = 0; i < length(lines); i++) {
+		let l = trim(lines[i]);
+		if (l == '') continue;
+		if (match(l, /^Name:/i) || match(l, /^Non-authoritative answer:/i)) {
+			after_name = true;
+			continue;
+		}
+		if (!after_name)
+			continue;
+		let add_ans = function(v) {
+			let s = trim('' + (v || ''));
+			if (s != '' && !exists(seen, s)) {
+				seen[s] = true;
+				push(answers, s);
+			}
+		};
+		let am = match(l, /^Address([ \t]+[0-9]+)?[ \t]*:[ \t]*([^\r\n]+)/i);
+		if (am) {
+			let raw_addr = trim(am[2]);
+			let sp = index(raw_addr, ' ');
+			if (sp > 0)
+				raw_addr = substr(raw_addr, 0, sp);
+			if (is_valid_ipv4(raw_addr) || is_valid_ipv6(raw_addr))
+				add_ans(raw_addr);
+			continue;
+		}
+		let cm = match(l, /canonical name[ \t]*=[ \t]*([^\r\n]+)/i);
+		if (cm) { add_ans(cm[1]); continue; }
+		let tm = match(l, /text[ \t]*=[ \t]*([^\r\n]+)/i);
+		if (tm) { add_ans(tm[1]); continue; }
+		let mm = match(l, /mail exchanger[ \t]*=[ \t]*([^\r\n]+)/i);
+		if (mm) { add_ans(mm[1]); continue; }
+		let rm = match(l, /rdata[ \t]*=[ \t]*([^\r\n]+)/i);
+		if (rm) { add_ans(rm[1]); continue; }
+	}
+	return answers;
+}
+
+function dns_qtype_name(t, fallback) {
+	if (type(t) == 'int') {
+		if (t == 1) return 'A';
+		if (t == 5) return 'CNAME';
+		if (t == 15) return 'MX';
+		if (t == 16) return 'TXT';
+		if (t == 28) return 'AAAA';
+		if (t == 65) return 'HTTPS';
+		return '' + t;
+	}
+	let s = uc(trim('' + (t || '')));
+	return s != '' ? s : (fallback || 'A');
+}
+
+function cmd_test_dns_lookup(domain, qtype, target) {
+	let dom = trim('' + (domain || ''));
+	if (dom == '' || length(dom) > 253 ||
+		!match(dom, /^[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?(\.[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?)*\.?$/)) {
+		emit({ ok: false, error: 'invalid_domain' });
+		return;
+	}
+	let qt = uc(trim('' + (qtype || 'A')));
+	if (qt != 'A' && qt != 'AAAA' && qt != 'HTTPS' && qt != 'CNAME' && qt != 'TXT' && qt != 'MX') {
+		emit({ ok: false, error: 'invalid_qtype' });
+		return;
+	}
+	let tgt = lc(trim('' + (target || 'singbox')));
+	if (tgt != 'singbox' && tgt != 'dnsmasq' && tgt != 'direct') {
+		emit({ ok: false, error: 'invalid_target' });
+		return;
+	}
+
+	let t0 = now_ms();
+	let cfg = get_raw_config();
+	let g = (cfg && cfg.global) ? cfg.global : {};
+	let net = read_json_file(RUN_DIR + '/net.json');
+	let fakeip_v4 = (net && net.fakeip_v4 && is_valid_cidr(net.fakeip_v4))
+		? net.fakeip_v4
+		: ((g.fakeip_range && is_valid_cidr(g.fakeip_range)) ? g.fakeip_range : '198.18.0.0/15');
+	let fakeip_v6 = (net && net.fakeip_v6 && is_valid_cidr(net.fakeip_v6))
+		? net.fakeip_v6
+		: ((g.dns_fakeip_v6 && is_valid_cidr(g.dns_fakeip_v6)) ? g.dns_fakeip_v6 : 'fc00::/18');
+
+	let method = '';
+	let rcode = '';
+	let answers = [];
+	let raw_output = '';
+
+	if (tgt == 'singbox' && managed_pid() > 0) {
+		let cres = clash_api_request(cfg, 'GET', '/dns/query?name=' + url_encode_simple(dom) + '&type=' + url_encode_simple(qt), 5);
+		if (cres.ok && type(cres.data) == 'object' && exists(cres.data, 'Status')) {
+			method = 'clash_api';
+			rcode = dns_status_code_name(cres.data.Status);
+			let ans_arr = (type(cres.data.Answer) == 'array') ? cres.data.Answer : [];
+			for (let i = 0; i < length(ans_arr); i++) {
+				let a = ans_arr[i];
+				if (type(a) == 'object' && a.data != null)
+					push(answers, { type: dns_qtype_name(a.type, qt), data: trim('' + a.data), ttl: (a.TTL != null ? int(a.TTL) : null) });
+			}
+			raw_output = sprintf('%.2J', cres.data);
+		}
+	}
+
+	if (method == '') {
+		let srv_ip = '127.0.0.1';
+		let srv_port = 53;
+		if (tgt == 'singbox') {
+			srv_port = 5300;
+		} else if (tgt == 'direct') {
+			let bl = as_list(g.dns_bootstrap_list);
+			let bip = (g.dns_bootstrap_mode == 'custom' && length(bl) > 0) ? bl[0] : (g.bootstrap_dns || '1.1.1.1');
+			srv_ip = is_valid_ip(bip) ? bip : '1.1.1.1';
+		}
+
+		let dig = find_bin(['/usr/bin/dig', '/bin/dig', '/opt/bin/dig']);
+		let nsl = find_bin(['/usr/bin/nslookup', '/bin/nslookup']);
+		if (dig) {
+			method = 'dig';
+			let cmd = sh_quote(dig) + ' @' + sh_quote(srv_ip) + ' -p ' + srv_port +
+				' +time=4 +tries=1 +noall +answer +comments ' + sh_quote(dom) + ' ' + sh_quote(qt) + ' 2>&1';
+			let res = run_cmd_capture(cmd);
+			raw_output = trim(res.out || '');
+			let sm = match(raw_output, /status:[ \t]*([A-Z0-9_]+)/);
+			if (sm)
+				rcode = sm[1];
+			let dlines = split(raw_output, '\n');
+			for (let i = 0; i < length(dlines); i++) {
+				let dl = trim(dlines[i]);
+				if (dl == '' || substr(dl, 0, 1) == ';')
+					continue;
+				let dm = match(dl, /^[^; \t][^ \t]*[ \t]+([0-9]+)[ \t]+IN[ \t]+([A-Z0-9]+)[ \t]+(.+)$/i);
+				if (dm)
+					push(answers, { type: uc(dm[2]), data: trim(dm[3]), ttl: int(dm[1]) });
+			}
+			if (rcode == '') {
+				if (match(lc(raw_output), /timed out|connection refused|no servers/))
+					rcode = 'TIMEOUT';
+				else if (res.rc == 0)
+					rcode = 'NOERROR';
+				else
+					rcode = 'ERROR';
+			}
+		} else if (nsl) {
+			method = 'nslookup';
+			let cmd = sh_quote(nsl) + ' -port=' + srv_port + ' -type=' + sh_quote(qt) +
+				' -timeout=4 ' + sh_quote(dom) + ' ' + sh_quote(srv_ip) + ' 2>&1';
+			let res = run_cmd_capture(cmd);
+			raw_output = trim(res.out || '');
+			let nsl_vals = parse_nslookup_answers(raw_output, qt);
+			for (let i = 0; i < length(nsl_vals); i++)
+				push(answers, { type: qt, data: trim('' + nsl_vals[i]), ttl: null });
+			let em = match(raw_output, /:[ \t]*(NXDOMAIN|SERVFAIL|REFUSED|FORMERR|NOTIMP)/i);
+			if (em)
+				rcode = uc(em[1]);
+			else if (match(lc(raw_output), /timed out|connection refused|no servers/))
+				rcode = 'TIMEOUT';
+			else if (res.rc == 0 || length(answers) > 0)
+				rcode = 'NOERROR';
+			else
+				rcode = 'ERROR';
+		} else {
+			emit({ ok: false, error: 'dns_tool_missing', detail: 'Не найдены утилиты dig или nslookup' });
+			return;
+		}
+	}
+
+	let is_fakeip = false;
+	for (let i = 0; i < length(answers); i++) {
+		let val = (type(answers[i]) == 'object') ? ('' + (answers[i].data || '')) : ('' + answers[i]);
+		if (is_valid_ipv4(val) && diag_ip4_in_cidr(val, fakeip_v4)) {
+			is_fakeip = true;
+			break;
+		}
+		if (is_valid_ipv6(val) && rt_ipv6_in_cidr(val, fakeip_v6)) {
+			is_fakeip = true;
+			break;
+		}
+	}
+
+	emit({
+		ok: true,
+		domain: dom,
+		qtype: qt,
+		target: tgt,
+		method: method,
+		rcode: rcode,
+		answers: answers,
+		is_fakeip: is_fakeip,
+		elapsed_ms: now_ms() - t0,
+		raw_output: raw_output
+	});
+}
+
+function cmd_flush_dns_cache(clear_fakeip) {
+	let clr = (clear_fakeip == true || clear_fakeip == '1' || clear_fakeip == 'true');
+	let dm_rc = run_cmd_status('killall -HUP dnsmasq >/dev/null 2>&1');
+	let restarted = false;
+	if (clr) {
+		if (!acquire_lock(15000)) {
+			emit({ ok: false, error: 'busy', detail: 'Выполняется другая операция truba-proxy' });
+			return;
+		}
+		try {
+			let was_running = managed_pid() > 0;
+			let net = read_json_file(RUN_DIR + '/net.json');
+			if (was_running && fs.access(INIT_SCRIPT, 'x'))
+				stop_service_and_wait(net ? net.tun_iface : '', [], 'dns');
+			let rm_paths = [
+				RUN_DIR + '/cache.db',
+				RUN_DIR + '/cache.db-wal',
+				RUN_DIR + '/cache.db-shm',
+				'/etc/truba_proxy/cache.db'
+			];
+			for (let i = 0; i < length(rm_paths); i++) {
+				try { fs.unlink(rm_paths[i]); } catch (e) {}
+			}
+			if (was_running && fs.access(INIT_SCRIPT, 'x')) {
+				run_cmd_status(sh_quote(INIT_SCRIPT) + ' start >/dev/null 2>&1');
+				restarted = true;
+			}
+		} catch (e) {
+			release_lock();
+			emit({ ok: false, error: 'flush_failed', detail: '' + e });
+			return;
+		}
+		release_lock();
+	}
+	panel_log('dns', 'flush-cache', 'ok',
+		clr ? 'DNS-кэш dnsmasq и база FakeIP (cache.db) очищены' : 'DNS-кэш dnsmasq сброшен (SIGHUP)',
+		'');
+	emit({
+		ok: true,
+		dnsmasq_flushed: (dm_rc == 0),
+		fakeip_cleared: clr,
+		restarted: restarted
+	});
+}
+
 function cmd_gen_warp() {
 	let wg = find_bin(['/usr/bin/wg', '/sbin/wg']);
 	let curl = find_bin(['/usr/bin/curl']);
@@ -3416,6 +4035,31 @@ function cmd_stop_net(args) {
 	try { teardown_net(actions); } catch (e) { push(actions, 'error: ' + e); }
 	if (!no_lock) release_lock();
 	panel_log('stop-net', 'done', 'ok', 'Сетевые правила очищены', join('\n', actions));
+	emit({ ok: true, actions: actions });
+}
+
+function cmd_sync_fw4() {
+	let actions = [];
+	if (managed_pid() <= 0 || !fs.access(RUN_DIR + '/net.json', 'r')) {
+		emit({ ok: true, skipped: true, actions: actions });
+		return;
+	}
+	let net = read_json_file(RUN_DIR + '/net.json');
+	if (type(net) != 'object') {
+		emit({ ok: true, skipped: true, actions: actions });
+		return;
+	}
+	if (!acquire_lock(5000)) {
+		emit({ ok: false, error: 'lock busy', actions: actions });
+		return;
+	}
+	try {
+		sync_fw4_tun_rules(net, actions, 'sync-fw4');
+		sync_fw4_offload_rules(net, actions, 'sync-fw4');
+	} catch (e) {
+		push(actions, 'error: ' + e);
+	}
+	release_lock();
 	emit({ ok: true, actions: actions });
 }
 
@@ -4515,6 +5159,8 @@ function do_diagnostics_impl(opts) {
 			push(unapplied_diffs, 'Режим DNS: ' + (net.dns_mode || 'fakeip') + ' (активно) → ' + cfg_dns_mode + ' (не применено)');
 		if ((net.skip_dnsmasq == true) != cfg_skip_dm)
 			push(unapplied_diffs, 'skip_dnsmasq: ' + (net.skip_dnsmasq ? '1' : '0') + ' (активно) → ' + (cfg_skip_dm ? '1' : '0') + ' (не применено)');
+		if (ru_direct_changed(net, g))
+			push(unapplied_diffs, 'Geo RU → Direct изменено в маршрутах и ещё не применено');
 		if ((net.dns_hijack == true) != cfg_dns_hijack)
 			push(unapplied_diffs, 'DNS Hijack: ' + (net.dns_hijack ? 'вкл' : 'выкл') + ' (активно) → ' + (cfg_dns_hijack ? 'вкл' : 'выкл') + ' (не применено)');
 	}
@@ -4940,12 +5586,7 @@ function do_diagnostics_impl(opts) {
 	let mem_mb = int((read_memtotal_kb() + 512) / 1024);
 	let tmp_free_mb = int(free_kb_for_dir('/tmp') / 1024);
 	let etc_free_mb = int(free_kb_for_dir('/etc') / 1024);
-	let fo_sw = false, fo_hw = false;
-	try {
-		let fc = uci.cursor();
-		fo_sw = (fc.get('firewall', '@defaults[0]', 'flow_offloading') == '1');
-		fo_hw = (fc.get('firewall', '@defaults[0]', 'flow_offloading_hw') == '1');
-	} catch (e) {}
+	let offload = detect_offload_state(cfg, net);
 	let sched_rules = cfg.schedule_rules || [];
 	let sched_enabled = 0, sched_active = 0;
 	let clk = get_router_clock();
@@ -4960,7 +5601,7 @@ function do_diagnostics_impl(opts) {
 	if (length(running_conflicts) > 0) sys_status = 'error';
 	else if (tmp_free_mb >= 0 && tmp_free_mb < 10) sys_status = 'warn';
 	else if (sched_enabled > 0 && !sched_cron) sys_status = 'warn';
-	else if (fo_hw && active_mode == 'tproxy') sys_status = 'warn';
+	else if (!offload.compatible || offload.verdict == 'warn') sys_status = 'warn';
 	push(checks, {
 		id: 'schedules_conflicts',
 		group: 'system',
@@ -4974,7 +5615,7 @@ function do_diagnostics_impl(opts) {
 			{ k: 'Память и режим Low-RAM', v: mem_mb + ' МБ RAM · low_ram_mode=' + (g.low_ram_mode || 'auto') + ' (фактически: ' + (low ? 'вкл' : 'выкл') + ', GOMEMLIMIT=' + resolve_effective_gomemlimit(g) + ')' },
 			{ k: 'Свободно на дисках', v: '/tmp (RAM): ' + (tmp_free_mb >= 0 ? (tmp_free_mb + ' МБ') : '?') + ' · /etc (flash): ' + (etc_free_mb >= 0 ? (etc_free_mb + ' МБ') : '?') },
 			{ k: 'Расписания доступа', v: 'Всего: ' + length(sched_rules) + ', включено: ' + sched_enabled + ', активно сейчас: ' + sched_active + ' · cron: ' + (sched_cron ? 'активен' : (sched_enabled > 0 ? 'ОТСУТСТВУЕТ' : 'не требуется')) },
-			{ k: 'Firewall Flow Offloading', v: fo_hw ? 'Включён HW Flow Offload (может мешать TPROXY!)' : (fo_sw ? 'Включён SW Flow Offload' : 'Выключен') }
+			{ k: 'Firewall Flow Offloading', v: offload.note + ' (bypass fw4: ' + (offload.fw4_bypass_active ? ('активен, ' + offload.fw4_bypass_count + ' правил') : 'нет') + ', offload conns: ' + offload.offload_conns + ', HW: ' + offload.hw_offload_conns + ')' }
 		]
 	});
 
@@ -5117,7 +5758,7 @@ function do_diagnostics_impl(opts) {
 					id: 'enable_exclude_ru',
 					severity: 'alternative',
 					title: 'Частичный Fast Path в Real-IP: включить «Исключать RU по умолчанию»',
-					desc: 'Включение опции exclude_ru_default позволит отправлять российские IP-подсети напрямую через ядро даже без dnsmasq nftset.',
+					desc: 'В «Маршрутах» включится встроенное правило «Geo RU → Direct» для доменов RU. При наличии базы GeoIP RU и выключенном Low-RAM ядро сможет направлять IP-подсети RU напрямую до обработки в sing-box.',
 					action_type: 'apply_settings',
 					action_label: 'Включить RU Direct и применить',
 					settings_patch: { exclude_ru_default: '1' }
@@ -5166,6 +5807,16 @@ function do_diagnostics_impl(opts) {
 			desc: 'Есть включённые расписания доступа, но запись в /etc/crontabs/root отсутствует.',
 			action_type: 'sync_schedules',
 			action_label: 'Синхронизировать расписания'
+		});
+	}
+	if (running && (offload.fw_sw || offload.fw_hw || offload.fw4_flowtable) && !offload.fw4_bypass_active && offload.mode_cfg != 'off') {
+		push(solutions, {
+			id: 'sync_fw4_offload',
+			severity: 'fix',
+			title: 'Добавить правила обхода Flow Offloading в fw4',
+			desc: 'На роутере активен Flow Offloading, но правила защиты прокси-трафика truba_proxy_offload в inet fw4 отсутствуют. Нажмите «Применить», чтобы восстановить их.',
+			action_type: 'apply_config',
+			action_label: 'Применить конфигурацию'
 		});
 	}
 
@@ -5754,12 +6405,14 @@ function cmd_engine_install_status() {
 function cmd_install_engine(variant) {
 	if (!is_allowed_engine(variant)) {
 		let err = { ok: false, state: 'error', error: 'invalid_engine', detail: 'Неизвестный движок: ' + (variant || '') };
+		panel_log('install-engine', 'validate', 'error', 'Неизвестный движок: ' + (variant || ''), '');
 		write_engine_install_status(err);
 		emit(err);
 		return;
 	}
 	let pid = self_pid();
 	let started = time();
+	panel_log('install-engine', 'start', 'info', 'Запуск установки ядра ' + variant + '...', '');
 	let set_step = function(step, extra) {
 		let o = {
 			ok: true,
@@ -5782,12 +6435,14 @@ function cmd_install_engine(variant) {
 	let arch = detect_openwrt_arch();
 	if (!mgr) {
 		let err = { ok: false, state: 'error', target: variant, error: 'no_pkg_manager', detail: 'Не найден apk или opkg', finished_at: time() };
+		panel_log('install-engine', 'preflight', 'error', 'Не найден пакетный менеджер apk или opkg для установки ' + variant, '');
 		write_engine_install_status(err);
 		emit(err);
 		return;
 	}
 	if (variant != 'sing-box' && variant != 'sing-box-tiny' && arch == '') {
 		let err = { ok: false, state: 'error', target: variant, error: 'unknown_arch', detail: 'Не удалось определить архитектуру OpenWrt (DISTRIB_ARCH)', finished_at: time() };
+		panel_log('install-engine', 'preflight', 'error', 'Не удалось определить архитектуру OpenWrt (DISTRIB_ARCH) для ' + variant, '');
 		write_engine_install_status(err);
 		emit(err);
 		return;
@@ -5796,6 +6451,7 @@ function cmd_install_engine(variant) {
 	let raw_key = raw_spec ? raw_arch_key(variant, arch) : null;
 	if (raw_spec && !raw_key) {
 		let err = { ok: false, state: 'error', target: variant, error: 'unsupported_arch', detail: 'Вариант ' + variant + ' не собран для архитектуры ' + arch + (raw_spec.upx ? ' (UPX у lx доступен только для arm64 и mipsle)' : ''), finished_at: time() };
+		panel_log('install-engine', 'preflight', 'error', 'Архитектура ' + arch + ' не поддерживается для ' + variant, err.detail);
 		write_engine_install_status(err);
 		emit(err);
 		return;
@@ -5857,6 +6513,7 @@ function cmd_install_engine(variant) {
 	if (found) {
 		if (!found.ok || !found.url) {
 			let err = { ok: false, state: 'error', target: variant, error: found.error || 'asset_not_found', detail: found.detail || 'Пакет не найден', finished_at: time() };
+			panel_log('install-engine', 'resolve-asset', 'error', 'Не найден релиз/пакет для ' + variant + ': ' + err.error, err.detail);
 			write_engine_install_status(err);
 			emit(err);
 			return;
@@ -5867,6 +6524,7 @@ function cmd_install_engine(variant) {
 		if (!http_download_file(found.url, pkg_file, 240) || !fs.access(pkg_file, 'r')) {
 			try { fs.unlink(pkg_file); } catch (e) {}
 			let err = { ok: false, state: 'error', target: variant, error: 'download_failed', detail: 'Не удалось скачать ' + pkg_name, finished_at: time() };
+			panel_log('install-engine', 'download', 'error', 'Не удалось скачать пакет ' + pkg_name, found.url || '');
 			write_engine_install_status(err);
 			emit(err);
 			return;
@@ -5874,6 +6532,7 @@ function cmd_install_engine(variant) {
 		if (!verify_asset_sha256(pkg_file, found.digest, found.name, found.checksum_assets)) {
 			try { fs.unlink(pkg_file); } catch (e) {}
 			let err = { ok: false, state: 'error', target: variant, error: 'checksum_mismatch', detail: 'SHA256 не совпал для ' + pkg_name, finished_at: time() };
+			panel_log('install-engine', 'checksum', 'error', 'Ошибка контрольной суммы SHA256 для ' + pkg_name, '');
 			write_engine_install_status(err);
 			emit(err);
 			return;
@@ -5887,6 +6546,7 @@ function cmd_install_engine(variant) {
 		set_step('Резервная копия текущего ядра (gzip)...');
 		if (!backup_engine_binary(previous_bin)) {
 			let err = { ok: false, state: 'error', target: variant, error: 'backup_failed', detail: 'Не удалось сохранить резервную копию ' + previous_bin + ' в /tmp; установка отменена до замены ядра', finished_at: time() };
+			panel_log('install-engine', 'backup', 'error', 'Не удалось создать резервную копию ' + previous_bin, err.detail);
 			write_engine_install_status(err);
 			emit(err);
 			return;
@@ -6023,6 +6683,7 @@ function cmd_install_engine(variant) {
 			engine: det,
 			finished_at: time()
 		};
+		panel_log('install-engine', 'install', 'error', 'Установка ядра ' + variant + ' завершилась ошибкой', detail);
 		write_engine_install_status(err);
 		emit(err);
 		return;
@@ -6066,8 +6727,269 @@ function cmd_install_engine(variant) {
 		step: 'Установлен ' + (det.engine_variant || variant) + (det.version ? (' v' + det.version) : ''),
 		finished_at: time()
 	};
+	panel_log('install-engine', 'done', restart_error ? 'warn' : 'ok',
+		done.step + (restart_error ? (' (ошибка перезапуска: ' + restart_error + ')') : ''),
+		pkg_name || '');
 	write_engine_install_status(done);
 	emit(done);
+}
+
+function check_openwrt_repo_version(pkg_name, pkg_mgr) {
+	if (!pkg_name || pkg_name == '' || !pkg_mgr)
+		return null;
+	let best = null;
+	if (pkg_mgr == 'opkg') {
+		let res = run_cmd_capture('opkg list ' + sh_quote(pkg_name) + ' 2>/dev/null');
+		let lines = split(res.out || '', '\n');
+		for (let i = 0; i < length(lines); i++) {
+			let m = match(lines[i], /^([A-Za-z0-9_.+-]+)[ \t]+-[ \t]+([^ \t\r\n]+)/);
+			if (!m || m[1] != pkg_name)
+				continue;
+			let ver = trim(m[2]);
+			if (ver == '') continue;
+			if (best == null || compare_engine_versions(best, ver) == -1)
+				best = ver;
+		}
+		return best;
+	}
+	if (pkg_mgr == 'apk') {
+		let res = run_cmd_capture('apk policy ' + sh_quote(pkg_name) + ' 2>/dev/null');
+		let lines = split(res.out || '', '\n');
+		for (let i = 0; i < length(lines); i++) {
+			let m = match(lines[i], /^[ \t]+([0-9][0-9A-Za-z._~+-]*):[ \t]*$/);
+			if (!m)
+				continue;
+			let ver = trim(m[1]);
+			if (ver == '') continue;
+			if (best == null || compare_engine_versions(best, ver) == -1)
+				best = ver;
+		}
+		return best;
+	}
+	return null;
+}
+
+function pick_primary_release(releases) {
+	if (type(releases) != 'array' || length(releases) == 0)
+		return null;
+	for (let i = 0; i < length(releases); i++) {
+		let rel = releases[i];
+		if (type(rel) == 'object' && rel.draft != true && rel.prerelease != true)
+			return rel;
+	}
+	return releases[0];
+}
+
+function find_release_by_tag(releases, tag) {
+	if (type(releases) != 'array' || !tag || tag == '')
+		return null;
+	for (let i = 0; i < length(releases); i++) {
+		let rel = releases[i];
+		if (type(rel) == 'object' && rel.tag_name == tag)
+			return rel;
+	}
+	return null;
+}
+
+function do_check_engine_updates(target_engine, force, on_progress) {
+	let eng = detect_engine();
+	let arch = detect_openwrt_arch();
+	let pkg_mgr = detect_pkg_mgr();
+	let ext = (pkg_mgr == 'apk') ? 'apk' : 'ipk';
+	let tgt = (type(target_engine) == 'string') ? trim(target_engine) : '';
+
+	if (!force && tgt == '') {
+		let cached = read_json_file(ENGINE_UPDATES_CACHE_PATH);
+		if (type(cached) == 'object' && cached.ok == true &&
+			int(cached.checked_at || 0) > 0 &&
+			(time() - int(cached.checked_at)) < ENGINE_UPDATES_TTL &&
+			cached.installed_variant == eng.engine_variant &&
+			cached.installed_version == eng.version &&
+			type(cached.items) == 'object') {
+			return cached;
+		}
+	}
+
+	let to_check = [];
+	for (let i = 0; i < length(ENGINE_CATALOG); i++) {
+		let cat = ENGINE_CATALOG[i];
+		if (tgt != '' && cat.id != tgt)
+			continue;
+		push(to_check, cat);
+	}
+	if (tgt != '' && length(to_check) == 0)
+		return { ok: false, error: 'invalid_engine', detail: 'Неизвестный вариант ядра: ' + tgt };
+
+	panel_log('check-engine-updates', 'start', 'info', tgt != '' ? ('Проверка обновлений ядра ' + tgt + '...') : 'Проверка обновлений ядер в каталоге...', '');
+
+	let repo_cache = {};
+	let unique_repos = [];
+	for (let i = 0; i < length(to_check); i++) {
+		let repo = to_check[i].repo || '';
+		if (repo != '' && !exists(repo_cache, repo)) {
+			repo_cache[repo] = null;
+			push(unique_repos, repo);
+		}
+	}
+	for (let i = 0; i < length(unique_repos); i++) {
+		let repo = unique_repos[i];
+		if (type(on_progress) == 'function')
+			on_progress('Запрос релизов ' + repo + '...', 10 + int((i * 60) / (length(unique_repos) || 1)), 'github');
+		let gr = github_releases(repo);
+		if (!gr.ok) {
+			let rtag = fetch_github_latest_redirect_tag(repo);
+			if (rtag != '')
+				gr = { ok: true, releases: [{ tag_name: rtag, prerelease: false, draft: false, assets: [] }], redirect_only: true };
+		}
+		repo_cache[repo] = gr;
+	}
+
+	let cur_ver = eng.release || eng.version;
+	let items_map = {};
+	let err_cnt = 0;
+	let upd_cnt = 0;
+	for (let i = 0; i < length(to_check); i++) {
+		let cat = to_check[i];
+		let sk = cat.source_kind;
+		let latest_tag = null;
+		let release_url = null;
+		let published_at = null;
+		let arch_supported = true;
+		let item_err = null;
+
+		if (sk == 'openwrt_feed') {
+			arch_supported = (pkg_mgr != null);
+			if (!pkg_mgr) {
+				item_err = 'no_pkg_manager';
+			} else {
+				latest_tag = check_openwrt_repo_version(cat.pkg || cat.id, pkg_mgr);
+				if (latest_tag == null)
+					item_err = 'not_in_repo';
+			}
+		} else if (sk == 'github_raw') {
+			let rk = raw_arch_key(cat.id, arch);
+			arch_supported = (rk != null);
+			let gr = repo_cache[cat.repo] || { ok: false, error: 'github_api_failed' };
+			if (!gr.ok) {
+				item_err = gr.error || 'github_api_failed';
+			} else {
+				let matched_rel = null;
+				if (!gr.redirect_only && rk) {
+					let spec = ENGINE_RAW_VARIANTS[cat.id];
+					let suffix = raw_asset_suffix(cat.id, rk);
+					let sel = select_release_asset(gr.releases, spec.prefix, suffix);
+					if (sel.ok) {
+						latest_tag = sel.tag;
+						matched_rel = find_release_by_tag(gr.releases, sel.tag);
+					} else {
+						item_err = sel.error || 'asset_not_found';
+					}
+				}
+				if (!matched_rel)
+					matched_rel = pick_primary_release(gr.releases);
+				if (matched_rel) {
+					if (!latest_tag)
+						latest_tag = matched_rel.tag_name || null;
+					published_at = matched_rel.published_at || null;
+					release_url = matched_rel.html_url || (latest_tag ? ('https://github.com/' + cat.repo + '/releases/tag/' + latest_tag) : null);
+				}
+			}
+		} else if (sk == 'github_pkg') {
+			arch_supported = (arch != '' && pkg_mgr != null);
+			let gr = repo_cache[cat.repo] || { ok: false, error: 'github_api_failed' };
+			if (!gr.ok) {
+				item_err = gr.error || 'github_api_failed';
+			} else {
+				let matched_rel = null;
+				if (!gr.redirect_only && arch != '') {
+					let sel = select_openwrt_asset(gr.releases, (cat.pkg || cat.id) + '_', arch, ext);
+					if (sel.ok) {
+						latest_tag = sel.tag;
+						matched_rel = find_release_by_tag(gr.releases, sel.tag);
+					} else {
+						if (sel.error == 'asset_not_found')
+							arch_supported = false;
+						item_err = sel.error || 'asset_not_found';
+					}
+				} else if (!pkg_mgr) {
+					item_err = 'no_pkg_manager';
+				}
+				if (!matched_rel)
+					matched_rel = pick_primary_release(gr.releases);
+				if (matched_rel) {
+					if (!latest_tag)
+						latest_tag = matched_rel.tag_name || null;
+					published_at = matched_rel.published_at || null;
+					release_url = matched_rel.html_url || (latest_tag ? ('https://github.com/' + cat.repo + '/releases/tag/' + latest_tag) : null);
+				}
+			}
+		}
+
+		let nv = latest_tag ? normalize_engine_version(latest_tag) : null;
+		let latest_version = nv ? nv.clean : latest_tag;
+		let is_cur = (eng.found && cat.id == eng.engine_variant);
+		let cmp = (is_cur && cur_ver && latest_tag) ? compare_engine_versions(cur_ver, latest_tag) : null;
+		let update_available = (is_cur && cmp == -1);
+		if (item_err)
+			err_cnt++;
+		if (update_available)
+			upd_cnt++;
+
+		items_map[cat.id] = {
+			id: cat.id,
+			latest_version: latest_version,
+			latest_tag: latest_tag,
+			release_url: release_url,
+			published_at: published_at,
+			update_available: update_available,
+			compare: cmp,
+			arch_supported: arch_supported,
+			source_kind: sk,
+			error: item_err
+		};
+	}
+
+	let res = {
+		ok: true,
+		checked_at: time(),
+		arch: arch,
+		pkg_mgr: pkg_mgr,
+		installed_variant: eng.engine_variant,
+		installed_version: eng.version,
+		items: items_map
+	};
+
+	ensure_dir(RUN_DIR);
+	if (tgt == '') {
+		write_engine_json(ENGINE_UPDATES_CACHE_PATH, res);
+	} else {
+		let prev = read_json_file(ENGINE_UPDATES_CACHE_PATH);
+		if (type(prev) == 'object' && type(prev.items) == 'object') {
+			prev.items[tgt] = items_map[tgt];
+			prev.checked_at = res.checked_at;
+			prev.installed_variant = res.installed_variant;
+			prev.installed_version = res.installed_version;
+			write_engine_json(ENGINE_UPDATES_CACHE_PATH, prev);
+		}
+	}
+
+	panel_log('check-engine-updates', 'done', err_cnt > 0 ? 'warn' : 'ok',
+		'Проверка обновлений ядер завершена: проверено ' + length(to_check) +
+		(upd_cnt > 0 ? ', доступно обновление активного ядра' : '') +
+		(err_cnt > 0 ? (', предупреждений: ' + err_cnt) : ''), '');
+	return res;
+}
+
+function cmd_check_engine_updates(rest) {
+	let target = '';
+	let force = false;
+	for (let i = 0; i < length(rest); i++) {
+		if (rest[i] == '--force' || rest[i] == '1' || rest[i] == 'true')
+			force = true;
+		else if (target == '' && substr(rest[i], 0, 1) != '-')
+			target = rest[i];
+	}
+	emit(do_check_engine_updates(target, force, null));
 }
 
 // ---------- generic async job runner (avoids 30s LuCI/rpcd XHR timeout) ----------
@@ -6193,6 +7115,10 @@ function cmd_run_job(job_id, op, args_path) {
 			set_step('Анализ режима и проверка подсистем...', 15, 'diagnostics');
 			let live = !(params.live_probes === false || params.live_probes == '0' || params.live_probes == 0 || params.live_probes == 'false');
 			res = do_diagnostics_impl({ live_probes: live });
+		} else if (op == 'check-engine-updates') {
+			set_step('Проверка обновлений ядер...', 10, 'check-engine-updates');
+			let force = (params.force == true || params.force == '1' || params.force == 1 || params.force == 'true');
+			res = do_check_engine_updates(params.engine || '', force, set_step);
 		} else {
 			res = { ok: false, error: 'unsupported_job_op' };
 		}
@@ -6202,7 +7128,11 @@ function cmd_run_job(job_id, op, args_path) {
 	}
 	clear_active_op();
 	let ok_res = (type(res) == 'object' && res.ok == true);
-	let done_msg = ok_res ? 'Готово' : ('Завершено с ошибкой: ' + ((type(res) == 'object' && res.error) ? res.error : 'error'));
+	let res_err = (!ok_res && type(res) == 'object' && res.error) ? ('' + res.error) : (!ok_res ? 'error' : '');
+	let res_detail = (!ok_res && type(res) == 'object' && res.detail) ? ('' + res.detail) : '';
+	let done_msg = ok_res
+		? 'Готово'
+		: ('Завершено с ошибкой: ' + res_err + (res_detail != '' ? (' — ' + substr(res_detail, 0, 140)) : ''));
 	let done = {
 		ok: true,
 		job_id: job_id,
@@ -6218,6 +7148,10 @@ function cmd_run_job(job_id, op, args_path) {
 		finished_at: time(),
 		result: res
 	};
+	if (!ok_res) {
+		done.error = res_err;
+		done.detail = res_detail;
+	}
 	write_job_status(job_id, done);
 	emit(done);
 }
@@ -6269,6 +7203,12 @@ else if (sub == 'test-route')
 	cmd_test_route(rest);
 else if (sub == 'test-dns')
 	cmd_test_dns(rest);
+else if (sub == 'test-dns-lookup')
+	cmd_test_dns_lookup(rest[0] || '', rest[1] || 'A', rest[2] || 'singbox');
+else if (sub == 'flush-dns-cache')
+	cmd_flush_dns_cache(rest[0] == '1' || rest[0] == 'true' || rest[0] == '--fakeip' || rest[0] == '--clear-fakeip');
+else if (sub == 'sync-fw4')
+	cmd_sync_fw4();
 else if (sub == 'sync-cron')
 	cmd_sync_cron();
 else if (sub == 'sync-schedules')
@@ -6293,6 +7233,8 @@ else if (sub == 'install-engine')
 	cmd_install_engine(rest[0] || '');
 else if (sub == 'engine-install-status')
 	cmd_engine_install_status();
+else if (sub == 'check-engine-updates')
+	cmd_check_engine_updates(rest);
 else if (sub == 'run-job')
 	cmd_run_job(rest[0] || '', rest[1] || '', rest[2] || '');
 else if (sub == 'job-status')
@@ -6303,7 +7245,7 @@ else if (sub == 'clear-panel-logs') {
 	clear_panel_logs();
 	emit({ ok: true });
 } else {
-	emit({ ok: false, error: 'usage: truba_proxy.uc status|diagnostics|conflicts|parse-uri|stage-assets|compile|validate|preview|apply|reload|restart|stop|update-subs|update-rulesets|update-geo|inspect-geo|preview-geo|preview-ruleset|ruleset-statuses|sync-cron|sync-schedules|schedule-status|update-all|gen-warp|restore|apply-net|stop-net|install-engine|engine-install-status|run-job|job-status|panel-logs|clear-panel-logs' });
+	emit({ ok: false, error: 'usage: truba_proxy.uc status|diagnostics|conflicts|parse-uri|stage-assets|compile|validate|preview|apply|reload|restart|stop|update-subs|update-rulesets|update-geo|inspect-geo|preview-geo|preview-ruleset|ruleset-statuses|test-dns|test-dns-lookup|flush-dns-cache|sync-fw4|sync-cron|sync-schedules|schedule-status|update-all|gen-warp|restore|apply-net|stop-net|install-engine|engine-install-status|check-engine-updates|run-job|job-status|panel-logs|clear-panel-logs' });
 	exit(1);
 }
 } catch (e) {

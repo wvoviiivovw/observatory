@@ -1318,6 +1318,11 @@ function used_ruleset_tags(cfg, ctx) {
 				tags[gt.rs_tag] = { kind: 'geo_token', file: gt.file, geo_kind: gt.kind, geo_tag: gt.tag, raw: gt.raw };
 		}
 	}
+	let dns_block_rs = as_list(g.dns_block_rulesets);
+	for (let k = 0; k < length(dns_block_rs); k++) {
+		if (ctx.catalog[dns_block_rs[k]])
+			tags[rs_tag_catalog(dns_block_rs[k])] = { kind: 'catalog', id: dns_block_rs[k] };
+	}
 	let ru_id = resolve_ru_direct_ruleset(g, ctx.catalog);
 	if (is_on(g.exclude_ru_default, true) && ctx.catalog[ru_id])
 		tags[rs_tag_catalog(ru_id)] = { kind: 'catalog', id: ru_id };
@@ -1698,6 +1703,23 @@ function build_outbounds(cfg, ctx, W, E) {
 	let v12 = is_v12(ctx);
 	let v14 = is_v14(ctx);
 	let res = { outbounds: [{ type: 'direct', tag: 'direct' }], endpoints: [], tags: {}, blocks: {}, first_proxy: null, deps: {} };
+	let cfg_global = cfg.global || {};
+	let dial_tfo = is_on(cfg_global.tcp_fast_open, false);
+	let dial_mptcp = is_on(cfg_global.tcp_multi_path, false);
+	let dial_ufrag = is_on(cfg_global.udp_fragment, false);
+	let apply_dial = function(o, is_direct) {
+		if (!o)
+			return;
+		if (o.type == 'block' || o.type == 'selector' || o.type == 'urltest' || o.type == 'dns')
+			return;
+		if (dial_tfo && o.tcp_fast_open == null)
+			o.tcp_fast_open = true;
+		if (dial_mptcp && !is_direct && o.type != 'direct' && o.tcp_multi_path == null)
+			o.tcp_multi_path = true;
+		if (dial_ufrag && o.udp_fragment == null)
+			o.udp_fragment = true;
+	};
+	apply_dial(res.outbounds[0], true);
 	let tags = res.tags;
 	let low = ctx.low_ram;
 	let ut_interval = low ? '30m' : '10m';
@@ -1801,6 +1823,7 @@ function build_outbounds(cfg, ctx, W, E) {
 			dropped[o.id] = true;
 			continue;
 		}
+		apply_dial(ob, ob.type == 'direct');
 		if (is_raw_ep)
 			ep = ob;
 		let dtag = ref_tag(o.detour);
@@ -1878,6 +1901,7 @@ function build_outbounds(cfg, ctx, W, E) {
 			n = adapt_node(n, ctx, W);
 			if (!n)
 				continue;
+			apply_dial(n, n.type == 'direct');
 			if (dtag && !n.detour) {
 				n.detour = dtag;
 				add_dep(ntag, dtag);
@@ -2024,6 +2048,37 @@ function make_dns_server(tag, url, detour, resolver, v12) {
 
 function dns_udp_url(host) {
 	return 'udp://' + (is_valid_ipv6(host) ? '[' + host + ']' : host);
+}
+
+function make_dns_reject_action(method, v12) {
+	let m = lc(trim('' + (method || 'nxdomain')));
+	if (m == '')
+		m = 'nxdomain';
+	if (v12) {
+		if (m == 'noerror')
+			return { action: 'predefined', rcode: 'NOERROR' };
+		if (m == 'drop')
+			return { action: 'reject', method: 'drop' };
+		if (m == 'refused')
+			return { action: 'reject', method: 'default' };
+		return { action: 'predefined', rcode: 'NXDOMAIN' };
+	}
+	return { server: 'dns_block' };
+}
+
+function dns_reject_rcode(method) {
+	let m = lc(trim('' + (method || 'nxdomain')));
+	if (m == 'noerror')
+		return 'rcode://success';
+	if (m == 'refused' || m == 'drop')
+		return 'rcode://refused';
+	return 'rcode://name_error';
+}
+
+function with_rewrite_ttl(rule, rttl) {
+	if (rttl > 0)
+		return merge(rule, { rewrite_ttl: rttl });
+	return rule;
 }
 
 function effective_local_dns(g, ctx, W) {
@@ -4154,9 +4209,29 @@ function build(cfg, ctx) {
 	let skip_dnsmasq = is_on(g.skip_dnsmasq, false);
 	let extra_dns_bindings = [];
 
+	let dns_local_mode = trim('' + (g.dns_local_mode || 'auto'));
+	if (dns_local_mode == '')
+		dns_local_mode = 'auto';
 	let servers = [];
 	push(servers, make_dns_server('dns_bootstrap', dns_udp_url(bootstrap_ip), null, null, v12));
-	push(servers, make_dns_server('dns_local', effective_local_dns(g, ctx, W), null, 'dns_bootstrap', v12));
+	if (dns_local_mode == 'dhcp') {
+		if (v12) {
+			let dhcp_srv = { type: 'dhcp', tag: 'dns_local' };
+			if (g.wan_iface && g.wan_iface != '' && g.wan_iface != 'auto' && is_valid_ifname(g.wan_iface))
+				dhcp_srv.interface = g.wan_iface;
+			push(servers, dhcp_srv);
+		} else {
+			push(W, 'dns_local_mode=dhcp requires sing-box 1.12+, falling back to auto');
+			push(servers, make_dns_server('dns_local', effective_local_dns(g, ctx, W), null, 'dns_bootstrap', v12));
+		}
+	} else if (dns_local_mode == 'local') {
+		if (v12)
+			push(servers, { type: 'local', tag: 'dns_local' });
+		else
+			push(servers, { tag: 'dns_local', address: 'local' });
+	} else {
+		push(servers, make_dns_server('dns_local', effective_local_dns(g, ctx, W), null, 'dns_bootstrap', v12));
+	}
 	if (use_lx_group) {
 		let remote_tags = [];
 		for (let i = 0; i < length(upstream_urls); i++) {
@@ -4277,7 +4352,15 @@ function build(cfg, ctx) {
 	}
 
 	let dns = { servers: servers, rules: [], final: 'dns_remote' };
-	if (!v6_effective)
+	let dns_strategy_mode = trim('' + (g.dns_strategy || 'auto'));
+	if (dns_strategy_mode != '' && dns_strategy_mode != 'auto') {
+		if ((dns_strategy_mode == 'ipv6_only' || dns_strategy_mode == 'prefer_ipv6') && !v6_effective) {
+			push(W, 'dns_strategy ' + g.dns_strategy + ' downgraded to ipv4_only because IPv6 is disabled/unavailable');
+			dns.strategy = 'ipv4_only';
+		} else {
+			dns.strategy = dns_strategy_mode;
+		}
+	} else if (!v6_effective)
 		dns.strategy = 'ipv4_only';
 	else if (ipv6 == 'prefer_v4')
 		dns.strategy = 'prefer_ipv4';
@@ -4292,6 +4375,24 @@ function build(cfg, ctx) {
 		dns.reverse_mapping = true;
 	if (is_on(g.dns_disable_expire, false))
 		dns.disable_expire = true;
+	let opt_cache = is_on(g.dns_optimistic_cache, false);
+	if (opt_cache) {
+		if (!v14) {
+			push(W, 'dns_optimistic_cache requires sing-box 1.14+, ignored');
+		} else if (dns.disable_cache == true || dns.disable_expire == true) {
+			push(W, 'dns_optimistic_cache conflicts with disable_cache/disable_expire, ignored');
+		} else {
+			let opt_timeout = (g.dns_optimistic_timeout && g.dns_optimistic_timeout != '') ? g.dns_optimistic_timeout : '3d';
+			dns.optimistic = { enabled: true, timeout: opt_timeout };
+		}
+	}
+	let dns_timeout_s = int(g.dns_timeout || 0);
+	if (dns_timeout_s > 0) {
+		if (v14)
+			dns.timeout = '' + dns_timeout_s + 's';
+		else
+			push(W, 'dns_timeout requires sing-box 1.14+, ignored');
+	}
 	let eff_ecs = (g.dns_client_subnet && is_valid_cidr(g.dns_client_subnet))
 		? g.dns_client_subnet
 		: ((g.dns_ecs && is_valid_cidr(g.dns_ecs)) ? g.dns_ecs : '');
@@ -4316,23 +4417,47 @@ function build(cfg, ctx) {
 	}
 	let dns_sched_reject_sets_ok = filter_dns_rulesets(rr.dns_sched_reject_sets || [], ctx);
 	let dns_reject_sets_ok = filter_dns_rulesets(rr.dns_reject_sets || [], ctx);
+	let dns_block_doms = normalize_domains_list(as_list(g.dns_block_domains));
+	let dns_block_sets_raw = [];
+	let dns_block_sets_seen = {};
+	let block_rs_list = as_list(g.dns_block_rulesets);
+	for (let i = 0; i < length(block_rs_list); i++) {
+		let bid = block_rs_list[i];
+		if (ctx.catalog[bid]) {
+			let btag = rs_tag_catalog(bid);
+			rs_used[btag] = true;
+			if (!dns_block_sets_seen[btag]) {
+				dns_block_sets_seen[btag] = true;
+				push(dns_block_sets_raw, btag);
+			}
+		}
+	}
+	let dns_block_sets_ok = filter_dns_rulesets(uniq(dns_block_sets_raw), ctx);
 	let has_dns_reject = (length(rr.dns_sched_reject_domains || []) > 0 || length(dns_sched_reject_sets_ok) > 0 ||
-		length(rr.dns_reject_domains || []) > 0 || length(dns_reject_sets_ok) > 0);
+		length(rr.dns_reject_domains || []) > 0 || length(dns_reject_sets_ok) > 0 ||
+		length(dns_block_doms) > 0 || length(dns_block_sets_ok) > 0);
 	if (!v12 && has_dns_reject)
-		push(servers, { tag: 'dns_block', address: 'rcode://refused' });
-	let dns_reject_action = v12 ? { action: 'reject' } : { server: 'dns_block' };
+		push(servers, { tag: 'dns_block', address: dns_reject_rcode(g.dns_reject_method) });
+	let dns_reject_action = make_dns_reject_action(g.dns_reject_method, v12);
+	let rewrite_ttl = int(g.dns_rewrite_ttl || 0);
 
-	// DNS rules (priority order: HTTPS/SVCB RR block -> custom hosts -> zone forwards -> active schedule DNS reject -> force direct -> force proxy -> direct domains -> AdBlock/reject -> RU -> section rules)
+	// DNS rules (priority order: HTTPS/SVCB RR block -> AAAA block -> custom hosts -> zone forwards -> active schedule DNS reject -> block rules -> force direct -> fakeip excludes -> force proxy -> direct domains -> AdBlock/reject -> RU -> section rules)
 	if (is_on(g.dns_block_https_rr, false)) {
 		if (v12)
 			push(dns.rules, { query_type: ['HTTPS', 'SVCB'], action: 'predefined', rcode: 'NOERROR' });
 		else
 			push(dns.rules, { query_type: ['HTTPS', 'SVCB'], action: 'reject' });
 	}
+	if (is_on(g.dns_block_aaaa, false)) {
+		if (v12)
+			push(dns.rules, { query_type: ['AAAA'], action: 'predefined', rcode: 'NOERROR' });
+		else
+			push(dns.rules, { query_type: ['AAAA'], action: 'reject' });
+	}
 	if (v12 && length(host_domains) > 0)
 		push(dns.rules, { domain: host_domains, server: 'dns_hosts' });
 	for (let i = 0; i < length(zone_forwards); i++)
-		push(dns.rules, { domain_suffix: [zone_forwards[i].zone], server: zone_forwards[i].tag });
+		push(dns.rules, with_rewrite_ttl({ domain_suffix: [zone_forwards[i].zone], server: zone_forwards[i].tag }, rewrite_ttl));
 	if (length(rr.dns_sched_reject_domains || [])) {
 		let srm = split_domain_matchers(rr.dns_sched_reject_domains);
 		if (length(keys(srm)))
@@ -4340,14 +4465,29 @@ function build(cfg, ctx) {
 	}
 	if (length(dns_sched_reject_sets_ok))
 		push(dns.rules, merge({ rule_set: dns_sched_reject_sets_ok }, dns_reject_action));
+	if (length(dns_block_doms)) {
+		let bdm = split_domain_matchers(dns_block_doms);
+		if (length(keys(bdm)))
+			push(dns.rules, merge(bdm, dns_reject_action));
+	}
+	if (length(dns_block_sets_ok))
+		push(dns.rules, merge({ rule_set: dns_block_sets_ok }, dns_reject_action));
 	let force_direct_doms = normalize_domains_list(as_list(g.dns_force_direct_domains));
 	if (length(force_direct_doms)) {
 		let fdm = split_domain_matchers(force_direct_doms);
 		if (length(keys(fdm)))
-			push(dns.rules, merge(fdm, { server: 'dns_local' }));
+			push(dns.rules, with_rewrite_ttl(merge(fdm, { server: 'dns_local' }), rewrite_ttl));
+	}
+	if (fakeip) {
+		let fakeip_excl_doms = normalize_domains_list(as_list(g.dns_fakeip_exclude_domains));
+		if (length(fakeip_excl_doms)) {
+			let fem = split_domain_matchers(fakeip_excl_doms);
+			if (length(keys(fem)))
+				push(dns.rules, with_rewrite_ttl(merge(fem, { server: 'dns_remote' }), rewrite_ttl));
+		}
 	}
 	let fakeip_qtypes = v6_effective ? ['A', 'AAAA'] : ['A'];
-	let proxy_dns_rule = fakeip ? { server: proxy_dns_server, query_type: fakeip_qtypes } : { server: proxy_dns_server };
+	let proxy_dns_rule = fakeip ? { server: proxy_dns_server, query_type: fakeip_qtypes } : with_rewrite_ttl({ server: proxy_dns_server }, rewrite_ttl);
 	let force_proxy_doms = normalize_domains_list(as_list(g.dns_force_proxy_domains));
 	if (length(force_proxy_doms)) {
 		let fpm = split_domain_matchers(force_proxy_doms);
@@ -4357,7 +4497,7 @@ function build(cfg, ctx) {
 	if (length(rr.dns_direct_domains)) {
 		let ddm = split_domain_matchers(rr.dns_direct_domains);
 		if (length(keys(ddm)))
-			push(dns.rules, merge(ddm, { server: 'dns_local' }));
+			push(dns.rules, with_rewrite_ttl(merge(ddm, { server: 'dns_local' }), rewrite_ttl));
 	}
 	if (length(rr.dns_reject_domains || [])) {
 		let rdm = split_domain_matchers(rr.dns_reject_domains);
@@ -4367,12 +4507,12 @@ function build(cfg, ctx) {
 	if (length(dns_reject_sets_ok))
 		push(dns.rules, merge({ rule_set: dns_reject_sets_ok }, dns_reject_action));
 	if (ru_mode == 'yandex')
-		push(dns.rules, { domain_suffix: ['ru', 'su', 'xn--p1ai'], server: 'dns_yandex' });
+		push(dns.rules, with_rewrite_ttl({ domain_suffix: ['ru', 'su', 'xn--p1ai'], server: 'dns_yandex' }, rewrite_ttl));
 	else if (ru_mode == 'isp')
-		push(dns.rules, { domain_suffix: ['ru', 'su', 'xn--p1ai'], server: 'dns_local' });
+		push(dns.rules, with_rewrite_ttl({ domain_suffix: ['ru', 'su', 'xn--p1ai'], server: 'dns_local' }, rewrite_ttl));
 	let dns_direct_sets_ok = filter_dns_rulesets(rr.dns_direct_sets, ctx);
 	if (length(dns_direct_sets_ok))
-		push(dns.rules, { rule_set: dns_direct_sets_ok, server: 'dns_local' });
+		push(dns.rules, with_rewrite_ttl({ rule_set: dns_direct_sets_ok, server: 'dns_local' }, rewrite_ttl));
 	if (length(rr.dns_proxy_domains)) {
 		let dpm = split_domain_matchers(rr.dns_proxy_domains);
 		if (length(keys(dpm)))
@@ -4385,6 +4525,8 @@ function build(cfg, ctx) {
 		let b = extra_dns_bindings[i];
 		push(dns.rules, { inbound: [b.in_tag], server: b.server_tag });
 	}
+	if (rewrite_ttl > 0 && !fakeip)
+		push(dns.rules, { query_type: ['A', 'AAAA'], server: 'dns_remote', rewrite_ttl: rewrite_ttl });
 	if (!length(dns.rules))
 		delete dns.rules;
 
@@ -4424,7 +4566,17 @@ function build(cfg, ctx) {
 			push(W, 'geo_update_outbound "' + update_ref + '" not found/disabled; updates will use direct connection fallback');
 	}
 	if (mode == 'tproxy') {
-		push(inbounds, { type: 'tproxy', tag: 'tproxy-in', listen: v6_effective ? '::' : '0.0.0.0', listen_port: int(g.tproxy_port || 10805) });
+		let tfo = is_on(g.tcp_fast_open, false);
+		let mptcp = is_on(g.tcp_multi_path, false);
+		let ufrag = is_on(g.udp_fragment, false);
+		let tp_in = { type: 'tproxy', tag: 'tproxy-in', listen: v6_effective ? '::' : '0.0.0.0', listen_port: int(g.tproxy_port || 10805) };
+		if (tfo)
+			tp_in.tcp_fast_open = true;
+		if (mptcp)
+			tp_in.tcp_multi_path = true;
+		if (ufrag)
+			tp_in.udp_fragment = true;
+		push(inbounds, tp_in);
 	} else {
 		let stack = g.tun_stack || 'mixed';
 		let has_gvisor = !(ctx.engine && ctx.engine.found && ctx.engine.features && !ctx.engine.features.with_gvisor);
@@ -4434,6 +4586,11 @@ function build(cfg, ctx) {
 		}
 		if (low && (stack == 'gvisor' || stack == 'mixed'))
 			stack = 'system';
+		let tun_mtu = int(g.tun_mtu || 1500);
+		if (tun_mtu < 1280)
+			tun_mtu = 1280;
+		else if (tun_mtu > 9000)
+			tun_mtu = 9000;
 		let addr = ['172.19.0.1/30'];
 		if (v6_effective)
 			push(addr, 'fdfe:dcba:9876::1/126');
@@ -4446,7 +4603,7 @@ function build(cfg, ctx) {
 			strict_route: false,
 			endpoint_independent_nat: true,
 			stack: stack,
-			mtu: 1500
+			mtu: tun_mtu
 		});
 	}
 
@@ -4484,6 +4641,16 @@ function build(cfg, ctx) {
 	let experimental = { clash_api: { external_controller: g.clash_api_listen || '127.0.0.1:9090', secret: g.clash_api_secret || '' } };
 	if (!low || fakeip)
 		experimental.cache_file = { enabled: true, path: RUN_DIR + '/cache.db', store_fakeip: fakeip };
+	if (is_on(g.dns_store_rdrc, false)) {
+		if (!experimental.cache_file)
+			experimental.cache_file = { enabled: true, path: RUN_DIR + '/cache.db', store_fakeip: fakeip };
+		if (v14) {
+			experimental.cache_file.store_dns = true;
+		} else {
+			experimental.cache_file.store_rdrc = true;
+			experimental.cache_file.rdrc_timeout = (g.dns_rdrc_timeout && g.dns_rdrc_timeout != '') ? g.dns_rdrc_timeout : '7d';
+		}
+	}
 
 	let conf = {
 		log: { level: low ? 'error' : (g.log_level || 'warn'), timestamp: true },
@@ -4561,7 +4728,14 @@ function build(cfg, ctx) {
 			proxy_cidrs_count: length(sel.proxy_cidrs.v4) + length(sel.proxy_cidrs.v6),
 			nftset_domains_count: length(sel.nftset_domains || []),
 			router_traffic_mode: g.router_traffic_mode || 'sections',
-			skip_dnsmasq: is_on(g.skip_dnsmasq, false)
+			skip_dnsmasq: is_on(g.skip_dnsmasq, false),
+			offload_mode: g.offload_mode || 'auto',
+			fakeip_v4: fakeip ? fakeip_v4 : '',
+			fakeip_v6: (fakeip && v6_effective) ? fakeip_v6 : '',
+			tun_mtu: int(g.tun_mtu || 1500),
+			tcp_fast_open: is_on(g.tcp_fast_open, false),
+			tcp_multi_path: is_on(g.tcp_multi_path, false),
+			udp_fragment: is_on(g.udp_fragment, false)
 		},
 		schedule_sig: sched_plan.active_sig,
 		schedule_status: sched_plan.status_by_id,

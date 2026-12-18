@@ -2,7 +2,7 @@
 
 import * as fs from 'fs';
 import * as uci from 'uci';
-import { run_cmd, is_valid_ip, is_valid_ipv4, is_valid_ipv6, is_valid_cidr, is_valid_mac, is_valid_ifname, normalize_domains_list, normalize_ports_spec, now_ms, persist_file_from_ram, free_kb_for_dir, read_memtotal_kb } from 'truba_proxy.common';
+import { run_cmd, is_valid_ip, is_valid_ipv4, is_valid_ipv6, is_valid_cidr, is_valid_mac, is_valid_ifname, normalize_domains_list, normalize_ports_spec, now_ms, persist_file_from_ram, free_kb_for_dir, read_memtotal_kb, panel_log } from 'truba_proxy.common';
 import { parse_proxy_uri } from 'truba_proxy.uri_parser';
 
 const PKG = 'truba_proxy';
@@ -243,6 +243,11 @@ function v_gomemlimit(x) {
 function v_hhmm(x) {
 	return match(x, /^([01][0-9]|2[0-3]):[0-5][0-9]$/) ? null : 'invalid time (HH:MM)';
 }
+function v_duration(x) {
+	if (x == '' || x == null)
+		return null;
+	return match(x, /^[1-9][0-9]{0,3}[smhd]$/) ? null : 'invalid duration (use e.g. 30s, 5m, 24h, 3d)';
+}
 const CANON_DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 function coerce_days(name, val) {
 	if (val == null)
@@ -333,6 +338,24 @@ const SCHEMAS = {
 		dns_custom_hosts: F_list({ k: 's', v: v_plain_ws }),
 		dns_force_proxy_domains: F_list({ k: 's', v: null }),
 		dns_force_direct_domains: F_list({ k: 's', v: null }),
+		dns_strategy: F_enum(['auto', 'prefer_ipv4', 'prefer_ipv6', 'ipv4_only', 'ipv6_only']),
+		dns_block_aaaa: F_bool(),
+		dns_reject_method: F_enum(['nxdomain', 'noerror', 'refused', 'drop']),
+		dns_block_domains: F_list({ k: 's', v: null }),
+		dns_block_rulesets: F_list({ k: 's', v: v_id }),
+		dns_rewrite_ttl: F_int(0, 86400),
+		dns_optimistic_cache: F_bool(),
+		dns_optimistic_timeout: { k: 's', max: 16, v: v_duration },
+		dns_store_rdrc: F_bool(),
+		dns_rdrc_timeout: { k: 's', max: 16, v: v_duration },
+		dns_timeout: F_int(0, 60),
+		dns_local_mode: F_enum(['auto', 'dhcp', 'local', 'custom']),
+		dns_fakeip_exclude_domains: F_list({ k: 's', v: null }),
+		offload_mode: F_enum(['auto', 'sw_offload', 'hw_offload', 'off']),
+		tcp_fast_open: F_bool(),
+		tcp_multi_path: F_bool(),
+		udp_fragment: F_bool(),
+		tun_mtu: F_int(1280, 9000),
 		dns_zone_forwards: F_list({ k: 's', v: v_plain_ws }),
 		exclude_ru_default: F_bool(),
 		geo_storage: F_enum(['tmp', 'flash', 'custom']),
@@ -689,6 +712,20 @@ function get_raw_config() {
 		res.global.catalog_default_source = 'auto';
 	if (res.global.intercept_scope == null || res.global.intercept_scope == '')
 		res.global.intercept_scope = 'selective';
+	if (res.global.dns_strategy == null || res.global.dns_strategy == '')
+		res.global.dns_strategy = 'auto';
+	if (res.global.dns_reject_method == null || res.global.dns_reject_method == '')
+		res.global.dns_reject_method = 'nxdomain';
+	if (res.global.dns_optimistic_timeout == null || res.global.dns_optimistic_timeout == '')
+		res.global.dns_optimistic_timeout = '3d';
+	if (res.global.dns_rdrc_timeout == null || res.global.dns_rdrc_timeout == '')
+		res.global.dns_rdrc_timeout = '7d';
+	if (res.global.dns_local_mode == null || res.global.dns_local_mode == '')
+		res.global.dns_local_mode = 'auto';
+	if (res.global.offload_mode == null || res.global.offload_mode == '')
+		res.global.offload_mode = 'auto';
+	if (res.global.tun_mtu == null || res.global.tun_mtu == '')
+		res.global.tun_mtu = '1500';
 	return res;
 }
 
@@ -1012,6 +1049,9 @@ function get_full_config() {
 			r.subscriptions[i].sub_info = m.sub_info;
 			r.subscriptions[i].detected_format = m.format;
 			r.subscriptions[i].last_error = m.last_error;
+			r.subscriptions[i].last_error_detail = m.last_error_detail || '';
+			r.subscriptions[i].last_http_code = int(m.last_http_code || 0);
+			r.subscriptions[i].total_parsed = m.total_parsed;
 		}
 		let ns = read_json_file(sub_nodes_path(sub_id));
 		if (type(ns) != 'array' && persist_subs_dir)
@@ -1160,34 +1200,50 @@ function apply_values(c, id, values, schema) {
 }
 
 function save_entity(typ, args, extra_check, before_save) {
-	if (type(args) != 'object')
-		return { ok: false, error: 'invalid arguments' };
+	if (type(args) != 'object') {
+		panel_log('config', 'save_' + typ, 'error', 'Ошибка сохранения: неверные аргументы', 'arguments must be an object');
+		return { ok: false, error: 'invalid arguments', detail: 'arguments must be an object' };
+	}
 	let c = uci.cursor();
 	let all = load_all(c);
 	let id = args.id;
 	let exists = false;
 	if (id != null && id != '') {
 		id = '' + id;
-		if (v_id(id) || RESERVED_IDS[id])
-			return { ok: false, error: 'invalid id' };
+		if (v_id(id) || RESERVED_IDS[id]) {
+			panel_log('config', 'save_' + typ, 'error', 'Ошибка сохранения: недопустимый идентификатор', 'id=' + id);
+			return { ok: false, error: 'invalid id', detail: 'id=' + id };
+		}
 		let cur = find_section(all, id);
 		if (cur) {
-			if (cur['.type'] != typ)
-				return { ok: false, error: 'id belongs to another section type' };
+			if (cur['.type'] != typ) {
+				panel_log('config', 'save_' + typ, 'error', 'Ошибка сохранения: id принадлежит другому типу', 'id=' + id + ' actual_type=' + cur['.type']);
+				return { ok: false, error: 'id belongs to another section type', detail: 'id=' + id + ' actual_type=' + cur['.type'] };
+			}
 			exists = true;
 		}
 	} else {
 		id = gen_id(all, typ);
-		if (!id)
-			return { ok: false, error: 'cannot allocate id' };
+		if (!id) {
+			panel_log('config', 'save_' + typ, 'error', 'Ошибка сохранения: не удалось выделить id', 'type=' + typ);
+			return { ok: false, error: 'cannot allocate id', detail: 'type=' + typ };
+		}
 	}
+	let nm = (args.name != null) ? ('' + args.name) : '';
+	let ctx = 'id=' + id + (nm != '' ? ' name=' + nm : '');
 	let p = prepare(typ, args, exists);
-	if (!p.ok)
-		return p;
+	if (!p.ok) {
+		panel_log('config', 'save_' + typ, 'error', 'Ошибка валидации: ' + p.error, ctx + ' error=' + p.error);
+		return { ok: false, error: p.error, detail: ctx + ' error=' + p.error };
+	}
 	if (extra_check) {
 		let e = extra_check(p.values, all, id, exists);
-		if (e)
-			return { ok: false, error: e };
+		if (e) {
+			let enm = (p.values.name != null && p.values.name != '') ? ('' + p.values.name) : nm;
+			let ectx = 'id=' + id + (enm != '' ? ' name=' + enm : '');
+			panel_log('config', 'save_' + typ, 'error', 'Ошибка проверки: ' + e, ectx + ' error=' + e);
+			return { ok: false, error: e, detail: ectx + ' error=' + e };
+		}
 	}
 	if (before_save)
 		before_save(c, all, id, exists, p.values);
@@ -1199,22 +1255,40 @@ function save_entity(typ, args, extra_check, before_save) {
 			p.values.enabled = '1';
 	}
 	apply_values(c, id, p.values, SCHEMAS[typ]);
-	if (!commit(c))
-		return { ok: false, error: 'uci commit failed' };
+	if (!commit(c)) {
+		panel_log('config', 'save_' + typ, 'error', 'Ошибка сохранения: uci commit failed', ctx + ' error=uci commit failed');
+		return { ok: false, error: 'uci commit failed', detail: ctx + ' error=uci commit failed' };
+	}
+	if (typ == 'subscription' || typ == 'outbound' || typ == 'section' || typ == 'schedule_rule' || typ == 'custom_ruleset' || typ == 'geo_asset') {
+		let fin_nm = (p.values.name != null && p.values.name != '') ? ('' + p.values.name) : id;
+		let fctx = 'id=' + id + (fin_nm != '' ? ' name=' + fin_nm : '');
+		panel_log('config', 'save_' + typ, 'ok', (exists ? 'Сохранено: ' : 'Создано: ') + typ + ' ' + fin_nm, fctx);
+	}
 	return { ok: true, id: id, created: !exists };
 }
 
 function delete_entity(typ, id) {
-	if (type(id) != 'string' || v_id(id))
-		return { ok: false, error: 'invalid id' };
+	if (type(id) != 'string' || v_id(id)) {
+		let sid = (id == null) ? '' : ('' + id);
+		panel_log('config', 'delete_' + typ, 'error', 'Ошибка удаления: недопустимый идентификатор', 'id=' + sid);
+		return { ok: false, error: 'invalid id', detail: 'id=' + sid };
+	}
 	let c = uci.cursor();
 	let all = load_all(c);
 	let cur = all[id];
-	if (!cur || cur['.type'] != typ)
-		return { ok: false, error: 'not_found' };
+	if (!cur || cur['.type'] != typ) {
+		panel_log('config', 'delete_' + typ, 'error', 'Ошибка удаления: запись не найдена', 'id=' + id);
+		return { ok: false, error: 'not_found', detail: 'id=' + id };
+	}
+	let nm = (cur.name != null) ? ('' + cur.name) : '';
+	let ctx = 'id=' + id + (nm != '' ? ' name=' + nm : '');
 	c.delete(PKG, id);
-	if (!commit(c))
-		return { ok: false, error: 'uci commit failed' };
+	if (!commit(c)) {
+		panel_log('config', 'delete_' + typ, 'error', 'Ошибка удаления: uci commit failed', ctx + ' error=uci commit failed');
+		return { ok: false, error: 'uci commit failed', detail: ctx + ' error=uci commit failed' };
+	}
+	if (typ == 'subscription' || typ == 'outbound' || typ == 'section' || typ == 'schedule_rule' || typ == 'custom_ruleset' || typ == 'geo_asset')
+		panel_log('config', 'delete_' + typ, 'ok', 'Удалено: ' + typ + ' ' + (nm != '' ? nm : id), ctx);
 	return { ok: true, id: id };
 }
 
@@ -1249,28 +1323,41 @@ function ref_exists(all, ref) {
 }
 
 function save_global(args) {
-	if (type(args) != 'object')
-		return { ok: false, error: 'invalid arguments' };
+	if (type(args) != 'object') {
+		panel_log('config', 'save_global', 'error', 'Ошибка сохранения глобальных настроек: неверные аргументы', 'arguments must be an object');
+		return { ok: false, error: 'invalid arguments', detail: 'arguments must be an object' };
+	}
 	let c = uci.cursor();
 	let all = load_all(c);
 	let old_g = all[MAIN_SECTION] ? out_entity(all[MAIN_SECTION], 'main') : {};
 	let old_persist_geo = resolve_persist_geo_dir(old_g);
 	let p = prepare('main', args, true);
-	if (!p.ok)
-		return p;
+	if (!p.ok) {
+		panel_log('config', 'save_global', 'error', 'Ошибка валидации глобальных настроек: ' + p.error, p.error);
+		return { ok: false, error: p.error, detail: p.error };
+	}
 	if (p.values.direct_domains != null)
 		p.values.direct_domains = normalize_domains_list(p.values.direct_domains);
 	if (p.values.dns_force_proxy_domains != null)
 		p.values.dns_force_proxy_domains = normalize_domains_list(p.values.dns_force_proxy_domains);
 	if (p.values.dns_force_direct_domains != null)
 		p.values.dns_force_direct_domains = normalize_domains_list(p.values.dns_force_direct_domains);
+	if (p.values.dns_block_domains != null)
+		p.values.dns_block_domains = normalize_domains_list(p.values.dns_block_domains);
+	if (p.values.dns_fakeip_exclude_domains != null)
+		p.values.dns_fakeip_exclude_domains = normalize_domains_list(p.values.dns_fakeip_exclude_domains);
 	if (p.values.router_bypass_ports != null && p.values.router_bypass_ports != '') {
 		let pe = check_ports_list(p.values.router_bypass_ports, 'router_bypass_ports');
-		if (pe)
-			return { ok: false, error: pe };
+		if (pe) {
+			panel_log('config', 'save_global', 'error', 'Ошибка валидации глобальных настроек: ' + pe, pe);
+			return { ok: false, error: pe, detail: pe };
+		}
 	}
-	if (p.values.router_traffic_outbound != null && p.values.router_traffic_outbound != '' && !ref_exists(all, p.values.router_traffic_outbound))
-		return { ok: false, error: 'router_traffic_outbound: unknown reference' };
+	if (p.values.router_traffic_outbound != null && p.values.router_traffic_outbound != '' && !ref_exists(all, p.values.router_traffic_outbound)) {
+		let re = 'router_traffic_outbound: unknown reference';
+		panel_log('config', 'save_global', 'error', 'Ошибка валидации глобальных настроек: ' + re, re);
+		return { ok: false, error: re, detail: re };
+	}
 	if (p.values.geo_storage != null)
 		p.values.geo_storage_v2 = '1';
 	if (!all[MAIN_SECTION])
@@ -1322,8 +1409,11 @@ function save_global(args) {
 			}
 		}
 	}
-	if (!commit(c))
-		return { ok: false, error: 'uci commit failed' };
+	if (!commit(c)) {
+		panel_log('config', 'save_global', 'error', 'Ошибка сохранения глобальных настроек: uci commit failed', 'error=uci commit failed');
+		return { ok: false, error: 'uci commit failed', detail: 'error=uci commit failed' };
+	}
+	panel_log('config', 'save_global', 'ok', 'Обновлены глобальные настройки');
 	return { ok: true };
 }
 
@@ -2057,6 +2147,10 @@ function import_backup(payload) {
 		g.values.dns_force_proxy_domains = normalize_domains_list(g.values.dns_force_proxy_domains);
 	if (g.values.dns_force_direct_domains != null)
 		g.values.dns_force_direct_domains = normalize_domains_list(g.values.dns_force_direct_domains);
+	if (g.values.dns_block_domains != null)
+		g.values.dns_block_domains = normalize_domains_list(g.values.dns_block_domains);
+	if (g.values.dns_fakeip_exclude_domains != null)
+		g.values.dns_fakeip_exclude_domains = normalize_domains_list(g.values.dns_fakeip_exclude_domains);
 	apply_values(c, MAIN_SECTION, g.values, SCHEMAS.main);
 	for (let i = 0; i < length(plan); i++) {
 		c.set(PKG, plan[i].id, plan[i].typ);

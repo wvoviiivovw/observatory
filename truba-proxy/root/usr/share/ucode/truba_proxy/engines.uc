@@ -206,4 +206,204 @@ function select_openwrt_asset(releases, prefix, arch, ext) {
 	return { ok: false, error: 'asset_not_found', detail: 'Пакет для архитектуры ' + arch + ' (' + ext + ') не найден в последних релизах' };
 }
 
-export { ENGINE_ALLOWLIST, ENGINE_REPO_VARIANTS, ENGINE_RAW_VARIANTS, raw_arch_key, raw_asset_suffix, select_release_asset, select_openwrt_asset };
+const ENGINE_CATALOG = [
+	{
+		id: 'sing-box-extended',
+		name: 'sing-box-extended (Full)',
+		family: 'extended',
+		tier: 'full',
+		source_kind: 'github_pkg',
+		source_label: 'GitHub · shtorm-7/sing-box-extended',
+		repo: 'shtorm-7/sing-box-extended',
+		pkg: 'sing-box-extended',
+		flash_mb: '~20–25 МБ',
+		ram_note: 'Стандарт',
+		upx: false,
+		protocols: ['XHTTP', 'AWG', 'MASQUE', 'WireGuard', 'gVisor'],
+		summary: 'Полный OpenWrt-пакет с XHTTP, REALITY, AmneziaWG и MASQUE',
+		recommended_for: 'Универсальный'
+	},
+	{
+		id: 'sing-box-extended-lite',
+		name: 'sing-box-extended-lite (ELF)',
+		family: 'extended-lite',
+		tier: 'full',
+		source_kind: 'github_raw',
+		source_label: 'GitHub · MANCrimSon/sing-box-extended-lite',
+		repo: 'MANCrimSon/sing-box-extended-lite',
+		pkg: '',
+		flash_mb: '~45 МБ',
+		ram_note: 'Стандарт',
+		upx: false,
+		protocols: ['XHTTP', 'AWG', 'WireGuard', 'gVisor'],
+		summary: 'Статический бинарник без зависимостей opkg/apk',
+		recommended_for: 'Без пакетного менеджера'
+	},
+	{
+		id: 'sing-box-extended-lite-upx',
+		name: 'sing-box-extended-lite (UPX)',
+		family: 'extended-lite',
+		tier: 'compact',
+		source_kind: 'github_raw',
+		source_label: 'GitHub · MANCrimSon/sing-box-extended-lite',
+		repo: 'MANCrimSon/sing-box-extended-lite',
+		pkg: '',
+		flash_mb: '~10 МБ',
+		ram_note: 'UPX (+45 МБ RAM при старте)',
+		upx: true,
+		protocols: ['XHTTP', 'AWG', 'WireGuard', 'gVisor'],
+		summary: 'Сжатый UPX-бинарник для экономии Flash',
+		recommended_for: 'Малый Flash'
+	},
+	{
+		id: 'sing-box-lx',
+		name: 'sing-box-lx (Full)',
+		family: 'lx',
+		tier: 'full',
+		source_kind: 'github_raw',
+		source_label: 'GitHub · Leadaxe/sing-box-lx',
+		repo: 'Leadaxe/sing-box-lx',
+		pkg: '',
+		flash_mb: '~80 МБ',
+		ram_note: 'Повышенный',
+		upx: false,
+		protocols: ['XHTTP', 'AWG', 'MASQUE', 'TrustTunnel', 'DNS-Group', 'WireGuard', 'gVisor'],
+		summary: 'Максимальный набор протоколов + нативные DNS-группы',
+		recommended_for: 'Макс. протоколов'
+	},
+	{
+		id: 'sing-box-lx-upx',
+		name: 'sing-box-lx (UPX)',
+		family: 'lx',
+		tier: 'compact',
+		source_kind: 'github_raw',
+		source_label: 'GitHub · Leadaxe/sing-box-lx',
+		repo: 'Leadaxe/sing-box-lx',
+		pkg: '',
+		flash_mb: '~17 МБ',
+		ram_note: 'UPX (+80 МБ RAM при старте)',
+		upx: true,
+		protocols: ['XHTTP', 'AWG', 'MASQUE', 'TrustTunnel', 'DNS-Group', 'WireGuard', 'gVisor'],
+		summary: 'Сжатый UPX-бинарник sing-box-lx (arm64 / mipsle)',
+		recommended_for: 'Малый Flash (arm64/mipsle)'
+	},
+	{
+		id: 'podkop-engine-full',
+		name: 'podkop-engine (Full)',
+		family: 'podkop',
+		tier: 'full',
+		source_kind: 'github_pkg',
+		source_label: 'GitHub · podkop-net/podkop-engine',
+		repo: 'podkop-net/podkop-engine',
+		pkg: 'podkop-engine-full',
+		flash_mb: '~15 МБ',
+		ram_note: 'Стандарт',
+		upx: false,
+		protocols: ['XHTTP', 'AWG', 'NaiveProxy', 'WireGuard', 'gVisor'],
+		summary: 'Сборка Podkop с поддержкой всех протоколов',
+		recommended_for: 'Полный пакет'
+	},
+	{
+		id: 'podkop-engine-slim',
+		name: 'podkop-engine (Slim)',
+		family: 'podkop',
+		tier: 'compact',
+		source_kind: 'github_pkg',
+		source_label: 'GitHub · podkop-net/podkop-engine',
+		repo: 'podkop-net/podkop-engine',
+		pkg: 'podkop-engine',
+		flash_mb: '~8 МБ',
+		ram_note: 'Низкий',
+		upx: false,
+		protocols: ['XHTTP', 'AWG', 'gVisor'],
+		summary: 'Компактный OpenWrt-пакет без VMess и NaiveProxy',
+		recommended_for: 'Малый Flash'
+	},
+	{
+		id: 'sing-box',
+		name: 'sing-box (OpenWrt)',
+		family: 'stock',
+		tier: 'stock',
+		source_kind: 'openwrt_feed',
+		source_label: 'OpenWrt Feed',
+		repo: '',
+		pkg: 'sing-box',
+		flash_mb: '~40 МБ',
+		ram_note: 'Стандарт',
+		upx: false,
+		protocols: ['WireGuard', 'gVisor'],
+		summary: 'Официальный пакет из репозитория OpenWrt',
+		recommended_for: 'Официальный'
+	},
+	{
+		id: 'sing-box-tiny',
+		name: 'sing-box-tiny (OpenWrt)',
+		family: 'stock',
+		tier: 'compact',
+		source_kind: 'openwrt_feed',
+		source_label: 'OpenWrt Feed',
+		repo: '',
+		pkg: 'sing-box-tiny',
+		flash_mb: '~29 МБ',
+		ram_note: 'Низкий',
+		upx: false,
+		protocols: ['gVisor'],
+		summary: 'Облегчённый официальный пакет OpenWrt без WireGuard',
+		recommended_for: 'Официальный компактный'
+	}
+];
+
+function normalize_engine_version(raw) {
+	if (type(raw) != 'string')
+		return null;
+	let orig = raw;
+	let s = trim(raw);
+	if (s == '')
+		return null;
+	if (substr(s, 0, 1) == 'v' || substr(s, 0, 1) == 'V')
+		s = substr(s, 1);
+	let low = lc(s);
+	let pre = match(low, /(alpha|beta|rc)/) ? true : false;
+	let m = match(low, /^([0-9]+)\.([0-9]+)(\.([0-9]+))?/);
+	if (!m)
+		return null;
+	let major = int(m[1]);
+	let minor = int(m[2]);
+	let patch = m[4] != null ? int(m[4]) : 0;
+	let core = m[0];
+	let tail = substr(low, length(m[0]));
+	let rev = 0;
+	let rm = match(tail, /^[-._](lx[.-]|extended[-.]|r)?([0-9]+)/);
+	if (rm)
+		rev = int(rm[2]);
+	return {
+		raw: orig,
+		core: core,
+		major: major,
+		minor: minor,
+		patch: patch,
+		rev: rev,
+		pre: pre,
+		clean: core + (rev > 0 ? '-' + rev : '')
+	};
+}
+
+function compare_engine_versions(cur_ver, latest_tag) {
+	let a = normalize_engine_version(cur_ver);
+	let b = normalize_engine_version(latest_tag);
+	if (!a || !b)
+		return null;
+	if (a.major != b.major)
+		return a.major > b.major ? 1 : -1;
+	if (a.minor != b.minor)
+		return a.minor > b.minor ? 1 : -1;
+	if (a.patch != b.patch)
+		return a.patch > b.patch ? 1 : -1;
+	if (a.pre != b.pre)
+		return a.pre ? -1 : 1;
+	if (a.rev != b.rev)
+		return a.rev > b.rev ? 1 : -1;
+	return 0;
+}
+
+export { ENGINE_ALLOWLIST, ENGINE_REPO_VARIANTS, ENGINE_RAW_VARIANTS, ENGINE_CATALOG, normalize_engine_version, compare_engine_versions, raw_arch_key, raw_asset_suffix, select_release_asset, select_openwrt_asset };

@@ -38,7 +38,7 @@ const CLI = '/usr/libexec/truba_proxy.uc';
 const CATALOG_PATH = '/usr/share/truba-proxy/rulesets_catalog.json';
 const JOBS_DIR = '/tmp/truba_proxy/jobs';
 const CONFLICT_ALLOWLIST = ['podkop', 'homeproxy', 'openclash', 'nikki', 'passwall', 'tachyon', 'sing-box'];
-const JOB_OP_ALLOWLIST = ['apply', 'restart', 'stop', 'restore', 'test-dns', 'update-rulesets', 'update-geo', 'update-subs', 'update-all', 'preview', 'diagnostics'];
+const JOB_OP_ALLOWLIST = ['apply', 'restart', 'stop', 'restore', 'test-dns', 'update-rulesets', 'update-geo', 'update-subs', 'update-all', 'preview', 'diagnostics', 'check-engine-updates'];
 const DNS_PROTO_ALLOWLIST = ['doh', 'h3', 'dot', 'doq', 'udp', 'tcp'];
 let job_seq = 0;
 
@@ -731,6 +731,21 @@ const methods = {
 			} else if (op == 'diagnostics') {
 				let live = !(params.live_probes === false || params.live_probes == 0 || params.live_probes == '0' || params.live_probes == 'false');
 				params = { live_probes: live };
+			} else if (op == 'check-engine-updates') {
+				let eng = (type(params.engine) == 'string') ? trim(params.engine) : '';
+				if (eng != '') {
+					let eng_ok = false;
+					for (let i = 0; i < length(ENGINE_ALLOWLIST); i++) {
+						if (ENGINE_ALLOWLIST[i] == eng) {
+							eng_ok = true;
+							break;
+						}
+					}
+					if (!eng_ok)
+						return { ok: false, error: 'invalid_engine' };
+				}
+				let force = (params.force == true || params.force == 1 || params.force == '1' || params.force == 'true');
+				params = { engine: eng, force: force };
 			} else {
 				params = {};
 			}
@@ -755,6 +770,7 @@ const methods = {
 				: (op == 'update-rulesets') ? 'Запуск обновления списков правил...'
 				: (op == 'update-subs') ? 'Запуск обновления подписок...'
 				: (op == 'update-all') ? 'Запуск комплексного обновления...'
+				: (op == 'check-engine-updates') ? 'Проверка обновлений ядер...'
 				: 'Запуск сборки предпросмотра...';
 			try { fs.writefile(args_path, sprintf('%J\n', params)); } catch (e) {}
 			try {
@@ -780,6 +796,59 @@ const methods = {
 	getEngineInstallStatus: {
 		call: function() {
 			return run_cli('engine-install-status');
+		}
+	},
+
+	checkEngineUpdates: {
+		args: { engine: '', force: false },
+		call: function(req) {
+			let a = req.args || {};
+			let eng = (type(a.engine) == 'string') ? trim(a.engine) : '';
+			if (eng != '') {
+				let eng_allowed = false;
+				for (let i = 0; i < length(ENGINE_ALLOWLIST); i++) {
+					if (ENGINE_ALLOWLIST[i] == eng) {
+						eng_allowed = true;
+						break;
+					}
+				}
+				if (!eng_allowed)
+					return { ok: false, error: 'invalid_engine' };
+			}
+			let force = (a.force == true || a.force == 1 || a.force == '1' || a.force == 'true');
+			let cmd = 'check-engine-updates';
+			if (eng != '')
+				cmd += ' ' + sh_quote(eng);
+			if (force)
+				cmd += ' --force';
+			return run_cli(cmd);
+		}
+	},
+
+	testDnsLookup: {
+		args: { domain: '', qtype: 'A', target: 'singbox' },
+		call: function(req) {
+			let a = req.args || {};
+			let dom = (type(a.domain) == 'string') ? trim(a.domain) : '';
+			if (dom == '' || length(dom) > 253 ||
+				!match(dom, /^[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?(\.[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?)*\.?$/))
+				return { ok: false, error: 'invalid_domain' };
+			let qt = uc(trim('' + (a.qtype || 'A')));
+			if (qt != 'A' && qt != 'AAAA' && qt != 'HTTPS' && qt != 'CNAME' && qt != 'TXT' && qt != 'MX')
+				return { ok: false, error: 'invalid_qtype' };
+			let tgt = lc(trim('' + (a.target || 'singbox')));
+			if (tgt != 'singbox' && tgt != 'dnsmasq' && tgt != 'direct')
+				return { ok: false, error: 'invalid_target' };
+			return run_cli('test-dns-lookup ' + sh_quote(dom) + ' ' + sh_quote(qt) + ' ' + sh_quote(tgt));
+		}
+	},
+
+	flushDnsCache: {
+		args: { clear_fakeip: false },
+		call: function(req) {
+			let a = req.args || {};
+			let clr = (a.clear_fakeip == true || a.clear_fakeip == 1 || a.clear_fakeip == '1' || a.clear_fakeip == 'true') ? '1' : '0';
+			return run_cli('flush-dns-cache ' + clr);
 		}
 	},
 

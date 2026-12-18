@@ -50,6 +50,9 @@ define Package/truba-proxy/install
 	if [ -f $(1)/etc/hotplug.d/iface/95-truba-proxy ]; then \
 		chmod 0755 $(1)/etc/hotplug.d/iface/95-truba-proxy; \
 	fi
+	if [ -f $(1)/etc/hotplug.d/firewall/95-truba-proxy ]; then \
+		chmod 0755 $(1)/etc/hotplug.d/firewall/95-truba-proxy; \
+	fi
 	if [ -f $(1)/usr/libexec/truba_proxy.uc ]; then \
 		chmod 0755 $(1)/usr/libexec/truba_proxy.uc; \
 	fi

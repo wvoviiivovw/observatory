@@ -22,8 +22,10 @@
 					"testOutbound",
 					"testRoute",
 					"testDnsServers",
+					"testDnsLookup",
 					"exportBackup",
 					"getEngineInstallStatus",
+					"checkEngineUpdates",
 					"getJobStatus",
 					"getPanelLogs"
 				]
@@ -66,7 +68,8 @@
 					"generateWarp",
 					"installEngine",
 					"startJob",
-					"clearPanelLogs"
+					"clearPanelLogs",
+					"flushDnsCache"
 				]
 			}
 		}

@@ -1,0 +1,4 @@
+#!/bin/sh
+[ "$ACTION" = "reload" ] || [ "$ACTION" = "restart" ] || exit 0
+[ -x /usr/libexec/truba_proxy.uc ] || exit 0
+/usr/libexec/truba_proxy.uc sync-fw4 >/dev/null 2>&1 &

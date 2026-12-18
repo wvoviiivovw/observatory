@@ -290,6 +290,7 @@ cleanup_observatory_stack() {
 		/usr/share/rpcd/acl.d/luci-app-observatory.json \
 		/etc/init.d/truba_proxy \
 		/etc/hotplug.d/iface/95-truba-proxy \
+		/etc/hotplug.d/firewall/95-truba-proxy \
 		/usr/libexec/truba_proxy.uc \
 		/usr/share/rpcd/acl.d/truba-proxy.json \
 		/usr/share/rpcd/ucode/truba_proxy.uc \
@@ -424,7 +425,7 @@ else
 	echo "OK: observatory_d stopped and removed"
 fi
 if [ "${KEEP_CONFIG:-0}" != "1" ]; then
-	for p in /etc/config/observatory /etc/config/truba_proxy /etc/truba_proxy /etc/hotplug.d/iface/95-truba-proxy /www/cgi-bin/observatory_api; do
+	for p in /etc/config/observatory /etc/config/truba_proxy /etc/truba_proxy /etc/hotplug.d/iface/95-truba-proxy /etc/hotplug.d/firewall/95-truba-proxy /www/cgi-bin/observatory_api; do
 		if [ -e "$p" ]; then
 			echo "WARN: leftover path still exists: $p" >&2
 			FAIL=1

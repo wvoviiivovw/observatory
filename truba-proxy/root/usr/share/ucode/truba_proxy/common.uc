@@ -565,21 +565,59 @@ function is_github_url(url) {
 	return match(url, /^https:\/\/(github\.com|raw\.githubusercontent\.com|objects\.githubusercontent\.com)\//) != null;
 }
 
+function http_error_code(rc, http_code) {
+	http_code = int(http_code || 0);
+	rc = int(rc || 0);
+	if (http_code == 401)
+		return 'http_401';
+	if (http_code == 403)
+		return 'http_403';
+	if (http_code == 404)
+		return 'http_404';
+	if (http_code == 429)
+		return 'http_429';
+	if (http_code >= 500)
+		return 'http_5xx';
+	if (http_code >= 400)
+		return 'http_' + http_code;
+	if (rc == 6)
+		return 'dns_error';
+	if (rc == 7)
+		return 'conn_refused';
+	if (rc == 28)
+		return 'timeout';
+	if (rc == 35 || rc == 51 || rc == 58 || rc == 60)
+		return 'ssl_error';
+	if (rc == 0)
+		return '';
+	return 'curl_err_' + rc;
+}
+
 function http_error_detail(rc, http_code, raw) {
 	let msg = trim(replace(raw || '', /__TRUBA_HTTP_CODE__:[0-9]{3}/g, ''));
 	if (length(msg) > 240)
 		msg = substr(msg, length(msg) - 240);
 	let reason = '';
-	if (http_code >= 400)
+	if (http_code == 401)
+		reason = 'HTTP 401 Unauthorized (неверный токен или требуется авторизация)';
+	else if (http_code == 403)
+		reason = 'HTTP 403 Forbidden (сервер отклонил запрос — проверьте ссылку, токен или User-Agent)';
+	else if (http_code == 404)
+		reason = 'HTTP 404 Not Found (подписка или ресурс не найден на сервере)';
+	else if (http_code == 429)
+		reason = 'HTTP 429 Too Many Requests (сервер временно ограничил частоту запросов)';
+	else if (http_code >= 500)
+		reason = 'HTTP ' + http_code + ' (ошибка на стороне удалённого сервера)';
+	else if (http_code >= 400)
 		reason = 'HTTP ' + http_code;
 	else if (rc == 28)
-		reason = 'timeout';
+		reason = 'Таймаут соединения (curl 28)';
 	else if (rc == 6)
-		reason = 'DNS error';
+		reason = 'Ошибка DNS (curl 6): не удалось разрешить имя хоста';
 	else if (rc == 7)
-		reason = 'connection failed';
+		reason = 'Не удалось подключиться к серверу (curl 7)';
 	else if (rc == 35 || rc == 51 || rc == 58 || rc == 60)
-		reason = 'SSL error';
+		reason = 'Ошибка SSL/TLS (curl ' + rc + '): проблема сертификата или рукопожатия';
 	else if (rc != 0)
 		reason = 'curl exit ' + rc;
 	if (reason != '' && msg != '')
@@ -587,37 +625,66 @@ function http_error_detail(rc, http_code, raw) {
 	return reason != '' ? reason : (msg != '' ? msg : 'download failed');
 }
 
+function http_read_snippet(path) {
+	let data = null;
+	try {
+		if (!fs.access(path, 'r'))
+			return '';
+		let f = fs.open(path, 'r');
+		if (!f)
+			return '';
+		try { data = f.read(1024); } catch (e) { data = null; }
+		try { f.close(); } catch (e) {}
+	} catch (e) { data = null; }
+	if (type(data) != 'string' || data == '')
+		return '';
+	let s = replace(data, /<[^>]+>/g, ' ');
+	s = replace(s, /[ \t\r\n]+/g, ' ');
+	s = trim(s);
+	if (length(s) > 240)
+		s = substr(s, 0, 240);
+	return s;
+}
+
 function http_fetch_detailed(url, dest, opts) {
 	let o = (type(opts) == 'object') ? opts : {};
 	let tmp = dest + '.dl';
+	let total_started = now_ms();
 	let fast = (o.fast == true);
 	let connect_timeout = fast ? 4 : 8;
 	let max_time = fast ? 12 : 30;
 	if (o.deadline_ms != null) {
 		let left = int(o.deadline_ms) - now_ms();
 		if (left <= 0)
-			return { ok: false, path: tmp, http_code: 0, exit_code: 28, error_detail: 'timeout: preview time budget exhausted' };
+			return {
+				ok: false, path: tmp, http_code: 0, exit_code: 28,
+				error_code: 'timeout', error_detail: 'timeout: preview time budget exhausted',
+				response_snippet: '', attempts: [], attempts_summary: '', used_proxy: false,
+				elapsed_ms: now_ms() - total_started
+			};
 		let remaining = int((left + 999) / 1000);
 		if (remaining < max_time)
 			max_time = remaining;
 	}
 	let ua = (type(o.user_agent) == 'string' && o.user_agent != '') ? o.user_agent : 'sing-box';
 	let curl = find_bin(['/usr/bin/curl']);
-	let last = { ok: false, path: tmp, http_code: 0, exit_code: -1, error_detail: 'no HTTP client available' };
 	if (curl) {
-		let attempts = [];
+		let plan = [];
 		if (o.update_proxy == true) {
-			push(attempts, { ipv4: true, proxy: true });
-			push(attempts, { ipv4: false, proxy: true });
+			push(plan, { ipv4: true, proxy: true });
+			push(plan, { ipv4: false, proxy: true });
 		}
-		push(attempts, { ipv4: true, proxy: false });
-		push(attempts, { ipv4: false, proxy: false });
-		for (let i = 0; i < length(attempts); i++) {
+		push(plan, { ipv4: true, proxy: false });
+		push(plan, { ipv4: false, proxy: false });
+		let attempts = [];
+		let metas = [];
+		let deadline_hit = false;
+		for (let i = 0; i < length(plan); i++) {
 			if (o.deadline_ms != null && now_ms() >= int(o.deadline_ms)) {
-				last = { ok: false, path: tmp, http_code: 0, exit_code: 28, error_detail: 'timeout: preview time budget exhausted' };
+				deadline_hit = true;
 				break;
 			}
-			let attempt = attempts[i];
+			let attempt = plan[i];
 			let attempt_max_time = max_time;
 			if (o.deadline_ms != null) {
 				let left = int(o.deadline_ms) - now_ms();
@@ -625,8 +692,10 @@ function http_fetch_detailed(url, dest, opts) {
 				if (attempt_max_time < 1)
 					attempt_max_time = 1;
 			}
+			let mode = (attempt.proxy ? 'proxy' : 'direct') + (attempt.ipv4 ? '/ipv4' : '/auto');
+			let started_ms = now_ms();
 			let cmd = sh_quote(curl) + (attempt.ipv4 ? ' -4' : '') +
-				' -fsSL --connect-timeout ' + connect_timeout + ' --max-time ' + attempt_max_time +
+				' -sSL --connect-timeout ' + connect_timeout + ' --max-time ' + attempt_max_time +
 				' --speed-time 10 --speed-limit 512 -A ' + sh_quote(ua) +
 				' -w __TRUBA_HTTP_CODE__:%{http_code}';
 			if (attempt.proxy)
@@ -635,29 +704,136 @@ function http_fetch_detailed(url, dest, opts) {
 				cmd += ' -D ' + sh_quote(o.header_path);
 			cmd += ' -o ' + sh_quote(tmp) + ' ' + sh_quote(url);
 			let res = run_cmd_capture(cmd + ' 2>&1');
+			let elapsed_ms = now_ms() - started_ms;
 			let http_code = 0;
 			let hm = match(res.out || '', /__TRUBA_HTTP_CODE__:([0-9]{3})/);
 			if (hm)
 				http_code = int(hm[1]);
-			last = {
-				ok: res.rc == 0,
-				path: tmp,
+			let ok = (res.rc == 0) && (http_code == 0 || (http_code >= 200 && http_code < 400));
+			let error_code = ok ? '' : http_error_code(res.rc, http_code);
+			let error_detail = ok ? '' : http_error_detail(res.rc, http_code, res.out);
+			let snippet = '';
+			if (!ok) {
+				snippet = http_read_snippet(tmp);
+				try { fs.unlink(tmp); } catch (e) {}
+			}
+			let rec = {
+				mode: mode,
 				http_code: http_code,
 				exit_code: res.rc,
-				error_detail: res.rc == 0 ? '' : http_error_detail(res.rc, http_code, res.out),
-				used_proxy: attempt.proxy
+				error_code: error_code,
+				error_detail: error_detail,
+				elapsed_ms: elapsed_ms
 			};
-			if (res.rc == 0)
-				return last;
+			push(attempts, rec);
+			push(metas, {
+				ipv4: attempt.ipv4,
+				proxy: attempt.proxy,
+				http_code: http_code,
+				exit_code: res.rc,
+				error_code: error_code,
+				error_detail: error_detail,
+				response_snippet: snippet
+			});
+			if (ok) {
+				let summary_parts = [];
+				for (let k = 0; k < length(attempts); k++) {
+					let a = attempts[k];
+					push(summary_parts, a.mode + ' -> ' + (a.http_code > 0 ? ('HTTP ' + a.http_code) : ('curl ' + a.exit_code)) + ' (' + a.elapsed_ms + 'ms)');
+				}
+				return {
+					ok: true,
+					path: tmp,
+					http_code: http_code,
+					exit_code: res.rc,
+					error_code: '',
+					error_detail: '',
+					response_snippet: '',
+					attempts: attempts,
+					attempts_summary: join('; ', summary_parts),
+					used_proxy: attempt.proxy,
+					elapsed_ms: now_ms() - total_started
+				};
+			}
 		}
-		try { fs.unlink(tmp); } catch (e) {}
-		return last;
+		// All attempts failed (or deadline exhausted): pick the most informative failure.
+		let summary_parts = [];
+		for (let k = 0; k < length(attempts); k++) {
+			let a = attempts[k];
+			push(summary_parts, a.mode + ' -> ' + (a.http_code > 0 ? ('HTTP ' + a.http_code) : ('curl ' + a.exit_code)) + ' (' + a.elapsed_ms + 'ms)');
+		}
+		let pick = -1;
+		// (1) HTTP >= 400: prefer the largest http_code, earliest on tie.
+		for (let k = 0; k < length(metas); k++) {
+			if (metas[k].http_code >= 400) {
+				if (pick < 0 || metas[k].http_code > metas[pick].http_code)
+					pick = k;
+			}
+		}
+		if (pick < 0) {
+			for (let k = 0; k < length(metas) && pick < 0; k++)
+				if (metas[k].error_code == 'ssl_error')
+					pick = k;
+		}
+		if (pick < 0) {
+			for (let k = 0; k < length(metas) && pick < 0; k++)
+				if (metas[k].error_code == 'timeout')
+					pick = k;
+		}
+		if (pick < 0) {
+			for (let k = 0; k < length(metas) && pick < 0; k++)
+				if (metas[k].error_code == 'dns_error')
+					pick = k;
+		}
+		if (pick < 0) {
+			for (let k = 0; k < length(metas) && pick < 0; k++) {
+				if (metas[k].ipv4 && !metas[k].proxy && metas[k].error_code != '')
+					pick = k;
+			}
+		}
+		if (pick < 0 && length(metas) > 0)
+			pick = length(metas) - 1;
+		if (pick < 0 || deadline_hit) {
+			if (pick < 0 && deadline_hit)
+				return {
+					ok: false, path: tmp, http_code: 0, exit_code: 28,
+					error_code: 'timeout', error_detail: 'timeout: preview time budget exhausted',
+					response_snippet: '', attempts: attempts, attempts_summary: join('; ', summary_parts),
+					used_proxy: false, elapsed_ms: now_ms() - total_started
+				};
+		}
+		let sel = metas[pick];
+		return {
+			ok: false,
+			path: tmp,
+			http_code: sel.http_code,
+			exit_code: sel.exit_code,
+			error_code: sel.error_code,
+			error_detail: sel.error_detail,
+			response_snippet: sel.response_snippet,
+			attempts: attempts,
+			attempts_summary: join('; ', summary_parts),
+			used_proxy: sel.proxy,
+			elapsed_ms: now_ms() - total_started
+		};
 	}
 	let res = run_cmd_capture('uclient-fetch -q -T ' + max_time + ' -O ' + sh_quote(tmp) + ' ' + sh_quote(url) + ' 2>&1');
-	last = { ok: res.rc == 0, path: tmp, http_code: 0, exit_code: res.rc, error_detail: res.rc == 0 ? '' : trim(res.out || 'uclient-fetch failed') };
-	if (res.rc != 0)
+	let ok = res.rc == 0;
+	if (!ok)
 		try { fs.unlink(tmp); } catch (e) {}
-	return last;
+	return {
+		ok: ok,
+		path: tmp,
+		http_code: 0,
+		exit_code: res.rc,
+		error_code: ok ? '' : http_error_code(res.rc, 0),
+		error_detail: ok ? '' : (trim(res.out || 'uclient-fetch failed')),
+		response_snippet: '',
+		attempts: [],
+		attempts_summary: '',
+		used_proxy: false,
+		elapsed_ms: now_ms() - total_started
+	};
 }
 
 function expand_mirror_urls(url, mirror_url, g, alt_urls) {
@@ -1015,4 +1191,4 @@ function eval_schedule_rule(rule, clock) {
 	};
 }
 
-export { now_ms, find_bin, run_cmd, run_cmd_status, run_cmd_capture, sh_quote, read_trimmed, is_valid_ipv4, is_valid_ipv6, is_valid_ip, is_valid_cidr, is_valid_mac, is_valid_ifname, normalize_domain_token, normalize_domains_list, normalize_ports_spec, content_unchanged, write_if_changed, ensure_dir, free_kb_for_dir, is_file_up_to_date, copy_file_stream_atomic, stage_file_to_ram, persist_file_from_ram, read_memtotal_kb, is_low_ram_effective, resolve_effective_gomemlimit, url_decode, url_decode_plus, base64_decode, http_fetch_detailed, expand_mirror_urls, PANEL_LOG_PATH, ACTIVE_OP_PATH, format_log_time, panel_log, read_panel_logs, clear_panel_logs, write_active_op, clear_active_op, read_active_op, read_engine_logs, DOW_KEYS, get_router_clock, eval_schedule_rule };
+export { now_ms, find_bin, run_cmd, run_cmd_status, run_cmd_capture, sh_quote, read_trimmed, is_valid_ipv4, is_valid_ipv6, is_valid_ip, is_valid_cidr, is_valid_mac, is_valid_ifname, normalize_domain_token, normalize_domains_list, normalize_ports_spec, content_unchanged, write_if_changed, ensure_dir, free_kb_for_dir, is_file_up_to_date, copy_file_stream_atomic, stage_file_to_ram, persist_file_from_ram, read_memtotal_kb, is_low_ram_effective, resolve_effective_gomemlimit, url_decode, url_decode_plus, base64_decode, http_error_code, http_fetch_detailed, expand_mirror_urls, PANEL_LOG_PATH, ACTIVE_OP_PATH, format_log_time, panel_log, read_panel_logs, clear_panel_logs, write_active_op, clear_active_op, read_active_op, read_engine_logs, DOW_KEYS, get_router_clock, eval_schedule_rule };
