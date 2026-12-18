@@ -81,6 +81,14 @@ function fmtSpeed(bps) {
 	return (b / 1048576).toFixed(2) + ' MB/s';
 }
 
+function dnsRcodeTone(status) {
+	var code = String(status || '').toUpperCase();
+	if (code === 'CACHED') return 'info';
+	if (code === 'BLOCKED' || code === 'SERVFAIL' || code === 'REFUSED') return 'crit';
+	if (code === 'NXDOMAIN' || code === 'NODATA' || code === 'TIMEOUT') return 'warn';
+	return 'ok';
+}
+
 function fmtBitsSpeed(bps) {
 	var bits = (Number(bps) || 0) * 8;
 	if (bits <= 0) return '0 bit/s';
@@ -1089,9 +1097,6 @@ function getThemeCacheKey() {
 	var body = document.body;
 	return [
 		wrap && wrap.getAttribute ? (wrap.getAttribute('data-sm-mode') || '') : '',
-		wrap && wrap.getAttribute ? (wrap.getAttribute('data-sm-density') || '') : '',
-		wrap && wrap.getAttribute ? (wrap.getAttribute('data-sm-font') || '') : '',
-		wrap && wrap.getAttribute ? (wrap.getAttribute('data-sm-font-size') || '') : '',
 		wrap && wrap.getAttribute ? (wrap.getAttribute('data-obs-probe-rev') || '') : '',
 		de && de.className ? String(de.className) : '',
 		body && body.className ? String(body.className) : '',
@@ -1114,7 +1119,7 @@ function ensureThemeCacheObservers() {
 	if (typeof MutationObserver === 'function' && typeof document !== 'undefined') {
 		try {
 			if (!_themeMutObs) _themeMutObs = new MutationObserver(invalidateThemeCache);
-			var opts = { attributes: true, attributeFilter: ['data-darkmode', 'data-theme', 'data-color-scheme', 'data-sm-theme', 'data-sm-mode', 'data-sm-density', 'data-sm-font', 'data-sm-font-size', 'data-obs-probe-rev', 'class'] };
+			var opts = { attributes: true, attributeFilter: ['data-darkmode', 'data-theme', 'data-color-scheme', 'data-sm-theme', 'data-sm-mode', 'data-obs-probe-rev', 'class'] };
 			if (!_themeObsDoc && document.documentElement) {
 				_themeMutObs.observe(document.documentElement, opts);
 				_themeObsDoc = true;
@@ -1514,6 +1519,7 @@ return baseclass.extend({
 	isInactiveState: isInactiveState,
 	fmtBytes: fmtBytes,
 	fmtSpeed: fmtSpeed,
+	dnsRcodeTone: dnsRcodeTone,
 	fmtBitsSpeed: fmtBitsSpeed,
 	middleTruncate: middleTruncate,
 	fitMiddleText: fitMiddleText,

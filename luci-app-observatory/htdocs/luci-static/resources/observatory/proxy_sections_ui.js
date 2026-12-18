@@ -1248,7 +1248,7 @@ function buildRoutesTable(ctx, helpers, cfg) {
 		{ label: 'Исходящие', tight: true },
 		{ label: 'Тег подписки', tight: true }
 	];
-	var table = E('div', { 'class': 'xui-table-wrap' }, E('table', { 'class': 'xui-table xui-routes-table' }, [
+	var table = E('div', { 'class': 'obs-table-scroll xui-table-wrap' }, E('table', { 'class': 'xui-table xui-routes-table' }, [
 		E('thead', {}, E('tr', {}, routeHeaders.map(function(col) { return E('th', col.tight ? { 'class': 'xui-col-tight' } : {}, col.label); }))),
 		body
 	]));
@@ -1303,7 +1303,7 @@ function buildLegacyPortRules(ctx, helpers, cfg, portRules) {
 	});
 	return E('div', { 'class': 'xui-card-body', 'style': 'border-top:1px solid var(--obs-line);' }, [
 		E('div', { 'class': 'xui-alert info', 'style': 'margin-bottom:8px;' }, 'Существующие правила портов сохранены в формате legacy. Их можно редактировать, удалить или перенести в новую таблицу маршрутов.'),
-		E('div', { 'class': 'xui-table-wrap' }, E('table', { 'class': 'xui-table' }, [
+		E('div', { 'class': 'obs-table-scroll xui-table-wrap' }, E('table', { 'class': 'xui-table' }, [
 			E('thead', {}, E('tr', {}, ['Legacy-правило', 'Сеть', 'Порты', 'Источник', 'Исходящий', 'Действия'].map(function(x) {
 				return E('th', x === 'Действия' ? { 'class': 'xui-col-tight' } : {}, x);
 			}))),

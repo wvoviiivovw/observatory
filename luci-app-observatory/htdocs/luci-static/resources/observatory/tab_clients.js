@@ -260,7 +260,7 @@ function createClientsTab(ctx) {
 				}, [icons.svg('alert', { class: 'obs-inline-icon' }), 'IP']));
 			}
 
-			var statusBadges = [E('span', { 'class': 'obs-pill ' + st.cls }, st.label)];
+			var statusBadges = [ui_kit.makeStatus(st.cls, st.label)];
 			var trubaMeta = getClientTrubaPolicyMeta(c);
 			if (trubaMeta) {
 				statusBadges.push(E('span', {
@@ -284,6 +284,7 @@ function createClientsTab(ctx) {
 			return E('tr', {
 				'data-id': hostName,
 				'data-ip': c.ip || '',
+				'id': 'obs-client-row-' + encodeURIComponent([c.mac || '', c.ip || '', hostName].join('|')),
 				'tabindex': '0',
 				'style': 'cursor:pointer;',
 				'title': 'Открыть инспектор клиента',
@@ -300,8 +301,8 @@ function createClientsTab(ctx) {
 						E('span', { 'style': 'min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' }, hostName)
 					].concat(hostBadges.map(function(b) { if (b && b.style) b.style.flexShrink = '0'; return b; })))
 				]),
-				E('td', { 'style': 'font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', 'title': c.ip || '' }, c.ip || '—'),
-				E('td', { 'style': 'font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', 'title': macTitle }, macEl),
+				E('td', { 'class': 'obs-mono', 'title': c.ip || '' }, c.ip || '—'),
+				E('td', { 'class': 'obs-mono', 'title': macTitle }, macEl),
 				E('td', { 'style': 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', 'title': ifaceTxt }, ifaceTxt),
 				E('td', {
 					'class': 'num',
@@ -318,7 +319,7 @@ function createClientsTab(ctx) {
 					'title': c.tx_bytes != null ? ('Всего TX: ' + utils.fmtBytes(c.tx_bytes)) : ''
 				}, utils.fmtBitsSpeed(txBps)),
 				E('td', { 'class': 'num', 'style': 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;' }, String(conns)),
-				E('td', { 'style': 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;' }, statusBadges)
+				E('td', {}, statusBadges)
 			]);
 		});
 	}
@@ -326,9 +327,12 @@ function createClientsTab(ctx) {
 	function updateClientsInPlace() {
 		var tb = document.getElementById('sm-clients-tbody');
 		if (!tb) return;
+		var active = document.activeElement;
+		var activeId = tb.contains(active) ? active.id : null;
 		var rows = renderClientRows();
-		tb.innerHTML = '';
-		rows.forEach(function(tr) { tb.appendChild(tr); });
+		tb.replaceChildren.apply(tb, rows);
+		var next = activeId ? document.getElementById(activeId) : null;
+		if (next) next.focus({ preventScroll: true });
 
 		var cntEl = document.getElementById('sm-clients-count');
 		if (cntEl) {
@@ -385,7 +389,7 @@ function createClientsTab(ctx) {
 			'id': 'sm-clients-search',
 			'type': 'search',
 			'class': 'obs-inp',
-			'style': 'width:210px;max-width:100%;',
+			'aria-label': 'Поиск клиентов',
 			'placeholder': 'поиск: имя / ip / mac',
 			'value': state.clientsSearch || '',
 			'input': function(ev) {
@@ -417,9 +421,9 @@ function createClientsTab(ctx) {
 				E('col', { 'style': 'width:12%;' }),
 				E('col', { 'style': 'width:9%;' }),
 				E('col', { 'style': 'width:9%;' }),
-				E('col', { 'style': 'width:9%;' }),
+				E('col', { 'style': 'width:8%;' }),
 				E('col', { 'style': 'width:5%;' }),
-				E('col', { 'style': 'width:10%;' })
+				E('col', { 'style': 'width:11%;' })
 			]),
 			E('thead', {}, [
 				E('tr', {}, [
@@ -439,7 +443,7 @@ function createClientsTab(ctx) {
 
 		return E('div', { 'class': 'obs-panel' }, [
 			headEl,
-			E('div', { 'style': 'overflow-x:auto;' }, [tbl])
+			E('div', { 'class': 'obs-table-scroll' }, [tbl])
 		]);
 	}
 

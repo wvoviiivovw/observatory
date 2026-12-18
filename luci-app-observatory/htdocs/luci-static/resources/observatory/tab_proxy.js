@@ -3972,7 +3972,6 @@ return baseclass.extend({
 						}, E('button', {
 							'type': 'button',
 							'class': 'xui-icon-btn danger',
-							'style': 'width:26px;height:26px;min-width:26px;min-height:26px;',
 							'title': 'Закрыть proxy-соединение',
 							'aria-label': 'Закрыть proxy-соединение',
 							'click': function(ev) {

@@ -178,7 +178,6 @@ function buildPresetLayout(presetId) {
 
 	var lay = {
 		preset: pid,
-		density: 'normal',
 		modernStyle: true,
 		sections: defs
 	};
@@ -209,7 +208,6 @@ function buildPresetLayout(presetId) {
 			return s;
 		});
 	} else if (pid === 'compact') {
-		lay.density = 'compact';
 		var cmpOrder = ['kpi', 'charts', 'alerts', 'bottom', 'ifaces', 'uplinks', 'dataplane', 'triage', 'incidents', 'history'];
 		lay.sections = cmpOrder.map(function(id) {
 			var s = byId[id];
@@ -345,7 +343,6 @@ return baseclass.extend({
 						});
 						var normP = normalizePresetId(parsed.preset);
 						def.preset = (parsed.preset === null) ? null : (normP || storedPreset || 'noc');
-						def.density = (parsed.density === 'compact') ? 'compact' : 'normal';
 						def.modernStyle = parsed.modernStyle !== false;
 						def.sections = merged;
 					}
@@ -687,22 +684,8 @@ return baseclass.extend({
 					])
 				]),
 				E('div', { 'class': 'obs-kv', 'style': 'margin-bottom:6px;' }, [
-					E('span', { 'class': 'k' }, 'Плотность и вид'),
+					E('span', { 'class': 'k' }, 'Вид графиков и панелей'),
 					E('span', { 'class': 'v', 'style': 'display:inline-flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;' }, [
-						E('button', {
-							'type': 'button',
-							'class': 'obs-chip',
-							'style': 'padding:2px 8px;font-size:var(--obs-text-2xs);',
-							'aria-pressed': lay.density === 'compact' ? 'true' : 'false',
-							'click': function() {
-								lay.density = (lay.density === 'compact') ? 'normal' : 'compact';
-								lay.preset = null;
-								ctx.state.dashPreset = null;
-								persistDashLayout();
-								ctx.renderTab();
-								ctx.redrawActiveCanvasesAfterLayout();
-							}
-						}, 'Компакт'),
 						E('button', {
 							'type': 'button',
 							'class': 'obs-chip',

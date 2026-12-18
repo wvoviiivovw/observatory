@@ -1,5 +1,6 @@
 'use strict';
 'require baseclass';
+'require observatory.ui_kit as ui_kit';
 
 return baseclass.extend({
 	create: function(ctx, env) {
@@ -214,28 +215,15 @@ return baseclass.extend({
 			var btn = typeof document !== 'undefined' ? document.getElementById('sm-topo-pause-btn') : null;
 			var reason = getTopoPauseReason();
 			if (badge) {
-				if (ctx.state.topoMode !== 'sankey') {
-					badge.style.display = 'none';
-				} else if (!reason) {
-					badge.className = 'sm-badge sm-mono obs-pause-pill is-live';
-					badge.textContent = 'Live';
-					badge.title = 'Поток топологии активен';
-					badge.style.display = 'inline-flex';
-				} else {
-					var lbl = reason === 'manual'
-						? 'Пауза (ручная)'
-						: (reason === 'locked' ? 'Пауза (выделение)' : 'Пауза (наведение)');
-					if (ctx.state.topoNeedsRefreshOnResume) lbl += ' · ждёт';
-					badge.className = 'sm-badge warn sm-mono obs-pause-pill is-paused';
-					badge.textContent = ctx.state.topoNeedsRefreshOnResume ? '❚❚+' : '❚❚';
-					badge.title = lbl;
-					badge.style.display = 'inline-flex';
-				}
+				badge.hidden = ctx.state.topoMode !== 'sankey';
+				var label = reason === 'manual' ? 'Пауза (ручная)'
+					: (reason === 'locked' ? 'Пауза (выделение)' : 'Пауза (наведение)');
+				if (reason && ctx.state.topoNeedsRefreshOnResume) label += ' · ждёт';
+				ui_kit.setStatus(badge, reason ? 'warn' : 'ok', reason ? label : 'Live');
 			}
 			if (btn) {
 				var man = !!ctx.state.topoManualPaused;
 				btn.textContent = man ? '▶ Продолжить' : 'Пауза';
-				btn.className = 'btn cbi-button sm-btn sm' + (man ? ' is-active' : '');
 				btn.setAttribute('aria-pressed', man ? 'true' : 'false');
 			}
 		}

@@ -146,9 +146,6 @@ var VALID_TOPO_FLOW_REFRESH_MS = [3000, 5000, 10000];
 var savedTopoFlowRefreshMs = 3000;
 
 var savedUiTheme = 'openwrt';
-var savedUiDensity = 'normal';
-var savedUiFont = 'inherit';
-var savedUiFontSize = 'md';
 var savedUiAccent = 'auto';
 var savedDnsShowRouterUpstream = false;
 var savedObsAnim = true;
@@ -158,11 +155,6 @@ var savedNotifyAutoDismiss = true;
 var savedObsRange = 'live';
 var savedTopoLayout = 'hier';
 
-function normalizeUiFontChoice(val) {
-			var s = String(val || '').trim().toLowerCase();
-			return s === 'mono' ? 'mono' : 'inherit';
-		}
-
 try {
 			var rawTopoRefresh = window.localStorage ? Number(window.localStorage.getItem('sm_topo_flow_refresh_ms_v1')) : 0;
 			if (VALID_TOPO_FLOW_REFRESH_MS.indexOf(rawTopoRefresh) >= 0)
@@ -170,15 +162,6 @@ try {
 			var rawTheme = window.localStorage ? window.localStorage.getItem('sm_theme_v2') : null;
 			if (rawTheme)
 				savedUiTheme = 'openwrt';
-			var rawDensity = window.localStorage ? window.localStorage.getItem('sm_ui_density_v1') : null;
-			if (rawDensity)
-				savedUiDensity = styles.normalizeDensityId ? styles.normalizeDensityId(rawDensity) : rawDensity;
-			var rawFont = window.localStorage ? window.localStorage.getItem('sm_ui_font_v2') : null;
-			if (rawFont)
-				savedUiFont = normalizeUiFontChoice(rawFont);
-			var rawFontSize = window.localStorage ? window.localStorage.getItem('sm_ui_font_size_v1') : null;
-			if (rawFontSize)
-				savedUiFontSize = styles.normalizeFontSizeId ? styles.normalizeFontSizeId(rawFontSize) : rawFontSize;
 			var rawAccent = window.localStorage ? window.localStorage.getItem('sm_ui_accent_v1') : null;
 			if (rawAccent)
 				savedUiAccent = styles.normalizeAccent ? styles.normalizeAccent(rawAccent) : rawAccent;
@@ -400,9 +383,6 @@ var smStore = store.createStore({
 			obsRange: savedObsRange,
 			searchBarOpen: false,
 			trafficMetric: 'bytes',
-			uiDensity: savedUiDensity,
-			uiFont: savedUiFont,
-			uiFontSize: savedUiFontSize,
 			uiAccent: savedUiAccent,
 			dnsShowRouterUpstream: savedDnsShowRouterUpstream,
 			dnsUpstreamOnlyFilter: false,
@@ -739,10 +719,6 @@ var root = E('div', { 'class': 'cbi-map sm-wrap obs-native-shell' });
 
 if (styles.applyAccent) styles.applyAccent(savedUiAccent, root);
 else styles.applyTheme('openwrt', root);
-if (styles.applyDensity) styles.applyDensity(savedUiDensity, root);
-if (styles.applyFont) styles.applyFont(savedUiFont, root);
-if (savedUiFont === 'inherit' && root && root.setAttribute) root.setAttribute('data-sm-font', 'inherit');
-if (styles.applyFontSize) styles.applyFontSize(savedUiFontSize, root);
 if (styles.applyAnim) styles.applyAnim(savedObsAnim);
 if (styles.setNotifyAutoDismiss) styles.setNotifyAutoDismiss(savedNotifyAutoDismiss);
 var disposeNotifyAutoDismiss = (typeof styles.installNotificationAutoDismiss === 'function')
@@ -834,54 +810,6 @@ function setDnsShowRouterUpstream(enabled, opts) {
 				ctx.updateDnsInPlace();
 			}
 			return on;
-		}
-
-function setUiDensity(densityId, opts) {
-			opts = opts || {};
-			var norm = styles.applyDensity ? styles.applyDensity(densityId, root) : (densityId || 'normal');
-			state.uiDensity = norm;
-			if (!opts.skipPersist) {
-				smStore.persist('uiDensity', norm);
-			}
-			redrawActiveCanvasesAfterLayout();
-			if (state.activeTab === 'topology' && ctx && ctx.rebuildGraphData && ctx.scheduleGraphRedraw) {
-				setTimeout(function() {
-					if (state.topoMode === 'sankey') {
-						var cnvS = contentEl && contentEl.querySelector('canvas');
-						if (cnvS && ctx.drawSankey) ctx.drawSankey(cnvS);
-					} else {
-						ctx.rebuildGraphData();
-						ctx.scheduleGraphRedraw();
-					}
-				}, 40);
-			}
-			return norm;
-		}
-
-function setUiFont(fontId, opts) {
-			opts = opts || {};
-			var normF = normalizeUiFontChoice(fontId);
-			if (styles.applyFont) styles.applyFont(normF, root);
-			if (normF === 'inherit' && root && root.setAttribute) root.setAttribute('data-sm-font', 'inherit');
-			state.uiFont = normF;
-			if (!opts.skipPersist) {
-				smStore.persist('uiFont', normF);
-			}
-			utils.invalidateThemeCache();
-			redrawActiveCanvasesAfterLayout();
-			return normF;
-		}
-
-function setUiFontSize(sizeId, opts) {
-			opts = opts || {};
-			var norm = styles.applyFontSize ? styles.applyFontSize(sizeId, root) : (sizeId || 'md');
-			state.uiFontSize = norm;
-			if (!opts.skipPersist) {
-				smStore.persist('uiFontSize', norm);
-			}
-			utils.invalidateThemeCache();
-			redrawActiveCanvasesAfterLayout();
-			return norm;
 		}
 
 function setNotifyAutoDismiss(enabled, opts) {
@@ -1033,9 +961,6 @@ function resetLocalPrefs() {
 			setDnsShowRouterUpstream(false);
 			setUiAccent('auto');
 			setUiTheme('openwrt');
-			setUiDensity('normal');
-			setUiFont('inherit');
-			setUiFontSize('md');
 			setObsAnim(true);
 			setShowTicker(false);
 			setShowAlerts(true);
@@ -1526,7 +1451,6 @@ root.appendChild(drawerHostEl);
 		ctx.tryEnterNativeFullscreen = tryEnterNativeFullscreen;
 		ctx.exitNativeFullscreen = exitNativeFullscreen;
 		ctx.redrawActiveCanvasesAfterLayout = redrawActiveCanvasesAfterLayout;
-		ctx.setUiDensity = setUiDensity;
 		ctx.persistIfaceSort = persistIfaceSort;
 		ctx.matchesClientGlobalFilter = modCtxBar.matchesClientGlobalFilter;
 		ctx.hasAnyActiveContextFilter = modCtxBar.hasAnyActiveContextFilter;
@@ -1584,9 +1508,6 @@ root.appendChild(drawerHostEl);
 		ctx.setUiTheme = setUiTheme;
 		ctx.setUiAccent = setUiAccent;
 		ctx.setDnsShowRouterUpstream = setDnsShowRouterUpstream;
-		ctx.setUiDensity = setUiDensity;
-		ctx.setUiFont = setUiFont;
-		ctx.setUiFontSize = setUiFontSize;
 		ctx.setNotifyAutoDismiss = setNotifyAutoDismiss;
 		ctx.setObsFullscreen = function() { return false; };
 		ctx.reprobeTheme = reprobeAndRedrawTheme;
@@ -3829,15 +3750,6 @@ function onStorageThemeChange(ev) {
 			if (!ev || !ev.key) return;
 			if (ev.key === 'sm_theme_v2') {
 				setUiTheme('openwrt', { skipPersist: true });
-			} else if (ev.key === 'sm_ui_density_v1') {
-				var normD = styles.normalizeDensityId ? styles.normalizeDensityId(ev.newValue || 'normal') : (ev.newValue || 'normal');
-				if (normD !== state.uiDensity) setUiDensity(normD, { skipPersist: true });
-			} else if (ev.key === 'sm_ui_font_v2') {
-				var normF = normalizeUiFontChoice(ev.newValue || 'inherit');
-				if (normF !== state.uiFont) setUiFont(normF, { skipPersist: true });
-			} else if (ev.key === 'sm_ui_font_size_v1') {
-				var normS = styles.normalizeFontSizeId ? styles.normalizeFontSizeId(ev.newValue || 'md') : (ev.newValue || 'md');
-				if (normS !== state.uiFontSize) setUiFontSize(normS, { skipPersist: true });
 			} else if (ev.key === 'sm_ui_accent_v1') {
 				var normA = styles.normalizeAccent ? styles.normalizeAccent(ev.newValue || 'auto') : (ev.newValue || 'auto');
 				if (normA !== state.uiAccent) setUiAccent(normA, { skipPersist: true });

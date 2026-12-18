@@ -3,6 +3,7 @@
 'require ui';
 'require observatory.api as api';
 'require observatory.utils as utils';
+'require observatory.ui_kit as ui_kit';
 'require observatory.icons as icons';
 'require observatory.truba_api as truba_api';
 
@@ -271,7 +272,21 @@ return baseclass.extend({
 			var bodyEl = document.getElementById('sm-conn-body');
 			if (bodyEl) {
 				ctx.state.connNeedsRefreshOnResume = false;
+				var active = document.activeElement;
+				var rowKey = bodyEl.contains(active) ? active.getAttribute('data-conn-key') : null;
+				var scrollOffsets = Array.from(bodyEl.querySelectorAll('.obs-table-scroll'), function(el) {
+					return el.scrollLeft;
+				});
 				L.dom.content(bodyEl, buildConnectionsTableBody());
+				bodyEl.querySelectorAll('.obs-table-scroll').forEach(function(el, index) {
+					el.scrollLeft = scrollOffsets[index] || 0;
+				});
+				if (rowKey) {
+					var next = Array.prototype.find.call(bodyEl.querySelectorAll('tr[data-conn-key]'), function(row) {
+						return row.getAttribute('data-conn-key') === rowKey;
+					});
+					if (next) next.focus({ preventScroll: true });
+				}
 				syncConnPauseBadge();
 			}
 		}
@@ -307,20 +322,12 @@ return baseclass.extend({
 			return true;
 		}
 
-		function protoColor(proto) {
-			var p = String(proto || '').toUpperCase();
-			if (p === 'TCP') return 'var(--obs-cyan)';
-			if (p === 'UDP') return 'var(--obs-mint)';
-			return 'var(--obs-amber)';
-		}
-
-		function stateColor(st) {
-			var s = String(st || '').toUpperCase();
-			if (s === 'ESTABLISHED' || s === 'ASSURED' || s === 'LISTEN') return 'var(--obs-mint)';
-			if (s === 'TIME_WAIT') return 'var(--obs-amber)';
-			if (s === 'SYN_SENT' || s === 'SYN_RECV') return 'var(--obs-cyan)';
-			if (s === 'UNREPLIED') return 'var(--obs-text3)';
-			return 'var(--obs-text2)';
+		function connectionTone(state) {
+			var name = String(state || '').toUpperCase();
+			if (name === 'ESTABLISHED' || name === 'ASSURED' || name === 'LISTEN') return 'ok';
+			if (name === 'TIME_WAIT') return 'warn';
+			if (name === 'SYN_SENT' || name === 'SYN_RECV') return 'info';
+			return 'dim';
 		}
 
 		function buildConnectionsTableBody() {
@@ -400,7 +407,7 @@ return baseclass.extend({
 						E('span', { 'class': 'obs-label' }, 'Состояние сокета:'),
 						E('div', { 'style': 'display:flex;gap:6px;flex-wrap:wrap;', 'role': 'group', 'aria-label': 'Фильтр состояния сокета' }, sockPills)
 					]),
-					E('div', { 'style': 'overflow-x:auto;' }, [
+					E('div', { 'class': 'obs-table-scroll' }, [
 						E('table', { 'class': 'obs-tbl obs-tbl-fixed', 'style': 'table-layout:fixed;width:100%;min-width:820px;' }, [
 							E('colgroup', {}, [
 								E('col', { 'style': 'width:13%;' }),
@@ -434,18 +441,19 @@ return baseclass.extend({
 								}, topo) : '';
 								var procText = s.process ? (s.process + (s.pid ? ' [' + s.pid + ']' : '')) : 'kernel';
 								var locAddr = (s.local_ip || '—') + ':' + (s.local_port != null ? s.local_port : '—');
-								var remAddr = (remIp || '—') + ':' + (s.remote_port != null ? s.remote_port : '—') + (s.service ? (' · ' + s.service) : '');
+								var remAddr = (remIp || '—') + ':' + (s.remote_port != null ? s.remote_port : '—');
+								var serviceSuffix = s.service ? (' · ' + s.service) : '';
 								return E('tr', {}, [
 									E('td', { 'style': 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' }, [
-										E('span', { 'style': 'font-weight:600;color:' + protoColor(s.proto) }, String(s.proto || 'ip').toUpperCase()),
+										E('span', { 'class': 'obs-pill dim' }, String(s.proto || 'ip').toUpperCase()),
 										' ',
-										E('span', { 'style': 'color:' + stateColor(s.state) }, s.state || '—')
+										ui_kit.makeStatus(connectionTone(s.state), s.state || '—')
 									]),
 									E('td', { 'class': 'h', 'style': 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', 'title': procText }, procText),
-									E('td', { 'style': 'font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', 'title': locAddr }, locAddr),
+									E('td', { 'class': 'obs-mono', 'title': locAddr }, locAddr),
 									E('td', { 'style': 'overflow:hidden;' }, utils.notNull([
 										s.domain ? E('div', { 'class': 'h', 'style': 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', 'title': s.domain }, s.domain) : null,
-										E('div', { 'style': 'color:var(--obs-text3);font-size:var(--obs-text-xs);font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', 'title': remAddr }, remAddr)
+										E('div', { 'style': 'color:var(--obs-text3);font-size:var(--obs-text-xs);font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', 'title': remAddr + serviceSuffix }, [E('span', { 'class': 'obs-mono' }, remAddr), serviceSuffix])
 									])),
 									E('td', { 'class': 'num', 'style': 'font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;' }, (s.recv_q != null ? s.recv_q : 0) + ' / ' + (s.send_q != null ? s.send_q : 0)),
 									E('td', { 'class': 'obs-tbl-actions-cell' }, canKillSock ? E('div', { 'class': 'obs-tbl-actions' }, [ctx.renderConfirmBtn({
@@ -510,7 +518,7 @@ return baseclass.extend({
 				var hasTrubaByDom = (ctx.state.ssMode === 'by_domain') && truba_api.isAvailableCached();
 				var actColWidth = (ctx.state.ssMode === 'by_domain') ? (hasTrubaByDom ? '296px' : '142px') : '92px';
 				var byTblMinWidth = hasTrubaByDom ? '906px' : '820px';
-				return E('div', { 'style': 'overflow-x:auto;' }, [
+				return E('div', { 'class': 'obs-table-scroll' }, [
 					E('table', { 'class': 'obs-tbl obs-tbl-fixed', 'style': 'table-layout:fixed;width:100%;min-width:' + byTblMinWidth + ';' }, [
 						E('colgroup', {}, [
 							E('col', {}),
@@ -654,19 +662,9 @@ return baseclass.extend({
 					var natTag = (c.nat_type && c.nat_type !== 'none' && c.nat_type !== 'direct') ? E('span', { 'class': 'obs-pill warn', 'title': 'NAT: ' + c.nat_type }, 'NAT:' + String(c.nat_type).toUpperCase()) : null;
 					var protoName = String(c.proto || 'ip').toUpperCase();
 
-					function toggleConnRow(restoreFocus) {
+					function toggleConnRow() {
 						ctx.state.connExpanded[rowKey] = !ctx.state.connExpanded[rowKey];
 						refreshConnectionsBodyInPlace();
-						if (restoreFocus) {
-							var cBody = document.getElementById('sm-conn-body');
-							if (cBody) {
-								var targetRow = Array.prototype.find.call(
-									cBody.querySelectorAll('tr[data-conn-key]'),
-									function(el) { return el.getAttribute('data-conn-key') === rowKey; }
-								);
-								if (targetRow && targetRow.focus) targetRow.focus({ preventScroll: true });
-							}
-						}
 					}
 
 					ctBodyRows.push(E('tr', {
@@ -676,17 +674,18 @@ return baseclass.extend({
 						'data-conn-key': rowKey,
 						'style': 'cursor:pointer;' + (isExp ? 'background:var(--sm-accent-subtle);' : ''),
 						'title': 'Нажмите, чтобы раскрыть детали ядра и атрибуции',
-						'click': function() { toggleConnRow(false); },
+						'click': toggleConnRow,
 						'keydown': function(ev) {
-							if ((ev.key === 'Enter' || ev.key === ' ') && ev.target === ev.currentTarget) {
+							if (ev.target === ev.currentTarget &&
+							    (ev.key === 'Enter' || ev.key === ' ' || (isExp && ev.key === 'Escape'))) {
 								ev.preventDefault();
-								toggleConnRow(true);
+								toggleConnRow();
 							}
 						}
 					}, [
-						E('td', { 'style': 'font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:' + protoColor(protoName) }, [
+						E('td', { 'style': 'font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--obs-text2);' }, [
 							E('span', { 'style': 'margin-right:4px;color:var(--obs-text3);' }, icons.svg(isExp ? 'close' : 'expand', { class: 'obs-inline-icon' })),
-							protoName
+							E('span', { 'class': 'obs-pill dim' }, protoName)
 						]),
 						E('td', { 'class': 'h', 'style': 'overflow:hidden;' }, [
 							E('div', { 'style': 'display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:0;overflow:hidden;' }, utils.notNull([
@@ -704,7 +703,7 @@ return baseclass.extend({
 								(clObj && (clObj.ext_dns53_conns || 0) > 0) ? E('span', { 'class': 'obs-pill warn' }, 'DNS :53') : null,
 								dc ? E('span', { 'class': 'obs-pill warn' }, 'DoH/DoT') : null
 							])),
-							E('div', { 'style': 'font-size:var(--obs-text-xs);font-weight:400;color:var(--obs-text3);font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' }, (c.src || c.client_ip || '—') + ':' + (c.sport != null ? c.sport : '—'))
+							E('div', { 'class': 'obs-mono', 'style': 'font-size:var(--obs-text-xs);font-weight:400;color:var(--obs-text3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' }, (c.src || c.client_ip || '—') + ':' + (c.sport != null ? c.sport : '—'))
 						]),
 						E('td', { 'style': 'overflow:hidden;' }, [
 							E('div', { 'style': 'display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:0;overflow:hidden;' }, utils.notNull([
@@ -718,7 +717,7 @@ return baseclass.extend({
 											ctx.openEntityDrawer('domain', c.domain, c.domain, { domain: c.domain });
 										}
 									}, c.domain)
-									: E('span', { 'class': 'h', 'style': 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%;' }, ipInfo.displayIp || c.remote_ip || '—'),
+									: E('span', { 'class': 'h obs-mono', 'style': 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%;' }, ipInfo.displayIp || c.remote_ip || '—'),
 								attrTag,
 								proxyTag,
 								fakeIpTag,
@@ -728,11 +727,14 @@ return baseclass.extend({
 									: (isUnmatchedSuspect ? E('span', { 'class': 'obs-pill warn' }, 'без DNS') : null))
 							])),
 							E('div', { 'style': 'font-size:var(--obs-text-xs);color:var(--obs-text3);font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' },
-								(ipInfo.displayIp || c.remote_ip || '—') + ':' + (c.remote_port != null ? c.remote_port : '—') + ' · ' + (c.service || protoName) + ((c.dns_cname || c.cname) ? ' ↪ ' + (c.dns_cname || c.cname) : '') + (c.egress_dev && c.egress_dev !== 'br-lan' ? (' · via ' + c.egress_dev) : ''))
+								[
+									E('span', { 'class': 'obs-mono' }, (ipInfo.displayIp || c.remote_ip || '—') + ':' + (c.remote_port != null ? c.remote_port : '—')),
+									' · ' + (c.service || protoName) + ((c.dns_cname || c.cname) ? ' ↪ ' + (c.dns_cname || c.cname) : '') + (c.egress_dev && c.egress_dev !== 'br-lan' ? (' · via ' + c.egress_dev) : '')
+								])
 						]),
 						E('td', { 'style': 'overflow:hidden;' }, [
 							E('div', { 'style': 'display:flex;gap:4px;flex-wrap:wrap;align-items:center;min-width:0;overflow:hidden;' }, utils.notNull([
-								E('span', { 'style': 'font-weight:600;color:' + stateColor(c.state) }, c.state || '—'),
+								ui_kit.makeStatus(connectionTone(c.state), c.state || '—'),
 								offloadTag,
 								natTag
 							])),
@@ -740,7 +742,7 @@ return baseclass.extend({
 						]),
 						E('td', { 'class': 'num', 'style': 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;' }, [
 							E('div', { 'style': 'color:var(--obs-cyan);white-space:nowrap;' }, '↓ ' + utils.fmtBitsSpeed(c.rx_bps)),
-							E('div', { 'style': 'font-size:var(--obs-text-xs);color:var(--obs-mint);white-space:nowrap;' }, '↑ ' + utils.fmtBitsSpeed(c.tx_bps))
+							E('div', { 'style': 'color:var(--obs-mint);white-space:nowrap;' }, '↑ ' + utils.fmtBitsSpeed(c.tx_bps))
 						]),
 						E('td', { 'class': 'num', 'style': 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;' }, [
 							E('div', { 'style': 'white-space:nowrap;' }, '↓ ' + utils.fmtBytes(c.rx_bytes)),
@@ -848,14 +850,14 @@ return baseclass.extend({
 			]) : null;
 
 			return E('div', {}, utils.notNull([
-				E('div', { 'style': 'overflow-x:auto;' }, [
-					E('table', { 'class': 'obs-tbl obs-tbl-fixed', 'id': 'conns-tbl', 'style': 'table-layout:fixed;width:100%;min-width:920px;' }, [
+				E('div', { 'class': 'obs-table-scroll' }, [
+					E('table', { 'class': 'obs-tbl obs-tbl-fixed', 'id': 'conns-tbl', 'style': 'table-layout:fixed;width:100%;min-width:64rem;' }, [
 						E('colgroup', {}, [
 							E('col', { 'style': 'width:7%;' }),
 							E('col', { 'style': 'width:22%;' }),
-							E('col', { 'style': 'width:33%;' }),
+							E('col', { 'style': 'width:29%;' }),
+							E('col', { 'style': 'width:16%;' }),
 							E('col', { 'style': 'width:14%;' }),
-							E('col', { 'style': 'width:12%;' }),
 							E('col', { 'style': 'width:12%;' })
 						]),
 						E('thead', {}, E('tr', {}, [

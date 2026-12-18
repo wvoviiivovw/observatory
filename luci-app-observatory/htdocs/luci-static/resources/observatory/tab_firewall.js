@@ -51,12 +51,12 @@ function createFirewallTab(ctx) {
 		return 'drop';
 	}
 
-	function ruleActionColor(act) {
+	function ruleActionTone(act) {
 		var a = String(act || '').toLowerCase();
-		if (a === 'accept') return 'var(--obs-mint)';
-		if (a === 'drop') return 'var(--obs-red)';
-		if (a === 'reject') return 'var(--obs-amber)';
-		return 'var(--obs-cyan)';
+		if (a === 'accept') return 'ok';
+		if (a === 'drop') return 'crit';
+		if (a === 'reject') return 'warn';
+		return 'info';
 	}
 
 	function policyAccentStyle(pol, active) {
@@ -520,7 +520,7 @@ function createFirewallTab(ctx) {
 					E('span', {}, 'клик по ячейке переключает правило')
 				])
 			]),
-			E('div', { 'style': 'overflow-x:auto;padding:10px 14px;' }, [
+			E('div', { 'class': 'obs-table-scroll obs-panel-body' }, [
 				E('table', { 'class': 'obs-fw-matrix' }, [
 					E('thead', {}, E('tr', {}, headCells)),
 					E('tbody', {}, bodyRows)
@@ -663,7 +663,7 @@ function createFirewallTab(ctx) {
 				])),
 				E('td', {}, zoneTxt),
 				E('td', { 'style': 'color:var(--obs-text3);' }, r.match || '—'),
-				E('td', { 'style': 'color:' + ruleActionColor(actStr) + ';font-weight:600;' }, actStr),
+				E('td', {}, ui_kit.makeStatus(ruleActionTone(actStr), actStr)),
 				E('td', { 'class': 'num' }, fmtInt(r.packets)),
 				E('td', { 'class': 'num' }, utils.fmtBytes(Number(r.bytes) || 0))
 			]);
@@ -741,7 +741,7 @@ function createFirewallTab(ctx) {
 				ui_kit.makeHeading(3, 'Правила фильтрации · счётчики совпадений живые' + dropInfo, { 'class': 'obs-label' }),
 				E('div', { 'class': 'right' }, [hideOffBtn, searchIn, refreshBtn])
 			]),
-			E('div', { 'style': 'overflow-x:auto;' }, [
+			E('div', { 'class': 'obs-table-scroll' }, [
 				E('table', { 'class': 'obs-tbl', 'id': 'fw-tbl' }, [
 					E('thead', {}, [
 						E('tr', {}, [

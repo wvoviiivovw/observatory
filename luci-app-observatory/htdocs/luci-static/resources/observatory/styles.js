@@ -16,30 +16,6 @@ var THEMES = [
 	}
 ];
 
-var DENSITIES = [
-	{ id: 'normal',  name: 'Обычная',       desc: 'Стандартные отступы, поля и размер элементов' },
-	{ id: 'compact', name: 'Компактная',    desc: 'Уменьшенные отступы, таблицы, формы и карточки во всех вкладках' },
-	{ id: 'dense',   name: 'Плотная (NOC)', desc: 'Максимум данных на экране, плотные таблицы и контролы' }
-];
-
-var KNOWN_DENSITY_IDS = ['normal', 'compact', 'dense'];
-
-var FONTS = [
-	{ id: 'inherit', name: 'Шрифт темы OpenWrt (авто)', desc: 'Наследует шрифт активной темы LuCI' },
-	{ id: 'mono',    name: 'Моноширинный (NOC)',        desc: 'Системный моноширинный шрифт для плотных таблиц и логов' }
-];
-
-var KNOWN_FONT_IDS = ['inherit', 'mono'];
-
-var FONT_SIZES = [
-	{ id: 'sm', name: 'Мелкий',   pct: '90%',  desc: 'Компактный текст (90%)' },
-	{ id: 'md', name: 'Обычный',  pct: '100%', desc: 'Стандартный масштаб шрифта (100%)' },
-	{ id: 'lg', name: 'Крупный',  pct: '112%', desc: 'Увеличенный текст для комфортного чтения (112%)' },
-	{ id: 'xl', name: 'Максимум', pct: '124%', desc: 'Крупный шрифт для HiDPI и экранов на расстоянии (124%)' }
-];
-
-var KNOWN_FONT_SIZE_IDS = ['sm', 'md', 'lg', 'xl'];
-
 var ACCENT_PRESETS = [
 	{ id: 'auto',    name: 'Авто (OpenWrt)', hex: null },
 	{ id: '#2563eb', name: 'Синий',          hex: '#2563eb' },
@@ -66,9 +42,6 @@ function normalizeAccent(val) {
 var _uiState = {
 	theme: DEFAULT_THEME_ID,
 	mode: 'light',
-	density: 'normal',
-	font: 'inherit',
-	fontSize: 'md',
 	accent: 'auto',
 	anim: true,
 	notifyAutoDismiss: true
@@ -1074,9 +1047,6 @@ function applyTheme(themeId, wrapEl) {
 			el.setAttribute('data-obs-mode', mode);
 			if (_openwrtThemeState.signature)
 				el.setAttribute('data-obs-probe-rev', _openwrtThemeState.signature);
-			el.setAttribute('data-sm-density', _uiState.density);
-			el.setAttribute('data-sm-font', _uiState.font);
-			el.setAttribute('data-sm-font-size', _uiState.fontSize);
 			el.setAttribute('data-obs-accent-custom', normalizeAccent(_uiState.accent) !== 'auto' ? 'true' : 'false');
 		}
 		if (el.classList) {
@@ -1090,60 +1060,6 @@ function reprobeTheme(wrapEl) {
 	applyTheme(DEFAULT_THEME_ID, wrapEl);
 	notifyThemeListeners();
 	return getProbeInfo();
-}
-
-function normalizeDensityId(densityId) {
-	var id = String(densityId || 'normal').toLowerCase().trim();
-	if (KNOWN_DENSITY_IDS.indexOf(id) >= 0)
-		return id;
-	return 'normal';
-}
-
-function applyDensity(densityId, wrapEl) {
-	var norm = normalizeDensityId(densityId);
-	_uiState.density = norm;
-	var targets = getScopedTargets(wrapEl);
-	for (var i = 0; i < targets.length; i++) {
-		if (typeof targets[i].setAttribute === 'function')
-			targets[i].setAttribute('data-sm-density', norm);
-	}
-	return norm;
-}
-
-function normalizeFontId(fontId) {
-	var id = String(fontId || 'inherit').toLowerCase().trim();
-	if (KNOWN_FONT_IDS.indexOf(id) >= 0)
-		return id;
-	return 'inherit';
-}
-
-function applyFont(fontId, wrapEl) {
-	var norm = normalizeFontId(fontId);
-	_uiState.font = norm;
-	var targets = getScopedTargets(wrapEl);
-	for (var i = 0; i < targets.length; i++) {
-		if (typeof targets[i].setAttribute === 'function')
-			targets[i].setAttribute('data-sm-font', norm);
-	}
-	return norm;
-}
-
-function normalizeFontSizeId(sizeId) {
-	var id = String(sizeId || 'md').toLowerCase().trim();
-	if (KNOWN_FONT_SIZE_IDS.indexOf(id) >= 0)
-		return id;
-	return 'md';
-}
-
-function applyFontSize(sizeId, wrapEl) {
-	var norm = normalizeFontSizeId(sizeId);
-	_uiState.fontSize = norm;
-	var targets = getScopedTargets(wrapEl);
-	for (var i = 0; i < targets.length; i++) {
-		if (typeof targets[i].setAttribute === 'function')
-			targets[i].setAttribute('data-sm-font-size', norm);
-	}
-	return norm;
 }
 
 function applyAccent(accentVal, wrapEl) {
@@ -1176,9 +1092,6 @@ function copyUiAttrs(el) {
 		'data-sm-theme': _uiState.theme,
 		'data-sm-mode': _uiState.mode,
 		'data-obs-mode': _uiState.mode,
-		'data-sm-density': _uiState.density,
-		'data-sm-font': _uiState.font,
-		'data-sm-font-size': _uiState.fontSize,
 		'data-obs-accent-custom': normalizeAccent(_uiState.accent) !== 'auto' ? 'true' : 'false'
 	};
 	var keys = Object.keys(attrs);
@@ -1478,9 +1391,6 @@ function injectStyles() {
 return baseclass.extend({
 	THEMES: THEMES,
 	DEFAULT_THEME_ID: DEFAULT_THEME_ID,
-	DENSITIES: DENSITIES,
-	FONTS: FONTS,
-	FONT_SIZES: FONT_SIZES,
 	ACCENT_PRESETS: ACCENT_PRESETS,
 	normalizeAccent: normalizeAccent,
 	applyAccent: applyAccent,
@@ -1491,12 +1401,6 @@ return baseclass.extend({
 	applyTheme: applyTheme,
 	reprobeTheme: reprobeTheme,
 	getProbeInfo: getProbeInfo,
-	normalizeDensityId: normalizeDensityId,
-	applyDensity: applyDensity,
-	normalizeFontId: normalizeFontId,
-	applyFont: applyFont,
-	normalizeFontSizeId: normalizeFontSizeId,
-	applyFontSize: applyFontSize,
 	applyFullscreen: applyFullscreen,
 	applyAnim: applyAnim,
 	copyUiAttrs: copyUiAttrs,

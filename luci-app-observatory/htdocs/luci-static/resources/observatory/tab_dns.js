@@ -9,67 +9,6 @@
 
 return baseclass.extend({
 	create: function(ctx) {
-		function ensureDnsStreamStyles() {
-			if (document.getElementById('obs-dns-stream-grid-style')) return;
-			var css = [
-				'.sm-wrap { --obs-dns-stream-columns: 68px 86px 52px minmax(180px, 1fr) minmax(130px, 190px) 152px minmax(110px, 160px) 58px; --obs-dns-stream-min: 920px; }',
-				'.sm-wrap .obs-dns-live-panel.show-upstream { --obs-dns-stream-columns: 68px 86px 52px minmax(165px, 1fr) minmax(120px, 170px) minmax(115px, 165px) 148px minmax(100px, 145px) 58px; --obs-dns-stream-min: 1040px; }',
-				'.sm-wrap .obs-dns-cell-upstream { display:flex;align-items:center;gap:4px;overflow:hidden;font-family:var(--obs-mono);font-size:var(--obs-text-xs); }',
-				'.sm-wrap .obs-dns-cell-upstream .obs-pill { max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }',
-				'.sm-wrap .obs-dns-upstream-strip { padding:10px 14px;border-bottom:1px solid var(--obs-line);background:var(--obs-bg2);display:flex;flex-direction:column;gap:8px; }',
-				'.sm-wrap .obs-dns-upstream-row { display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:var(--obs-text-xs); }',
-				'.sm-wrap .obs-dns-upstream-lbl { font-weight:700;color:var(--obs-text2);white-space:nowrap; }',
-				'.sm-wrap .obs-dns-rflows { display:flex;flex-wrap:wrap;gap:6px; }',
-				'.sm-wrap .obs-dns-rflow-card { display:inline-flex;align-items:center;gap:6px;padding:3px 8px;border:1px solid var(--obs-line2);border-radius:var(--obs-r-sm);background:var(--obs-bg1);font-family:var(--obs-mono);font-size:var(--obs-text-2xs); }',
-				'.sm-wrap .obs-dns-summary-grid { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--obs-gap);align-items:stretch;margin-bottom:14px; }',
-				'.sm-wrap .obs-dns-summary-grid > .obs-panel { display:flex;flex-direction:column;min-width:0;overflow:hidden; }',
-				'.sm-wrap .obs-dns-summary-grid .obs-panel-body { min-height:0;max-height:292px;overflow-y:auto; }',
-				'.sm-wrap .obs-dns-stream-scroll { display:flex;flex-direction:column;flex:1 1 auto;min-height:0;max-width:100%;overflow-x:auto; }',
-				'.sm-wrap .obs-dns-stream-grid, .sm-wrap .obs-stream .obs-dns-row.obs-dns-stream-grid { display:grid;grid-template-columns:var(--obs-dns-stream-columns);column-gap:8px;align-items:center;width:100%;min-width:var(--obs-dns-stream-min); }',
-				'.sm-wrap .obs-dns-stream-head { position:sticky;top:0;z-index:4;flex:0 0 auto;padding:7px 12px;border-bottom:1px solid var(--obs-line2);background:var(--obs-bg2);color:var(--obs-text3);font-family:var(--obs-sans);font-size:var(--obs-text-2xs);font-weight:700;letter-spacing:.03em;white-space:nowrap; }',
-				'.sm-wrap .obs-dns-stream-scroll .obs-dns-list { width:100%;min-width:var(--obs-dns-stream-min);overflow-x:hidden; }',
-				'.sm-wrap .obs-stream .obs-dns-row.obs-dns-stream-grid { min-height:32px; }',
-				'.sm-wrap .obs-dns-cell { min-width:0; }',
-				'.sm-wrap .obs-dns-cell-time, .sm-wrap .obs-dns-cell-type, .sm-wrap .obs-dns-cell-latency { font-family:var(--obs-mono);font-variant-numeric:tabular-nums;white-space:nowrap; }',
-				'.sm-wrap .obs-dns-cell-time { overflow:hidden;text-overflow:ellipsis; }',
-				'.sm-wrap .obs-dns-cell-status .obs-rcode { width:100%;min-width:0;overflow:hidden;justify-content:center; }',
-				'.sm-wrap .obs-dns-cell-type { text-align:center; }',
-				'.sm-wrap .obs-dns-cell-domain { display:flex;align-items:center;gap:4px;overflow:hidden; }',
-				'.sm-wrap .obs-stream .obs-dns-row .obs-dns-cell-domain .dom { flex:1 1 auto;min-width:0; }',
-				'.sm-wrap .obs-dns-domain-meta { display:flex;align-items:center;gap:3px;flex:0 0 auto;max-width:55%;overflow:hidden; }',
-				'.sm-wrap .obs-dns-domain-meta .obs-pill { max-width:96px;overflow:hidden;text-overflow:ellipsis; }',
-				'.sm-wrap .obs-dns-cell-answer { display:flex;align-items:center;overflow:hidden; }',
-				'.sm-wrap .obs-dns-cell-answer .obs-pill { display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis; }',
-				'.sm-wrap .obs-dns-cell-actions { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px; }',
-				'.sm-wrap .obs-dns-action-slot { display:flex;min-width:0; }',
-				'.sm-wrap .obs-dns-action-slot .obs-chip { width:100%;justify-content:center;padding:1px 4px;font-size:var(--obs-text-2xs); }',
-				'.sm-wrap .obs-dns-cell-client, .sm-wrap .obs-dns-cell-client .src { display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }',
-				'.sm-wrap .obs-dns-cell-latency { text-align:right; }',
-				'.sm-wrap .obs-dns-head-center { text-align:center; }',
-				'.sm-wrap .obs-dns-head-right { text-align:right; }',
-				'.obs-dns-proxy-popover { width:340px;position:fixed;z-index:10000;box-sizing:border-box;padding:10px;background:var(--obs-bg1);color:var(--obs-text);border:1px solid var(--obs-line2);border-radius:var(--obs-r);box-shadow:var(--obs-shadow-lg);font-family:var(--obs-sans);font-size:var(--obs-text-sm);max-height:min(440px,calc(100vh - 16px));overflow-y:auto; }',
-				'.obs-dns-proxy-popover * { box-sizing:border-box; }',
-				'.obs-dns-proxy-head { padding:2px 4px 9px;margin-bottom:6px;border-bottom:1px solid var(--obs-line); }',
-				'.obs-dns-proxy-title { font-weight:700;color:var(--obs-text); }',
-				'.obs-dns-proxy-domain { margin-top:3px;color:var(--obs-cyan);font-family:var(--obs-mono);font-size:var(--obs-text-xs);overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }',
-				'.obs-dns-proxy-list { display:flex;flex-direction:column;gap:4px; }',
-				'.obs-dns-proxy-choice { appearance:none;display:block;width:100%;padding:8px 9px;text-align:left;background:var(--obs-bg2);color:var(--obs-text);border:1px solid var(--obs-line);border-radius:var(--obs-r-sm);font-family:var(--obs-sans);cursor:pointer; }',
-				'.obs-dns-proxy-choice:hover, .obs-dns-proxy-choice:focus-visible { background:var(--obs-row-hover);border-color:var(--obs-cyan);outline:none; }',
-				'.obs-dns-proxy-choice-top { display:flex;align-items:center;justify-content:space-between;gap:8px; }',
-				'.obs-dns-proxy-choice-name { min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600; }',
-				'.obs-dns-proxy-choice-count { flex:none;color:var(--obs-text3);font-size:var(--obs-text-xs);font-variant-numeric:tabular-nums; }',
-				'.obs-dns-proxy-badge { display:inline-flex;margin-top:5px;padding:1px 7px;border-radius:999px;background:var(--sm-info-bg);color:var(--obs-cyan);font-size:var(--obs-text-2xs);font-weight:700; }',
-				'.obs-dns-proxy-badge.ok { background:var(--sm-success-bg);color:var(--obs-mint); }',
-				'.obs-dns-proxy-badge.crit { background:var(--sm-danger-bg);color:var(--obs-red); }',
-				'.obs-dns-proxy-status { padding:12px 6px;text-align:center;color:var(--obs-text3); }',
-				'.obs-dns-proxy-status.err { color:var(--obs-red); }',
-				'.obs-dns-proxy-foot { margin-top:8px;padding:8px 4px 0;border-top:1px solid var(--obs-line);color:var(--obs-text3);font-size:var(--obs-text-xs); }',
-				'@media (max-width:900px) { .sm-wrap { --obs-dns-stream-columns:60px 80px 44px minmax(150px,1fr) minmax(105px,145px) 136px minmax(90px,120px) 52px;--obs-dns-stream-min:780px; } .sm-wrap .obs-dns-live-panel.show-upstream { --obs-dns-stream-columns:60px 80px 44px minmax(140px,1fr) minmax(95px,130px) minmax(95px,130px) 132px minmax(85px,115px) 52px;--obs-dns-stream-min:890px; } .sm-wrap .obs-dns-summary-grid { grid-template-columns:1fr; } .sm-wrap .obs-dns-stream-grid, .sm-wrap .obs-stream .obs-dns-row.obs-dns-stream-grid { column-gap:6px; } }',
-				'@media (max-width:640px) { .obs-dns-proxy-popover { max-height:calc(100vh - 16px); } }'
-			].join('\n');
-			document.head.appendChild(E('style', { 'id': 'obs-dns-stream-grid-style' }, css));
-		}
-
 		function ensureDnsTrubaLoaded() {
 			if (ctx._trubaDnsProbed) return;
 			ctx._trubaDnsProbed = true;
@@ -163,14 +102,12 @@ return baseclass.extend({
 				var secId = sec.id || sec['.name'] || '';
 				var secName = sec.name || secId || 'Основная секция';
 				var outbound = sec.outbound_ref || sec.action || (typeof sec.outbound === 'string' ? sec.outbound : '') || 'proxy';
-				var outboundLc = String(outbound).toLowerCase();
-				var tone = outboundLc.indexOf('block') >= 0 ? 'crit' : (outboundLc.indexOf('direct') >= 0 ? 'ok' : '');
 				var rawCount = sec.domain_count != null ? sec.domain_count : sec.domains_count;
 				var domains = sec.domains || sec.domain_list || sec.domain;
 				var count = rawCount != null ? Number(rawCount) : (Array.isArray(domains) ? domains.length : null);
 				return E('button', {
 					'type': 'button',
-					'class': 'obs-dns-proxy-choice',
+					'class': 'obs-btn obs-dns-proxy-choice',
 					'title': fallback ? 'Добавить без явно выбранной секции' : (secName + ' · ' + outbound),
 					'click': function() { chooseSection(sec); }
 				}, [
@@ -178,7 +115,7 @@ return baseclass.extend({
 						E('span', { 'class': 'obs-dns-proxy-choice-name' }, fallback ? 'Создать / добавить в основную секцию' : secName),
 						count != null && isFinite(count) ? E('span', { 'class': 'obs-dns-proxy-choice-count' }, fmtInt(count) + ' дом.') : null
 					]),
-					E('span', { 'class': 'obs-dns-proxy-badge ' + tone }, outbound)
+					E('span', { 'class': 'obs-pill dim' }, outbound)
 				]);
 			}
 
@@ -209,7 +146,7 @@ return baseclass.extend({
 					list.appendChild(E('div', { 'class': 'obs-dns-proxy-status err' }, 'Ошибка: ' + ((err && err.message) || 'конфигурация недоступна')));
 					list.appendChild(E('button', {
 						'type': 'button',
-						'class': 'obs-dns-proxy-choice',
+						'class': 'obs-btn obs-dns-proxy-choice',
 						'click': function() { loadSections(true); }
 					}, 'Повторить загрузку'));
 					picker.position();
@@ -347,14 +284,6 @@ return baseclass.extend({
 			if (st === 'BLOCKED' || st === 'SERVFAIL' || st === 'REFUSED') return 'err';
 			if (st === 'NXDOMAIN' || st === 'TIMEOUT') return 'warn';
 			return 'muted';
-		}
-
-		function getDnsRcodeClass(st) {
-			if (st === 'CACHED') return 'cached';
-			if (st === 'BLOCKED') return 'blocked';
-			if (st === 'SERVFAIL' || st === 'REFUSED') return 'servfail';
-			if (st === 'NXDOMAIN' || st === 'NODATA' || st === 'TIMEOUT') return 'nxdomain';
-			return 'noerror';
 		}
 
 		function isDnsQueryForwarded(q) {
@@ -1079,7 +1008,7 @@ return baseclass.extend({
 		}
 
 		function createDnsRowEntry(q, qKey, snap, activeIps, dstats, proxyInfo, isNew, isExp) {
-			var rcCls = getDnsRcodeClass(q.status);
+			var rcTone = utils.dnsRcodeTone(q.status);
 			var answers = q.answers || [];
 			var realIps = q.real_ips || [];
 			var hasFake = !!(q.has_fake_ip || answers.some(utils.isFakeIpAddr));
@@ -1199,7 +1128,7 @@ return baseclass.extend({
 				}
 			}, utils.notNull([
 				timeEl,
-				E('span', { 'class': 'obs-dns-cell obs-dns-cell-status' }, E('span', { 'class': 'obs-rcode ' + rcCls }, q.status || 'FORWARDED')),
+				E('span', { 'class': 'obs-dns-cell obs-dns-cell-status' }, ui_kit.makeStatus(rcTone, q.status || 'FORWARDED')),
 				E('span', { 'class': 'obs-dns-cell obs-dns-cell-type' }, q.qtype || 'A'),
 				domainCell,
 				answerCell,
@@ -1456,7 +1385,6 @@ return baseclass.extend({
 		}
 
 		function buildDnsStreamContent() {
-			ensureDnsStreamStyles();
 			var showUpCol = !!ctx.state.dnsShowRouterUpstream;
 			var streamHeader = E('div', {
 				'class': 'obs-dns-stream-grid obs-dns-stream-head',
@@ -1511,7 +1439,7 @@ return baseclass.extend({
 
 			populateDnsStream(streamEl, pager, false);
 
-			var streamScroll = E('div', { 'class': 'obs-dns-stream-scroll' }, [streamHeader, streamEl]);
+			var streamScroll = E('div', { 'class': 'obs-table-scroll obs-dns-stream-scroll' }, [streamHeader, streamEl]);
 
 			if (ctx.state.dnsScrollTop > 0) {
 				setTimeout(function() {
@@ -1609,7 +1537,7 @@ return baseclass.extend({
 					}
 				}, [
 					E('span', { 'class': 'bl', 'style': 'flex:0 0 130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' }, item.domain),
-					E('span', { 'class': 'obs-rcode ' + getDnsRcodeClass(item.status), 'style': 'margin-right:4px;' }, item.status),
+					ui_kit.makeStatus(utils.dnsRcodeTone(item.status), item.status),
 					E('span', { 'class': 'bt' }, E('span', { 'class': 'bf', 'style': 'width:' + Math.max(3, Math.round((item.count / maxBe) * 100)) + '%;background:' + col + ';' })),
 					E('span', { 'class': 'bv', 'style': 'flex:0 0 42px;' }, fmtInt(item.count))
 				]);
@@ -1855,7 +1783,7 @@ return baseclass.extend({
 				]),
 				E('div', { 'class': 'obs-panel-body', 'style': 'display:flex;flex-direction:column;gap:8px;' }, [
 					E('div', { 'class': 'obs-kv', 'style': 'flex-direction:column;align-items:stretch;' }, [
-						E('div', { 'style': 'display:flex;justify-content:space-between;align-items:center;gap:8px;' }, [
+						E('div', { 'class': 'obs-dns-metric-head' }, [
 							E('strong', { 'style': 'font-size:var(--obs-text-sm);' }, '1. Ответ dnsmasq (из DNS-логов)'),
 							E('span', { 'class': 'obs-pill ' + (dnsmasqPrec === 'ms' ? 'ok' : 'dim') }, dnsmasqPrec === 'ms' ? 'Лог · мс' : (dnsmasqPrec === '1s' ? 'Лог · 1с' : 'нет данных'))
 						]),
@@ -1863,7 +1791,7 @@ return baseclass.extend({
 						E('div', { 'style': 'font-size:var(--obs-text-xs);color:var(--obs-text3);margin-top:2px;' }, dnsmasqNote)
 					]),
 					E('div', { 'class': 'obs-kv', 'style': 'flex-direction:column;align-items:stretch;' }, [
-						E('div', { 'style': 'display:flex;justify-content:space-between;align-items:center;gap:8px;' }, [
+						E('div', { 'class': 'obs-dns-metric-head' }, [
 							E('strong', { 'style': 'font-size:var(--obs-text-sm);' }, '2. Проверочный DNS-запрос (nslookup)'),
 							E('span', { 'class': 'obs-pill ' + (probeMs != null ? 'ok' : 'warn') }, probeTarget)
 						]),
@@ -1871,7 +1799,7 @@ return baseclass.extend({
 						E('div', { 'style': 'font-size:var(--obs-text-xs);color:var(--obs-text3);margin-top:2px;' }, probeSubParts.join(' · '))
 					]),
 					E('div', { 'class': 'obs-kv', 'style': 'flex-direction:column;align-items:stretch;' }, [
-						E('div', { 'style': 'display:flex;justify-content:space-between;align-items:center;gap:8px;' }, [
+						E('div', { 'class': 'obs-dns-metric-head' }, [
 							E('strong', { 'style': 'font-size:var(--obs-text-sm);' }, '3. Ping до upstream (ICMP, отдельно)'),
 							E('span', { 'class': 'obs-pill dim' }, pingTarget || 'скрыт / нет')
 						]),
@@ -1913,7 +1841,7 @@ return baseclass.extend({
 				]),
 				E('div', { 'class': 'obs-panel-body', 'style': 'display:flex;flex-direction:column;gap:8px;' }, [
 					E('div', { 'class': 'obs-kv', 'style': 'flex-direction:column;align-items:stretch;' }, [
-						E('div', { 'style': 'display:flex;justify-content:space-between;align-items:center;gap:8px;' }, [
+						E('div', { 'class': 'obs-dns-metric-head' }, [
 							E('strong', { 'style': 'font-size:var(--obs-text-sm);' }, '1. DNS через dnsmasq'),
 							E('span', { 'class': 'obs-pill ok' }, 'имена доменов доступны')
 						]),
@@ -1921,9 +1849,9 @@ return baseclass.extend({
 							'Запросов в логе: ' + dnsmasqQueriesCnt + ' · Клиентов: ' + dnsmasqCli + ' · Потоков с DNS-атрибуцией: ' + dnsmasqConns)
 					]),
 					E('div', { 'class': 'obs-kv', 'style': 'flex-direction:column;align-items:stretch;' }, [
-						E('div', { 'style': 'display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;' }, [
+						E('div', { 'class': 'obs-dns-metric-head' }, [
 							E('strong', { 'style': 'font-size:var(--obs-text-sm);' }, '2. Внешний DNS :53 (в обход dnsmasq)'),
-							E('div', { 'style': 'display:flex;gap:4px;align-items:center;' }, utils.notNull([
+							E('div', { 'class': 'obs-dns-metric-actions' }, utils.notNull([
 								E('span', { 'class': 'obs-pill ' + (ext53Conns > 0 ? 'warn' : 'dim') }, ext53Conns + ' поток(ов)'),
 								ext53Conns > 0 ? E('button', {
 									'type': 'button',
@@ -1944,9 +1872,9 @@ return baseclass.extend({
 								: 'Прямых потоков клиентов на внешний UDP/TCP :53 не обнаружено.')
 					]),
 					E('div', { 'class': 'obs-kv', 'style': 'flex-direction:column;align-items:stretch;' }, [
-						E('div', { 'style': 'display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;' }, [
+						E('div', { 'class': 'obs-dns-metric-head' }, [
 							E('strong', { 'style': 'font-size:var(--obs-text-sm);' }, '3. Вероятный DoH / DoT'),
-							E('div', { 'style': 'display:flex;gap:4px;align-items:center;' }, utils.notNull([
+							E('div', { 'class': 'obs-dns-metric-actions' }, utils.notNull([
 								E('span', { 'class': 'obs-pill ' + ((dotDohConns > 0 || dohSuspectCnt > 0) ? 'crit' : 'dim') },
 									dotDohConns + ' поток(ов) · ' + dohSuspectCnt + ' кл.'),
 								(dotDohConns > 0 || dohSuspectCnt > 0) ? E('button', {
@@ -1971,7 +1899,7 @@ return baseclass.extend({
 			]);
 
 			return E('div', {
-				'style': 'display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;margin-bottom:14px;align-items:stretch;'
+				'style': 'display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:14px;margin-bottom:14px;align-items:stretch;'
 			}, [latCard, covCard]);
 		}
 

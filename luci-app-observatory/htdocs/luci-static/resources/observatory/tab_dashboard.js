@@ -1857,7 +1857,7 @@ return baseclass.extend({
 						E('span', { 'class': 'sm-col-picker-wrap' }, [colsBtn, colsPop])
 					])
 				]),
-				E('div', { 'id': 'sm-dash-ifaces-scroll', 'class': 'obs-dash-ifaces-scroll' }, [
+				E('div', { 'id': 'sm-dash-ifaces-scroll', 'class': 'obs-table-scroll obs-dash-ifaces-scroll' }, [
 					E('table', {
 						'id': 'sm-dash-ifaces-tbl',
 						'class': 'obs-tbl obs-tbl-fixed',
@@ -2384,7 +2384,7 @@ return baseclass.extend({
 			if (controlsInStatus) statusHead.appendChild(E('div', { 'class': 'right obs-network-view' }, dashToolbar));
 			var rootChildren = controlsInStatus ? [unifiedGrid] : [dashToolbar, unifiedGrid];
 
-			var rootCls = 'sm-dash-root' + (lay.modernStyle ? ' sm-dash-modern' : '') + (lay.density === 'compact' ? ' sm-dash-compact' : '');
+			var rootCls = 'sm-dash-root' + (lay.modernStyle ? ' sm-dash-modern' : '');
 			if (networkOverview) rootCls += ' obs-network-overview';
 			return E('div', { 'id': 'sm-dash-root', 'class': rootCls.trim() }, rootChildren);
 		}

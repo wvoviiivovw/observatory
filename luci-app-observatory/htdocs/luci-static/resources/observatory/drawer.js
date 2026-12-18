@@ -54,6 +54,8 @@ return baseclass.extend({
 			detachEscListener();
 			var restoreEl = previousFocus;
 			previousFocus = null;
+			if (restoreEl && !restoreEl.isConnected && restoreEl.id)
+				restoreEl = document.getElementById(restoreEl.id);
 			ctx.state.drawerEntity = null;
 			ctx.drawerHostEl._smRefs = null;
 			ctx.drawerHostEl.innerHTML = '';
@@ -615,15 +617,6 @@ return baseclass.extend({
 			return '--:--:--';
 		}
 
-		function dnsStatusToRcodeCls(status) {
-			var s = String(status || '').toLowerCase();
-			if (s === 'blocked') return 'blocked';
-			if (s === 'nxdomain') return 'nxdomain';
-			if (s === 'servfail' || s === 'refused' || s === 'timeout') return 'servfail';
-			if (s === 'cached') return 'cached';
-			return 'noerror';
-		}
-
 		function buildClientDnsNodes(cDns) {
 			if (!cDns.length)
 				return E('div', { 'style': 'font-size:var(--obs-text-sm);color:var(--obs-text3);' }, 'Нет недавних DNS-запросов');
@@ -633,7 +626,7 @@ return baseclass.extend({
 				return E('div', { 'class': 'obs-dom-row', 'style': 'align-items:center;' }, [
 					E('div', { 'style': 'display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden;' }, [
 						E('span', { 'style': 'color:var(--obs-text3);font-size:var(--obs-text-2xs);flex:none;' }, fmtDnsTime(q)),
-						E('span', { 'class': 'obs-rcode ' + dnsStatusToRcodeCls(st) }, st),
+						ui_kit.makeStatus(utils.dnsRcodeTone(st), st, { 'class': 'obs-drawer-dns-status' }),
 						E('b', {
 							'class': isBlk ? 'nb' : '',
 							'style': 'cursor:pointer;',

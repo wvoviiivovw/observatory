@@ -93,10 +93,11 @@ return baseclass.extend({
 			var pal = utils.getChartPalette();
 			var topo = snap.topology || {};
 			var conns = snap.connections || [];
-			function makeSegGroup(items) { return E('div', { 'class': 'sm-seg-group' }, items); }
+			function makeSegGroup(items, label) {
+				return E('div', { 'class': 'xui-seg', 'role': 'group', 'aria-label': label }, items);
+			}
 			function makePopRow(label, controlEl) {
-				if (controlEl.classList.contains('sm-seg-group')) {
-					controlEl.setAttribute('role', 'group');
+				if (controlEl.classList.contains('xui-seg')) {
 					controlEl.setAttribute('aria-label', label);
 				}
 				return E('div', { 'class': 'sm-popover-row' }, [E('span', { 'style': 'font-weight:600;' }, label), controlEl]);
@@ -119,7 +120,8 @@ return baseclass.extend({
 			].map(function(m) {
 				return E('button', {
 					'type': 'button',
-					'class': 'btn cbi-button sm-btn sm sm-seg-btn' + (ctx.state.topoMode === m.id ? ' is-active' : ''),
+					'class': 'xui-seg-btn',
+					'aria-pressed': String(ctx.state.topoMode === m.id),
 					'click': function() {
 						ctx.state.topoMode = m.id;
 						ctx.state.topoHoverPaused = false;
@@ -144,28 +146,30 @@ return baseclass.extend({
 				primaryGroupControls.push(makeSegGroup([{ id: 'speed', lbl: 'Скорость' }, { id: 'health', lbl: 'Здоровье' }].map(function(em) {
 					return E('button', {
 						'type': 'button',
-						'class': 'btn cbi-button sm-btn sm sm-seg-btn' + ((ctx.state.topoEdgeMetric || 'speed') === em.id ? ' is-active' : ''),
+						'class': 'xui-seg-btn',
+						'aria-pressed': String((ctx.state.topoEdgeMetric || 'speed') === em.id),
 						'title': em.id === 'health' ? 'Окраска линий и бейджи по ошибкам, потерям, RTT и FDB' : 'Окраска и толщина линий по утилизации и скорости',
 						'click': function() { ctx.state.topoEdgeMetric = em.id; ctx.renderTab(); }
 					}, em.lbl);
-				})));
+				}), 'Линии'));
 			} else {
 				primaryGroupControls.push(makeSegGroup([
 					{ id: '4col', lbl: '4 колонки' }, { id: 'uplink', lbl: 'По аплинку' }, { id: 'service', lbl: 'По сервису' }
 				].map(function(g) {
 					return E('button', {
 						'type': 'button',
-						'class': 'btn cbi-button sm-btn sm sm-seg-btn' + ((ctx.state.sankeyGrouping || '4col') === g.id ? ' is-active' : ''),
+						'class': 'xui-seg-btn',
+						'aria-pressed': String((ctx.state.sankeyGrouping || '4col') === g.id),
 						'click': function() { ctx.state.sankeyGrouping = g.id; ctx.renderTab(); }
 					}, g.lbl);
-				})));
+				}), 'Группировка Sankey'));
 			}
 			var flowCadenceControls = [];
 			if (ctx.state.topoMode === 'sankey') {
 				var curFlowMs = Number(ctx.state.topoFlowRefreshMs) || 3000;
 				flowCadenceControls.push(E('button', {
 					'type': 'button', 'id': 'sm-topo-pause-btn',
-					'class': 'btn cbi-button sm-btn sm' + (ctx.state.topoManualPaused ? ' is-active' : ''),
+					'class': 'obs-btn',
 					'aria-pressed': ctx.state.topoManualPaused ? 'true' : 'false',
 					'title': 'Поставить на паузу или возобновить автообновление потоков',
 					'click': function() {
@@ -178,22 +182,23 @@ return baseclass.extend({
 				flowCadenceControls.push(makeSegGroup([3000, 5000, 10000].map(function(ms) {
 					return E('button', {
 						'type': 'button',
-						'class': 'btn cbi-button sm-btn sm sm-seg-btn sm-mono' + (curFlowMs === ms ? ' is-active' : ''),
+						'class': 'xui-seg-btn obs-mono',
+						'aria-pressed': String(curFlowMs === ms),
 						'title': 'Интервал живого обновления потоков и диаграммы',
 						'click': function(ev) {
 							if (ctx.persistTopoFlowRefreshMs) ctx.persistTopoFlowRefreshMs(ms);
 							else ctx.state.topoFlowRefreshMs = ms;
 							var seg = ev.currentTarget.parentElement;
 							if (seg) {
-								var kids = seg.querySelectorAll('.sm-seg-btn');
-								for (var ki = 0; ki < kids.length; ki++) kids[ki].classList.remove('is-active');
+								seg.querySelectorAll('.xui-seg-btn').forEach(function(button) {
+									button.setAttribute('aria-pressed', String(button === ev.currentTarget));
+								});
 							}
-							ev.currentTarget.classList.add('is-active');
 						}
 					}, (ms / 1000) + 'с');
-				})));
+				}), 'Интервал обновления'));
 				flowCadenceControls.push(E('button', {
-					'type': 'button', 'class': 'btn cbi-button sm-btn sm',
+					'type': 'button', 'class': 'obs-btn',
 					'title': 'Сбросить сглаживание (EMA), порядок и высоту и пересортировать сейчас',
 					'click': function() {
 						resetTopoStability(ctx.state.topoMode);
@@ -216,7 +221,7 @@ return baseclass.extend({
 			var popFilterRows = [
 				makePopRow('Служебный трафик UI', E('button', {
 					'type': 'button', 'id': 'sm-topo-mgmt-btn',
-					'class': 'btn cbi-button sm-btn sm' + (ctx.state.topoShowMgmt ? ' is-active' : ''),
+					'class': 'obs-btn',
 					'aria-pressed': String(!!ctx.state.topoShowMgmt),
 					'title': 'Показать/скрыть служебный трафик веб-интерфейса (HTTP RPC опрос)',
 					'click': function() { ctx.state.topoShowMgmt = !ctx.state.topoShowMgmt; ctx.renderTab(); }
@@ -225,7 +230,7 @@ return baseclass.extend({
 			if (ctx.state.topoMode === 'map') {
 				var inactivePortsOn = !!(ctx.state.topoShowInactive || ctx.state.topoShowIdlePorts);
 				popFilterRows.push(makePopRow('Свободные и DOWN порты', E('button', {
-					'type': 'button', 'class': 'btn cbi-button sm-btn sm' + (inactivePortsOn ? ' is-active' : ''),
+					'type': 'button', 'class': 'obs-btn',
 					'aria-pressed': String(!!inactivePortsOn),
 					'title': 'Показать/скрыть свободные и неактивные порты свитча / VPN / аплинки',
 					'click': function() {
@@ -237,7 +242,7 @@ return baseclass.extend({
 					}
 				}, 'Неактивные порты')));
 				popFilterRows.push(makePopRow('Верхний слой L7', E('button', {
-					'type': 'button', 'class': 'btn cbi-button sm-btn sm' + (ctx.state.topoShowDomains ? ' is-active' : ''),
+					'type': 'button', 'class': 'obs-btn',
 					'aria-pressed': String(!!ctx.state.topoShowDomains),
 					'title': 'Показать верхний слой активных доменов/сервисов на карте',
 					'click': function() { ctx.state.topoShowDomains = !ctx.state.topoShowDomains; graphCtrl.needsFit = true; ctx.renderTab(); }
@@ -245,28 +250,28 @@ return baseclass.extend({
 			} else {
 				popFilterRows.push(makePopRow('Метрика Sankey', makeSegGroup([{ id: 'speed', lbl: 'Скорость' }, { id: 'bytes', lbl: 'Объём' }].map(function(m) {
 					return E('button', {
-						'type': 'button', 'class': 'btn cbi-button sm-btn sm sm-seg-btn' + (ctx.state.sankeyMetric === m.id ? ' is-active' : ''),
-						'aria-pressed': String(!!(ctx.state.sankeyMetric === m.id)),
+						'type': 'button', 'class': 'xui-seg-btn',
+						'aria-pressed': String(ctx.state.sankeyMetric === m.id),
 						'click': function() { ctx.state.sankeyMetric = m.id; ctx.renderTab(); }
 					}, m.lbl);
 				}))));
 				popFilterRows.push(makePopRow('Шкала высоты', makeSegGroup([{ id: 'sqrt', lbl: '√-обзор' }, { id: 'linear', lbl: 'Линейная' }].map(function(sc) {
 					return E('button', {
 						'type': 'button',
-						'class': 'btn cbi-button sm-btn sm sm-seg-btn' + ((ctx.state.sankeyScale || 'sqrt') === sc.id ? ' is-active' : ''),
-						'aria-pressed': String(!!((ctx.state.sankeyScale || 'sqrt') === sc.id)),
+						'class': 'xui-seg-btn',
+						'aria-pressed': String((ctx.state.sankeyScale || 'sqrt') === sc.id),
 						'title': sc.id === 'linear' ? 'Честное прямое пропорциональное масштабирование высоты' : 'Корень √: мелкие потоки остаются видимыми рядом с гигабитными',
 						'click': function() { ctx.state.sankeyScale = sc.id; ctx.persistSankeyScale(); ctx.renderTab(); }
 					}, sc.lbl);
 				}))));
 				popFilterRows.push(makePopRow('Нулевые потоки', E('button', {
-					'type': 'button', 'class': 'btn cbi-button sm-btn sm' + (ctx.state.sankeyShowIdle ? ' is-active' : ''),
+					'type': 'button', 'class': 'obs-btn',
 					'aria-pressed': String(!!ctx.state.sankeyShowIdle),
 					'title': 'Показывать/скрывать потоки с нулевой текущей скоростью (0 bit/s)',
 					'click': function() { ctx.state.sankeyShowIdle = !ctx.state.sankeyShowIdle; ctx.renderTab(); }
 				}, 'Idle 0 bit/s')));
 				popFilterRows.push(makePopRow('Инкапсуляция VPN', E('button', {
-					'type': 'button', 'class': 'btn cbi-button sm-btn sm' + (ctx.state.showUnderlayFlows ? ' is-active' : ''),
+					'type': 'button', 'class': 'obs-btn',
 					'aria-pressed': String(!!ctx.state.showUnderlayFlows),
 					'title': 'Показать/скрыть потоки инкапсуляции VPN (underlay)',
 					'click': function() { ctx.state.showUnderlayFlows = !ctx.state.showUnderlayFlows; ctx.renderTab(); }
@@ -278,7 +283,7 @@ return baseclass.extend({
 				var pulseActive = !reducedMotion && ctx.state.topoAnimMode === 'pulse';
 				popViewRows.push(makePopRow('Анимация линий', E('button', {
 					'type': 'button',
-					'class': 'btn cbi-button sm-btn sm' + (pulseActive ? ' is-active' : ''),
+					'class': 'obs-btn',
 					'aria-pressed': String(!!pulseActive),
 					'disabled': reducedMotion ? 'disabled' : null,
 					'title': reducedMotion
@@ -292,27 +297,27 @@ return baseclass.extend({
 				}, reducedMotion ? 'Стиль: Статика (OS)' : (pulseActive ? 'Стиль: Импульсы' : 'Стиль: Статика'))));
 				popViewRows.push(makePopRow('Масштаб графа', makeSegGroup([
 					E('button', {
-						'type': 'button', 'class': 'btn cbi-button sm-btn sm sm-seg-btn', 'title': 'Уменьшить масштаб графа',
+						'type': 'button', 'class': 'xui-seg-btn', 'title': 'Уменьшить масштаб графа',
 						'click': function() { graphCtrl.zoom = Math.max(0.45, Math.round((graphCtrl.zoom - 0.18) * 100) / 100); updateTopoZoomLabel(); scheduleGraphRedraw(); }
 					}, '−'),
 					E('button', {
-						'type': 'button', 'id': 'sm-topo-zoom-btn', 'class': 'btn cbi-button sm-btn sm sm-seg-btn sm-mono',
+						'type': 'button', 'id': 'sm-topo-zoom-btn', 'class': 'xui-seg-btn obs-mono',
 						'title': 'Сбросить масштаб к 100% и центрировать',
 						'click': function() { graphCtrl.zoom = 1; graphCtrl.panX = 0; graphCtrl.panY = 0; updateTopoZoomLabel(); scheduleGraphRedraw(); }
 					}, Math.round((graphCtrl.zoom || 1) * 100) + '%'),
 					E('button', {
-						'type': 'button', 'class': 'btn cbi-button sm-btn sm sm-seg-btn', 'title': 'Увеличить масштаб графа',
+						'type': 'button', 'class': 'xui-seg-btn', 'title': 'Увеличить масштаб графа',
 						'click': function() { graphCtrl.zoom = Math.min(2.6, Math.round((graphCtrl.zoom + 0.18) * 100) / 100); updateTopoZoomLabel(); scheduleGraphRedraw(); }
 					}, '+')
 				])));
 				popViewRows.push(makePopRow('Раскладка карточек', E('button', {
-					'type': 'button', 'class': 'btn cbi-button sm-btn sm', 'title': 'Сбросить пользовательские позиции узлов',
+					'type': 'button', 'class': 'obs-btn', 'title': 'Сбросить пользовательские позиции узлов',
 					'click': function() { graphCtrl.customPos = {}; rebuildGraphData(); fitGraphToContent(); scheduleGraphRedraw(); }
 				}, 'Сброс узлов')));
 			}
 			if (!ctx.state.topoExpanded) {
 				popViewRows.push(makePopRow('Высота полотна', E('button', {
-					'type': 'button', 'class': 'btn cbi-button sm-btn sm' + (ctx.state.topoTall ? ' is-active' : ''),
+					'type': 'button', 'class': 'obs-btn',
 					'aria-pressed': String(!!ctx.state.topoTall),
 					'title': 'Увеличить высоту полотна (540px / 760px)',
 					'click': function() {
@@ -325,7 +330,7 @@ return baseclass.extend({
 			}
 			var popoverTriggerBtn = E('button', {
 				'id': 'sm-topo-popover-btn', 'type': 'button',
-				'class': 'btn cbi-button sm-btn sm',
+				'class': 'obs-btn',
 				'title': 'Дополнительные настройки вида, масштаба и фильтров топологии'
 			}, 'Вид и фильтры ▾');
 			var popoverEl = E('div', {
@@ -334,7 +339,7 @@ return baseclass.extend({
 			}, utils.notNull([
 				E('div', { 'class': 'sm-popover-head' }, [
 					ui_kit.makeHeading(2, 'Вид и фильтры'),
-					E('button', { 'type': 'button', 'class': 'btn cbi-button sm-btn xs quiet', 'title': 'Закрыть', 'click': function() { filters.close(); } }, '✕')
+					E('button', { 'type': 'button', 'class': 'obs-btn ghost', 'title': 'Закрыть', 'click': function() { filters.close(); } }, '✕')
 				]),
 				ui_kit.makeHeading(3, 'Фильтры и слои данных', { 'class': 'sm-popover-sec-title' }),
 				E('div', { 'style': 'display:flex;flex-direction:column;gap:2px;' }, popFilterRows),
@@ -342,12 +347,12 @@ return baseclass.extend({
 				popViewRows.length ? E('div', { 'style': 'display:flex;flex-direction:column;gap:2px;' }, popViewRows) : null
 			]));
 			var filters = ui_kit.bindPopover(popoverTriggerBtn, popoverEl, {
-				label: 'Вид и фильтры',
-				onToggle: function(open) { popoverTriggerBtn.classList.toggle('is-active', open); }
+				label: 'Вид и фильтры'
 			});
 			var popoverWrapEl = E('div', { 'id': 'sm-topo-popover-wrap', 'class': 'sm-popover-wrap' }, [popoverTriggerBtn, popoverEl]);
 			var fullscreenBtn = E('button', {
-				'type': 'button', 'class': 'btn cbi-button sm-btn sm' + (ctx.state.topoExpanded ? ' is-active' : ''),
+				'type': 'button', 'class': 'obs-btn',
+				'aria-pressed': String(!!ctx.state.topoExpanded),
 				'title': ctx.state.topoExpanded ? 'Выйти из полноэкранного режима (Esc)' : 'Развернуть топологию на весь экран',
 				'click': function() {
 					ctx.state.topoExpanded = !ctx.state.topoExpanded;
@@ -360,16 +365,16 @@ return baseclass.extend({
 			var dnsExt = topo.dns_external_conns || 0;
 			var dnsMatched = topo.dns_matched_conns || 0;
 			var fdbStatusLbl = topo.fdb_available ? (topo.fdb_tool || 'OK') : ('ARP' + (topo.fdb_tool ? ('/' + topo.fdb_tool) : ''));
-			var dnsInfoBadge = E('span', {
-				'id': 'sm-topo-dns-badge',
-				'class': 'sm-badge sm-mono ' + (dnsMatched > 0 ? 'ok' : (dnsExt > 0 ? 'warn' : 'info')),
-				'title': 'DNS-матчинг и инструмент FDB таблицы свитча' + (topo.fdb_tool === 'brctl' ? ' (установите apk add ip-bridge для точного L2 FDB)' : '')
-			}, 'DNS: ' + dnsMatched + '/' + dnsExt + ' · FDB: ' + fdbStatusLbl);
-			var emaWindowBadge = (ctx.state.topoMode === 'sankey') ? E('span', {
-				'id': 'sm-topo-ema-badge', 'class': 'sm-badge muted sm-mono',
+			var dnsInfoBadge = ui_kit.makeStatus(dnsMatched > 0 ? 'ok' : (dnsExt > 0 ? 'warn' : 'info'),
+				'DNS: ' + dnsMatched + '/' + dnsExt + ' · FDB: ' + fdbStatusLbl, {
+					id: 'sm-topo-dns-badge',
+					title: 'DNS-матчинг и инструмент FDB таблицы свитча' + (topo.fdb_tool === 'brctl' ? ' (установите apk add ip-bridge для точного L2 FDB)' : '')
+				});
+			var emaWindowBadge = ctx.state.topoMode === 'sankey' ? E('span', {
+				'id': 'sm-topo-ema-badge', 'class': 'obs-pill dim',
 				'title': 'Окно экспоненциального сглаживания скоростей (EMA τ ≈ 4с) и удержания узлов (Hold-TTL 12с)'
 			}, 'EMA ~4с') : null;
-			var pauseBadge = E('span', { 'id': 'sm-topo-pause-badge', 'class': 'sm-badge warn sm-mono', 'style': 'display:none;' }, '');
+			var pauseBadge = ui_kit.makeStatus('ok', 'Live', { id: 'sm-topo-pause-badge', hidden: '' });
 			var canvasEl = E('canvas', ctx.state.topoMode !== 'sankey'
 				? {
 					'class': 'sm-canvas', 'tabindex': '0', 'role': 'application',
@@ -388,7 +393,7 @@ return baseclass.extend({
 			if (ctx.state.topoMode !== 'sankey') {
 				graphCtrl.canvas = canvasEl;
 				graphCtrl.tooltip = tooltipEl;
-				var a11ySelectEl = E('select', { 'id': 'sm-topo-node-select', 'class': 'sm-select', 'aria-label': 'Выбрать узел топологии' });
+				var a11ySelectEl = E('select', { 'id': 'sm-topo-node-select', 'class': 'obs-inp', 'aria-label': 'Выбрать узел топологии' });
 				a11ySelectEl.addEventListener('change', function(ev) {
 					ctx.state.selectedNodeId = ev.target.value || null;
 					syncA11yNodeSelect();
@@ -396,11 +401,11 @@ return baseclass.extend({
 					scheduleGraphRedraw();
 				});
 				var a11yDrawerBtn = E('button', {
-					'type': 'button', 'id': 'sm-topo-a11y-drawer', 'class': 'btn cbi-button sm-btn primary sm', 'style': 'display:none;',
+					'type': 'button', 'id': 'sm-topo-a11y-drawer', 'class': 'obs-btn primary', 'style': 'display:none;',
 					'click': function() { openNodeInDrawer(getSelectedTopoNode()); }
 				}, 'Открыть в Drawer');
 				var a11yFlowsBtn = E('button', {
-					'type': 'button', 'id': 'sm-topo-a11y-flows', 'class': 'btn cbi-button sm-btn sm', 'style': 'display:none;',
+					'type': 'button', 'id': 'sm-topo-a11y-flows', 'class': 'obs-btn', 'style': 'display:none;',
 					'click': function() { showNodeInFlows(getSelectedTopoNode()); }
 				}, 'Показать в потоках');
 				graphCtrl.a11ySelect = a11ySelectEl;
@@ -649,9 +654,9 @@ return baseclass.extend({
 				'id': 'sm-topo-mgmt-note', 'class': 'sm-canvas-note',
 				'style': 'display:' + (showHiddenMgmtBanner ? 'flex' : 'none') + ';'
 			}, [
-				E('span', { 'class': 'sm-badge info xs' }, 'HTTP'),
+				E('span', { 'class': 'obs-pill dim' }, 'HTTP'),
 				E('span', { 'id': 'sm-topo-mgmt-note-txt' }, 'Скрыты служебные HTTP-потоки веб-интерфейса (' + matchedConnsAll.length + ').'),
-				E('button', { 'type': 'button', 'class': 'sm-btn primary sm', 'click': function() { ctx.state.topoShowMgmt = true; ctx.renderTab(); } }, 'Показать служебный (HTTP)')
+				E('button', { 'type': 'button', 'class': 'obs-btn primary', 'click': function() { ctx.state.topoShowMgmt = true; ctx.renderTab(); } }, 'Показать служебный (HTTP)')
 			]);
 			var legendItems = [];
 			if (ctx.state.topoMode !== 'sankey') {
@@ -674,40 +679,42 @@ return baseclass.extend({
 						makeLegendLineSample(pal.nodata, '4,4', 'DOWN / Порт не опр.'),
 						makeLegendLineSample(pal.cached, '2,4', 'L7 Домен'),
 						E('span', { 'class': 'sm-legend-item' }, [
-							E('span', { 'class': 'sm-badge xs err', 'style': 'padding:1px 4px;font-size:var(--obs-text-2xs);' }, '⚠ Err'),
-							E('span', {}, 'Ошибки / дропы (на плашке)')
+							ui_kit.makeStatus('crit', 'Ошибки / дропы')
 						])
 					];
 				}
 			}
 			var splitWrap = E('div', { 'class': 'sm-topo-split' + ((ctx.state.topoTall && !ctx.state.topoExpanded) ? ' sm-tall' : '') }, utils.notNull([
-				E('div', { 'class': 'sm-canvas-box', 'style': ctx.state.topoMode === 'sankey' ? 'cursor:default;' : '' }, utils.notNull([
-					canvasEl, tooltipEl, canvasNoteEl,
-					ctx.state.topoMode === 'sankey' ? sankeyNoteEl : null,
-					ctx.state.topoMode === 'sankey' ? sankeyActionEl : null,
-					ctx.state.topoMode !== 'sankey' ? E('div', { 'class': 'sm-legend' }, legendItems) : null
+				E('div', { 'class': 'obs-topo-stage' }, utils.notNull([
+					E('div', { 'class': 'sm-canvas-box', 'style': ctx.state.topoMode === 'sankey' ? 'cursor:default;' : '' }, utils.notNull([
+						canvasEl, tooltipEl, canvasNoteEl,
+						ctx.state.topoMode === 'sankey' ? sankeyNoteEl : null,
+						ctx.state.topoMode === 'sankey' ? sankeyActionEl : null
+					])),
+					legendItems.length ? E('div', { 'class': 'sm-legend', 'role': 'group', 'aria-label': 'Условные обозначения' }, legendItems) : null
 				])),
 				(ctx.state.topoMode !== 'sankey' && ctx.state.topoShowInspector)
 					? E('div', { 'id': 'sm-topo-inspector', 'class': 'sm-inspector' }, buildInspectorContent())
 					: null
 			]));
-			var proxyHdrBadge = (topo.proxy && topo.proxy.detected) ? E('span', {
-				'class': 'sm-badge violet sm-mono sm-clickable', 'style': 'cursor:pointer;',
+			var proxyHdrBadge = (topo.proxy && topo.proxy.detected) ? E('button', {
+				'type': 'button', 'class': 'obs-btn ghost',
 				'title': 'Открыть вкладку Proxy / Тунелирование' + (topo.proxy.clash_api_url ? (' (Clash API: ' + topo.proxy.clash_api_url + ')') : ''),
 				'click': function() { ctx.switchTab('proxy'); }
 			}, 'Proxy: ' + (topo.proxy.name || 'Proxy')) : null;
 			var primaryControls = utils.notNull(
-				[E('span', { 'class': 'sm-ctrl-group-title' }, 'Режим'), makeSegGroup(modeBtns)]
+				[E('span', { 'class': 'sm-ctrl-group-title' }, 'Режим'), makeSegGroup(modeBtns, 'Режим топологии')]
 				.concat(primaryGroupControls)
 				.concat(flowCadenceControls)
 				.concat([
 					ctx.state.topoMode !== 'sankey' ? E('button', {
-						'type': 'button', 'class': 'btn cbi-button sm-btn sm', 'title': 'Вписать весь граф в видимую область',
+						'type': 'button', 'class': 'obs-btn', 'title': 'Вписать весь граф в видимую область',
 						'click': function() { fitGraphToContent(); scheduleGraphRedraw(); }
 					}, 'Под размер') : null,
 					ctx.state.topoMode !== 'sankey' ? E('button', {
 						'type': 'button',
-						'class': 'btn cbi-button sm-btn sm' + (ctx.state.topoShowInspector ? ' is-active' : ''),
+						'class': 'obs-btn',
+						'aria-pressed': String(!!ctx.state.topoShowInspector),
 						'title': 'Показать/скрыть боковую панель инспектора узлов',
 						'click': function() { ctx.state.topoShowInspector = !ctx.state.topoShowInspector; ctx.renderTab(); }
 					}, 'Инспектор') : null,

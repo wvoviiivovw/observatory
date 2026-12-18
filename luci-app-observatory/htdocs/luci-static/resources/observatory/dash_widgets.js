@@ -488,7 +488,7 @@ return baseclass.extend({
 
 		var IFACE_COL_WEIGHTS = {
 			iface: 28,
-			state: 11,
+			state: 15,
 			ip: 14,
 			speed: 17,
 			speed_dl: 11,
@@ -557,9 +557,18 @@ return baseclass.extend({
 				var role = utils.getIfaceRole(i, snap);
 				var isDsa = role === 'dsa_conduit' || utils.isDsaConduitIface(i, topo);
 				var lanNorm = utils.isLanSideRole(role);
-				var stLow = String(i.state || 'unknown').toLowerCase();
-				var stClass = (stLow === 'up') ? 'ok' : ((stLow === 'down' || stLow === 'lowerlayerdown') ? (lanNorm ? 'muted' : 'err') : 'warn');
-				var stRank = (stLow === 'up') ? 2 : ((stLow === 'down' || stLow === 'lowerlayerdown') ? 0 : 1);
+				var operstate = String(i.state || 'unknown').toUpperCase();
+				var linkDown = operstate === 'LOWERLAYERDOWN' ||
+					(operstate === 'DOWN' && (i.carrier === 0 || i.carrier === false));
+				var adminDown = operstate === 'DOWN' && i.admin_up === false;
+				var state = { tone: 'warn', label: 'Неизвестно', rank: 1 };
+				if (operstate === 'UP') state = { tone: 'ok', label: 'Активен', rank: 2 };
+				else if (adminDown) state = { tone: 'dim', label: 'Выключен', rank: 0 };
+				else if (linkDown) state = { tone: lanNorm ? 'dim' : 'crit', label: 'Нет линка', rank: 0 };
+				else if (operstate === 'DOWN') state = { tone: lanNorm ? 'dim' : 'crit', label: 'Неактивен', rank: 0 };
+				else if (operstate === 'DORMANT') state.label = 'Ожидание';
+				else if (operstate === 'NOTPRESENT') state.label = 'Отсутствует';
+				else if (operstate === 'TESTING') state.label = 'Проверка';
 				var ips = i.ips || [];
 				var ipSummary = ips.length ? ips[0] : '—';
 				var firstIpNum = ips.length ? utils.parseIpv4Num(ips[0]) : -1;
@@ -624,8 +633,8 @@ return baseclass.extend({
 					i: i,
 					role: role,
 					lanNorm: lanNorm,
-					stClass: stClass,
-					stRank: stRank,
+					state: state,
+					operstate: operstate,
 					ips: ips,
 					ipSummary: ipSummary,
 					firstIpNum: firstIpNum,
@@ -665,7 +674,7 @@ return baseclass.extend({
 				if (sortBy === 'iface') {
 					cmp = utils.natCompare(a.i.name, b.i.name);
 				} else if (sortBy === 'state') {
-					cmp = a.stRank - b.stRank;
+					cmp = a.state.rank - b.state.rank;
 				} else if (sortBy === 'ip') {
 					var hasIpA = a.ips.length > 0, hasIpB = b.ips.length > 0;
 					if (hasIpA !== hasIpB) return hasIpA ? -1 : 1;
@@ -748,12 +757,13 @@ return baseclass.extend({
 					]);
 				}
 				if (colId === 'state') {
-					var pillCls = r.stClass === 'ok' ? 'ok' : (r.stClass === 'err' ? 'crit' : (r.stClass === 'warn' ? 'warn' : 'dim'));
-					var stBadge = E('span', { 'class': 'obs-pill ' + pillCls }, String(i.state || 'unknown').toUpperCase());
+					var stBadge = ui_kit.makeStatus(r.state.tone, r.state.label, { title: 'operstate: ' + r.operstate });
+					var rawState = E('div', { 'class': 'obs-mono obs-iface-master' }, 'operstate: ' + r.operstate);
 					refs.cells.stateBadge = stBadge;
-					return E('td', { 'data-label': colLbl, 'style': 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' }, utils.notNull([
-						stBadge,
-						i.master ? E('span', { 'class': 'obs-mono', 'style': 'font-size:var(--obs-text-2xs);margin-left:5px;color:var(--obs-text3);' }, '→ ' + i.master) : null
+					refs.cells.rawState = rawState;
+					return E('td', { 'class': 'obs-iface-state', 'data-label': colLbl }, utils.notNull([
+						E('details', {}, [E('summary', {}, stBadge), rawState]),
+						i.master ? E('div', { 'class': 'obs-mono obs-iface-master' }, '→ ' + i.master) : null
 					]));
 				}
 				if (colId === 'ip') {
@@ -878,9 +888,12 @@ return baseclass.extend({
 				refs.rowBg = r.rowBg;
 			}
 			if (c.stateBadge) {
-				var pillCls = r.stClass === 'ok' ? 'ok' : (r.stClass === 'err' ? 'crit' : (r.stClass === 'warn' ? 'warn' : 'dim'));
-				c.stateBadge.className = 'obs-pill ' + pillCls;
-				c.stateBadge.textContent = String(i.state || 'unknown').toUpperCase();
+				ui_kit.setStatus(c.stateBadge, r.state.tone, r.state.label);
+				var statusTitle = 'operstate: ' + r.operstate;
+				if (c.stateBadge.title !== statusTitle) {
+					c.stateBadge.title = statusTitle;
+					c.rawState.textContent = statusTitle;
+				}
 			}
 			if (c.speed) {
 				c.speed.dn.textContent = '↓ ' + utils.fmtBitsSpeed(r.dispDownBps);
@@ -2069,8 +2082,8 @@ return baseclass.extend({
 				]);
 			});
 
-			var tbl = E('div', { 'style': 'overflow-x:auto;' }, [
-				E('table', { 'class': 'obs-tbl obs-tbl-fixed', 'id': 'obs-talkers', 'style': 'table-layout:fixed;width:100%;min-width:580px;' }, [
+			var tbl = E('div', { 'class': 'obs-table-scroll' }, [
+				E('table', { 'class': 'obs-tbl obs-tbl-fixed', 'id': 'obs-talkers', 'style': 'table-layout:fixed;width:100%;min-width:44rem;' }, [
 					E('colgroup', {}, [
 						E('col', { 'style': 'width:29%;' }),
 						E('col', { 'style': 'width:17%;' }),

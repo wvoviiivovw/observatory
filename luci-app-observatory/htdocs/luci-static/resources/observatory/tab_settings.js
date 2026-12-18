@@ -288,33 +288,6 @@ return baseclass.extend({
 
 		function syncBrowserPrefControls() {
 			updateThemeStatusInPlace();
-			var densityListEl = document.getElementById('sm-set-density-seg');
-			if (densityListEl) {
-				var curDensity = styles.normalizeDensityId ? styles.normalizeDensityId(ctx.state.uiDensity) : (ctx.state.uiDensity || 'normal');
-				var dBtns = densityListEl.querySelectorAll('[data-density-id]');
-				for (var di = 0; di < dBtns.length; di++) {
-					var did = dBtns[di].getAttribute('data-density-id');
-					dBtns[di].setAttribute('aria-pressed', did === curDensity ? 'true' : 'false');
-				}
-			}
-			var fontListEl = document.getElementById('sm-set-font-seg');
-			if (fontListEl) {
-				var curFont = styles.normalizeFontId ? styles.normalizeFontId(ctx.state.uiFont) : (ctx.state.uiFont || 'inherit');
-				var fBtns = fontListEl.querySelectorAll('[data-font-id]');
-				for (var fi = 0; fi < fBtns.length; fi++) {
-					var fid = fBtns[fi].getAttribute('data-font-id');
-					fBtns[fi].setAttribute('aria-pressed', fid === curFont ? 'true' : 'false');
-				}
-			}
-			var fontSizeListEl = document.getElementById('sm-set-fontsize-seg');
-			if (fontSizeListEl) {
-				var curSize = styles.normalizeFontSizeId ? styles.normalizeFontSizeId(ctx.state.uiFontSize) : (ctx.state.uiFontSize || 'md');
-				var sBtns = fontSizeListEl.querySelectorAll('[data-fontsize-id]');
-				for (var si = 0; si < sBtns.length; si++) {
-					var sid = sBtns[si].getAttribute('data-fontsize-id');
-					sBtns[si].setAttribute('aria-pressed', sid === curSize ? 'true' : 'false');
-				}
-			}
 			var accentCtrlEl = document.getElementById('sm-set-accent-ctrl');
 			if (accentCtrlEl) {
 				var curAccent = styles.normalizeAccent ? styles.normalizeAccent(ctx.state.uiAccent) : (ctx.state.uiAccent || 'auto');
@@ -366,32 +339,26 @@ return baseclass.extend({
 			if (!el) return;
 			var ds = (api && typeof api.getDaemonState === 'function') ? api.getDaemonState() : null;
 			if (!ds) {
-				el.className = 'sm-badge muted sm-mono';
-				el.textContent = 'RPCD / init';
+				ui_kit.setStatus(el, 'dim', 'RPCD / init');
 				el.title = 'Состояние транспорта телеметрии';
 				return;
 			}
 			var trMode = ds.wsOpen ? 'ws' : (ds.mode || 'init');
 			var trErr = ds.wsLastError || ds.lastError || '';
 			if (trMode === 'init') {
-				el.className = 'sm-badge muted sm-mono';
-				el.textContent = 'Инициализация...';
+				ui_kit.setStatus(el, 'dim', 'Инициализация...');
 				el.title = 'Определение активного транспорта';
 			} else if (trMode === 'ws') {
-				el.className = 'sm-badge ok sm-mono';
-				el.textContent = 'WS';
+				ui_kit.setStatus(el, 'ok', 'WS');
 				el.title = trErr || ('WebSocket (C++ демон :' + ds.port + ')');
 			} else if (trMode === 'http') {
-				el.className = 'sm-badge ok sm-mono';
-				el.textContent = 'HTTP';
+				ui_kit.setStatus(el, 'ok', 'HTTP');
 				el.title = trErr || ('HTTP (C++ демон :' + ds.port + ')');
 			} else if (trMode === 'cgi') {
-				el.className = 'sm-badge info sm-mono';
-				el.textContent = 'CGI';
+				ui_kit.setStatus(el, 'info', 'CGI');
 				el.title = trErr || 'Same-Origin CGI мост';
 			} else {
-				el.className = 'sm-badge warn sm-mono';
-				el.textContent = 'RPCD';
+				ui_kit.setStatus(el, 'warn', 'RPCD');
 				el.title = trErr || 'Fallback на ubus rpcd';
 			}
 		}
@@ -401,15 +368,15 @@ return baseclass.extend({
 			var snap = ctx.state.snapshot;
 			var r = (snap && snap.router) || ctx.state.routerStatus || null;
 			var csTop = r ? (r.clash_status || (snap && snap.diagnostics && snap.diagnostics.clash_status) || (ctx.state.proxyData && ctx.state.proxyData.status) || null) : null;
+			var tone = 'dim';
+			var text = 'Proxy: не обнаружен';
 			if (csTop && (csTop.detected || csTop.reachable)) {
-				el.className = (csTop.reachable && csTop.auth_ok !== false)
-					? 'sm-badge ok sm-mono sm-clickable'
-					: (csTop.reachable && csTop.auth_ok === false ? 'sm-badge err sm-mono sm-clickable' : 'sm-badge warn sm-mono sm-clickable');
-				el.textContent = 'Proxy: ' + (csTop.engine || csTop.pkg || 'Clash') + (csTop.reachable ? (csTop.auth_ok === false ? ' (401)' : (csTop.mode ? ' · ' + csTop.mode : ' · OK')) : ' (offline)');
-			} else {
-				el.className = 'sm-badge muted sm-mono sm-clickable';
-				el.textContent = 'Proxy: не обнаружен';
+				tone = csTop.reachable ? (csTop.auth_ok === false ? 'crit' : 'ok') : 'warn';
+				text = 'Proxy: ' + (csTop.engine || csTop.pkg || 'Clash') +
+					(csTop.reachable ? (csTop.auth_ok === false ? ' (401)' : (csTop.mode ? ' · ' + csTop.mode : ' · OK')) : ' (offline)');
 			}
+			var status = el.firstElementChild;
+			ui_kit.setStatus(status, tone, text);
 			el.title = 'Открыть вкладку Proxy / Туннелирование';
 		}
 
@@ -432,7 +399,8 @@ return baseclass.extend({
 			if (btn._smPerfLabel !== perfLabel) {
 				btn._smPerfLabel = perfLabel;
 				btn.innerHTML = '';
-				btn.appendChild(E('span', { 'class': 'obs-inline-icon' }, [icons.svg('zap'), perfLabel]));
+				btn.appendChild(icons.svg('zap'));
+				btn.appendChild(E('span', {}, perfLabel));
 			}
 		}
 
@@ -771,84 +739,6 @@ return baseclass.extend({
 				return opt;
 			}));
 
-			var curDensityId = styles.normalizeDensityId ? styles.normalizeDensityId(ctx.state.uiDensity) : (ctx.state.uiDensity || 'normal');
-			var densityList = (styles.DENSITIES && styles.DENSITIES.length)
-				? styles.DENSITIES
-				: [
-					{ id: 'normal', name: 'Обычная' },
-					{ id: 'compact', name: 'Компактная' },
-					{ id: 'dense', name: 'Плотная (NOC)' }
-				];
-			var densitySegEl = E('div', { 'id': 'sm-set-density-seg', 'class': 'obs-density-seg', 'role': 'group', 'aria-label': 'Плотность интерфейса' }, densityList.map(function(d) {
-				return E('button', {
-					'type': 'button',
-					'class': 'obs-chip',
-					'data-density-id': d.id,
-					'aria-pressed': d.id === curDensityId ? 'true' : 'false',
-					'title': d.desc || '',
-					'click': function() {
-						if (ctx.setUiDensity) ctx.setUiDensity(d.id);
-						else {
-							ctx.state.uiDensity = d.id;
-							if (styles.applyDensity) styles.applyDensity(d.id, ctx.root);
-						}
-						syncBrowserPrefControls();
-					}
-				}, d.name || d.id);
-			}));
-
-			var curFontId = styles.normalizeFontId ? styles.normalizeFontId(ctx.state.uiFont) : (ctx.state.uiFont || 'inherit');
-			var fontList = (styles.FONTS && styles.FONTS.length)
-				? styles.FONTS
-				: [
-					{ id: 'inherit', name: 'Шрифт темы OpenWrt (авто)' },
-					{ id: 'mono', name: 'Моноширинный (NOC)' }
-				];
-			var fontSegEl = E('div', { 'id': 'sm-set-font-seg', 'class': 'obs-density-seg', 'role': 'group', 'aria-label': 'Шрифт интерфейса' }, fontList.map(function(f) {
-				return E('button', {
-					'type': 'button',
-					'class': 'obs-chip',
-					'data-font-id': f.id,
-					'aria-pressed': f.id === curFontId ? 'true' : 'false',
-					'title': f.desc || '',
-					'click': function() {
-						if (ctx.setUiFont) ctx.setUiFont(f.id);
-						else {
-							ctx.state.uiFont = f.id;
-							if (styles.applyFont) styles.applyFont(f.id, ctx.root);
-						}
-						syncBrowserPrefControls();
-					}
-				}, f.name || f.id);
-			}));
-
-			var curFontSizeId = styles.normalizeFontSizeId ? styles.normalizeFontSizeId(ctx.state.uiFontSize) : (ctx.state.uiFontSize || 'md');
-			var fontSizeList = (styles.FONT_SIZES && styles.FONT_SIZES.length)
-				? styles.FONT_SIZES
-				: [
-					{ id: 'sm', name: 'Мелкий', pct: '90%' },
-					{ id: 'md', name: 'Обычный', pct: '100%' },
-					{ id: 'lg', name: 'Крупный', pct: '112%' },
-					{ id: 'xl', name: 'Максимум', pct: '124%' }
-				];
-			var fontSizeSegEl = E('div', { 'id': 'sm-set-fontsize-seg', 'class': 'obs-density-seg', 'role': 'group', 'aria-label': 'Размер шрифта' }, fontSizeList.map(function(s) {
-				return E('button', {
-					'type': 'button',
-					'class': 'obs-chip',
-					'data-fontsize-id': s.id,
-					'aria-pressed': s.id === curFontSizeId ? 'true' : 'false',
-					'title': s.desc || '',
-					'click': function() {
-						if (ctx.setUiFontSize) ctx.setUiFontSize(s.id);
-						else {
-							ctx.state.uiFontSize = s.id;
-							if (styles.applyFontSize) styles.applyFontSize(s.id, ctx.root);
-						}
-						syncBrowserPrefControls();
-					}
-				}, s.name + (s.pct ? (' · ' + s.pct) : ''));
-			}));
-
 			var curAccentInit = styles.normalizeAccent ? styles.normalizeAccent(ctx.state.uiAccent) : (ctx.state.uiAccent || 'auto');
 			var probeInfoInit = resolveThemeProbeInfo();
 			var accentPresets = Array.isArray(styles.ACCENT_PRESETS) ? styles.ACCENT_PRESETS : [
@@ -947,21 +837,6 @@ return baseclass.extend({
 					{ stacked: true }
 				),
 				makeSettingRow(
-					'Плотность интерфейса',
-					'Регулирует отступы карточек, высоту шапки, кнопок, инпутов и таблиц во всех вкладках, включая Proxy.',
-					densitySegEl
-				),
-				makeSettingRow(
-					'Шрифт',
-					'Использует шрифт активной темы OpenWrt или моноширинную гарнитуру NOC (технические поля, IP и порты всегда отображаются в моноширинном шрифте).',
-					fontSegEl
-				),
-				makeSettingRow(
-					'Масштаб текста',
-					'Масштабирует размер текста по всему интерфейсу независимо от плотности.',
-					fontSizeSegEl
-				),
-				makeSettingRow(
 					'Плавная анимация графиков (60 FPS)',
 					'Интерполирует кривые скорости между тиками опроса. Отключите для экономии заряда или CPU браузера.',
 					smoothSw
@@ -994,18 +869,17 @@ return baseclass.extend({
 			]);
 
 			// ==================== Section 2: Мониторинг, транспорт и диагностика ====================
-			var transportBadgeEl = E('span', { 'id': 'sm-set-transport-badge', 'class': 'sm-badge muted sm-mono' }, '');
+			var transportBadgeEl = ui_kit.makeStatus('dim', '', { id: 'sm-set-transport-badge' });
 			syncTransportBadgeEl(transportBadgeEl);
 
 			var proxyBadgeEl = E('button', {
 				'id': 'sm-set-proxy-badge',
 				'type': 'button',
-				'class': 'sm-badge muted sm-mono sm-clickable',
-				'style': 'border:1px solid transparent;',
+				'class': 'obs-btn ghost obs-set-status-link',
 				'click': function() {
 					ctx.switchTab('proxy');
 				}
-			}, '');
+			}, ui_kit.makeStatus('dim', ''));
 			syncProxyBadgeEl(proxyBadgeEl);
 
 			var perfBtn = E('button', {
@@ -1108,12 +982,6 @@ return baseclass.extend({
 					else ctx.state.dnsShowRouterUpstream = false;
 					if (ctx.setUiTheme) ctx.setUiTheme(defaultTheme);
 					else styles.applyTheme(defaultTheme, ctx.root);
-					if (ctx.setUiDensity) ctx.setUiDensity('normal');
-					else if (styles.applyDensity) styles.applyDensity('normal', ctx.root);
-					if (ctx.setUiFont) ctx.setUiFont('inherit');
-					else if (styles.applyFont) styles.applyFont('inherit', ctx.root);
-					if (ctx.setUiFontSize) ctx.setUiFontSize('md');
-					else if (styles.applyFontSize) styles.applyFontSize('md', ctx.root);
 					if (ctx.setObsAnim) ctx.setObsAnim(true);
 					if (ctx.setShowTicker) ctx.setShowTicker(false);
 					if (ctx.setShowAlerts) ctx.setShowAlerts(true);
@@ -1155,7 +1023,7 @@ return baseclass.extend({
 				perfPanelWrap,
 				makeSettingRow(
 					'Локальное хранилище браузера (localStorage)',
-					'Цвет акцента, плотность, шрифт, масштаб, макет Обзора, фильтр DNS роутера, период опроса, тикер и алерты сохраняются локально в этом браузере.',
+					'Цвет акцента, макет Обзора, фильтр DNS роутера, период опроса, тикер и алерты сохраняются локально в этом браузере.',
 					resetLocalBtn
 				)
 			]);

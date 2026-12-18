@@ -1019,8 +1019,8 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 	}
 
 	var interceptSel = E('select', { 'class': 'xui-select obs-inp obs-set-select' }, [
-		E('option', { 'value': 'tproxy', 'selected': draft.intercept_mode === 'tproxy' ? 'selected' : null }, 'TPROXY (nftables fwmark 0x1/0xff — минимум ОЗУ)'),
-		E('option', { 'value': 'tun', 'selected': draft.intercept_mode === 'tun' ? 'selected' : null }, 'TUN (виртуальный интерфейс — TCP/UDP)')
+		E('option', { 'value': 'tproxy', 'selected': draft.intercept_mode === 'tproxy' ? 'selected' : null }, 'TPROXY · nftables'),
+		E('option', { 'value': 'tun', 'selected': draft.intercept_mode === 'tun' ? 'selected' : null }, 'TUN · TCP/UDP')
 	]);
 	interceptSel.addEventListener('change', function() {
 		draft.intercept_mode = interceptSel.value;
@@ -1560,9 +1560,9 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 	]);
 
 	var lowRamSel = E('select', { 'class': 'xui-select obs-inp obs-set-select' }, [
-		E('option', { 'value': 'auto', 'selected': draft.low_ram_mode === 'auto' ? 'selected' : null }, 'Авто (включается при ОЗУ ≤ 128 МБ)'),
-		E('option', { 'value': '1', 'selected': draft.low_ram_mode === '1' ? 'selected' : null }, 'Принудительно Вкл (TPROXY + GOGC=20)'),
-		E('option', { 'value': '0', 'selected': draft.low_ram_mode === '0' ? 'selected' : null }, 'Выкл (стандартный профиль)')
+		E('option', { 'value': 'auto', 'selected': draft.low_ram_mode === 'auto' ? 'selected' : null }, 'Авто (ОЗУ ≤ 128 МБ)'),
+		E('option', { 'value': '1', 'selected': draft.low_ram_mode === '1' ? 'selected' : null }, 'Принудительно включён'),
+		E('option', { 'value': '0', 'selected': draft.low_ram_mode === '0' ? 'selected' : null }, 'Выключен')
 	]);
 	lowRamSel.addEventListener('change', function() { draft.low_ram_mode = lowRamSel.value; syncDirtyUi(); });
 

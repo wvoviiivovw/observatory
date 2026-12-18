@@ -3,9 +3,6 @@
 
 var VALID_OBS_RANGES = ['live', '1h', '24h', '7d'];
 var VALID_TOPO_LAYOUTS = ['hier', 'radial'];
-var VALID_UI_DENSITIES = ['normal', 'compact', 'dense'];
-var VALID_UI_FONTS = ['inherit', 'mono'];
-var VALID_UI_FONT_SIZES = ['sm', 'md', 'lg', 'xl'];
 var VALID_UI_THEMES = ['openwrt'];
 
 var DEFAULT_STATE = {
@@ -17,35 +14,9 @@ var DEFAULT_STATE = {
 	showAlerts: true,
 	notifyAutoDismiss: true,
 	dnsShowRouterUpstream: false,
-	uiDensity: 'normal',
-	uiFont: 'inherit',
-	uiFontSize: 'md',
 	uiAccent: 'auto',
 	uiTheme: 'openwrt'
 };
-
-function normalizeUiDensity(val, fallback) {
-	var s = String(val || '').trim().toLowerCase();
-	if (VALID_UI_DENSITIES.indexOf(s) >= 0) return s;
-	var fb = String(fallback || DEFAULT_STATE.uiDensity).trim().toLowerCase();
-	return VALID_UI_DENSITIES.indexOf(fb) >= 0 ? fb : DEFAULT_STATE.uiDensity;
-}
-
-function normalizeUiFont(val, fallback) {
-	var s = String(val || '').trim().toLowerCase();
-	if (s === 'inter' || s === 'plex' || s === 'system') return 'inherit';
-	if (VALID_UI_FONTS.indexOf(s) >= 0) return s;
-	var fb = String(fallback || DEFAULT_STATE.uiFont).trim().toLowerCase();
-	if (fb === 'inter' || fb === 'plex' || fb === 'system') return 'inherit';
-	return VALID_UI_FONTS.indexOf(fb) >= 0 ? fb : DEFAULT_STATE.uiFont;
-}
-
-function normalizeUiFontSize(val, fallback) {
-	var s = String(val || '').trim().toLowerCase();
-	if (VALID_UI_FONT_SIZES.indexOf(s) >= 0) return s;
-	var fb = String(fallback || DEFAULT_STATE.uiFontSize).trim().toLowerCase();
-	return VALID_UI_FONT_SIZES.indexOf(fb) >= 0 ? fb : DEFAULT_STATE.uiFontSize;
-}
 
 function normalizeUiTheme() {
 	return 'openwrt';
@@ -209,21 +180,6 @@ var defaultPersistRegistry = {
 		storageKey: 'sm_theme_v2',
 		serialize: function(v) { return normalizeUiTheme(v, DEFAULT_STATE.uiTheme); },
 		deserialize: function(raw, fallback) { return normalizeUiTheme(raw, fallback); }
-	},
-	uiDensity: {
-		storageKey: 'sm_ui_density_v1',
-		serialize: function(v) { return normalizeUiDensity(v, DEFAULT_STATE.uiDensity); },
-		deserialize: function(raw, fallback) { return normalizeUiDensity(raw, fallback); }
-	},
-	uiFont: {
-		storageKey: 'sm_ui_font_v2',
-		serialize: function(v) { return normalizeUiFont(v, DEFAULT_STATE.uiFont); },
-		deserialize: function(raw, fallback) { return normalizeUiFont(raw, fallback); }
-	},
-	uiFontSize: {
-		storageKey: 'sm_ui_font_size_v1',
-		serialize: function(v) { return normalizeUiFontSize(v, DEFAULT_STATE.uiFontSize); },
-		deserialize: function(raw, fallback) { return normalizeUiFontSize(raw, fallback); }
 	},
 	uiAccent: {
 		storageKey: 'sm_ui_accent_v1',
@@ -494,16 +450,6 @@ function createStore(initialState, customRegistry) {
 	} else {
 		raw.notifyAutoDismiss = raw.notifyAutoDismiss !== false;
 	}
-	if (raw.uiFont === undefined) {
-		raw.uiFont = loadPersisted('uiFont', DEFAULT_STATE.uiFont);
-	} else {
-		raw.uiFont = normalizeUiFont(raw.uiFont, DEFAULT_STATE.uiFont);
-	}
-	if (raw.uiFontSize === undefined) {
-		raw.uiFontSize = loadPersisted('uiFontSize', DEFAULT_STATE.uiFontSize);
-	} else {
-		raw.uiFontSize = normalizeUiFontSize(raw.uiFontSize, DEFAULT_STATE.uiFontSize);
-	}
 	if (raw.uiAccent === undefined) {
 		raw.uiAccent = loadPersisted('uiAccent', DEFAULT_STATE.uiAccent);
 	} else {
@@ -538,9 +484,6 @@ return baseclass.extend({
 	DEFAULT_STATE: DEFAULT_STATE,
 	VALID_OBS_RANGES: VALID_OBS_RANGES,
 	VALID_TOPO_LAYOUTS: VALID_TOPO_LAYOUTS,
-	VALID_UI_DENSITIES: VALID_UI_DENSITIES,
-	VALID_UI_FONTS: VALID_UI_FONTS,
-	VALID_UI_FONT_SIZES: VALID_UI_FONT_SIZES,
 	VALID_UI_THEMES: VALID_UI_THEMES,
 	normalizeUiAccent: normalizeUiAccent,
 	createStore: createStore,

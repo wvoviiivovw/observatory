@@ -980,6 +980,11 @@ function get_interfaces(dt_sec, dev_meta, gateways, out_iface_deltas, wg_by_dev)
 		let car_raw = read_trimmed('/sys/class/net/' + ifname + '/carrier');
 		let carrier = (car_raw == '0') ? 0 : ((car_raw == '1') ? 1 : null);
 
+		// IFF_UP is the low bit of the sysfs flags; operstate alone cannot tell
+		// whether an interface in DOWN is administratively disabled.
+		let flags = (oper == 'down') ? read_trimmed('/sys/class/net/' + ifname + '/flags') : null;
+		let admin_up = (flags && match(flags, /^0x[0-9a-fA-F]+$/)) ? !!(int(flags, 16) & 1) : null;
+
 		let sp_raw = read_trimmed('/sys/class/net/' + ifname + '/speed');
 		let speed_mbps = (sp_raw && match(sp_raw, /^[0-9]+$/)) ? int(sp_raw) : 0;
 		if (speed_mbps <= 0 || speed_mbps == 65535 || speed_mbps > 400000)
@@ -1008,6 +1013,7 @@ function get_interfaces(dt_sec, dev_meta, gateways, out_iface_deltas, wg_by_dev)
 			ips: meta ? meta.ips : [],
 			state: oper,
 			carrier: carrier,
+			admin_up: admin_up,
 			kind: kind,
 			role: role,
 			wg_role: wg_role,

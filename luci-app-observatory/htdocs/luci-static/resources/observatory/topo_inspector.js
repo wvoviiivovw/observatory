@@ -1,5 +1,6 @@
 'use strict';
 'require baseclass';
+'require observatory.ui_kit as ui_kit';
 'require ui';
 'require observatory.utils as utils';
 'require observatory.truba_api as truba_api';
@@ -174,18 +175,18 @@ function buildInspectorContent() {
 		var pal = utils.getChartPalette();
 		var els = [];
 		var meta = node.meta || {};
-		var stBadgeCls = utils.isInactiveState(node.state) ? 'muted' : 'ok';
-		if (node.healthStatus === 'icmp_filtered') stBadgeCls = 'icmp';
-		else if (node.healthStatus === 'err' || node.healthStatus === 'down') stBadgeCls = 'err';
-		else if (node.healthStatus === 'warn' || node.healthStatus === 'stale') stBadgeCls = 'warn';
+		var stateTone = utils.isInactiveState(node.state) ? 'dim' : 'ok';
+		if (node.healthStatus === 'icmp_filtered') stateTone = 'info';
+		else if (node.healthStatus === 'err' || node.healthStatus === 'down') stateTone = 'crit';
+		else if (node.healthStatus === 'warn' || node.healthStatus === 'stale') stateTone = 'warn';
 
-		var stBadge = E('span', { 'class': 'sm-badge xs ' + stBadgeCls },
+		var stBadge = ui_kit.makeStatus(stateTone,
 			node.healthStatus === 'icmp_filtered' ? 'ICMP filtered' : String(node.state || 'up').toUpperCase());
 		var dohHdrBadge = (meta.client && meta.client.doh_suspect)
-			? E('span', { 'class': 'sm-badge xs warn', 'title': 'Обнаружен DoT/DoH или неразрешённый внешний трафик' }, 'DoH/DoT')
+			? E('span', { 'class': 'obs-pill warn', 'title': 'Обнаружен DoT/DoH или неразрешённый внешний трафик' }, 'DoH/DoT')
 			: null;
 		var wgHdrBadge = (node.wgBadge || (meta.client && meta.client.entity_type === 'vpn_peer'))
-			? E('span', { 'class': 'sm-badge xs violet' }, node.wgBadge || 'VPN peer')
+			? E('span', { 'class': 'obs-pill dim' }, node.wgBadge || 'VPN peer')
 			: null;
 		els.push(E('div', { 'class': 'sm-insp-head' }, [
 			E('div', {}, [
@@ -335,7 +336,7 @@ function buildInspectorContent() {
 			els.push(kv('Суммарный объём', '↓ ' + utils.fmtBytes(meta.rx_bytes || 0) + ' · ↑ ' + utils.fmtBytes(meta.tx_bytes || 0)));
 			els.push(E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:6px;margin:6px 0;' }, utils.notNull([
 				E('button', {
-					'type': 'button', 'class': 'sm-btn primary sm',
+					'type': 'button', 'class': 'obs-btn primary',
 					'click': function() {
 						ctx.state.topoClientLimit = (ctx.state.topoClientLimit || 24) + 24;
 						rebuildGraphData();
@@ -345,7 +346,7 @@ function buildInspectorContent() {
 					}
 				}, 'Показать +24'),
 				E('button', {
-					'type': 'button', 'class': 'sm-btn sm',
+					'type': 'button', 'class': 'obs-btn',
 					'click': function() {
 						ctx.state.topoClientLimit = 9999;
 						rebuildGraphData();
@@ -355,7 +356,7 @@ function buildInspectorContent() {
 					}
 				}, 'Все (' + ((ctx.state.topoClientLimit || 24) + meta.hiddenClients.length) + ')'),
 				(ctx.state.topoClientLimit || 24) > 24 ? E('button', {
-					'type': 'button', 'class': 'sm-btn sm',
+					'type': 'button', 'class': 'obs-btn',
 					'click': function() {
 						ctx.state.topoClientLimit = 24;
 						rebuildGraphData();
@@ -649,7 +650,7 @@ function buildInspectorContent() {
 				if (attrMeta) {
 					flowBadges.push(E('span', { 'class': 'sm-attr-badge ' + attrMeta.cls, 'title': attrMeta.title }, attrMeta.code));
 					flowBadges.push(E('span', {
-						'class': 'sm-badge xs sm-mono ' + (attrMeta.quality === 'clash_api' ? 'violet' : (attrMeta.quality === 'estimate' ? 'warn' : 'muted')),
+						'class': 'obs-pill ' + (attrMeta.quality === 'clash_api' ? 'violet' : (attrMeta.quality === 'estimate' ? 'warn' : 'dim')),
 						'title': attrMeta.qualityTitle
 					}, attrMeta.qualityLabel));
 				}
@@ -677,41 +678,41 @@ function buildInspectorContent() {
 		var btns = [];
 		if (node.kind === 'client' && node.ip) {
 			btns.push(E('button', {
-				'type': 'button', 'class': 'sm-btn primary sm',
+				'type': 'button', 'class': 'obs-btn primary',
 				'click': function() { ctx.openEntityDrawer('client', node.ip, node.label || node.ip, meta.client || null); }
 			}, 'Открыть в Drawer'));
 			btns.push(E('button', {
-				'type': 'button', 'class': 'sm-btn sm',
+				'type': 'button', 'class': 'obs-btn',
 				'click': function() { ctx.state.filterClientIp = node.ip; ctx.updateContextBar(); ctx.switchTab('connections'); }
 			}, 'Фильтровать в Connections'));
 		} else if (node.kind === 'domain' && node.key && !meta.isOtherBucket) {
 			var domRaw = String(node.key).replace(/\s*\[.*\]$/, '');
 			btns.push(E('button', {
-				'type': 'button', 'class': 'sm-btn primary sm',
+				'type': 'button', 'class': 'obs-btn primary',
 				'click': function() { ctx.openEntityDrawer('domain', domRaw, node.label || domRaw); }
 			}, 'Открыть в Drawer'));
 			btns.push(E('button', {
-				'type': 'button', 'class': 'sm-btn sm',
+				'type': 'button', 'class': 'obs-btn',
 				'click': function() { ctx.state.filterDomain = domRaw; ctx.updateContextBar(); ctx.switchTab('connections'); }
 			}, 'Фильтровать в Connections'));
 		} else if ((node.kind === 'wan' || node.kind === 'vpn' || node.kind === 'vpn_cloud' || node.kind === 'gateway' || node.kind === 'chassis_port') && node.dev && !meta.isRouterSelf) {
 			btns.push(E('button', {
-				'type': 'button', 'class': 'sm-btn primary sm',
+				'type': 'button', 'class': 'obs-btn primary',
 				'click': function() { ctx.state.filterUplink = node.dev; ctx.updateContextBar(); ctx.switchTab('connections'); }
 			}, 'Фильтровать в Connections'));
 		} else if (node.kind === 'proxy') {
 			btns.push(E('button', {
-				'type': 'button', 'class': 'sm-btn primary sm',
+				'type': 'button', 'class': 'obs-btn primary',
 				'click': function() { ctx.switchTab('proxy'); }
 			}, 'Открыть вкладку Proxy'));
 			btns.push(E('button', {
-				'type': 'button', 'class': 'sm-btn sm',
+				'type': 'button', 'class': 'obs-btn',
 				'click': function() { ctx.state.filterProxy = 'proxy'; ctx.updateContextBar(); ctx.switchTab('connections'); }
 			}, 'Фильтровать Proxy в Connections'));
 		}
 		if (graphCtrl.customPos[node.id]) {
 			btns.push(E('button', {
-				'type': 'button', 'class': 'sm-btn sm',
+				'type': 'button', 'class': 'obs-btn',
 				'click': function() { delete graphCtrl.customPos[node.id]; rebuildGraphData(); scheduleGraphRedraw(); updateInspectorInPlace(); }
 			}, 'Сбросить позицию'));
 		}

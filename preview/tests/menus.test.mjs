@@ -8,7 +8,7 @@ let browser;
 before(async () => { browser = await chromium.launch(); });
 after(async () => { await browser?.close(); });
 
-async function simulator(t, tab, fallback = false, { viewport = { width: 390, height: 850 }, hostCss, preset, luciArrayChildren } = {}) {
+async function simulator(t, tab, fallback = false, { viewport = { width: 390, height: 850 }, hostCss, preset, luciArrayChildren, storage, theme = 'bootstrap-light' } = {}) {
 	const page = await browser.newPage({ viewport });
 	page.setDefaultTimeout(5000);
 	const errors = [];
@@ -44,7 +44,10 @@ async function simulator(t, tab, fallback = false, { viewport = { width: 390, he
 		delete HTMLDialogElement.prototype.showModal;
 	});
 	if (preset) await page.addInitScript(value => localStorage.setItem('sm_dash_preset_v1', value), preset);
-	await page.goto('http://localhost/preview/index.html?tab=' + tab);
+	if (storage) await page.addInitScript(entries => {
+		Object.entries(entries).forEach(([key, value]) => localStorage.setItem(key, value));
+	}, storage);
+	await page.goto('http://localhost/preview/index.html?' + new URLSearchParams({ tab, theme }));
 	await page.locator('.sm-wrap').waitFor();
 	return page;
 }
@@ -143,6 +146,103 @@ test('network overview keeps a single WAN chart and the full NOC view is selecta
 	assert.equal(await page.locator('#obs-range-chips').isVisible(), false);
 	await page.getByRole('tab', { name: 'Обзор', exact: true }).click();
 	await range.getByRole('button', { name: 'live' }).waitFor();
+});
+
+for (const theme of ['bootstrap-light', 'argon-dark', 'material-light']) {
+	test(theme + ' – NOC interface status and Settings fit at narrow widths', async t => {
+		const page = await simulator(t, 'dashboard', false, {
+			theme, preset: 'noc', viewport: { width: 1280, height: 850 }
+		});
+		const statuses = page.locator('#sm-dash-ifaces-tbl .obs-iface-state .obs-status');
+		await statuses.filter({ hasText: 'Нет линка' }).first().waitFor();
+		assert.equal(await statuses.getByText('Выключен', { exact: true }).count(), 1);
+		assert.equal(await statuses.filter({ hasText: 'Нет линка' }).first().getAttribute('title'), 'operstate: LOWERLAYERDOWN');
+		for (const width of [1280, 390, 320]) {
+			await page.setViewportSize({ width, height: 850 });
+			assert.ok(await statuses.evaluateAll(badges => badges.every(badge => {
+				const cell = badge.closest('td').getBoundingClientRect();
+				const text = document.createRange();
+				text.selectNodeContents(badge);
+				return [...text.getClientRects()].every(rect => rect.left >= cell.left && rect.right <= cell.right);
+			})), 'NOC status fits inside its cell at ' + width);
+		}
+
+		const detail = statuses.filter({ hasText: 'Нет линка' }).first().locator('xpath=ancestor::details');
+		await detail.locator('summary').press('Enter');
+		await detail.getByText('operstate: LOWERLAYERDOWN', { exact: true }).waitFor();
+		await detail.locator('summary').press('Enter');
+
+		await page.getByRole('tab', { name: 'Настройки', exact: true }).click();
+		const content = page.locator('.obs-set-content');
+		await content.waitFor();
+		assert.equal(await content.getByText('Плотность интерфейса', { exact: true }).count(), 0);
+		assert.equal(await content.getByText('Шрифт', { exact: true }).count(), 0);
+		assert.equal(await content.getByText('Масштаб текста', { exact: true }).count(), 0);
+		for (const width of [320, 390, 1280]) {
+			await page.setViewportSize({ width, height: 850 });
+			assert.ok(await content.evaluate(el => el.scrollWidth <= el.clientWidth + 1),
+				'All Settings sections fit at ' + width);
+		}
+		await page.setViewportSize({ width: 320, height: 850 });
+		await page.locator('#sm-set-proxy-badge .obs-status').evaluate(el => {
+			el.textContent = 'Proxy: очень длинное имя транспортного движка · TPROXY · ожидание ответа';
+		});
+		assert.ok(await content.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+	});
+}
+
+test('Proxy engine controls preserve saved Low-RAM, TUN MTU and TPROXY port', async t => {
+	const page = await simulator(t, 'dashboard', false, { viewport: { width: 320, height: 850 } });
+	const before = await page.evaluate(async () => {
+		const api = await loadLuciModule('observatory.truba_api');
+		await api.saveGlobal({ low_ram_mode: '1', intercept_mode: 'tproxy', tun_mtu: '1420', tproxy_port: '12005' });
+		return (await api.getConfig()).global;
+	});
+	await page.getByRole('tab', { name: 'Proxy', exact: true }).click();
+	await page.getByRole('tab', { name: 'Параметры ядра', exact: true }).click();
+	const mode = page.locator('[data-setting-key="intercept_mode"] select');
+	const lowRam = page.locator('[data-setting-key="low_ram_mode"] select');
+	const port = page.locator('#sm-proxy-tproxy-port');
+	const mtu = page.locator('[data-setting-key="tun_mtu"] input').last();
+	await page.addStyleTag({ content: 'html {font-size: 20px !important}' });
+	const core = page.locator('#sm-proxy-core-settings-panel');
+	assert.ok(await core.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+	assert.equal(await lowRam.inputValue(), '1');
+	assert.equal(await mode.inputValue(), 'tproxy');
+	await expectSelectTextFits(lowRam);
+	await expectSelectTextFits(mode);
+	assert.equal(await port.inputValue(), '12005');
+	assert.equal(await mtu.isVisible(), false);
+	await mode.selectOption('tun');
+	await mtu.waitFor();
+	assert.equal(await mtu.inputValue(), '1420');
+	assert.equal(await port.isVisible(), false);
+	await mode.selectOption('tproxy');
+	assert.equal(await port.inputValue(), '12005');
+	assert.deepEqual(await page.evaluate(async () =>
+		(await (await loadLuciModule('observatory.truba_api')).getConfig()).global), before);
+});
+
+test('Client and connection rows keep keyboard focus on a narrow screen', async t => {
+	const page = await simulator(t, 'clients');
+	const client = page.locator('#sm-clients-tbody tr[tabindex="0"]').last();
+	await client.focus();
+	const clientId = await client.getAttribute('id');
+	await page.keyboard.press('Enter');
+	await page.locator('#obs-cd-close').waitFor();
+	await page.keyboard.press('Escape');
+	assert.equal(await page.locator(':focus').getAttribute('id'), clientId);
+
+	await page.locator('[data-tab=connections] [role=tab]').click();
+	const rows = page.locator('#conns-tbl tr[data-conn-key]');
+	const row = rows.last();
+	await row.focus();
+	const connKey = await row.getAttribute('data-conn-key');
+	await page.keyboard.press('Enter');
+	assert.equal(await rows.and(page.locator(':focus')).getAttribute('data-conn-key'), connKey);
+	assert.equal(await rows.and(page.locator(':focus')).getAttribute('aria-expanded'), 'true');
+	await page.keyboard.press('Escape');
+	assert.equal(await rows.and(page.locator(':focus')).getAttribute('aria-expanded'), 'false');
 });
 
 test('VPN markers open recorded observations and lead to uplink status and live diagnostics', async t => {
@@ -251,16 +351,14 @@ test('Proxy route actions render clean labels with LuCI child-array semantics', 
 	await page.getByRole('dialog', { name: 'Редактировать маршрут', exact: true }).waitFor();
 });
 
-test('Proxy route editor follows page density and keeps controls and status readable', async t => {
-	const page = await simulator(t, 'proxy', false, { viewport: { width: 1100, height: 780 } });
+test('Proxy route editor keeps shared control sizes with legacy browser preferences', async t => {
+	const page = await simulator(t, 'proxy', false, {
+		viewport: { width: 1100, height: 780 },
+		storage: { sm_ui_density_v1: 'dense', sm_ui_font_v2: 'mono', sm_ui_font_size_v1: 'sm' }
+	});
 	const status = page.locator('.obs-px-topbar-meta > .obs-status').filter({ hasText: 'Работает' });
 	await status.waitFor();
-	await page.evaluate(async () => {
-		const styles = await loadLuciModule('observatory.styles');
-		styles.applyDensity('compact');
-		styles.applyFontSize('lg');
-		document.querySelector('.sm-wrap').style.width = '390px';
-	});
+	await page.locator('.sm-wrap').evaluate(el => { el.style.width = '390px'; });
 	assert.equal(await status.evaluate(el => {
 		const text = document.createRange();
 		text.selectNodeContents(el);
@@ -270,10 +368,12 @@ test('Proxy route editor follows page density and keeps controls and status read
 	await page.getByRole('button', { name: 'Маршрутизация', exact: false }).first().click();
 	const dialog = page.getByRole('dialog', { name: 'Новый маршрут' });
 	await dialog.waitFor();
-	assert.equal(await dialog.getAttribute('data-sm-density'), 'compact');
-	assert.equal(await dialog.getAttribute('data-sm-font-size'), 'lg');
+	assert.ok(await dialog.evaluate(el =>
+		el.closest('.sm-wrap').getAttributeNames().concat(el.getAttributeNames()).every(name =>
+			!['data-sm-density', 'data-sm-font', 'data-sm-font-size'].includes(name))));
 	assert.ok(await dialog.evaluate(el => el.offsetWidth <= 600));
-	assert.ok(await dialog.getByRole('textbox', { name: 'Комментарий' }).evaluate(el => el.offsetHeight < 34));
+	assert.ok(await dialog.getByRole('textbox', { name: 'Комментарий' }).evaluate(el =>
+		el.offsetHeight === parseFloat(getComputedStyle(el).minHeight) && el.offsetHeight >= 32));
 	await expectSelectTextFits(dialog.getByRole('combobox', { name: 'Тип совпадения домена' }));
 	await page.setViewportSize({ width: 320, height: 720 });
 	assert.ok(await dialog.locator('.obs-dialog-body').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
@@ -299,7 +399,7 @@ async function expectSelectTextFits(select) {
 		painter.font = `${style.fontSize} ${style.fontFamily}`;
 		const textWidth = painter.measureText(el.selectedOptions[0].text).width;
 		return textWidth <= el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) + 1;
-	}), 'Selected domain match type is fully readable');
+	}), 'Selected option is fully readable');
 }
 
 test('Real-IP – diagnostic recommendation, built-in rule and DNS save', async t => {
@@ -387,3 +487,91 @@ for (const theme of ['argon-dark', 'material-light']) {
 		assert.equal(await page.locator('dialog[open]').count(), 1);
 	});
 }
+
+test('Client DNS details and connection endpoints use the shared styles', async t => {
+	const page = await simulator(t, 'clients', false, { viewport: { width: 320, height: 850 } });
+	await page.locator('#sm-clients-tbody [data-ip="192.168.1.107"]').press('Enter');
+	const drawer = page.locator('.obs-drawer');
+	for (const [label, tone] of [['RESOLVED', 'ok'], ['NXDOMAIN', 'warn']]) {
+		const badge = drawer.locator('.obs-status', { hasText: label }).first();
+		await badge.waitFor();
+		assert.equal(await badge.getAttribute('data-status'), tone);
+	}
+	await page.keyboard.press('Escape');
+
+	await page.locator('[data-tab=connections] [role=tab]').click();
+	const endpoint = page.locator('#conns-tbl .obs-mono', { hasText: /^192\.168\.1\.107:51422$/ }).first();
+	await endpoint.waitFor();
+	assert.match(await endpoint.evaluate(el => getComputedStyle(el).fontFamily), /monospace/);
+	await page.getByRole('button', { name: 'Сокеты (ss)', exact: true }).click();
+	const socket = page.locator('td.obs-mono', { hasText: /^0\.0\.0\.0:80$/ }).first();
+	await socket.waitFor();
+	assert.match(await socket.evaluate(el => getComputedStyle(el).fontFamily), /monospace/);
+});
+
+test('Topology uses shared actions and puts its legend outside the canvas', async t => {
+	const page = await simulator(t, 'topology', false, { viewport: { width: 320, height: 850 } });
+	const legend = page.locator('.sm-legend');
+	await legend.waitFor();
+	async function unobscuredGraph() {
+		return legend.evaluate(el => {
+			const graph = el.previousElementSibling.getBoundingClientRect();
+			return graph.height >= 120 && el.getBoundingClientRect().top >= graph.bottom;
+		});
+	}
+	assert.ok(await unobscuredGraph());
+	await page.getByRole('button', { name: 'На весь экран', exact: true }).click();
+	await page.locator('.sm-expanded canvas').waitFor();
+	assert.ok(await unobscuredGraph());
+	await page.getByRole('button', { name: 'Свернуть (Esc)', exact: true }).click();
+	const legacy = page.locator('.obs-main :is(.sm-btn, .sm-seg-btn, .sm-badge)');
+	assert.equal(await legacy.count(), 0);
+	await page.getByRole('button', { name: 'Здоровье', exact: true }).press('Enter');
+	assert.equal(await page.getByRole('button', { name: 'Здоровье', exact: true }).getAttribute('aria-pressed'), 'true');
+	await page.getByRole('button', { name: 'Sankey', exact: true }).press('Enter');
+	assert.equal(await legend.count(), 0);
+	await page.getByRole('button', { name: 'Пауза', exact: true }).press('Enter');
+	await page.locator('#sm-topo-pause-badge[data-status=warn]').waitFor();
+	assert.equal(await legacy.count(), 0);
+});
+
+test('Proxy logs fit and action controls use the responsive height', async t => {
+	const page = await simulator(t, 'proxy', false, { viewport: { width: 1280, height: 850 } });
+	const close = page.getByRole('button', { name: 'Закрыть proxy-соединение', exact: true }).first();
+	await close.waitFor();
+	async function atLeast(locator, size) {
+		const height = await locator.evaluate(el => el.getBoundingClientRect().height);
+		assert.ok(height >= size, 'Expected at least ' + size + ' px, got ' + height);
+	}
+	for (const width of [1280, 390, 320]) {
+		await page.setViewportSize({ width, height: 850 });
+		await atLeast(close, width === 1280 ? 32 : 40);
+	}
+	await page.getByRole('tab', { name: 'Журнал', exact: true }).click();
+	const logs = page.locator('#sm-proxy-panel-logs');
+	await logs.waitFor();
+	assert.ok(await logs.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+	assert.ok(await logs.locator('.xui-card-head .xui-tag.muted').evaluateAll(tags =>
+		tags.length > 0 && tags.every(tag => tag.getBoundingClientRect().right <= tag.closest('.xui-card-head').getBoundingClientRect().right)));
+	const segment = logs.getByRole('button', { name: 'Оба журнала', exact: true });
+	await atLeast(segment, 40);
+	await page.setViewportSize({ width: 1280, height: 850 });
+	await atLeast(segment, 32);
+
+	await page.locator('[data-tab=settings] [role=tab]').click();
+	const swatch = page.locator('.obs-accent-swatch').first();
+	await atLeast(swatch, 32);
+	await page.setViewportSize({ width: 320, height: 850 });
+	await atLeast(swatch, 40);
+	for (const selector of ['.obs-tab-count', '.obs-set-section code']) {
+		const fontSize = await page.locator(selector).first().evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+		assert.ok(fontSize >= 12);
+	}
+
+	await page.locator('[data-tab=dashboard] [role=tab]').click();
+	const marker = page.getByRole('button', { name: /Событие VPN awg0/ }).first();
+	await marker.waitFor();
+	await atLeast(marker, 40);
+	await page.setViewportSize({ width: 1280, height: 850 });
+	await atLeast(marker, 32);
+});

@@ -716,7 +716,7 @@ function paintSankeyModel(canvas, model) {
 				var noteEl = canvas._sankeyNoteEl;
 				noteEl.innerHTML = '';
 				var scaleLbl = scaleMode === 'linear' ? 'Линейная (пропорциональная)' : '√-обзор (мелкие потоки заметнее)';
-				noteEl.appendChild(E('span', { class: 'sm-badge xs ' + (scaleMode === 'linear' ? 'ok' : 'info') }, 'Шкала: ' + scaleLbl));
+				noteEl.appendChild(E('span', { class: 'obs-pill dim' }, 'Шкала: ' + scaleLbl));
 				if (data.idleHiddenCount > 0 || ctx.state.sankeyShowIdle) {
 					var idleTxt = ctx.state.sankeyShowIdle
 						? 'Показаны idle-потоки (0 bit/s)'
@@ -724,7 +724,7 @@ function paintSankeyModel(canvas, model) {
 					noteEl.appendChild(E('span', {}, idleTxt));
 					noteEl.appendChild(E('button', {
 						type: 'button',
-						class: 'sm-btn sm',
+						class: 'obs-btn',
 						click: function() {
 							ctx.state.sankeyShowIdle = !ctx.state.sankeyShowIdle;
 							drawSankey(canvas);
@@ -769,7 +769,7 @@ function paintSankeyModel(canvas, model) {
 				if (fClient || fDomain || fUplink || fService) {
 					actEl.appendChild(E('button', {
 						type: 'button',
-						class: 'sm-btn primary sm',
+						class: 'obs-btn primary',
 						click: function() {
 							if (fClient) ctx.state.filterClientIp = fClient;
 							if (fDomain) ctx.state.filterDomain = fDomain;
@@ -783,7 +783,7 @@ function paintSankeyModel(canvas, model) {
 				if (targetNode && !targetNode.node.isOther && (meta.kind === 'client' || meta.kind === 'domain' || meta.kind === 'service')) {
 					actEl.appendChild(E('button', {
 						type: 'button',
-						class: 'sm-btn sm',
+						class: 'obs-btn',
 						click: function() {
 							var dType = meta.kind === 'client' ? 'client' : (meta.kind === 'domain' ? 'domain' : 'service');
 							var dKey = meta.kind === 'client' ? (meta.clientIp || targetNode.node.name) : (meta.kind === 'domain' ? (meta.domain || meta.destIp || targetNode.node.name) : (meta.service || targetNode.node.name));
@@ -793,7 +793,7 @@ function paintSankeyModel(canvas, model) {
 				}
 				actEl.appendChild(E('button', {
 					type: 'button',
-					class: 'sm-btn sm',
+					class: 'obs-btn',
 					style: 'margin-left:auto;',
 					click: function() {
 						ctx.state.sankeySelectedKey = null;
