@@ -66,7 +66,8 @@ public:
     std::vector<AlertItem> evaluate(int64_t now_ms,
                                     const FastSnapshot& fast,
                                     const ConntrackSnapshot& ct,
-                                    double wan_rtt_ms);
+                                    double wan_rtt_ms,
+                                    int64_t wan_rtt_sample_ms = -1);
 
     std::optional<AlertItem> emit_external(int64_t now_ms,
                                            std::string rule,
@@ -100,6 +101,8 @@ private:
     std::unordered_set<std::string> active_conditions_;
     std::unordered_map<std::string, bool> iface_was_up_;
     std::unordered_map<std::string, int> iface_down_streak_;
+    int64_t last_rtt_sample_ms_{-1};
+    int rtt_high_streak_{0};
     bool mac_baseline_done_{false};
     std::unordered_set<std::string> known_macs_;
 

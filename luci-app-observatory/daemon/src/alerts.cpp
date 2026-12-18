@@ -292,7 +292,8 @@ void AlertEngine::webhook_worker(std::stop_token st) {
 std::vector<AlertItem> AlertEngine::evaluate(int64_t now_ms,
                                              const FastSnapshot& fast,
                                              const ConntrackSnapshot& ct,
-                                             double wan_rtt_ms) {
+                                             double wan_rtt_ms,
+                                             int64_t wan_rtt_sample_ms) {
     if (now_ms <= 0) now_ms = now_wall_ms();
 
     std::vector<AlertItem> emitted;
@@ -375,13 +376,19 @@ std::vector<AlertItem> AlertEngine::evaluate(int64_t now_ms,
             }
         }
 
-        // 2) High WAN/DNS RTT with 15% hysteresis
+        // 2) High WAN/DNS RTT with sustained-sample confirmation and 15% hysteresis.
+        // Evaluate() is also called on fast/slow UI ticks with a cached probe value,
+        // so only fresh probe samples update the streak. Requiring two consecutive
+        // over-threshold probes suppresses single-sample spikes during heavy WAN load.
         {
             const std::string ck = "high_rtt|wan";
-            if (wan_rtt_ms >= 0.0) {
+            const int64_t sample_ms = (wan_rtt_sample_ms >= 0) ? wan_rtt_sample_ms : now_ms;
+            if (wan_rtt_ms >= 0.0 && sample_ms != last_rtt_sample_ms_) {
+                last_rtt_sample_ms_ = sample_ms;
                 double thresh = static_cast<double>(cfg_.rtt_threshold_ms);
                 if (wan_rtt_ms > thresh) {
-                    if (!active_conditions_.contains(ck)) {
+                    if (rtt_high_streak_ < 2) ++rtt_high_streak_;
+                    if (rtt_high_streak_ >= 2 && !active_conditions_.contains(ck)) {
                         active_conditions_.insert(ck);
                         char buf[96]{};
                         std::snprintf(buf, sizeof(buf), "RTT %.1f мс > порога %d мс", wan_rtt_ms, cfg_.rtt_threshold_ms);
@@ -393,7 +400,10 @@ std::vector<AlertItem> AlertEngine::evaluate(int64_t now_ms,
                             "wan");
                     }
                 } else if (wan_rtt_ms < thresh * 0.85) {
+                    rtt_high_streak_ = 0;
                     active_conditions_.erase(ck);
+                } else {
+                    rtt_high_streak_ = 0;
                 }
             }
         }
@@ -596,6 +606,7 @@ void AlertEngine::clear() {
     alerts_.clear();
     active_conditions_.clear();
     last_fired_ms_.clear();
+    rtt_high_streak_ = 0;
 }
 
 size_t AlertEngine::active_unacked_count() const {

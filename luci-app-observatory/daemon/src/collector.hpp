@@ -131,7 +131,8 @@ private:
     void check_and_broadcast_alerts(int64_t now_ms,
                                     const FastSnapshot& fast,
                                     const ConntrackSnapshot& ct,
-                                    double wan_rtt_ms);
+                                    double wan_rtt_ms,
+                                    int64_t wan_rtt_sample_ms = -1);
     void run_truba_watchdog_tick(int64_t now_s_ms);
     void broadcast_alert_item(const AlertItem& item);
     void compute_wan_byte_deltas(const FastSnapshot& fast, uint64_t& rx_delta_out, uint64_t& tx_delta_out);
@@ -203,6 +204,7 @@ private:
     std::atomic<int64_t> last_api_activity_ms_{0};
     std::atomic<int64_t> last_proxy_live_http_ms_{0};
     std::atomic<double> latest_wan_rtt_ms_{-1.0};
+    std::atomic<int64_t> latest_wan_rtt_sample_ms_{0};
     int64_t started_ms_{0};
 
     // WAN byte delta tracking for HistoryStore

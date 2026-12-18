@@ -996,8 +996,9 @@ void CollectorEngine::poll_truba_fastpath_stats(const FastSnapshot& fast) {
 void CollectorEngine::check_and_broadcast_alerts(int64_t now_ms,
                                                  const FastSnapshot& fast,
                                                  const ConntrackSnapshot& ct,
-                                                 double wan_rtt_ms) {
-    auto emitted = alerts_.evaluate(now_ms, fast, ct, wan_rtt_ms);
+                                                 double wan_rtt_ms,
+                                                 int64_t wan_rtt_sample_ms) {
+    auto emitted = alerts_.evaluate(now_ms, fast, ct, wan_rtt_ms, wan_rtt_sample_ms);
     if (emitted.empty()) return;
     if ((server_.active_ws_channels() & WS_CH_ALERTS) == 0) return;
 
@@ -1169,8 +1170,12 @@ void CollectorEngine::run_ct_dns_loop(std::stop_token st) {
 
                 if (ran_ct) {
                     history_store_.record_sample(now_sec, wan_rx_d, wan_tx_d, csnap.clients, csnap.flows);
+                    // Load sample timestamp first (release/acquire pairing) so a new
+                    // timestamp always pairs with the matching RTT value.
+                    int64_t rtt_sample_ms = latest_wan_rtt_sample_ms_.load(std::memory_order_acquire);
+                    double wan_rtt_ms = latest_wan_rtt_ms_.load(std::memory_order_relaxed);
                     check_and_broadcast_alerts(now_wall_ms(), *fsnap, csnap,
-                                               latest_wan_rtt_ms_.load(std::memory_order_relaxed));
+                                               wan_rtt_ms, rtt_sample_ms);
                 } else {
                     history_store_.record_sample(now_sec, wan_rx_d, wan_tx_d, {}, {});
                 }
@@ -1431,6 +1436,7 @@ void CollectorEngine::run_slow_loop(std::stop_token st) {
             DnsProbeResult probe = run_dns_and_icmp_probe(up);
             double wan_rtt = (probe.upstream_icmp_rtt_ms >= 0.0) ? probe.upstream_icmp_rtt_ms : probe.probe_rtt_ms;
             latest_wan_rtt_ms_.store(wan_rtt, std::memory_order_relaxed);
+            latest_wan_rtt_sample_ms_.store(now_wall_ms(), std::memory_order_release);
 
             static constexpr const char* kSnapParams =
                 R"({"include_dns":false,"include_sockets":true,"include_topology":true,"include_conntrack":false,"skip_history":true})";

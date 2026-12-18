@@ -1248,7 +1248,7 @@ void test_alert_engine() {
     auto e1 = ae.evaluate(1000000, fast, ct, 20.0);
     assert(e1.empty());
 
-    // Tick 2: trigger all 5 rules simultaneously
+    // Tick 2: trigger 4 rules immediately; a single high-RTT probe sample must not alert
     fast.interfaces[0].state = "down";
     fast.router.conntrack_count = 85;
     ct.summary.dot_doh_flows = 2;
@@ -1259,8 +1259,20 @@ void test_alert_engine() {
     c2.name = "phone";
     ct.clients.push_back(c2);
 
-    auto e2 = ae.evaluate(1005000, fast, ct, 180.0);
-    assert(e2.size() == 5);
+    auto e2 = ae.evaluate(1005000, fast, ct, 180.0, 1005000);
+    assert(e2.size() == 4);
+    for (const auto& a : e2) assert(a.rule != "high_rtt");
+    assert(ae.active_unacked_count() == 4);
+
+    // Re-evaluating the same cached probe sample must not confirm high RTT
+    assert(ae.evaluate(1006000, fast, ct, 180.0, 1005000).empty());
+    assert(ae.active_unacked_count() == 4);
+
+    // A second fresh over-threshold probe confirms sustained high RTT
+    auto e3 = ae.evaluate(1020000, fast, ct, 180.0, 1020000);
+    assert(e3.size() == 1);
+    assert(e3[0].rule == "high_rtt");
+    assert(e3[0].severity == "warning");
     assert(ae.active_unacked_count() == 5);
 
     // Tick 3: recover and immediately re-trigger within cooldown -> must be suppressed
@@ -1268,12 +1280,14 @@ void test_alert_engine() {
     fast.router.conntrack_count = 10;
     ct.summary.dot_doh_flows = 0;
     ct.summary.ext_dns53_flows = 0;
-    assert(ae.evaluate(1006000, fast, ct, 10.0).empty());
+    assert(ae.evaluate(1021000, fast, ct, 10.0, 1021000).empty());
 
     fast.interfaces[0].state = "down";
     fast.router.conntrack_count = 90;
     ct.summary.dot_doh_flows = 4;
-    assert(ae.evaluate(1007000, fast, ct, 200.0).empty());
+    // Two fresh high samples rebuild the streak, but cooldown still suppresses emission
+    assert(ae.evaluate(1022000, fast, ct, 200.0, 1022000).empty());
+    assert(ae.evaluate(1023000, fast, ct, 200.0, 1023000).empty());
 
     // Ack one alert & check JSON (and verify zero Telegram)
     uint64_t first_id = e2.front().id;
@@ -1288,6 +1302,62 @@ void test_alert_engine() {
     ae.clear();
     assert(ae.active_unacked_count() == 0);
     std::printf("[PASS] test_alert_engine\n");
+}
+
+void test_high_rtt_confirmation() {
+    sm::AlertEngine ae;
+    sm::AlertConfig cfg;
+    cfg.enabled = true;
+    cfg.syslog_enabled = false;
+    cfg.webhook_url = "";
+    cfg.wan_down = false;
+    cfg.new_client = false;
+    cfg.doh_threshold = 1000000;
+    cfg.rtt_threshold_ms = 150;
+    cfg.ct_pct_threshold = 100;
+    cfg.cooldown_sec = 60;
+    ae.configure(cfg);
+
+    sm::FastSnapshot fast;
+    fast.wan_iface = "eth1";
+    sm::IfaceFastStats wan;
+    wan.name = "eth1";
+    wan.role = "wan";
+    wan.state = "up";
+    fast.interfaces.push_back(wan);
+    fast.router.conntrack_count = 1;
+    fast.router.conntrack_max = 100;
+    sm::ConntrackSnapshot ct;
+
+    // A single transient spike under heavy WAN load must not alert
+    assert(ae.evaluate(2000000, fast, ct, 243.9, 2000000).empty());
+    // Cached re-evaluations of the same probe sample do not confirm the spike
+    assert(ae.evaluate(2001000, fast, ct, 243.9, 2000000).empty());
+    assert(ae.evaluate(2002000, fast, ct, 243.9, 2000000).empty());
+    // A below-threshold fresh sample resets the streak
+    assert(ae.evaluate(2002500, fast, ct, 20.0, 2002500).empty());
+    // Invalid probe samples neither advance nor consume their timestamp
+    assert(ae.evaluate(2003000, fast, ct, -1.0, 2003000).empty());
+    assert(ae.evaluate(2003000, fast, ct, 243.9, 2003000).empty());
+    // Same timestamp again (cached value) does not advance the streak
+    assert(ae.evaluate(2004000, fast, ct, 243.9, 2003000).empty());
+    // Next fresh over-threshold probe confirms sustained elevation
+    auto e = ae.evaluate(2010000, fast, ct, 243.9, 2010000);
+    assert(e.size() == 1);
+    assert(e[0].rule == "high_rtt");
+    assert(e[0].severity == "warning");
+    // 15% hysteresis band keeps the condition active without re-alerting
+    assert(ae.evaluate(2015000, fast, ct, 130.0, 2015000).empty());
+    assert(ae.active_unacked_count() == 1);
+
+    // Extreme single spike still needs confirmation; then escalates to error
+    ae.clear();
+    assert(ae.evaluate(2020000, fast, ct, 310.0, 2020000).empty());
+    auto e2 = ae.evaluate(2030000, fast, ct, 310.0, 2030000);
+    assert(e2.size() == 1);
+    assert(e2[0].rule == "high_rtt");
+    assert(e2[0].severity == "error");
+    std::printf("[PASS] test_high_rtt_confirmation\n");
 }
 
 void test_ebpf_and_netlink_enrichment() {
@@ -4124,6 +4194,7 @@ int main() {
     test_ctnetlink_parser();
     test_history_store();
     test_alert_engine();
+    test_high_rtt_confirmation();
     test_ebpf_and_netlink_enrichment();
     test_v2_http_and_ws_alerts();
     test_proxy_api_and_ws_channel();
