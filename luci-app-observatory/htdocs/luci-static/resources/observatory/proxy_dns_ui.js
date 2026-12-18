@@ -1,5 +1,6 @@
 'use strict';
 'require baseclass';
+'require observatory.ui_kit as ui_kit';
 'require ui';
 'require observatory.truba_api as truba_api';
 'require observatory.utils as utils';
@@ -116,6 +117,113 @@ var CACHE_CAPACITY_OPTIONS = [
 	{ value: '16384', label: '16 384 записи' },
 	{ value: '32768', label: '32 768 записей' }
 ];
+
+var DNS_LOCAL_MODES = [
+	{ id: 'auto', label: 'Авто' },
+	{ id: 'dhcp', label: 'DHCP WAN', minVer: '1.12+' },
+	{ id: 'local', label: 'Системный local' },
+	{ id: 'custom', label: 'Свой сервер' }
+];
+
+var DNS_STRATEGIES = [
+	{ id: 'auto', label: 'Авто' },
+	{ id: 'prefer_ipv4', label: 'Предпочитать IPv4' },
+	{ id: 'prefer_ipv6', label: 'Предпочитать IPv6' },
+	{ id: 'ipv4_only', label: 'Только IPv4' },
+	{ id: 'ipv6_only', label: 'Только IPv6' }
+];
+
+var DNS_REJECT_METHODS = [
+	{ id: 'nxdomain', label: 'NXDOMAIN' },
+	{ id: 'noerror', label: 'Пустой ответ (NOERROR)' },
+	{ id: 'refused', label: 'REFUSED' },
+	{ id: 'drop', label: 'Тихий сброс (DROP)' }
+];
+
+var DNS_ADBLOCK_PRESETS = [
+	{ id: 'ads_block', label: 'AdBlock (RunetFreedom)' },
+	{ id: 'rf_win_spy', label: 'Телеметрия Windows (Win-Spy)' },
+	{ id: 'sagernet_geosite_ads', label: 'SagerNet Ads' },
+	{ id: 'metacubex_geosite_ads', label: 'MetaCubeX Ads' }
+];
+
+var DNS_REWRITE_TTL_CHIPS = [0, 60, 300, 600, 3600];
+var DNS_TIMEOUT_CHIPS = [0, 3, 5, 10, 15];
+var DNS_OPTIMISTIC_TIMEOUT_CHIPS = ['1h', '12h', '24h', '3d'];
+var DNS_LOOKUP_QTYPES = ['A', 'AAAA', 'HTTPS', 'CNAME', 'TXT', 'MX'];
+var DNS_LOOKUP_TARGETS = [
+	{ id: 'singbox', label: 'sing-box (ядро)' },
+	{ id: 'dnsmasq', label: 'dnsmasq (роутер)' },
+	{ id: 'direct', label: 'Direct (внешний)' }
+];
+
+function parseEngineVersion(ver) {
+	var raw = String(ver || '').trim();
+	if (!raw) {
+		return { raw: '', major: 0, minor: 0, v12: false, v14: false, known: false };
+	}
+	var m = raw.match(/(\d+)\.(\d+)/);
+	if (!m) {
+		return { raw: raw, major: 0, minor: 0, v12: false, v14: false, known: false };
+	}
+	var major = parseInt(m[1], 10) || 0;
+	var minor = parseInt(m[2], 10) || 0;
+	var v12 = (major > 1) || (major === 1 && minor >= 12);
+	var v14 = (major > 1) || (major === 1 && minor >= 14);
+	return { raw: raw, major: major, minor: minor, v12: v12, v14: v14, known: true };
+}
+
+function isValidDuration(val) {
+	var s = String(val || '').trim();
+	if (!/^\d+(s|m|h|d)$/.test(s)) return false;
+	var n = parseInt(s.slice(0, -1), 10);
+	return n >= 1 && n <= 9999;
+}
+
+function normalizeDuration(val, fallback) {
+	var s = String(val || '').trim();
+	if (!s) return fallback;
+	if (!isValidDuration(s)) return null;
+	var unit = s.slice(-1);
+	var n = parseInt(s.slice(0, -1), 10);
+	return String(n) + unit;
+}
+
+function getAdblockCatalogItems(state, selectedIds) {
+	var out = [];
+	var byId = {};
+	function addItem(id, label, desc) {
+		var key = String(id || '').trim();
+		if (!key) return;
+		if (byId[key]) return;
+		var obj = { id: key, label: label || key, desc: desc || '' };
+		byId[key] = obj;
+		out.push(obj);
+	}
+	for (var i = 0; i < DNS_ADBLOCK_PRESETS.length; i++) {
+		addItem(DNS_ADBLOCK_PRESETS[i].id, DNS_ADBLOCK_PRESETS[i].label, '');
+	}
+	var cat = (state && state.trubaCatalog) || {};
+	var items = Array.isArray(cat.items) ? cat.items : (Array.isArray(cat.rulesets) ? cat.rulesets : []);
+	for (var j = 0; j < items.length; j++) {
+		var it = items[j];
+		if (!it || !it.id) continue;
+		var idLow = String(it.id).toLowerCase();
+		var isIpOnly = /(_ip_block$|_ip$|geoip|spamhaus|botnet_attackers)/.test(idLow) || it.category === 'geoip';
+		if (isIpOnly) continue;
+		var isAdblock = it.default_action === 'reject' ||
+			/(ads|adblock|win_spy|telemetry|phishing|gambling)/.test(idLow);
+		if (isAdblock) {
+			var shortTitle = String(it.title || it.id).split(' — ')[0];
+			addItem(it.id, shortTitle, it.desc || '');
+		}
+	}
+	var sel = Array.isArray(selectedIds) ? selectedIds : [];
+	for (var k = 0; k < sel.length; k++) {
+		addItem(sel[k], sel[k], '');
+	}
+	return out;
+}
 
 function isFlagOn(v, defVal) {
 	if (v === undefined || v === null || v === '') return !!defVal;
@@ -424,21 +532,7 @@ function isMissingJobMethodErr(err) {
 }
 
 function makeSwitch(checked, onChange, ariaLabel, disabled) {
-	var btn = E('button', {
-		'type': 'button',
-		'class': 'xui-switch',
-		'aria-pressed': checked ? 'true' : 'false',
-		'aria-label': ariaLabel || '',
-		'disabled': disabled ? 'disabled' : null
-	});
-	btn._checked = !!checked;
-	btn.addEventListener('click', function() {
-		if (btn.disabled) return;
-		btn._checked = !btn._checked;
-		btn.setAttribute('aria-pressed', btn._checked ? 'true' : 'false');
-		if (typeof onChange === 'function') onChange(btn._checked, btn);
-	});
-	return btn;
+	return ui_kit.makeSwitch({ checked: checked, onChange: onChange, label: ariaLabel, disabled: disabled });
 }
 
 function initDraftFromConfig(ctx) {
@@ -464,6 +558,27 @@ function initDraftFromConfig(ctx) {
 		? String(parseInt(g.dns_cache_capacity, 10) || 0)
 		: '0';
 
+	var localMode = String(g.dns_local_mode || 'auto').trim().toLowerCase();
+	if (localMode !== 'auto' && localMode !== 'dhcp' && localMode !== 'local' && localMode !== 'custom')
+		localMode = 'auto';
+	var localDnsVal = String(g.local_dns || '').trim();
+	if (localDnsVal === 'auto') localDnsVal = '';
+
+	var dnsStrategy = String(g.dns_strategy || 'auto').trim().toLowerCase();
+	if (['auto', 'prefer_ipv4', 'prefer_ipv6', 'ipv4_only', 'ipv6_only'].indexOf(dnsStrategy) < 0)
+		dnsStrategy = 'auto';
+
+	var rejectMethod = String(g.dns_reject_method || 'nxdomain').trim().toLowerCase();
+	if (['nxdomain', 'noerror', 'refused', 'drop'].indexOf(rejectMethod) < 0)
+		rejectMethod = 'nxdomain';
+
+	var rewriteTtl = (g.dns_rewrite_ttl != null && g.dns_rewrite_ttl !== '')
+		? (parseInt(g.dns_rewrite_ttl, 10) || 0)
+		: 0;
+	var dnsTimeout = (g.dns_timeout != null && g.dns_timeout !== '')
+		? (parseInt(g.dns_timeout, 10) || 0)
+		: 0;
+
 	var draft = {
 		dns_protocol: proto,
 		dns_servers: servers.slice(),
@@ -471,23 +586,37 @@ function initDraftFromConfig(ctx) {
 		dns_list_strategy: g.dns_list_strategy || 'parallel',
 		dns_bootstrap_mode: g.dns_bootstrap_mode || 'auto',
 		dns_bootstrap_list: asArray(g.dns_bootstrap_list).length ? asArray(g.dns_bootstrap_list) : [g.bootstrap_dns || '1.1.1.1'],
+		dns_local_mode: localMode,
+		local_dns: localDnsVal,
+		dns_strategy: dnsStrategy,
 		dns_via_vpn: isFlagOn(g.dns_via_vpn, false),
 		dns_via_vpn_outbound: String(g.dns_via_vpn_outbound || ''),
 		dns_ru_mode: g.dns_ru_mode || (isFlagOn(g.exclude_ru_default, true) ? 'isp' : 'proxy'),
 		dns_hijack: isFlagOn(g.dns_hijack, true),
 		block_doh: isFlagOn(g.block_doh, true),
 		dns_block_https_rr: isFlagOn(g.dns_block_https_rr, false),
+		dns_block_aaaa: isFlagOn(g.dns_block_aaaa, false),
+		dns_reject_method: rejectMethod,
+		dns_block_rulesets: asArray(g.dns_block_rulesets),
+		dns_block_domains: asArray(g.dns_block_domains).join('\n'),
 		dns_independent_cache: isFlagOn(g.dns_independent_cache, true),
 		dns_reverse_mapping: isFlagOn(g.dns_reverse_mapping, true),
 		dns_disable_cache: isFlagOn(g.dns_disable_cache, false),
 		dns_disable_expire: isFlagOn(g.dns_disable_expire, false),
 		dns_cache_capacity: capRaw,
 		dns_ttl: g.dns_ttl != null && g.dns_ttl !== '' ? Number(g.dns_ttl) : 60,
+		dns_rewrite_ttl: rewriteTtl,
+		dns_optimistic_cache: isFlagOn(g.dns_optimistic_cache, false),
+		dns_optimistic_timeout: String(g.dns_optimistic_timeout || '3d').trim() || '3d',
+		dns_timeout: dnsTimeout,
+		dns_store_rdrc: isFlagOn(g.dns_store_rdrc, false),
+		dns_rdrc_timeout: String(g.dns_rdrc_timeout || '7d').trim() || '7d',
 		dns_client_subnet: ecsVal,
 		dns_ecs_auto: isFlagOn(g.dns_ecs_auto, false),
 		dns_zone_forwards: asArray(g.dns_zone_forwards).join('\n'),
 		dns_force_proxy_domains: asArray(g.dns_force_proxy_domains).join('\n'),
 		dns_force_direct_domains: asArray(g.dns_force_direct_domains).join('\n'),
+		dns_fakeip_exclude_domains: asArray(g.dns_fakeip_exclude_domains).join('\n'),
 		dns_custom_hosts: parseCustomHosts(g.dns_custom_hosts),
 		new_host_domain: '',
 		new_host_ip: '',
@@ -510,7 +639,49 @@ function buildProxyDnsPanel(ctx, helpers) {
 	var testing = !!state.proxyDnsTesting;
 	var engineOpen = !!state.proxyDnsEngineOpen;
 	var rulesOpen = !!state.proxyDnsRulesOpen;
+	var adblockOpen = !!state.proxyDnsAdblockOpen;
+	var toolsOpen = (state.proxyDnsToolsOpen !== undefined) ? !!state.proxyDnsToolsOpen : true;
 	var ispDns = Array.isArray(cfg.isp_dns) ? cfg.isp_dns : [];
+	var engineVerRaw = state.trubaStatus && state.trubaStatus.engine && state.trubaStatus.engine.version;
+	var engVer = parseEngineVersion(engineVerRaw);
+
+	if (!state.trubaCatalog && !state.trubaCatalogLoading && !state.proxyDnsCatalogLoading) {
+		if (typeof truba_api.getRulesetCatalog === 'function') {
+			state.proxyDnsCatalogLoading = true;
+			truba_api.getRulesetCatalog().then(function(res) {
+				state.proxyDnsCatalogLoading = false;
+				if (res && typeof res === 'object') {
+					state.trubaCatalog = res;
+					if (ctx.root && ctx.root.isConnected) rerender();
+				}
+			}).catch(function() {
+				state.proxyDnsCatalogLoading = false;
+			});
+		} else if (typeof h.fetchTrubaCatalog === 'function') {
+			h.fetchTrubaCatalog(false);
+		}
+	}
+
+	function makeVersionBadge(minLabel, supported) {
+		var cls = !engVer.known ? 'muted' : (supported ? 'direct' : 'warn');
+		var tip = !engVer.known
+			? ('Требуется sing-box ' + minLabel)
+			: (supported
+				? ('Поддерживается sing-box ' + engVer.raw)
+				: ('Требуется sing-box ' + minLabel + ' (установлен ' + engVer.raw + ')'));
+		return E('span', {
+			'class': 'xui-tag ' + cls,
+			'style': 'font-size:10px;padding:1px 6px;vertical-align:middle;',
+			'title': tip
+		}, minLabel);
+	}
+
+	function makeWarnBox(text) {
+		return E('div', { 'class': 'xui-alert warn', 'style': 'padding:8px 10px;font-size:var(--xui-text-xs);' }, [
+			icons.svg('alert', { size: 14, class: 'obs-inline-icon' }),
+			E('div', {}, text)
+		]);
+	}
 
 	function rerender() {
 		if (typeof h.renderSubTabPanel === 'function') h.renderSubTabPanel();
@@ -872,8 +1043,89 @@ function buildProxyDnsPanel(ctx, helpers) {
 		var zoneLines = String(draft.dns_zone_forwards || '').split(/\r?\n/).map(function(x) { return x.trim(); }).filter(Boolean);
 		var forceProxyDomains = parseDomainLines(draft.dns_force_proxy_domains);
 		var forceDirectDomains = parseDomainLines(draft.dns_force_direct_domains);
+		var blockDomains = parseDomainLines(draft.dns_block_domains);
+		var fakeipExcludeDomains = parseDomainLines(draft.dns_fakeip_exclude_domains);
 		var ttlNum = (draft.dns_ttl === '' || draft.dns_ttl == null || isNaN(Number(draft.dns_ttl))) ? 60 : Number(draft.dns_ttl);
 		var capNum = Math.max(0, Math.min(1048576, parseInt(draft.dns_cache_capacity, 10) || 0));
+
+		// Validate local resolver mode & custom local_dns
+		var localMode = (draft.dns_local_mode === 'dhcp' || draft.dns_local_mode === 'local' || draft.dns_local_mode === 'custom' || draft.dns_local_mode === 'auto')
+			? draft.dns_local_mode
+			: 'auto';
+		var localDnsRaw = String(draft.local_dns || '').trim();
+		var localDnsNorm = '';
+		if (localMode === 'custom') {
+			if (!localDnsRaw || localDnsRaw.toLowerCase() === 'auto') {
+				ui.addNotification(null, E('p', 'Локальный DNS: укажите адрес своего сервера (например, udp://192.168.1.1 или 77.88.8.8)'), 'warning');
+				return;
+			}
+			localDnsNorm = normalizeFallbackUrl(localDnsRaw, 'udp');
+			var ldCheck = validateServerUrl(localDnsNorm, null);
+			if (!ldCheck.ok) {
+				ui.addNotification(null, E('p', 'Локальный DNS: ' + ldCheck.error), 'warning');
+				return;
+			}
+			draft.local_dns = localDnsNorm;
+		} else if (localMode === 'auto') {
+			if (localDnsRaw && localDnsRaw.toLowerCase() !== 'auto') {
+				localDnsNorm = normalizeFallbackUrl(localDnsRaw, 'udp');
+				var ldAutoCheck = validateServerUrl(localDnsNorm, null);
+				if (!ldAutoCheck.ok) {
+					ui.addNotification(null, E('p', 'Локальный DNS: ' + ldAutoCheck.error), 'warning');
+					return;
+				}
+				draft.local_dns = localDnsNorm;
+			} else {
+				localDnsNorm = '';
+			}
+		} else if (localDnsRaw && localDnsRaw.toLowerCase() !== 'auto') {
+			var ldUnused = normalizeFallbackUrl(localDnsRaw, 'udp');
+			if (validateServerUrl(ldUnused, null).ok)
+				localDnsNorm = ldUnused;
+		}
+
+		// Validate dns_rewrite_ttl (0..86400)
+		var rewriteTtlRaw = draft.dns_rewrite_ttl;
+		var rewriteTtlNum = (rewriteTtlRaw === '' || rewriteTtlRaw == null) ? 0 : Number(rewriteTtlRaw);
+		if (isNaN(rewriteTtlNum) || !isFinite(rewriteTtlNum) || rewriteTtlNum < 0 || rewriteTtlNum > 86400 || Math.floor(rewriteTtlNum) !== rewriteTtlNum) {
+			ui.addNotification(null, E('p', 'Перезапись TTL (dns_rewrite_ttl) должна быть целым числом от 0 до 86400'), 'warning');
+			return;
+		}
+
+		// Validate dns_timeout (0..60)
+		var dnsTimeoutRaw = draft.dns_timeout;
+		var dnsTimeoutNum = (dnsTimeoutRaw === '' || dnsTimeoutRaw == null) ? 0 : Number(dnsTimeoutRaw);
+		if (isNaN(dnsTimeoutNum) || !isFinite(dnsTimeoutNum) || dnsTimeoutNum < 0 || dnsTimeoutNum > 60 || Math.floor(dnsTimeoutNum) !== dnsTimeoutNum) {
+			ui.addNotification(null, E('p', 'Таймаут DNS-запросов (dns_timeout) должен быть целым числом от 0 до 60 сек'), 'warning');
+			return;
+		}
+
+		// Validate durations: dns_optimistic_timeout & dns_rdrc_timeout
+		var optTimeoutNorm = normalizeDuration(draft.dns_optimistic_timeout, '3d');
+		if (!optTimeoutNorm) {
+			ui.addNotification(null, E('p', 'Некорректный таймаут оптимистичного кэша (ожидается формат вроде 30s, 5m, 24h, 3d)'), 'warning');
+			return;
+		}
+		draft.dns_optimistic_timeout = optTimeoutNorm;
+
+		var rdrcTimeoutNorm = normalizeDuration(draft.dns_rdrc_timeout, '7d');
+		if (!rdrcTimeoutNorm) {
+			ui.addNotification(null, E('p', 'Некорректный таймаут кэша RDRC (ожидается формат вроде 30s, 5m, 24h, 7d)'), 'warning');
+			return;
+		}
+		draft.dns_rdrc_timeout = rdrcTimeoutNorm;
+
+		// Deduplicate dns_block_rulesets
+		var cleanBlockRulesets = [];
+		var seenBlockRs = {};
+		(draft.dns_block_rulesets || []).forEach(function(id) {
+			var s = String(id || '').trim();
+			if (s && !seenBlockRs[s]) {
+				seenBlockRs[s] = true;
+				cleanBlockRulesets.push(s);
+			}
+		});
+		draft.dns_block_rulesets = cleanBlockRulesets;
 
 		var cleanServers = [];
 		var seenServers = {};
@@ -894,6 +1146,13 @@ function buildProxyDnsPanel(ctx, helpers) {
 			: 'parallel';
 		draft.dns_list_strategy = stratVal;
 
+		var dnsStrategyVal = (['auto', 'prefer_ipv4', 'prefer_ipv6', 'ipv4_only', 'ipv6_only'].indexOf(draft.dns_strategy) >= 0)
+			? draft.dns_strategy
+			: 'auto';
+		var rejectMethodVal = (['nxdomain', 'noerror', 'refused', 'drop'].indexOf(draft.dns_reject_method) >= 0)
+			? draft.dns_reject_method
+			: 'nxdomain';
+
 		var payload = {
 			dns_protocol: draft.dns_protocol,
 			dns_servers: cleanServers.slice(),
@@ -903,25 +1162,38 @@ function buildProxyDnsPanel(ctx, helpers) {
 			dns_bootstrap_mode: draft.dns_bootstrap_mode,
 			dns_bootstrap_list: bsList,
 			bootstrap_dns: bsList[0] || '1.1.1.1',
+			dns_local_mode: localMode,
+			local_dns: localDnsNorm,
+			dns_strategy: dnsStrategyVal,
 			dns_via_vpn: draft.dns_via_vpn ? '1' : '0',
 			dns_via_vpn_outbound: String(draft.dns_via_vpn_outbound || '').trim(),
 			dns_ru_mode: draft.dns_ru_mode,
-			exclude_ru_default: draft.dns_ru_mode === 'proxy' ? '0' : '1',
 			dns_hijack: draft.dns_hijack ? '1' : '0',
 			block_doh: draft.block_doh ? '1' : '0',
 			dns_block_https_rr: draft.dns_block_https_rr ? '1' : '0',
+			dns_block_aaaa: draft.dns_block_aaaa ? '1' : '0',
+			dns_reject_method: rejectMethodVal,
+			dns_block_domains: blockDomains,
+			dns_block_rulesets: cleanBlockRulesets,
 			dns_independent_cache: draft.dns_independent_cache ? '1' : '0',
 			dns_reverse_mapping: draft.dns_reverse_mapping ? '1' : '0',
 			dns_disable_cache: draft.dns_disable_cache ? '1' : '0',
 			dns_disable_expire: draft.dns_disable_expire ? '1' : '0',
 			dns_cache_capacity: String(capNum),
 			dns_ttl: String(Math.max(0, Math.min(86400, Math.round(ttlNum)))),
+			dns_rewrite_ttl: String(rewriteTtlNum),
+			dns_optimistic_cache: draft.dns_optimistic_cache ? '1' : '0',
+			dns_optimistic_timeout: optTimeoutNorm,
+			dns_timeout: String(dnsTimeoutNum),
+			dns_store_rdrc: draft.dns_store_rdrc ? '1' : '0',
+			dns_rdrc_timeout: rdrcTimeoutNorm,
 			dns_client_subnet: ecsVal,
 			dns_ecs: ecsVal,
 			dns_ecs_auto: draft.dns_ecs_auto ? '1' : '0',
 			dns_zone_forwards: zoneLines,
 			dns_force_proxy_domains: forceProxyDomains,
 			dns_force_direct_domains: forceDirectDomains,
+			dns_fakeip_exclude_domains: fakeipExcludeDomains,
 			dns_custom_hosts: customHostsArr,
 			dns_mode: draft.dns_mode || 'fakeip',
 			fakeip_range: fakeRangeV4,
@@ -1272,6 +1544,7 @@ function buildProxyDnsPanel(ctx, helpers) {
 			? 'Адреса сайтов в .ru, .su и .рф резолвятся через Яндекс DNS (77.88.8.8) напрямую.'
 			: 'Все домены, включая .ru, .su и .рф, резолвятся через основной список DNS-серверов.');
 
+	ispDesc += ' Правило «Geo RU → Direct» настраивается отдельно в «Маршрутах».';
 	var dnsOutboundSelect = null;
 	if (draft.dns_via_vpn) {
 		var curDnsOb = String(draft.dns_via_vpn_outbound || '');
@@ -1341,6 +1614,42 @@ function buildProxyDnsPanel(ctx, helpers) {
 		});
 	}
 
+	var localModeSeg = E('div', { 'class': 'xui-seg' }, DNS_LOCAL_MODES.map(function(m) {
+		return E('button', {
+			'type': 'button',
+			'class': 'xui-seg-btn' + (draft.dns_local_mode === m.id ? ' active' : ''),
+			'click': function() {
+				draft.dns_local_mode = m.id;
+				rerender();
+			}
+		}, utils.notNull([
+			m.label,
+			m.minVer ? ' ' : null,
+			m.minVer ? makeVersionBadge(m.minVer, engVer.v12) : null
+		]));
+	}));
+
+	var showLocalDnsInput = (draft.dns_local_mode === 'custom' || draft.dns_local_mode === 'auto');
+	var localDnsInput = showLocalDnsInput ? E('input', {
+		'type': 'text',
+		'class': 'xui-input obs-inp obs-mono',
+		'style': 'max-width:340px;',
+		'placeholder': draft.dns_local_mode === 'custom' ? 'udp://192.168.1.1 или 77.88.8.8' : 'Авто (из WAN / resolv.conf) или свой сервер',
+		'value': draft.local_dns,
+		'input': function(ev) { draft.local_dns = ev.target.value; }
+	}) : null;
+
+	var dnsStrategySeg = E('div', { 'class': 'xui-seg' }, DNS_STRATEGIES.map(function(st) {
+		return E('button', {
+			'type': 'button',
+			'class': 'xui-seg-btn' + (draft.dns_strategy === st.id ? ' active' : ''),
+			'click': function() {
+				draft.dns_strategy = st.id;
+				rerender();
+			}
+		}, st.label);
+	}));
+
 	var policyCard = E('div', { 'class': 'xui-card' }, [
 		E('div', { 'class': 'xui-card-body', 'style': 'display:flex;flex-direction:column;gap:16px;' }, utils.notNull([
 			// Bootstrap DNS
@@ -1356,8 +1665,38 @@ function buildProxyDnsPanel(ctx, helpers) {
 					? E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);' }, 'Сейчас: ' + autoBsIps.join(', ') + ' — подбираются под выбранные серверы.')
 					: null
 			])),
+			// Local resolver & DNS strategy
+			E('div', { 'style': 'display:flex;flex-direction:column;gap:10px;padding-top:10px;border-top:1px solid var(--obs-line);' }, utils.notNull([
+				E('div', { 'style': 'font-size:var(--xui-text-md);font-weight:600;color:var(--obs-text);' }, 'Локальный резолвер (direct) и стратегия IP'),
+				E('div', { 'style': 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;' }, utils.notNull([
+					E('span', { 'style': 'font-size:var(--xui-text-sm);color:var(--obs-text2);font-weight:500;min-width:140px;' }, 'Локальный DNS'),
+					localModeSeg
+				])),
+				showLocalDnsInput ? E('div', { 'style': 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;' }, [
+					E('span', { 'style': 'font-size:var(--xui-text-sm);color:var(--obs-text2);font-weight:500;min-width:140px;' },
+						draft.dns_local_mode === 'custom' ? 'Адрес сервера' : 'Запасной адрес'),
+					localDnsInput
+				]) : null,
+				E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);line-height:1.45;' },
+					draft.dns_local_mode === 'dhcp'
+						? 'Использует нативный DNS-сервер типа dhcp из sing-box 1.12+, получающий DNS от WAN-интерфейса.'
+						: (draft.dns_local_mode === 'local'
+							? 'Использует системный резолвер роутера (type: local / /etc/resolv.conf).'
+							: (draft.dns_local_mode === 'custom'
+								? 'Все прямые домены (RU, Force Direct, локальные зоны) будут резолвиться через указанный сервер.'
+								: 'Автоматически выбирает рабочий DNS провайдера из WAN/resolv.conf (или указанный сервер, если задан).'))),
+				(draft.dns_local_mode === 'dhcp' && engVer.known && !engVer.v12)
+					? makeWarnBox('Режим «DHCP WAN» требует sing-box 1.12+ (сейчас установлен ' + engVer.raw + '). При компиляции будет выполнен откат к режиму «Авто».')
+					: null,
+				E('div', { 'style': 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:4px;' }, [
+					E('span', { 'style': 'font-size:var(--xui-text-sm);color:var(--obs-text2);font-weight:500;min-width:140px;' }, 'Стратегия DNS'),
+					dnsStrategySeg
+				]),
+				E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);line-height:1.45;' },
+					'Определяет приоритет IPv4/IPv6 при DNS-запросах внутри sing-box (поле dns.strategy). «Авто» подстраивается под системную настройку IPv6.')
+			])),
 			// DNS via VPN + outbound selector
-			E('div', { 'style': 'display:flex;flex-direction:column;gap:10px;' }, utils.notNull([
+			E('div', { 'style': 'display:flex;flex-direction:column;gap:10px;padding-top:10px;border-top:1px solid var(--obs-line);' }, utils.notNull([
 				E('div', { 'style': 'display:flex;align-items:flex-start;gap:12px;' }, [
 					makeSwitch(draft.dns_via_vpn, function(v) { draft.dns_via_vpn = v; rerender(); }, 'DNS через VPN'),
 					E('div', {}, [
@@ -1407,10 +1746,101 @@ function buildProxyDnsPanel(ctx, helpers) {
 						E('div', { 'style': 'font-size:var(--xui-text-sm);font-weight:600;color:var(--obs-text);' }, 'Блокировать HTTPS/SVCB (Type65) DNS-запросы'),
 						E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);margin-top:2px;' }, 'Отклоняет DNS-записи типа HTTPS/SVCB — предотвращает обход SNI через ECH и скрытый переход на сторонний DoH в Safari, Chrome и iOS.')
 					])
+				]),
+				E('div', { 'style': 'display:flex;align-items:flex-start;gap:12px;' }, [
+					makeSwitch(draft.dns_block_aaaa, function(v) { draft.dns_block_aaaa = v; }, 'Блокировать AAAA-запросы'),
+					E('div', {}, [
+						E('div', { 'style': 'font-size:var(--xui-text-sm);font-weight:600;color:var(--obs-text);' }, 'Блокировать AAAA-запросы'),
+						E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);margin-top:2px;' }, 'Отсекает IPv6-ответы на уровне DNS-правил sing-box — помогает при нестабильном IPv6 или утечках IPv6 мимо туннеля.')
+					])
 				])
 			])
 		]))
 	]);
+
+	// 2b. Collapsible AdBlock / DNS-filtering Card
+	var blockDomCount = parseDomainLines(draft.dns_block_domains).length;
+	var blockRsCount = (draft.dns_block_rulesets || []).length;
+	var adblockCatalog = getAdblockCatalogItems(state, draft.dns_block_rulesets);
+	var adblockSummaryParts = [];
+	if (blockRsCount) adblockSummaryParts.push('Списков: ' + blockRsCount);
+	if (blockDomCount) adblockSummaryParts.push('Доменов: ' + blockDomCount);
+	var rejectLabel = draft.dns_reject_method ? draft.dns_reject_method.toUpperCase() : 'NXDOMAIN';
+	var adblockSummary = adblockSummaryParts.length
+		? (adblockSummaryParts.join(' · ') + ' · ' + rejectLabel)
+		: 'Выкл';
+
+	var rejectSeg = E('div', { 'class': 'xui-seg' }, DNS_REJECT_METHODS.map(function(rm) {
+		return E('button', {
+			'type': 'button',
+			'class': 'xui-seg-btn' + (draft.dns_reject_method === rm.id ? ' active' : ''),
+			'click': function() {
+				draft.dns_reject_method = rm.id;
+				rerender();
+			}
+		}, rm.label);
+	}));
+
+	var adblockChips = E('div', { 'style': 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;' }, adblockCatalog.map(function(item) {
+		var active = draft.dns_block_rulesets.indexOf(item.id) >= 0;
+		return E('button', {
+			'type': 'button',
+			'class': 'xui-chip',
+			'aria-pressed': active ? 'true' : 'false',
+			'title': item.desc || item.id,
+			'click': function() {
+				var idx = draft.dns_block_rulesets.indexOf(item.id);
+				if (idx >= 0) draft.dns_block_rulesets.splice(idx, 1);
+				else draft.dns_block_rulesets.push(item.id);
+				rerender();
+			}
+		}, item.label);
+	}));
+
+	var adblockCard = E('div', { 'class': 'xui-collapse' }, utils.notNull([
+		E('button', {
+			'type': 'button',
+			'class': 'xui-collapse-head',
+			'aria-expanded': adblockOpen ? 'true' : 'false',
+			'click': function() {
+				state.proxyDnsAdblockOpen = !adblockOpen;
+				rerender();
+			}
+		}, [
+			E('span', {}, 'AdBlock и DNS-фильтрация'),
+			E('span', { 'class': 'xui-toolbar-right' }, [
+				E('span', { 'class': 'xui-tag ' + (adblockSummaryParts.length ? 'net' : 'muted') }, adblockSummary),
+				E('span', { 'class': 'xui-collapse-marker', 'aria-hidden': 'true' }, adblockOpen ? '▴' : '▾')
+			])
+		]),
+		adblockOpen ? E('div', { 'class': 'xui-collapse-body', 'style': 'display:flex;flex-direction:column;gap:14px;' }, [
+			E('div', { 'style': 'display:flex;flex-direction:column;gap:8px;' }, [
+				E('div', { 'style': 'font-size:var(--xui-text-sm);font-weight:600;color:var(--obs-text);' }, 'Метод отклонения заблокированных запросов (dns_reject_method)'),
+				E('div', {}, [rejectSeg]),
+				E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);line-height:1.45;' },
+					'NXDOMAIN — домен не существует (рекомендуется); NOERROR — пустой ответ без IP; REFUSED — отказ сервера; DROP — тихий сброс без ответа.')
+			]),
+			E('div', { 'style': 'display:flex;flex-direction:column;gap:8px;padding-top:10px;border-top:1px solid var(--obs-line);' }, [
+				E('div', { 'style': 'display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;' }, [
+					E('span', { 'style': 'font-size:var(--xui-text-sm);font-weight:600;color:var(--obs-text);' }, 'Списки блокировки из каталога (dns_block_rulesets)'),
+					E('span', { 'class': 'xui-tag muted' }, 'Выбрано: ' + blockRsCount)
+				]),
+				adblockChips,
+				E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);' }, 'Быстрое переключение AdBlock / анти-телеметрия rule-set на уровне DNS sing-box.')
+			]),
+			E('div', { 'style': 'display:flex;flex-direction:column;gap:6px;padding-top:10px;border-top:1px solid var(--obs-line);' }, [
+				E('div', { 'style': 'font-size:var(--xui-text-sm);font-weight:600;color:var(--obs-text);' }, 'Заблокированные домены (dns_block_domains)'),
+				E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);line-height:1.4;' }, 'Доменные суффиксы или точные правила (full:, keyword:, regexp:) по одному на строку для блокировки на уровне DNS.'),
+				E('textarea', {
+					'class': 'xui-input obs-inp obs-mono',
+					'rows': '4',
+					'style': 'font-size:var(--xui-text-sm);width:100%;min-height:86px;',
+					'placeholder': 'doubleclick.net\nadservice.google.com\nfull:metrics.icloud.com',
+					'input': function(ev) { draft.dns_block_domains = ev.target.value; }
+				}, draft.dns_block_domains)
+			])
+		]) : null
+	]));
 
 	// 3. Collapsible sing-box DNS Engine, Cache Tuning & FakeIP Card
 	var fakePoolSeg = E('div', { 'class': 'xui-seg' }, FAKEIP_PRESETS.map(function(cidr) {
@@ -1461,10 +1891,18 @@ function buildProxyDnsPanel(ctx, helpers) {
 		draft.dns_cache_capacity = cacheCapSelect.value;
 	});
 
+	var optConflict = !!(draft.dns_disable_cache || draft.dns_disable_expire);
+	var fakeExcludeCount = parseDomainLines(draft.dns_fakeip_exclude_domains).length;
+
 	var engineSummaryParts = [draft.dns_mode === 'realip' ? 'Real-IP' : 'FakeIP'];
 	if (draft.dns_disable_cache) engineSummaryParts.push('Кэш выкл');
 	else if (Number(draft.dns_cache_capacity) > 0) engineSummaryParts.push('LRU ' + draft.dns_cache_capacity);
 	else engineSummaryParts.push('Кэш: авто');
+	if (draft.dns_store_rdrc) engineSummaryParts.push('cache.db');
+	if (draft.dns_optimistic_cache && !optConflict) engineSummaryParts.push('Optimistic');
+	if (Number(draft.dns_rewrite_ttl) > 0) engineSummaryParts.push('rTTL ' + draft.dns_rewrite_ttl + 's');
+	if (Number(draft.dns_timeout) > 0) engineSummaryParts.push('Timeout ' + draft.dns_timeout + 's');
+	if (fakeExcludeCount && draft.dns_mode !== 'realip') engineSummaryParts.push('Искл: ' + fakeExcludeCount);
 	if (draft.dns_client_subnet) engineSummaryParts.push('ECS');
 
 	var engineCard = E('div', { 'class': 'xui-collapse' }, utils.notNull([
@@ -1485,7 +1923,7 @@ function buildProxyDnsPanel(ctx, helpers) {
 		]),
 		engineOpen ? E('div', { 'class': 'xui-collapse-body', 'style': 'display:flex;flex-direction:column;gap:14px;' }, utils.notNull([
 			// sing-box engine & cache flags
-			E('div', { 'style': 'display:flex;flex-direction:column;gap:12px;' }, [
+			E('div', { 'style': 'display:flex;flex-direction:column;gap:12px;' }, utils.notNull([
 				E('div', { 'style': 'font-size:var(--xui-text-md);font-weight:600;color:var(--obs-text);' }, 'Кэш и обработка DNS в sing-box'),
 				E('div', { 'style': 'display:flex;align-items:flex-start;gap:12px;' }, [
 					makeSwitch(draft.dns_independent_cache, function(v) { draft.dns_independent_cache = v; }, 'Независимый кэш по серверам'),
@@ -1512,7 +1950,10 @@ function buildProxyDnsPanel(ctx, helpers) {
 					])
 				]),
 				E('div', { 'style': 'display:flex;align-items:flex-start;gap:12px;' + (draft.dns_disable_cache ? 'opacity:0.55;' : '') }, [
-					makeSwitch(draft.dns_disable_expire, function(v) { draft.dns_disable_expire = v; }, 'Игнорировать TTL кэша', draft.dns_disable_cache),
+					makeSwitch(draft.dns_disable_expire, function(v) {
+						draft.dns_disable_expire = v;
+						rerender();
+					}, 'Игнорировать TTL кэша', draft.dns_disable_cache),
 					E('div', {}, [
 						E('div', { 'style': 'font-size:var(--xui-text-sm);font-weight:600;color:var(--obs-text);' }, 'Игнорировать TTL кэша (disable_expire)'),
 						E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);margin-top:2px;' }, 'Не сбрасывать записи из кэша sing-box по истечении TTL (ускоряет повторные запросы, но дольше обновляет сменившиеся IP).')
@@ -1521,25 +1962,152 @@ function buildProxyDnsPanel(ctx, helpers) {
 				E('div', { 'style': 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;' + (draft.dns_disable_cache ? 'opacity:0.55;' : '') }, [
 					E('span', { 'style': 'font-size:var(--xui-text-sm);font-weight:500;color:var(--obs-text2);min-width:170px;' }, 'Размер LRU-кэша (cache_capacity)'),
 					cacheCapSelect
-				])
-			]),
-			// TTL
-			E('div', { 'style': 'display:flex;flex-direction:column;gap:6px;padding-top:10px;border-top:1px solid var(--obs-line);' }, [
-				E('div', { 'style': 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;' }, [
-					E('span', { 'style': 'font-size:var(--xui-text-sm);font-weight:500;color:var(--obs-text2);min-width:170px;' }, 'Время жизни записи (TTL)'),
-					E('input', {
-						'type': 'number',
-						'min': '0',
-						'max': '86400',
-						'class': 'xui-input obs-inp obs-mono',
-						'style': 'width:96px;',
-						'value': String(draft.dns_ttl),
-						'input': function(ev) { draft.dns_ttl = ev.target.value === '' ? '' : Number(ev.target.value); }
-					}),
-					E('span', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);' }, 'секунд')
 				]),
-				E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);' }, 'Максимальный TTL записей, которые роутер отдаёт устройствам (dnsmasq). Меньше — быстрее подхватываются смены адресов. Обычно 60.')
-			]),
+				// Persistent RDRC / DNS cache in cache.db
+				E('div', { 'style': 'display:flex;flex-direction:column;gap:8px;padding-top:8px;border-top:1px dashed var(--obs-line);' }, utils.notNull([
+					E('div', { 'style': 'display:flex;align-items:flex-start;gap:12px;' }, [
+						makeSwitch(draft.dns_store_rdrc, function(v) {
+							draft.dns_store_rdrc = v;
+							rerender();
+						}, 'Постоянный кэш DNS / RDRC в cache.db'),
+						E('div', {}, [
+							E('div', { 'style': 'font-size:var(--xui-text-sm);font-weight:600;color:var(--obs-text);' }, 'Постоянный кэш DNS / RDRC в cache.db (dns_store_rdrc)'),
+							E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);margin-top:2px;' }, 'Сохраняет DNS/RDRC кэш в файл experimental.cache_file (cache.db) между перезапусками: в sing-box 1.14+ включает store_dns, в 1.11–1.13 — store_rdrc.')
+						])
+					]),
+					(draft.dns_store_rdrc && (!engVer.known || !engVer.v14)) ? E('div', { 'style': 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding-left:50px;' }, [
+						E('span', { 'style': 'font-size:var(--xui-text-sm);font-weight:500;color:var(--obs-text2);' }, 'Срок хранения RDRC (rdrc_timeout)'),
+						E('input', {
+							'type': 'text',
+							'class': 'xui-input obs-inp obs-mono',
+							'style': 'width:96px;',
+							'placeholder': '7d',
+							'value': draft.dns_rdrc_timeout,
+							'input': function(ev) { draft.dns_rdrc_timeout = ev.target.value; }
+						}),
+						E('span', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);' }, 'например: 12h, 24h, 7d (для sing-box < 1.14)')
+					]) : null
+				])),
+				// Optimistic cache (sing-box 1.14+)
+				E('div', { 'style': 'display:flex;flex-direction:column;gap:8px;padding-top:8px;border-top:1px dashed var(--obs-line);' }, utils.notNull([
+					E('div', { 'style': 'display:flex;align-items:flex-start;gap:12px;' + (optConflict ? 'opacity:0.55;' : '') }, [
+						makeSwitch(draft.dns_optimistic_cache, function(v) {
+							draft.dns_optimistic_cache = v;
+							rerender();
+						}, 'Оптимистичный DNS-кэш', optConflict),
+						E('div', {}, [
+							E('div', { 'style': 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:var(--xui-text-sm);font-weight:600;color:var(--obs-text);' }, [
+								E('span', {}, 'Оптимистичный DNS-кэш (optimistic)'),
+								makeVersionBadge('1.14+', engVer.v14)
+							]),
+							E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);margin-top:2px;' }, 'Мгновенно отдаёт истёкшую запись из кэша и параллельно обновляет её в фоне — убирает задержки холодных DNS-запросов.')
+						])
+					]),
+					optConflict ? makeWarnBox('Оптимистичный кэш отключён, так как несовместим с «Отключить DNS-кэш» (disable_cache) или «Игнорировать TTL кэша» (disable_expire).') : null,
+					(draft.dns_optimistic_cache && !optConflict && engVer.known && !engVer.v14)
+						? makeWarnBox('Оптимистичный кэш требует sing-box 1.14+ (сейчас установлен ' + engVer.raw + ') и будет проигнорирован при компиляции.')
+						: null,
+					(draft.dns_optimistic_cache && !optConflict) ? E('div', { 'style': 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding-left:50px;' }, [
+						E('span', { 'style': 'font-size:var(--xui-text-sm);font-weight:500;color:var(--obs-text2);' }, 'Срок optimistic'),
+						E('input', {
+							'type': 'text',
+							'class': 'xui-input obs-inp obs-mono',
+							'style': 'width:90px;',
+							'placeholder': '3d',
+							'value': draft.dns_optimistic_timeout,
+							'input': function(ev) { draft.dns_optimistic_timeout = ev.target.value; }
+						})
+					].concat(DNS_OPTIMISTIC_TIMEOUT_CHIPS.map(function(dur) {
+						return E('button', {
+							'type': 'button',
+							'class': 'xui-chip obs-mono',
+							'aria-pressed': String(draft.dns_optimistic_timeout).trim() === dur ? 'true' : 'false',
+							'click': function() {
+								draft.dns_optimistic_timeout = dur;
+								rerender();
+							}
+						}, dur);
+					}))) : null
+				]))
+			])),
+			// TTL, Rewrite TTL & DNS Timeout
+			E('div', { 'style': 'display:flex;flex-direction:column;gap:12px;padding-top:10px;border-top:1px solid var(--obs-line);' }, utils.notNull([
+				E('div', { 'style': 'display:flex;flex-direction:column;gap:6px;' }, [
+					E('div', { 'style': 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;' }, [
+						E('span', { 'style': 'font-size:var(--xui-text-sm);font-weight:500;color:var(--obs-text2);min-width:170px;' }, 'Время жизни записи (TTL)'),
+						E('input', {
+							'type': 'number',
+							'min': '0',
+							'max': '86400',
+							'class': 'xui-input obs-inp obs-mono',
+							'style': 'width:96px;',
+							'value': String(draft.dns_ttl),
+							'input': function(ev) { draft.dns_ttl = ev.target.value === '' ? '' : Number(ev.target.value); }
+						}),
+						E('span', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);' }, 'секунд')
+					]),
+					E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);' }, 'Максимальный TTL записей, которые роутер отдаёт устройствам (dnsmasq). Меньше — быстрее подхватываются смены адресов. Обычно 60.')
+				]),
+				// dns_rewrite_ttl
+				E('div', { 'style': 'display:flex;flex-direction:column;gap:6px;' }, [
+					E('div', { 'style': 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' }, [
+						E('span', { 'style': 'font-size:var(--xui-text-sm);font-weight:500;color:var(--obs-text2);min-width:170px;' }, 'Перезапись TTL (rewrite_ttl)'),
+						E('input', {
+							'type': 'number',
+							'min': '0',
+							'max': '86400',
+							'class': 'xui-input obs-inp obs-mono',
+							'style': 'width:96px;',
+							'value': String(draft.dns_rewrite_ttl),
+							'input': function(ev) { draft.dns_rewrite_ttl = ev.target.value === '' ? '' : Number(ev.target.value); }
+						}),
+						E('span', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);' }, 'сек (0 = выкл)')
+					].concat(DNS_REWRITE_TTL_CHIPS.map(function(val) {
+						return E('button', {
+							'type': 'button',
+							'class': 'xui-chip obs-mono',
+							'aria-pressed': Number(draft.dns_rewrite_ttl) === val ? 'true' : 'false',
+							'click': function() {
+								draft.dns_rewrite_ttl = val;
+								rerender();
+							}
+						}, val === 0 ? '0 (выкл)' : (val + 's'));
+					}))),
+					E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);' }, 'Принудительно задаёт TTL ответов в правилах маршрутизации DNS sing-box (0..86400, 0 = оставлять TTL от апстрима).')
+				]),
+				// dns_timeout (1.14+)
+				E('div', { 'style': 'display:flex;flex-direction:column;gap:6px;' }, utils.notNull([
+					E('div', { 'style': 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' }, [
+						E('span', { 'style': 'display:flex;align-items:center;gap:6px;font-size:var(--xui-text-sm);font-weight:500;color:var(--obs-text2);min-width:170px;' }, [
+							E('span', {}, 'Таймаут DNS (dns.timeout)'),
+							makeVersionBadge('1.14+', engVer.v14)
+						]),
+						E('input', {
+							'type': 'number',
+							'min': '0',
+							'max': '60',
+							'class': 'xui-input obs-inp obs-mono',
+							'style': 'width:84px;',
+							'value': String(draft.dns_timeout),
+							'input': function(ev) { draft.dns_timeout = ev.target.value === '' ? '' : Number(ev.target.value); }
+						}),
+						E('span', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);' }, 'сек (0 = по умолчанию)')
+					].concat(DNS_TIMEOUT_CHIPS.map(function(val) {
+						return E('button', {
+							'type': 'button',
+							'class': 'xui-chip obs-mono',
+							'aria-pressed': Number(draft.dns_timeout) === val ? 'true' : 'false',
+							'click': function() {
+								draft.dns_timeout = val;
+								rerender();
+							}
+						}, val === 0 ? 'Авто' : (val + 's'));
+					}))),
+					(Number(draft.dns_timeout) > 0 && engVer.known && !engVer.v14)
+						? makeWarnBox('Параметр dns.timeout требует sing-box 1.14+ (сейчас установлен ' + engVer.raw + ') и будет проигнорирован.')
+						: null
+				]))
+			])),
 			// EDNS0 Client Subnet
 			E('div', { 'style': 'display:flex;flex-direction:column;gap:8px;padding-top:10px;border-top:1px solid var(--obs-line);' }, [
 				E('div', { 'style': 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;' }, [
@@ -1562,7 +2130,7 @@ function buildProxyDnsPanel(ctx, helpers) {
 					])
 				])
 			]),
-			// Fake IP pool (IPv4 + IPv6)
+			// Fake IP pool (IPv4 + IPv6) + FakeIP exclusions
 			E('div', { 'style': 'display:flex;flex-direction:column;gap:10px;padding-top:10px;border-top:1px solid var(--obs-line);' }, utils.notNull([
 				E('div', { 'style': 'display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;' }, [
 					E('div', { 'style': 'font-size:var(--xui-text-md);font-weight:600;color:var(--obs-text);' }, 'Режим FakeIP / Real-IP'),
@@ -1604,6 +2172,17 @@ function buildProxyDnsPanel(ctx, helpers) {
 							'input': function(ev) { draft.dns_fakeip_v6 = ev.target.value; }
 						}),
 						E('span', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);' }, 'по умолчанию fc00::/18')
+					]),
+					E('div', { 'style': 'display:flex;flex-direction:column;gap:6px;margin-top:4px;' }, [
+						E('div', { 'style': 'font-size:var(--xui-text-sm);font-weight:600;color:var(--obs-text);' }, 'Исключения из FakeIP (dns_fakeip_exclude_domains)'),
+						E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);line-height:1.4;' }, 'Домены (по одному на строку), которые не должны получать FakeIP — всегда резолвятся в реальный IP через основной DNS (например, STUN, NTP, VoIP, игровые сервисы).'),
+						E('textarea', {
+							'class': 'xui-input obs-inp obs-mono',
+							'rows': '3',
+							'style': 'font-size:var(--xui-text-sm);width:100%;min-height:74px;',
+							'placeholder': 'stun.l.google.com\npool.ntp.org\ntime.windows.com',
+							'input': function(ev) { draft.dns_fakeip_exclude_domains = ev.target.value; }
+						}, draft.dns_fakeip_exclude_domains)
 					])
 				]) : null
 			]))
@@ -1742,6 +2321,315 @@ function buildProxyDnsPanel(ctx, helpers) {
 		]) : null
 	]));
 
+	// 5. Collapsible DNS Diagnostic Tools Card (Live Lookup & Cache Flush)
+	if (!state.proxyDnsLookupQtype) state.proxyDnsLookupQtype = 'A';
+	if (!state.proxyDnsLookupTarget) state.proxyDnsLookupTarget = 'singbox';
+	if (state.proxyDnsLookupDomain == null) state.proxyDnsLookupDomain = '';
+
+	var lookupBusy = !!state.proxyDnsLookupBusy;
+	var flushBusy = !!state.proxyDnsFlushBusy;
+	var lookupRes = state.proxyDnsLookupResult || null;
+	var lookupErr = state.proxyDnsLookupError || null;
+
+	function runDnsLookup() {
+		if (lookupBusy) return;
+		var dom = String(state.proxyDnsLookupDomain || '').trim().replace(/\.+$/, '');
+		if (!dom) {
+			ui.addNotification(null, E('p', 'Введите домен для проверки DNS'), 'warning');
+			return;
+		}
+		if (/\s/.test(dom) || !isValidHostname(dom)) {
+			ui.addNotification(null, E('p', 'Некорректное имя домена: ' + dom), 'warning');
+			return;
+		}
+		state.proxyDnsLookupDomain = dom;
+		state.proxyDnsLookupBusy = true;
+		state.proxyDnsLookupError = null;
+		state.proxyDnsLookupRawOpen = false;
+		rerender();
+
+		truba_api.testDnsLookup(dom, state.proxyDnsLookupQtype, state.proxyDnsLookupTarget).then(function(res) {
+			state.proxyDnsLookupBusy = false;
+			if (!res || typeof res !== 'object') {
+				state.proxyDnsLookupResult = null;
+				state.proxyDnsLookupError = 'Пустой ответ от testDnsLookup';
+			} else {
+				state.proxyDnsLookupResult = res;
+				if (res.ok === false) {
+					state.proxyDnsLookupError = res.error || 'Ошибка DNS-запроса';
+				}
+			}
+			if (ctx.root && ctx.root.isConnected) rerender();
+		}).catch(function(err) {
+			state.proxyDnsLookupBusy = false;
+			state.proxyDnsLookupResult = null;
+			state.proxyDnsLookupError = (err && (err.detail || err.message)) || String(err || 'Ошибка RPC testDnsLookup');
+			if (ctx.root && ctx.root.isConnected) rerender();
+		});
+	}
+
+	function runFlushCache(clearFakeip) {
+		if (flushBusy) return;
+		state.proxyDnsFlushBusy = true;
+		state.proxyDnsFlushMode = clearFakeip ? 'fakeip' : 'dnsmasq';
+		rerender();
+
+		truba_api.flushDnsCache(!!clearFakeip).then(function(res) {
+			state.proxyDnsFlushBusy = false;
+			state.proxyDnsFlushMode = '';
+			if (!res || res.ok === false) {
+				var errMsg = (res && (res.error || res.detail)) || 'неизвестная ошибка';
+				ui.addNotification(null, E('p', 'Ошибка сброса DNS-кэша: ' + errMsg), 'danger');
+			} else {
+				var parts = [];
+				if (res.dnsmasq_flushed) parts.push('dnsmasq очищен');
+				if (res.fakeip_cleared) parts.push('FakeIP (cache.db) удалён');
+				if (res.restarted) parts.push('ядро перезапущено');
+				var msg = parts.length
+					? ('Сброс кэша выполнен: ' + parts.join(', '))
+					: (clearFakeip ? 'Кэш DNS и FakeIP сброшены' : 'Кэш dnsmasq сброшен');
+				ui.addNotification(null, E('p', msg), 'info');
+				if (clearFakeip && typeof h.fetchTrubaStatus === 'function')
+					h.fetchTrubaStatus(true);
+			}
+			if (ctx.root && ctx.root.isConnected) rerender();
+		}).catch(function(err) {
+			state.proxyDnsFlushBusy = false;
+			state.proxyDnsFlushMode = '';
+			ui.addNotification(null, E('p', 'Ошибка сброса DNS-кэша: ' + ((err && err.message) || err || '')), 'danger');
+			if (ctx.root && ctx.root.isConnected) rerender();
+		});
+	}
+
+	var lookupDomainInput = E('input', {
+		'type': 'text',
+		'class': 'xui-input obs-inp obs-mono',
+		'style': 'flex:1 1 210px;min-width:170px;',
+		'placeholder': 'Домен: youtube.com',
+		'value': state.proxyDnsLookupDomain,
+		'input': function(ev) { state.proxyDnsLookupDomain = ev.target.value; }
+	});
+	lookupDomainInput.addEventListener('keydown', function(ev) {
+		if (ev.key === 'Enter') {
+			ev.preventDefault();
+			runDnsLookup();
+		}
+	});
+
+	var lookupQtypeSel = E('select', {
+		'class': 'xui-select obs-mono',
+		'style': 'width:105px;',
+		'aria-label': 'Тип DNS-записи'
+	}, DNS_LOOKUP_QTYPES.map(function(qt) {
+		var o = E('option', { 'value': qt }, qt);
+		if (qt === state.proxyDnsLookupQtype) o.selected = true;
+		return o;
+	}));
+	lookupQtypeSel.value = state.proxyDnsLookupQtype;
+	lookupQtypeSel.addEventListener('change', function() {
+		state.proxyDnsLookupQtype = lookupQtypeSel.value;
+	});
+
+	var lookupTargetSel = E('select', {
+		'class': 'xui-select',
+		'style': 'width:175px;',
+		'aria-label': 'Цель DNS-запроса'
+	}, DNS_LOOKUP_TARGETS.map(function(tg) {
+		var o = E('option', { 'value': tg.id }, tg.label);
+		if (tg.id === state.proxyDnsLookupTarget) o.selected = true;
+		return o;
+	}));
+	lookupTargetSel.value = state.proxyDnsLookupTarget;
+	lookupTargetSel.addEventListener('change', function() {
+		state.proxyDnsLookupTarget = lookupTargetSel.value;
+	});
+
+	var lookupResultEl = null;
+	if (lookupErr || lookupRes) {
+		if (lookupErr || (lookupRes && lookupRes.ok === false)) {
+			var errText = lookupErr || (lookupRes && lookupRes.error) || 'Ошибка выполнения DNS-запроса';
+			var errDetail = (lookupRes && lookupRes.detail) ? (' — ' + lookupRes.detail) : '';
+			lookupResultEl = E('div', { 'style': 'display:flex;flex-direction:column;gap:8px;' }, utils.notNull([
+				E('div', { 'class': 'xui-alert err' }, [
+					icons.svg('alert', { size: 15, class: 'obs-inline-icon' }),
+					E('div', {}, errText + errDetail)
+				]),
+				(lookupRes && lookupRes.raw_output) ? E('div', { 'style': 'display:flex;flex-direction:column;gap:6px;' }, utils.notNull([
+					E('div', {}, E('button', {
+						'type': 'button',
+						'class': 'xui-btn sm ghost',
+						'click': function() {
+							state.proxyDnsLookupRawOpen = !state.proxyDnsLookupRawOpen;
+							rerender();
+						}
+					}, [
+						icons.svg(state.proxyDnsLookupRawOpen ? 'chevronUp' : 'chevronDown', { size: 13, class: 'obs-inline-icon' }),
+						state.proxyDnsLookupRawOpen ? 'Скрыть сырой вывод' : 'Показать сырой вывод'
+					])),
+					state.proxyDnsLookupRawOpen ? E('pre', {
+						'class': 'obs-mono',
+						'style': 'margin:0;padding:10px;border-radius:6px;background:var(--obs-bg2);border:1px solid var(--obs-line);font-size:var(--xui-text-xs);overflow:auto;max-height:220px;white-space:pre-wrap;word-break:break-word;'
+					}, String(lookupRes.raw_output)) : null
+				])) : null
+			]));
+		} else if (lookupRes) {
+			var rcodeStr = String(lookupRes.rcode || 'UNKNOWN').toUpperCase();
+			var rcodeCls = rcodeStr === 'NOERROR' ? 'direct' : ((rcodeStr === 'NXDOMAIN' || rcodeStr === 'REFUSED' || rcodeStr === 'SERVFAIL') ? 'block' : 'warn');
+			var answers = Array.isArray(lookupRes.answers) ? lookupRes.answers : [];
+			var metaTags = [
+				E('span', { 'class': 'xui-tag ' + rcodeCls + ' obs-mono' }, rcodeStr)
+			];
+			if (lookupRes.elapsed_ms != null) {
+				metaTags.push(E('span', { 'class': 'xui-tag net obs-mono' }, String(lookupRes.elapsed_ms) + ' ms'));
+			}
+			if (lookupRes.is_fakeip) {
+				metaTags.push(E('span', { 'class': 'xui-tag tls' }, 'FakeIP'));
+			}
+			if (lookupRes.target || lookupRes.method) {
+				var tmLabel = (lookupRes.target || '') + (lookupRes.method ? (' · ' + lookupRes.method) : '');
+				metaTags.push(E('span', { 'class': 'xui-tag muted obs-mono' }, tmLabel));
+			}
+
+			var answerRows = answers.length ? answers.map(function(ans) {
+				var rec = (ans && typeof ans === 'object')
+					? ans
+					: { type: lookupRes.qtype || 'A', data: String(ans == null ? '' : ans), ttl: null };
+				return E('div', {
+					'class': 'xui-dns-order-row',
+					'style': 'padding:6px 10px;'
+				}, [
+					E('div', { 'style': 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;' }, [
+						E('span', { 'class': 'xui-tag net obs-mono' }, String(rec.type || lookupRes.qtype || 'A')),
+						E('span', { 'class': 'obs-mono', 'style': 'font-size:var(--xui-text-sm);color:var(--obs-text);word-break:break-all;' }, String(rec.data || ''))
+					]),
+					(rec.ttl != null && rec.ttl !== '')
+						? E('span', { 'class': 'xui-tag muted obs-mono' }, 'TTL ' + String(rec.ttl) + 's')
+						: E('span', {})
+				]);
+			}) : [
+				E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);font-style:italic;' }, 'Записи в ответе отсутствуют.')
+			];
+
+			lookupResultEl = E('div', {
+				'style': 'display:flex;flex-direction:column;gap:8px;padding:10px;border-radius:8px;background:var(--obs-bg2);border:1px solid var(--obs-line);'
+			}, utils.notNull([
+				E('div', { 'style': 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;' }, [
+					E('span', { 'class': 'obs-mono', 'style': 'font-size:var(--xui-text-sm);font-weight:600;color:var(--obs-text);margin-right:4px;' },
+						String(lookupRes.domain || state.proxyDnsLookupDomain) + ' (' + String(lookupRes.qtype || state.proxyDnsLookupQtype) + ')')
+				].concat(metaTags)),
+				E('div', { 'style': 'display:flex;flex-direction:column;gap:5px;' }, answerRows),
+				lookupRes.raw_output ? E('div', { 'style': 'display:flex;flex-direction:column;gap:6px;' }, utils.notNull([
+					E('div', {}, E('button', {
+						'type': 'button',
+						'class': 'xui-btn sm ghost',
+						'click': function() {
+							state.proxyDnsLookupRawOpen = !state.proxyDnsLookupRawOpen;
+							rerender();
+						}
+					}, [
+						icons.svg(state.proxyDnsLookupRawOpen ? 'chevronUp' : 'chevronDown', { size: 13, class: 'obs-inline-icon' }),
+						state.proxyDnsLookupRawOpen ? 'Скрыть сырой вывод' : 'Показать сырой вывод'
+					])),
+					state.proxyDnsLookupRawOpen ? E('pre', {
+						'class': 'obs-mono',
+						'style': 'margin:0;padding:10px;border-radius:6px;background:var(--obs-bg1);border:1px solid var(--obs-line);font-size:var(--xui-text-xs);overflow:auto;max-height:220px;white-space:pre-wrap;word-break:break-word;'
+					}, String(lookupRes.raw_output)) : null
+				])) : null
+			]));
+		}
+	}
+
+	var flushFakeipBusy = flushBusy && state.proxyDnsFlushMode === 'fakeip';
+	var flushDnsmasqBusy = flushBusy && state.proxyDnsFlushMode === 'dnsmasq';
+	var flushFakeipBtn = flushFakeipBusy
+		? E('button', {
+			'type': 'button',
+			'class': 'xui-btn danger is-busy',
+			'disabled': 'disabled',
+			'aria-busy': 'true',
+			'style': BUSY_BTN_STYLE
+		}, [icons.svg('spinner', { size: 13, class: 'obs-inline-icon obs-icon-spin' }), 'Сброс FakeIP и перезапуск...'])
+		: (ctx.renderConfirmBtn ? ctx.renderConfirmBtn({
+			key: 'truba_dns_flush_fakeip',
+			label: 'Сбросить кэш + FakeIP (перезапуск ядра)',
+			promptText: 'Очистить cache.db (FakeIP) и перезапустить sing-box?',
+			btnClass: 'xui-btn danger',
+			disabled: flushBusy,
+			title: 'Удалит кэш dnsmasq и cache.db (FakeIP), затем перезапустит ядро sing-box',
+			onConfirm: function() { runFlushCache(true); }
+		}) : E('button', {
+			'type': 'button',
+			'class': 'xui-btn danger',
+			'disabled': flushBusy ? 'disabled' : null,
+			'click': function() {
+				if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
+					if (!window.confirm('Очистить cache.db (FakeIP) и перезапустить ядро sing-box?')) return;
+				}
+				runFlushCache(true);
+			}
+		}, [icons.svg('refresh', { size: 13, class: 'obs-inline-icon' }), 'Сбросить кэш + FakeIP (перезапуск ядра)']));
+
+	var toolsCard = E('div', { 'class': 'xui-collapse' }, utils.notNull([
+		E('button', {
+			'type': 'button',
+			'class': 'xui-collapse-head',
+			'aria-expanded': toolsOpen ? 'true' : 'false',
+			'click': function() {
+				state.proxyDnsToolsOpen = !toolsOpen;
+				rerender();
+			}
+		}, [
+			E('span', {}, 'Инструменты DNS-диагностики (Live Lookup и сброс кэша)'),
+			E('span', { 'class': 'xui-toolbar-right' }, [
+				E('span', { 'class': 'xui-tag muted' }, lookupRes && lookupRes.ok ? (String(lookupRes.rcode || 'OK') + ' · ' + (lookupRes.elapsed_ms || 0) + ' ms') : 'Lookup · Кэш'),
+				E('span', { 'class': 'xui-collapse-marker', 'aria-hidden': 'true' }, toolsOpen ? '▴' : '▾')
+			])
+		]),
+		toolsOpen ? E('div', { 'class': 'xui-collapse-body', 'style': 'display:flex;flex-direction:column;gap:16px;' }, [
+			// Live DNS Lookup
+			E('div', { 'style': 'display:flex;flex-direction:column;gap:10px;' }, utils.notNull([
+				E('div', { 'style': 'font-size:var(--xui-text-md);font-weight:600;color:var(--obs-text);' }, 'Live DNS Lookup'),
+				E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);line-height:1.4;' }, 'Проверка резолва домена напрямую с роутера через ядро sing-box, dnsmasq или внешний DNS.'),
+				E('div', { 'style': 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' }, [
+					lookupDomainInput,
+					lookupQtypeSel,
+					lookupTargetSel,
+					E('button', {
+						'type': 'button',
+						'class': 'xui-btn primary' + (lookupBusy ? ' is-busy' : ''),
+						'disabled': lookupBusy ? 'disabled' : null,
+						'aria-busy': lookupBusy ? 'true' : null,
+						'style': lookupBusy ? BUSY_BTN_STYLE : null,
+						'click': runDnsLookup
+					}, [
+						icons.svg(lookupBusy ? 'spinner' : 'search', { size: 13, class: 'obs-inline-icon' + (lookupBusy ? ' obs-icon-spin' : '') }),
+						lookupBusy ? 'Запрос...' : 'Проверить DNS'
+					])
+				]),
+				lookupResultEl
+			])),
+			// Cache Flush
+			E('div', { 'style': 'display:flex;flex-direction:column;gap:10px;padding-top:10px;border-top:1px solid var(--obs-line);' }, [
+				E('div', { 'style': 'font-size:var(--xui-text-md);font-weight:600;color:var(--obs-text);' }, 'Сброс DNS-кэша'),
+				E('div', { 'style': 'font-size:var(--xui-text-xs);color:var(--obs-text3);line-height:1.4;' }, 'Быстрая очистка кэша dnsmasq или полный сброс с удалением таблицы FakeIP (cache.db) и перезапуском sing-box.'),
+				E('div', { 'style': 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' }, [
+					E('button', {
+						'type': 'button',
+						'class': 'xui-btn' + (flushDnsmasqBusy ? ' is-busy' : ''),
+						'disabled': flushBusy ? 'disabled' : null,
+						'aria-busy': flushDnsmasqBusy ? 'true' : null,
+						'style': flushDnsmasqBusy ? BUSY_BTN_STYLE : null,
+						'click': function() { runFlushCache(false); }
+					}, [
+						icons.svg(flushDnsmasqBusy ? 'spinner' : 'refresh', { size: 13, class: 'obs-inline-icon' + (flushDnsmasqBusy ? ' obs-icon-spin' : '') }),
+						flushDnsmasqBusy ? 'Сброс dnsmasq...' : 'Сбросить кэш dnsmasq'
+					]),
+					flushFakeipBtn
+				])
+			])
+		]) : null
+	]));
+
 	// Action bar with live progress indicator
 	var dnsApplyBusy = !!((state.proxyDnsSaving && state.proxyDnsSavingApply) || (state.trubaActionBusy && state.trubaActionOp === 'apply'));
 	var dnsSaveOnlyBusy = !!(state.proxyDnsSaving && !state.proxyDnsSavingApply);
@@ -1779,8 +2667,10 @@ function buildProxyDnsPanel(ctx, helpers) {
 	return E('div', { 'class': 'xui-wrap' }, [
 		serversCard,
 		policyCard,
+		adblockCard,
 		engineCard,
 		rulesCard,
+		toolsCard,
 		footerBar
 	]);
 }

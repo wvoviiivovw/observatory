@@ -282,9 +282,9 @@ function ensureContrastHex(fgInput, bgInput, minRatio, lightFallback, darkFallba
 	var bg = parseCssColor(bgInput) || { r: 24, g: 28, b: 34 };
 	var fg = parseCssColor(fgInput) || parseCssColor(colorLuminance(bg) < 0.35 ? (lightFallback || '#eef2f6') : (darkFallback || '#1b2028'));
 	if (contrastRatio(fg, bg) >= minRatio) return rgbToHex(fg.r, fg.g, fg.b);
-	var target = colorLuminance(bg) < 0.35
-		? (parseCssColor(lightFallback) || { r: 242, g: 245, b: 249 })
-		: (parseCssColor(darkFallback) || { r: 20, g: 24, b: 32 });
+	var light = parseCssColor(lightFallback) || { r: 242, g: 245, b: 249 };
+	var dark = parseCssColor(darkFallback) || { r: 20, g: 24, b: 32 };
+	var target = contrastRatio(light, bg) > contrastRatio(dark, bg) ? light : dark;
 	for (var step = 1; step <= 14; step++) {
 		var candHex = mixColors(fg, target, step / 14);
 		var cand = parseCssColor(candHex);
@@ -459,6 +459,7 @@ function computeThemeTokenVars(t) {
 	vars['--obs-accent'] = 'var(--obs-cyan)';
 	vars['--obs-select-arrow'] = 'url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Cpath d=%22m3.5 6 4.5 4.5L12.5 6%22 fill=%22none%22 stroke=%22' + encodeURIComponent(String(t.text2 || '#8993a4')) + '%22 stroke-width=%221.6%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22/%3E%3C/svg%3E")';
 	vars['--obs-mint'] = t.mint;
+	vars['--obs-green'] = 'var(--obs-mint)';
 	vars['--obs-amber'] = t.amber;
 	vars['--obs-red'] = t.red;
 	vars['--obs-magenta'] = t.magenta;
@@ -466,7 +467,12 @@ function computeThemeTokenVars(t) {
 	vars['--obs-mono'] = t.fontMono || 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace';
 	vars['--obs-r'] = t.radius || '10px';
 	vars['--obs-r-sm'] = t.radiusSm || '7px';
-	vars['--obs-card-shadow'] = t.cardShadow || 'none';
+	var hasSampledShadow = !!(t.cardShadow && t.cardShadow !== 'none' && t.cardShadow !== 'initial');
+	vars['--obs-card-shadow'] = hasSampledShadow
+		? t.cardShadow
+		: (isLight
+			? '0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 12px rgba(15, 23, 42, 0.035)'
+			: '0 1px 2px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.03)');
 	vars['--obs-bar-bg'] = t.barBg || t.bg1;
 	vars['--obs-bar-text'] = t.barText || t.text;
 	vars['--obs-bar-text2'] = t.barText2 || t.text2;
@@ -500,9 +506,19 @@ function computeThemeTokenVars(t) {
 	vars['--obs-bg'] = 'var(--obs-bg0)';
 	vars['--obs-surface'] = 'var(--obs-bg1)';
 	vars['--obs-surface-2'] = 'var(--obs-bg2)';
+	vars['--obs-surface-elevated'] = isLight ? t.bg1 : mixColors(t.bg1, '#ffffff', 0.03);
 	vars['--obs-surface-sunk'] = 'var(--obs-bg0)';
 	vars['--obs-border'] = 'var(--obs-line)';
 	vars['--obs-border-strong'] = t.borderStrong;
+	vars['--obs-meta-bg'] = 'var(--obs-bg2)';
+	vars['--obs-meta-fg'] = ensureContrastHex(t.text2, t.bg2, 4.5, '#ffffff', '#000000');
+	// Use the same opaque tint for rendering and contrast measurement on every surface.
+	['mint', 'amber', 'red'].forEach(function(key) {
+		var bg = mixColors(t.bg1, t[key], 0.12);
+		vars['--obs-tag-' + key + '-bg'] = bg;
+		vars['--obs-tag-' + key + '-fg'] = ensureContrastHex(t[key], bg, 4.5, '#ffffff', '#000000');
+	});
+	vars['--obs-meta-border'] = 'var(--obs-line)';
 	vars['--obs-ink'] = 'var(--obs-text)';
 	vars['--obs-ink-2'] = 'var(--obs-text2)';
 	vars['--obs-ink-3'] = 'var(--obs-text3)';
@@ -510,10 +526,6 @@ function computeThemeTokenVars(t) {
 	vars['--obs-ok'] = 'var(--obs-mint)';
 	vars['--obs-warn'] = 'var(--obs-amber)';
 	vars['--obs-bad'] = 'var(--obs-red)';
-	vars['--sm-font-sans'] = 'var(--obs-sans)';
-	vars['--sm-font-mono'] = 'var(--obs-mono)';
-	vars['--sm-radius-panel'] = 'var(--obs-r)';
-	vars['--sm-radius-control'] = 'var(--obs-r-sm)';
 	vars['--sm-page-bg'] = 'var(--obs-bg0)';
 	vars['--sm-surface'] = 'var(--obs-bg1)';
 	vars['--sm-surface-raised'] = 'var(--obs-bg2)';
@@ -566,18 +578,18 @@ function buildFallbackResult(isDark) {
 		mode: 'dark',
 		bg0: '#14171c', bg1: '#181b20', bg2: '#22262e', bg3: '#2c313b',
 		line: '#2d333f', line2: '#3f4756', borderStrong: '#566175',
-		text: '#eaeef4', text2: '#b8c1cf', text3: '#8c97a8',
-		cyan: '#3b82f6', mint: '#34d399', amber: '#fbbf24', red: '#f87171', magenta: '#a78bfa',
-		accentHover: '#60a5fa', btnPrimaryFg: '#ffffff',
+		text: '#eaeef4', text2: '#b8c1cf', text3: '#9aa6b8',
+		cyan: '#60a5fa', mint: '#34d399', amber: '#fbbf24', red: '#f87171', magenta: '#a78bfa',
+		accentHover: '#93c5fd', btnPrimaryFg: '#0f172a',
 		fontSans: 'inherit',
 		fontMono: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace',
 		radius: '10px', radiusSm: '7px', cardShadow: 'none',
-		series: ['#3b82f6', '#34d399', '#a78bfa', '#fbbf24', '#2dd4bf', '#818cf8', '#f87171', '#84cc16']
+		series: ['#60a5fa', '#34d399', '#a78bfa', '#fbbf24', '#2dd4bf', '#818cf8', '#f87171', '#84cc16']
 	} : {
 		mode: 'light',
 		bg0: '#f3f5f8', bg1: '#ffffff', bg2: '#f6f7f9', bg3: '#ebeef3',
 		line: '#dde2ea', line2: '#c5ceda', borderStrong: '#9eabbe',
-		text: '#1a202c', text2: '#475569', text3: '#64748b',
+		text: '#1a202c', text2: '#475569', text3: '#526074',
 		cyan: '#0069d6', mint: '#15803d', amber: '#b45309', red: '#dc2626', magenta: '#7c3aed',
 		accentHover: '#0053ad', btnPrimaryFg: '#ffffff',
 		fontSans: 'inherit',
@@ -588,19 +600,19 @@ function buildFallbackResult(isDark) {
 	var customAccentHex = normalizeAccent(_uiState.accent);
 	var isCustomAccent = (customAccentHex !== 'auto');
 	if (isCustomAccent) {
-		desc.cyan = ensureContrastHex(customAccentHex, desc.bg1, 3.8, '#ffffff', '#111827');
+		desc.cyan = ensureContrastHex(customAccentHex, desc.bg1, 4.5, '#ffffff', '#111827');
 		desc.accentHover = mixColors(desc.cyan, isDark ? '#ffffff' : '#000000', 0.14);
-		var fbCyanObj = parseCssColor(desc.cyan) || { r: 37, g: 99, b: 235 };
-		desc.btnPrimaryFg = contrastRatio(fbCyanObj, { r: 15, g: 23, b: 42 }) >= contrastRatio(fbCyanObj, { r: 255, g: 255, b: 255 }) ? '#0f172a' : '#ffffff';
 		desc.series[0] = desc.cyan;
 	}
+	var fbCyanObj = parseCssColor(desc.cyan) || { r: 37, g: 99, b: 235 };
+	desc.btnPrimaryFg = contrastRatio(fbCyanObj, { r: 15, g: 23, b: 42 }) >= contrastRatio(fbCyanObj, { r: 255, g: 255, b: 255 }) ? '#0f172a' : '#ffffff';
 	var vars = computeThemeTokenVars(desc);
 	var swatches = [desc.bg0, desc.bg1, desc.cyan, desc.line];
 	var details = {
 		pageBg: desc.bg0,
 		cardBg: desc.bg1,
 		accent: desc.cyan,
-		probedAccent: isDark ? '#3b82f6' : '#0069d6',
+		probedAccent: isDark ? '#60a5fa' : '#0069d6',
 		accentSetting: customAccentHex,
 		isCustomAccent: isCustomAccent,
 		border: desc.line,
@@ -688,7 +700,7 @@ function resolveOpenWrtThemeVars() {
 		? rawThText
 		: mixColors(text, bg1, isDark ? 0.26 : 0.28);
 	var text2 = ensureContrastHex(text2Seed, bg1, 4.6, '#c2cbd8', '#475569');
-	var text3 = ensureContrastHex(mixColors(text, bg1, isDark ? 0.44 : 0.46), bg1, 3.3, '#8f9bad', '#64748b');
+	var text3 = ensureContrastHex(mixColors(text, bg1, isDark ? 0.44 : 0.46), bg1, 4.6, '#9aa6b8', '#526074');
 
 	// Surface elevation ladder
 	var bg0;
@@ -720,13 +732,19 @@ function resolveOpenWrtThemeVars() {
 		sampleChromaticColor(btnApplyEl, 'borderTopColor', bg1Obj) ||
 		sampleChromaticColor(btnActionEl, 'borderTopColor', bg1Obj);
 
-	var accentFallback = isDark ? '#3b82f6' : '#0069d6';
-	var probedAccent = ensureContrastHex(rawAccent || accentFallback, bg1, 3.8, '#60a5fa', '#0056b3');
+	var accentFallback = isDark ? '#60a5fa' : '#0069d6';
+	var probedAccent = ensureContrastHex(
+		rawAccent || accentFallback,
+		bg1,
+		4.5,
+		rawAccent ? '#ffffff' : '#93c5fd',
+		rawAccent ? '#111827' : '#0056b3'
+	);
 	var customAccentHex = normalizeAccent(_uiState.accent);
 	var isCustomAccent = (customAccentHex !== 'auto');
 	// Preserve user-picked hue by shifting luminance toward neutral white/black rather than blue when adjusting contrast
 	var cyan = isCustomAccent
-		? ensureContrastHex(customAccentHex, bg1, 3.8, '#ffffff', '#111827')
+		? ensureContrastHex(customAccentHex, bg1, 4.5, '#ffffff', '#111827')
 		: probedAccent;
 	var accentHover = mixColors(cyan, isDark ? '#ffffff' : '#000000', 0.14);
 	var cyanObj = parseCssColor(cyan) || { r: 0, g: 105, b: 214 };
@@ -734,7 +752,7 @@ function resolveOpenWrtThemeVars() {
 	var lightFgObj = { r: 255, g: 255, b: 255 };
 	var btnPrimaryFg = contrastRatio(cyanObj, darkFgObj) >= contrastRatio(cyanObj, lightFgObj) ? '#0f172a' : '#ffffff';
 
-	// Semantic colors: optionally sample chromatic specimen in right hue family, WCAG >= 3.6
+	// Semantic colors: optionally sample chromatic specimen in right hue family, WCAG >= 4.5
 	var isGreenHue = function(h) { return h >= 85 && h <= 160; };
 	var isRedHue = function(h) { return h >= 335 || (h >= 0 && h <= 22); };
 	var isAmberHue = function(h) { return h > 22 && h <= 65; };
@@ -759,21 +777,21 @@ function resolveOpenWrtThemeVars() {
 	if (mintCandObj) {
 		var mdr = mintCandObj.r - cyanObj.r, mdg = mintCandObj.g - cyanObj.g, mdb = mintCandObj.b - cyanObj.b;
 		if (Math.sqrt(mdr * mdr + mdg * mdg + mdb * mdb) < 65) {
-			mintFallback = isDark ? '#4ade80' : '#16a34a';
+			mintFallback = isDark ? '#4ade80' : '#166534';
 			rawOk = null;
 		}
 	}
-	var mint = ensureContrastHex(rawOk || mintFallback, bg1, 3.6, '#4ade80', '#166534');
-	var amber = ensureContrastHex(rawWarn || (isDark ? '#fbbf24' : '#b45309'), bg1, 3.6, '#fcd34d', '#92400e');
-	var red = ensureContrastHex(rawBad || (isDark ? '#f87171' : '#dc2626'), bg1, 3.6, '#fca5a5', '#b91c1c');
-	var magenta = ensureContrastHex(isDark ? '#a78bfa' : '#7c3aed', bg1, 3.6, '#c4b5fd', '#6d28d9');
+	var mint = ensureContrastHex(rawOk || mintFallback, bg1, 4.5, '#6ee7b7', '#166534');
+	var amber = ensureContrastHex(rawWarn || (isDark ? '#fbbf24' : '#b45309'), bg1, 4.5, '#fde047', '#92400e');
+	var red = ensureContrastHex(rawBad || (isDark ? '#f87171' : '#dc2626'), bg1, 4.5, '#fca5a5', '#991b1b');
+	var magenta = ensureContrastHex(isDark ? '#a78bfa' : '#7c3aed', bg1, 4.5, '#c4b5fd', '#5b21b6');
 	// Avoid dual-series RX/TX collision when custom accent is close to green/mint
 	var chartTx = mint;
 	var mintObj = parseCssColor(mint);
 	if (mintObj) {
 		var txDr = mintObj.r - cyanObj.r, txDg = mintObj.g - cyanObj.g, txDb = mintObj.b - cyanObj.b;
 		if (Math.sqrt(txDr * txDr + txDg * txDg + txDb * txDb) < 82) {
-			chartTx = ensureContrastHex(isDark ? '#38bdf8' : '#0284c7', bg1, 3.6, '#7dd3fc', '#0369a1');
+			chartTx = ensureContrastHex(isDark ? '#38bdf8' : '#0369a1', bg1, 4.5, '#7dd3fc', '#075985');
 		}
 	}
 
@@ -848,7 +866,7 @@ function writeThemeTokenStyle(vars, mode) {
 		st.id = 'obs-theme-tokens';
 		document.head.appendChild(st);
 	}
-	var lines = ['.sm-wrap, .xui-modal-backdrop, .xui-dropdown-portal, .obs-dash-drag-ghost, .obs-resize-hud {'];
+	var lines = ['.sm-wrap, .obs-dash-drag-ghost, .obs-resize-hud, dialog.obs-dialog, .obs-popover {'];
 	lines.push('  color-scheme: ' + (mode === 'light' ? 'light' : 'dark') + ';');
 	lines.push('  scrollbar-color: var(--obs-scrollbar) transparent;');
 	var keys = Object.keys(vars);
@@ -867,7 +885,7 @@ function getScopedTargets(wrapEl) {
 	if (typeof document === 'undefined') return targets;
 	var wrap = wrapEl || (document.querySelector ? document.querySelector('.sm-wrap') : null);
 	if (wrap) targets.push(wrap);
-	var portals = document.querySelectorAll ? document.querySelectorAll('.xui-modal-backdrop, .xui-dropdown-portal') : [];
+	var portals = document.querySelectorAll ? document.querySelectorAll('dialog.obs-dialog, .obs-popover') : [];
 	for (var i = 0; i < portals.length; i++) {
 		if (portals[i] && targets.indexOf(portals[i]) < 0)
 			targets.push(portals[i]);
@@ -1445,7 +1463,7 @@ function injectStyles() {
 	} else {
 		href = '/luci-static/resources/observatory/observatory.css';
 	}
-	href += (href.indexOf('?') >= 0 ? '&' : '?') + 'obs=11';
+	href += (href.indexOf('?') >= 0 ? '&' : '?') + 'obs=14';
 
 	var link = document.createElement('link');
 	link.id = 'sm-native-styles';

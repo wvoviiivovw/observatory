@@ -1,5 +1,6 @@
 'use strict';
 'require baseclass';
+'require observatory.ui_kit as ui_kit';
 'require ui';
 'require observatory.truba_api as truba_api';
 'require observatory.utils as utils';
@@ -88,240 +89,28 @@ function selectEl(options, value, style) {
 	return sel;
 }
 
-function setSwitchState(btn, checked) {
-	btn._smChecked = !!checked;
-	btn.setAttribute('aria-pressed', checked ? 'true' : 'false');
-	var label = btn.querySelector('.lbl');
-	if (label) label.textContent = checked ? 'Вкл' : 'Выкл';
+function makeSwitch(checked, onChange, label) {
+	return ui_kit.makeSwitch({ checked: checked, onChange: onChange, label: label, stopPropagation: true });
 }
 
-function makeSwitch(checked, onChange) {
-	var btn = E('button', {
-		'type': 'button',
-		'class': 'xui-switch',
-		'aria-label': 'Включить или отключить',
-		'aria-pressed': checked ? 'true' : 'false'
+function mountModal(title, content, footer, wide) {
+	return ui_kit.openDialog({
+		title: title,
+		content: content,
+		footer: footer,
+		wide: !!wide
 	});
-	btn._smChecked = !!checked;
-	btn.addEventListener('click', function(ev) {
-		ev.stopPropagation();
-		var next = !btn._smChecked;
-		setSwitchState(btn, next);
-		if (typeof onChange === 'function') onChange(next, btn);
-	});
-	return btn;
-}
-
-function copyThemeAttrs(el) {
-	if (!el || typeof document === 'undefined') return;
-	var sourceEl = document.querySelector('.sm-wrap') || document.documentElement;
-	var rootEl = document.documentElement;
-	if (!sourceEl || typeof sourceEl.getAttribute !== 'function') return;
-	['data-sm-theme', 'data-sm-mode', 'data-sm-density', 'data-sm-font', 'data-sm-font-size'].forEach(function(attr) {
-		var val = sourceEl.getAttribute(attr) || (rootEl && rootEl.getAttribute(attr));
-		if (val) el.setAttribute(attr, val);
-	});
-}
-
-function mountModal(title, bodyEl, footerEl, wide) {
-	var backdrop = E('div', { 'class': 'xui-modal-backdrop' });
-	copyThemeAttrs(backdrop);
-	var modal = E('section', {
-		'class': 'xui-modal' + (wide ? ' wide' : ''),
-		'role': 'dialog',
-		'aria-modal': 'true',
-		'aria-label': title
-	});
-	var closeBtn = E('button', {
-		'type': 'button', 'class': 'xui-icon-btn', 'aria-label': 'Закрыть',
-		'click': function() { close(); }
-	}, icons.svg('close', { size: 17 }));
-	modal.appendChild(E('div', { 'class': 'xui-modal-head' }, [E('strong', {}, title), closeBtn]));
-	modal.appendChild(E('div', { 'class': 'xui-modal-body' }, bodyEl));
-	if (footerEl) modal.appendChild(E('div', { 'class': 'xui-modal-foot' }, footerEl));
-	backdrop.appendChild(modal);
-	var mount = document.querySelector('.sm-wrap');
-	var ownedMount = null;
-	if (!mount) {
-		ownedMount = E('div', { 'class': 'sm-wrap' });
-		copyThemeAttrs(ownedMount);
-		document.body.appendChild(ownedMount);
-		mount = ownedMount;
-	}
-	mount.appendChild(backdrop);
-	function onKey(ev) {
-		if (ev.key === 'Escape') {
-			var all = document.querySelectorAll('.xui-modal-backdrop');
-			if (all.length && all[all.length - 1] !== backdrop) return;
-			ev.preventDefault();
-			close();
-		}
-	}
-	document.addEventListener('keydown', onKey);
-	backdrop.addEventListener('click', function(ev) { if (ev.target === backdrop) close(); });
-	var closed = false;
-	function close() {
-		if (closed) return;
-		closed = true;
-		document.removeEventListener('keydown', onKey);
-		if (backdrop.parentNode) backdrop.parentNode.removeChild(backdrop);
-		if (ownedMount && ownedMount.parentNode) ownedMount.parentNode.removeChild(ownedMount);
-	}
-	return { backdrop: backdrop, modal: modal, close: close };
-}
-
-function getActiveDropdownClose() {
-	return (typeof window !== 'undefined' && typeof window._xuiActiveDropdownClose === 'function')
-		? window._xuiActiveDropdownClose : null;
-}
-
-function setActiveDropdownClose(fn) {
-	if (typeof window !== 'undefined') window._xuiActiveDropdownClose = fn || null;
 }
 
 function buildDropdown(triggerContent, items, opts) {
 	opts = opts || {};
-	var wrap = E('div', { 'class': 'xui-dropdown' });
 	var trigger = E('button', {
 		'type': 'button',
 		'class': opts.className || 'xui-btn ghost sm',
-		'aria-haspopup': 'menu',
-		'aria-expanded': 'false',
+		'aria-label': opts.title || (triggerContent === '⋮' ? 'Действия с маршрутом' : null),
 		'title': opts.title || null
 	}, triggerContent);
-	var portal = null;
-	var isOpen = false;
-	var docMouseDownHandler = null;
-	var docClickHandler = null;
-	var keyHandler = null;
-	var scrollResizeHandler = null;
-
-	function cleanupListeners() {
-		if (docMouseDownHandler) {
-			document.removeEventListener('mousedown', docMouseDownHandler, true);
-			docMouseDownHandler = null;
-		}
-		if (docClickHandler) {
-			document.removeEventListener('click', docClickHandler, true);
-			docClickHandler = null;
-		}
-		if (keyHandler) {
-			document.removeEventListener('keydown', keyHandler, true);
-			keyHandler = null;
-		}
-		if (scrollResizeHandler) {
-			window.removeEventListener('resize', scrollResizeHandler);
-			window.removeEventListener('scroll', scrollResizeHandler, true);
-			scrollResizeHandler = null;
-		}
-	}
-
-	function close() {
-		if (!isOpen && !portal) return;
-		isOpen = false;
-		cleanupListeners();
-		if (portal && portal.parentNode) portal.parentNode.removeChild(portal);
-		portal = null;
-		trigger.setAttribute('aria-expanded', 'false');
-		if (getActiveDropdownClose() === close) setActiveDropdownClose(null);
-	}
-
-	function buildPortalMenu() {
-		var menu = E('div', {
-			'class': 'xui-dropdown-menu xui-dropdown-portal' + (opts.right ? ' right' : ''),
-			'role': 'menu',
-			'style': 'position:fixed;z-index:1200;margin:0;left:0;top:0;right:auto;bottom:auto;'
-		});
-		copyThemeAttrs(menu);
-		items.forEach(function(item) {
-			if (!item) return;
-			if (item.sep) {
-				menu.appendChild(E('div', { 'class': 'xui-dropdown-sep' }));
-				return;
-			}
-			menu.appendChild(E('button', {
-				'type': 'button',
-				'class': 'xui-dropdown-item' + (item.danger ? ' danger' : ''),
-				'role': 'menuitem',
-				'disabled': item.disabled ? 'disabled' : null,
-				'click': function(ev) {
-					ev.stopPropagation();
-					close();
-					if (typeof item.onClick === 'function') item.onClick();
-				}
-			}, item.label));
-		});
-		return menu;
-	}
-
-	function positionPortal(menu) {
-		var rect = trigger.getBoundingClientRect();
-		var menuRect = menu.getBoundingClientRect();
-		var menuW = menuRect.width || menu.offsetWidth || 220;
-		var menuH = menuRect.height || menu.offsetHeight || 160;
-		var top = rect.bottom + 4;
-		if (rect.bottom + menuH + 12 > window.innerHeight) {
-			if (rect.top - menuH - 4 >= 8) top = rect.top - menuH - 4;
-			else top = Math.max(8, window.innerHeight - menuH - 8);
-		}
-		var left = opts.right ? (rect.right - menuW) : rect.left;
-		left = Math.max(8, Math.min(left, window.innerWidth - menuW - 8));
-		menu.style.left = Math.round(left) + 'px';
-		menu.style.top = Math.round(top) + 'px';
-	}
-
-	trigger.addEventListener('click', function(ev) {
-		ev.stopPropagation();
-		if (isOpen) {
-			close();
-			return;
-		}
-		var prevClose = getActiveDropdownClose();
-		if (typeof prevClose === 'function') prevClose();
-		portal = buildPortalMenu();
-		portal.style.visibility = 'hidden';
-		document.body.appendChild(portal);
-		positionPortal(portal);
-		portal.style.visibility = '';
-		isOpen = true;
-		setActiveDropdownClose(close);
-		trigger.setAttribute('aria-expanded', 'true');
-
-		docMouseDownHandler = function(e) {
-			if (!trigger.isConnected) { close(); return; }
-			if (portal && (portal.contains(e.target) || trigger.contains(e.target))) return;
-			close();
-		};
-		docClickHandler = function(e) {
-			if (!trigger.isConnected) { close(); return; }
-			if (portal && (portal.contains(e.target) || trigger.contains(e.target))) return;
-			close();
-		};
-		keyHandler = function(e) {
-			if (e.key === 'Escape') {
-				e.stopPropagation();
-				close();
-			}
-		};
-		scrollResizeHandler = function(ev) {
-			if (ev && ev.type === 'scroll' && ev.target && portal &&
-				(ev.target === portal || (portal.contains && portal.contains(ev.target)))) {
-				return;
-			}
-			close();
-		};
-		setTimeout(function() {
-			if (!isOpen) return;
-			document.addEventListener('mousedown', docMouseDownHandler, true);
-			document.addEventListener('click', docClickHandler, true);
-			document.addEventListener('keydown', keyHandler, true);
-			window.addEventListener('resize', scrollResizeHandler);
-			window.addEventListener('scroll', scrollResizeHandler, true);
-		}, 0);
-	});
-
-	wrap.appendChild(trigger);
-	return wrap;
+	return ui_kit.buildPopoverMenu(trigger, items, { right: opts.right }).wrap;
 }
 
 function outboundEntries(cfg, includeGroups) {
@@ -548,11 +337,8 @@ function buildBalancerSelect(cfg, selectedValue) {
 	return sel;
 }
 
-function formRow(label, control, full) {
-	return E('div', { 'class': 'xui-form-row' + (full ? ' full align-top' : '') }, [
-		E('label', { 'class': 'xui-form-label' }, label),
-		E('div', { 'class': 'xui-form-ctrl' }, control)
-	]);
+function formRow(label, control, full, hint) {
+	return ui_kit.formRow(label, control, hint, { className: full ? 'full align-top' : '', hintClass: 'xui-form-hint' });
 }
 
 function lanClients(ctx) {
@@ -572,7 +358,7 @@ function extractDomainHost(val) {
 var DOMAIN_CLASSIFIERS = [
 	{ value: 'domain', label: 'Домен (поддомены)', placeholder: 'youtube.com' },
 	{ value: 'full', label: 'Точный (full:)', placeholder: 'api.example.com' },
-	{ value: 'keyword', label: 'Ключевое слово (keyword:)', placeholder: 'bunkr' },
+	{ value: 'keyword', label: 'Ключевое слово', placeholder: 'bunkr' },
 	{ value: 'zone', label: 'Зона / TLD (.ru)', placeholder: 'de' },
 	{ value: 'wildcard', label: 'Поддомены (*.)', placeholder: 'google.com' },
 	{ value: 'regexp', label: 'Регулярка (regexp:)', placeholder: '^ads\\..*' },
@@ -650,13 +436,13 @@ function openRouteModal(ctx, helpers, editItem) {
 	};
 
 	var enabledSw = makeSwitch(draft.enabled, function(next) { draft.enabled = next; });
-	var nameIn = inputEl({ value: draft.name, placeholder: 'Например: YouTube через лучший узел', maxlength: 200, style: 'width:100%;' });
-	var nameCount = E('span', { 'class': 'xui-tag muted' }, draft.name.length + ' / 200');
+	var nameIn = inputEl({ value: draft.name, placeholder: 'Например, YouTube', maxlength: 200 });
+	var nameCount = E('span', { 'class': 'obs-route-counter' }, draft.name.length + ' / 200');
 	nameIn.addEventListener('input', function() {
 		draft.name = nameIn.value;
 		nameCount.textContent = draft.name.length + ' / 200';
 	});
-	var sourceIn = inputEl({ value: draft.sources.join(', '), placeholder: 'Пусто = все LAN; IP, CIDR или MAC', mono: true });
+	var sourceIn = inputEl({ value: draft.sources.join(', '), placeholder: 'IP, CIDR или MAC', mono: true });
 	sourceIn.addEventListener('input', function() { draft.sources = toArray(sourceIn.value); });
 	var clientItems = lanClients(ctx).filter(function(c) { return c && c.ip; }).slice(0, 100).map(function(c) {
 		return {
@@ -676,7 +462,7 @@ function openRouteModal(ctx, helpers, editItem) {
 		{ value: 'tcp,udp', label: 'TCP + UDP' }
 	], draft.network, 'width:100%;');
 	networkSel.addEventListener('change', function() { draft.network = networkSel.value; });
-	var protocolHost = E('div', { 'style': 'display:flex;gap:6px;flex-wrap:wrap;' });
+	var protocolHost = E('div', { 'class': 'obs-route-protocols' });
 	['tls', 'http', 'quic', 'dns', 'bittorrent', 'ssh', 'dtls', 'stun'].forEach(function(proto) {
 		var isActive = draft.protocols.indexOf(proto) >= 0;
 		var btn = E('button', {
@@ -695,19 +481,20 @@ function openRouteModal(ctx, helpers, editItem) {
 		}, (isActive ? '✓ ' : '') + proto);
 		protocolHost.appendChild(btn);
 	});
-	var ipIn = inputEl({ value: draft.ipText, placeholder: '8.8.8.8, 1.1.1.0/24, geoip:ru, ext:geoip_RU.dat:ru', mono: true });
+	var ipIn = inputEl({ value: draft.ipText, placeholder: '8.8.8.8, geoip:ru', mono: true });
 	ipIn.addEventListener('input', function() { draft.ipText = ipIn.value; });
-	var domainIn = inputEl({ value: draft.domainText, placeholder: 'google.com, .ru, *.de, geosite:youtube, ext:geosite_RU.dat:category-gov-ru', mono: true });
+	var domainIn = inputEl({ value: draft.domainText, placeholder: 'example.org, .ru', mono: true });
 	domainIn.addEventListener('input', function() { draft.domainText = domainIn.value; });
 	var quickKindSel = selectEl(DOMAIN_CLASSIFIERS.map(function(c) {
 		return { value: c.value, label: c.label };
-	}), 'domain', 'flex:0 0 auto;width:175px;max-width:100%;');
+	}), 'domain');
 	var quickValIn = E('input', {
 		'type': 'text',
 		'class': 'xui-inp xui-input obs-inp obs-mono xui-mono',
 		'placeholder': DOMAIN_CLASSIFIERS[0].placeholder,
-		'style': 'flex:1 1 180px;min-width:140px;'
+		'aria-label': 'Значение для добавления домена'
 	});
+	quickKindSel.setAttribute('aria-label', 'Тип совпадения домена');
 	function updateQuickPlaceholder() {
 		var cur = DOMAIN_CLASSIFIERS.filter(function(c) { return c.value === quickKindSel.value; })[0];
 		quickValIn.placeholder = cur ? cur.placeholder : 'youtube.com';
@@ -750,9 +537,7 @@ function openRouteModal(ctx, helpers, editItem) {
 			addQuickDomain();
 		}
 	});
-	var domainQuickRow = E('div', {
-		'style': 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px;'
-	}, [quickKindSel, quickValIn, quickAddBtn]);
+	var domainQuickRow = E('div', { 'class': 'obs-route-domain-quick' }, [quickKindSel, quickValIn, quickAddBtn]);
 	var portsIn = inputEl({ value: draft.ports, placeholder: '53, 443, 19294-19344', mono: true });
 	portsIn.addEventListener('input', function() { draft.ports = portsIn.value; });
 	var sourcePortsIn = inputEl({ value: draft.sourcePorts, placeholder: '1024-65535 (необязательно)', mono: true });
@@ -864,20 +649,18 @@ function openRouteModal(ctx, helpers, editItem) {
 	}
 
 	var form = E('div', { 'class': 'xui-form' }, [
-		formRow('Включить', enabledSw),
-		formRow('Комментарий', E('div', { 'style': 'width:100%;' }, [nameIn, nameCount])),
-		formRow('Источник (LAN)', E('div', { 'class': 'xui-input-group' }, [sourceIn, sourcePicker]), true),
+		ui_kit.formRow('Включить', enabledSw, null, { className: 'obs-route-enabled' }),
+		formRow('Комментарий', E('div', { 'class': 'xui-input-group' }, [nameIn, nameCount])),
+		formRow('Источник (LAN)', E('div', { 'class': 'xui-input-group' }, [sourceIn, sourcePicker]), true,
+			'Пустое поле — все LAN-клиенты'),
 		formRow('Сеть (L4)', networkSel),
 		formRow('Протокол (Sniffing)', protocolHost),
-		formRow('IP назначения', E('div', { 'style': 'width:100%;' }, [
-			E('div', { 'class': 'xui-input-group' }, [ipIn, geoPickerButton('geoip', ipIn, 'ipText')]),
-			E('span', { 'class': 'xui-form-hint' }, 'CIDR и geoip-токены можно смешивать')
-		]), true),
-		formRow('Домен', E('div', { 'style': 'width:100%;' }, [
+		formRow('IP назначения', E('div', { 'class': 'xui-input-group' }, [ipIn, geoPickerButton('geoip', ipIn, 'ipText')]),
+			true, 'Можно смешивать IP, CIDR и GeoIP'),
+		formRow('Домен', E('div', { 'class': 'obs-route-domain' }, [
 			E('div', { 'class': 'xui-input-group' }, [domainIn, geoPickerButton('geosite', domainIn, 'domainText')]),
-			domainQuickRow,
-			E('span', { 'class': 'xui-form-hint' }, 'Домены, зоны (.ru, *.de), full:, keyword:, regexp: и geosite-токены можно смешивать')
-		]), true),
+			domainQuickRow
+		]), true, 'Домены, зоны (.ru, *.de), full:, keyword:, regexp: и geosite-токены можно смешивать'),
 		formRow('Списки', E('div', { 'class': 'xui-toolbar', 'style': 'width:100%;' }, [rulesetChips, catalogBtn]), true),
 		formRow('Порт назначения', portsIn, true),
 		advanced,
@@ -886,14 +669,19 @@ function openRouteModal(ctx, helpers, editItem) {
 	]);
 	var cancelBtn = E('button', { 'type': 'button', 'class': 'xui-btn' }, 'Отмена');
 	var saveBtn = E('button', { 'type': 'button', 'class': 'xui-btn primary' }, isNew ? 'Создать маршрут' : 'Сохранить маршрут');
-	var modal = mountModal(isNew ? '+ Маршрутизация' : 'Редактировать маршрут', form, [cancelBtn, saveBtn], true);
+	var modal = ui_kit.openDialog({
+		title: isNew ? 'Новый маршрут' : 'Редактировать маршрут',
+		className: 'obs-route-dialog',
+		content: form,
+		footer: [cancelBtn, saveBtn]
+	});
 	cancelBtn.addEventListener('click', modal.close);
 	saveBtn.addEventListener('click', function() {
 		var domainTokens = toArray(domainIn.value);
 		var ipTokens = toArray(ipIn.value);
-		var geoDomains = domainTokens.filter(function(t) { return /^geosite:/i.test(t) || /^ext:.+\.dat:/i.test(t); });
+		var geoDomains = domainTokens.filter(function(t) { return (/^geosite:/i.test(t) || /^ext:.+\.dat:/i.test(t)); });
 		var domains = domainTokens.filter(function(t) { return geoDomains.indexOf(t) < 0; });
-		var geoIps = ipTokens.filter(function(t) { return /^geoip:/i.test(t) || /^ext:.+\.dat:/i.test(t); });
+		var geoIps = ipTokens.filter(function(t) { return (/^geoip:/i.test(t) || /^ext:.+\.dat:/i.test(t)); });
 		var subnets = ipTokens.filter(function(t) { return geoIps.indexOf(t) < 0; });
 		var payload = Object.assign({}, item, {
 			id: secId || undefined,
@@ -1123,12 +911,84 @@ function sourcePills(ctx, section) {
 	});
 }
 
+// This is a global compiler option, not a section. Never include it in
+// drag/drop priorities, section counts or bulk deletion.
+function buildRuDirectRow(ctx, h, global, index) {
+	var state = ctx.state;
+	var flag = global.exclude_ru_default;
+	var enabled = flag !== '0' && flag !== 0 && flag !== false;
+	var toggle = ui_kit.makeSwitch({
+		id: 'sm-proxy-ru-direct',
+		label: 'Geo RU → Direct',
+		checked: enabled,
+		deferChange: true,
+		disabled: state.trubaActionBusy || state.trubaApplying || state.ruDirectSaving,
+		onChange: function(next, btn) {
+			if (state.ruDirectSaving || state.trubaActionBusy || state.trubaApplying) return;
+			state.ruDirectSaving = true;
+			btn.disabled = true;
+			btn.setAttribute('aria-busy', 'true');
+			truba_api.saveGlobal({ exclude_ru_default: next ? '1' : '0' }).then(function(res) {
+				if (!res || res.ok !== true) throw new Error(errorText(res, 'Не удалось сохранить правило'));
+				global.exclude_ru_default = next ? '1' : '0';
+				ui_kit.setSwitchState(btn, next);
+				ui.addNotification(null, E('p', {}, 'Geo RU → Direct сохранено. Нажмите «Применить», чтобы обновить маршруты.'), 'info');
+				if (h.fetchTrubaStatus) h.fetchTrubaStatus(true);
+				if (h.fetchTrubaConfig) h.fetchTrubaConfig(true);
+			}).catch(function(err) {
+				notifyError('Ошибка сохранения Geo RU → Direct', err, h);
+			}).finally(function() {
+				state.ruDirectSaving = false;
+				var current = ctx.contentEl.querySelector('#sm-proxy-ru-direct');
+				if (current) {
+					ui_kit.setSwitchState(current, global.exclude_ru_default !== '0' && global.exclude_ru_default !== 0 && global.exclude_ru_default !== false);
+					current.disabled = !!(state.trubaActionBusy || state.trubaApplying);
+					current.removeAttribute('aria-busy');
+				}
+			});
+		}
+	});
+	toggle.setAttribute('data-focus-key', 'proxy-route-geo-ru');
+	var status = ui_kit.makeStatus('dim', '', { 'aria-live': 'polite' });
+	function syncStatus(st) {
+		var active = st.running && st.effective_scope === 'selective_realip_ru_bypass';
+		var text = active ? 'GeoIP RU активен в nftables' :
+			(st.running && st.effective_scope === 'all_fallback' ? 'Full · без обхода GeoIP RU' : '');
+		status.hidden = !text;
+		ui_kit.setStatus(status, active ? 'ok' : 'warn', text);
+	}
+	syncStatus(state.trubaStatus || {});
+	var details = E('button', { 'type': 'button', 'class': 'xui-icon-btn', 'title': 'О встроенном маршруте',
+		'aria-label': 'О маршруте Geo RU → Direct', 'aria-haspopup': 'dialog', 'click': function() {
+			mountModal('Geo RU → Direct', [
+				E('p', {}, 'Это встроенный маршрут. Его можно включить или выключить. В sing-box он срабатывает после пользовательских маршрутов.'),
+				E('p', {}, 'В Real-IP при недоступности выборочного перехвата ядро может направлять IP-подсети RU напрямую до обработки в sing-box. Для этого нужна локальная база GeoIP RU и выключенный Low-RAM.')
+			]);
+		}
+	}, icons.svg('help', { size: 14 }));
+	var row = E('tr', { 'class': 'obs-ru-direct' }, [
+		E('td', { 'class': 'xui-col-tight' }, E('span', { 'class': 'xui-route-idx obs-mono' }, String(index))),
+		E('td', { 'class': 'xui-col-tight' }, details),
+		E('td', { 'class': 'xui-col-tight' }, toggle),
+		E('td', { 'class': 'h' }, [E('div', { 'class': 'xui-route-name' }, 'Geo RU → Direct'),
+			E('span', { 'class': 'xui-tag muted' }, 'Встроенное правило')]),
+		E('td', {}, pillList([], 'Любая')),
+		E('td', {}, [E('span', { 'class': 'xui-tag proto' }, 'Список RU'), status]),
+		E('td', {}, pillList([], 'Все LAN')),
+		E('td', { 'class': 'xui-col-tight' }, E('span', { 'class': 'xui-tag direct' }, '↗ direct')),
+		E('td', { 'class': 'xui-col-tight' }, E('span', { 'class': 'xui-tag muted' }, '—'))
+	]);
+	row.syncStatus = syncStatus;
+	return row;
+}
+
 function buildRoutesTable(ctx, helpers, cfg) {
 	var h = helpers || {};
 	var state = (ctx && ctx.state) || {};
 	var sections = sortSectionsByPriority(cfg.sections);
 	var portRules = sortSectionsByPriority(cfg.port_rules);
 	var query = String(state.proxyRouteSearch || '').trim().toLowerCase();
+	var showRuDirect = cfg.global && (!query || 'geo ru → direct geoip:ru geoip ru ru direct ru_direct exclude_ru_default встроенное правило россия рф список ru'.indexOf(query) >= 0);
 	var activeCount = sections.filter(enabledOf).length;
 	var filtered = sections.filter(function(section) {
 		if (!query) return true;
@@ -1229,7 +1089,7 @@ function buildRoutesTable(ctx, helpers, cfg) {
 		state.proxyRouteSearch = searchIn.value;
 		renderPanel(h);
 	});
-	var badge = E('span', { 'class': 'xui-tag count' }, sections.length + ' всего · ' + activeCount + ' активных');
+	var badge = E('span', { 'class': 'xui-tag count' }, sections.length + ' пользовательских · ' + activeCount + ' активных');
 	var toolbar = E('div', { 'class': 'xui-toolbar' }, [
 		E('div', { 'class': 'xui-toolbar-left' }, [addBtn, applyRoutesBtn, more]),
 		E('div', { 'class': 'xui-toolbar-right' }, [searchIn, badge])
@@ -1248,9 +1108,9 @@ function buildRoutesTable(ctx, helpers, cfg) {
 			}
 		});
 	}
-	if (!filtered.length) {
+	if (!filtered.length && !showRuDirect) {
 		body.appendChild(E('tr', {}, E('td', { 'colspan': '9' }, E('div', { 'class': 'xui-tag muted', 'style': 'display:block;padding:16px;text-align:center;' },
-			sections.length ? 'Маршруты по фильтру не найдены' : 'Маршруты ещё не созданы'))));
+			sections.length ? 'Пользовательские маршруты по фильтру не найдены' : 'Пользовательские маршруты ещё не созданы'))));
 	}
 	filtered.forEach(function(section) {
 		var sid = idOf(section);
@@ -1350,10 +1210,10 @@ function buildRoutesTable(ctx, helpers, cfg) {
 				return refreshConfig(h);
 			}).catch(function(err) {
 				btn.disabled = false;
-				setSwitchState(btn, !next);
+				ui_kit.setSwitchState(btn, !next);
 				notifyError('Ошибка переключения маршрута', err);
 			});
-		});
+		}, 'Маршрут ' + (section.name || sid));
 		row.appendChild(E('td', { 'class': 'xui-col-tight' }, toggle));
 		row.appendChild(E('td', { 'class': 'h' }, E('div', { 'class': 'xui-route-name', 'title': section.name || null }, section.name || '—')));
 		row.appendChild(E('td', {}, pillList(networkPills(section), '—', { nowrap: true })));
@@ -1376,6 +1236,7 @@ function buildRoutesTable(ctx, helpers, cfg) {
 			: E('span', { 'class': 'xui-tag muted' }, '—')));
 		body.appendChild(row);
 	});
+	if (showRuDirect) body.appendChild(buildRuDirectRow(ctx, h, cfg.global, sections.length + 1));
 	var routeHeaders = [
 		{ label: '#', tight: true },
 		{ label: 'Действия', tight: true },

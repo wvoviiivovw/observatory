@@ -1,12 +1,19 @@
 'use strict';
 'require baseclass';
+'require observatory.ui_kit as ui_kit';
 'require observatory.utils as utils';
 
 var PRESET_STORAGE_KEY = 'sm_dash_preset_v1';
 var LAYOUT_STORAGE_KEY = 'sm_dash_layout_v2';
 var LEGACY_LAYOUT_STORAGE_KEY = 'sm_dash_layout_v1';
+var DEFAULT_PRESET = 'overview';
 
 var PRESET_DEFS = [
+	{
+		id: 'overview',
+		label: 'Обзор сети',
+		desc: 'Состояние WAN, DNS и Proxy, основной график и таблица аплинков'
+	},
 	{
 		id: 'noc',
 		label: 'NOC / Всё сразу',
@@ -28,6 +35,8 @@ var VALID_SPANS = ['narrow', 'half', 'wide', 'full'];
 var SPAN_LABELS = { narrow: '33%', half: '50%', wide: '67%', full: '100%' };
 var SPAN_TO_COLS = { narrow: 4, half: 6, wide: 8, full: 12 };
 var SECTION_CONSTRAINTS = {
+	status:    { minCols: 4, defCols: 12, minH: 80,  maxH: 340 },
+	uplinkTable: { minCols: 4, defCols: 12, minH: 130, maxH: 760 },
 	kpi:       { minCols: 4, defCols: 12, minH: 140, maxH: 640 },
 	uplinks:   { minCols: 4, defCols: 12, minH: 160, maxH: 760 },
 	dataplane: { minCols: 4, defCols: 12, minH: 200, maxH: 860 },
@@ -148,19 +157,21 @@ function defaultDashSections() {
 		{ id: 'ifaces',    label: 'Сетевые интерфейсы',                           visible: true, collapsed: false, span: 'full',   cols: 12, height: null },
 		{ id: 'history',   label: 'Историческая аналитика',                       visible: true, collapsed: false, span: 'full',   cols: 12, height: null },
 		{ id: 'triage',    label: 'Диагностика L1 → L7 и TCP',                    visible: true, collapsed: false, span: 'half',   cols: 6,  height: null },
-		{ id: 'incidents', label: 'Лента инцидентов и SQM',                       visible: true, collapsed: false, span: 'half',   cols: 6,  height: null }
+		{ id: 'incidents', label: 'Лента инцидентов и SQM',                       visible: true, collapsed: false, span: 'half',   cols: 6,  height: null },
+		{ id: 'status',    label: 'Состояние сети',                              visible: false, collapsed: false, span: 'full', cols: 12, height: null },
+		{ id: 'uplinkTable', label: 'Таблица аплинков и VPN',                     visible: false, collapsed: false, span: 'full', cols: 12, height: null }
 	];
 }
 
 function normalizePresetId(raw) {
-	if (raw === 'noc' || raw === 'compact' || raw === 'wifi') return raw;
+	if (raw === 'overview' || raw === 'noc' || raw === 'compact' || raw === 'wifi') return raw;
 	if (raw === 'default') return 'noc';
 	if (raw === 'diag') return 'noc';
 	return null;
 }
 
 function buildPresetLayout(presetId) {
-	var pid = normalizePresetId(presetId) || 'noc';
+	var pid = normalizePresetId(presetId) || DEFAULT_PRESET;
 	var defs = defaultDashSections();
 	var byId = {};
 	defs.forEach(function(d) { byId[d.id] = Object.assign({}, d); });
@@ -171,6 +182,18 @@ function buildPresetLayout(presetId) {
 		modernStyle: true,
 		sections: defs
 	};
+
+	if (pid === 'overview') {
+		var overviewOrder = ['status', 'charts', 'uplinkTable', 'triage'];
+		lay.sections = overviewOrder.map(function(id) {
+			return Object.assign(byId[id], { visible: true, collapsed: id === 'triage', cols: 12, span: 'full' });
+		}).concat(defs.filter(function(s) {
+			return overviewOrder.indexOf(s.id) === -1;
+		}).map(function(s) {
+			return Object.assign({}, s, { visible: false });
+		}));
+		return lay;
+	}
 
 	if (pid === 'noc') {
 		var nocOrder = ['kpi', 'uplinks', 'dataplane', 'charts', 'alerts', 'bottom', 'ifaces', 'history', 'triage', 'incidents'];
@@ -213,13 +236,13 @@ function buildPresetLayout(presetId) {
 		});
 	}
 
+	lay.sections.push(byId.status, byId.uplinkTable);
 	return lay;
 }
 
 return baseclass.extend({
 	create: function(ctx) {
 		var dragIdx = -1;
-		var outsideBound = false;
 
 		function readStoredPreset() {
 			try {
@@ -239,7 +262,7 @@ return baseclass.extend({
 		}
 
 		function defaultDashLayout() {
-			return buildPresetLayout('noc');
+			return buildPresetLayout(DEFAULT_PRESET);
 		}
 
 		function persistDashLayout() {
@@ -258,7 +281,7 @@ return baseclass.extend({
 			}
 
 			var storedPreset = readStoredPreset();
-			var def = buildPresetLayout(storedPreset || 'noc');
+			var def = buildPresetLayout(storedPreset);
 			try {
 				var raw = window.localStorage
 					? (window.localStorage.getItem(LAYOUT_STORAGE_KEY) || window.localStorage.getItem(LEGACY_LAYOUT_STORAGE_KEY))
@@ -370,12 +393,12 @@ return baseclass.extend({
 		}
 
 		function applyDashPreset(presetId) {
-			var pid = normalizePresetId(presetId) || 'noc';
+			var pid = normalizePresetId(presetId) || DEFAULT_PRESET;
 			var lay = buildPresetLayout(pid);
 			ctx.state.dashLayout = lay;
 			ctx.state.dashPreset = pid;
 			ctx.state.dashWifiFocus = (pid === 'wifi');
-			syncChartsForPreset(pid);
+			if (pid !== 'overview') syncChartsForPreset(pid);
 			persistDashLayout();
 			ctx.renderTab();
 			ctx.redrawActiveCanvasesAfterLayout();
@@ -458,85 +481,6 @@ return baseclass.extend({
 			ctx.redrawActiveCanvasesAfterLayout();
 		}
 
-		function positionPresetPopover() {
-			if (typeof document === 'undefined' || !ctx.state.dashCustomizerOpen) return;
-			var pop = document.getElementById('sm-dash-preset-popover');
-			var btn = document.getElementById('sm-dash-preset-btn');
-			if (pop && btn && pop.classList.contains('open') && utils.positionAnchoredPopover) {
-				utils.positionAnchoredPopover(pop, btn, { preferAlign: 'right', gap: 6, pad: 8 });
-			}
-		}
-
-		function closePopoverDomOnly() {
-			ctx.state.dashCustomizerOpen = false;
-			var pop = document.getElementById('sm-dash-preset-popover');
-			if (pop) {
-				pop.classList.remove('open');
-				if (utils.resetPopoverPosition) utils.resetPopoverPosition(pop);
-			}
-			var btn = document.getElementById('sm-dash-preset-btn');
-			if (btn) {
-				btn.className = 'obs-chip';
-				btn.setAttribute('aria-pressed', 'false');
-				btn.setAttribute('aria-expanded', 'false');
-			}
-		}
-
-		function bindOutsideClose() {
-			if (outsideBound || typeof document === 'undefined' || !document.addEventListener) return;
-			outsideBound = true;
-			var onDocClick = function(ev) {
-				if (ctx.root && !ctx.root.isConnected) {
-					cleanupOutsideClose();
-					return;
-				}
-				if (!ctx.state.dashCustomizerOpen) return;
-				var el = ev ? ev.target : null;
-				while (el && el !== document) {
-					if (el.id === 'sm-dash-preset-wrap') return;
-					el = el.parentNode;
-				}
-				closePopoverDomOnly();
-			};
-			var onDocKeydown = function(ev) {
-				if (ctx.root && !ctx.root.isConnected) {
-					cleanupOutsideClose();
-					return;
-				}
-				if (ev && ev.key === 'Escape' && ctx.state.dashCustomizerOpen) {
-					closePopoverDomOnly();
-				}
-			};
-			var resizeRaf = 0;
-			var onWinResize = function() {
-				if (ctx.root && !ctx.root.isConnected) {
-					cleanupOutsideClose();
-					return;
-				}
-				if (!ctx.state.dashCustomizerOpen || resizeRaf) return;
-				resizeRaf = requestAnimationFrame(function() {
-					resizeRaf = 0;
-					positionPresetPopover();
-				});
-			};
-			function cleanupOutsideClose() {
-				if (!outsideBound) return;
-				outsideBound = false;
-				if (document.removeEventListener) {
-					document.removeEventListener('click', onDocClick);
-					document.removeEventListener('keydown', onDocKeydown);
-				}
-				if (typeof window !== 'undefined' && window.removeEventListener) {
-					window.removeEventListener('resize', onWinResize);
-				}
-			}
-			document.addEventListener('click', onDocClick);
-			document.addEventListener('keydown', onDocKeydown);
-			if (typeof window !== 'undefined' && window.addEventListener) {
-				window.addEventListener('resize', onWinResize);
-			}
-		}
-
 		function getPresetMeta(pid) {
 			for (var i = 0; i < PRESET_DEFS.length; i++) {
 				if (PRESET_DEFS[i].id === pid) return PRESET_DEFS[i];
@@ -544,34 +488,16 @@ return baseclass.extend({
 			return null;
 		}
 
-		function buildPresetPopoverControl() {
-			bindOutsideClose();
+		function buildPresetPopoverControl(compactLabel, editControl) {
 			var lay = ensureDashLayout();
-			var isOpen = !!ctx.state.dashCustomizerOpen;
 			var activeMeta = getPresetMeta(lay.preset);
 
 			var triggerBtn = E('button', {
 				'id': 'sm-dash-preset-btn',
 				'type': 'button',
 				'class': 'obs-chip',
-				'aria-pressed': isOpen ? 'true' : 'false',
-				'aria-expanded': isOpen ? 'true' : 'false',
-				'title': 'Выбрать пресет раскладки и настроить видимость/порядок блоков Dashboard',
-				'click': function(ev) {
-					ev.stopPropagation();
-					ctx.state.dashCustomizerOpen = !ctx.state.dashCustomizerOpen;
-					var pop = document.getElementById('sm-dash-preset-popover');
-					if (pop) {
-						pop.classList.toggle('open', ctx.state.dashCustomizerOpen);
-						triggerBtn.setAttribute('aria-pressed', ctx.state.dashCustomizerOpen ? 'true' : 'false');
-						triggerBtn.setAttribute('aria-expanded', ctx.state.dashCustomizerOpen ? 'true' : 'false');
-						if (ctx.state.dashCustomizerOpen) positionPresetPopover();
-						else if (utils.resetPopoverPosition) utils.resetPopoverPosition(pop);
-					} else {
-						ctx.renderTab();
-					}
-				}
-			}, 'Вид и пресеты ▾');
+				'title': 'Выбрать пресет раскладки и настроить видимость/порядок блоков Dashboard'
+			}, compactLabel ? 'Вид ▾' : 'Вид и пресеты ▾');
 
 			var presetBtns = PRESET_DEFS.map(function(p) {
 				var isCur = lay.preset === p.id;
@@ -588,11 +514,13 @@ return baseclass.extend({
 			});
 
 			var sectionRows = lay.sections.map(function(sec, idx) {
-				var chk = E('input', {
-					'type': 'checkbox',
-					'checked': sec.visible ? 'checked' : null,
-					'change': function() {
-						sec.visible = !!chk.checked;
+				var toggle = ui_kit.makeSwitch({
+					checked: sec.visible,
+					label: 'Блок ' + (sec.label || sec.id),
+					title: sec.visible ? 'Скрыть блок' : 'Показать блок',
+					stopPropagation: true,
+					onChange: function(next) {
+						sec.visible = next;
 						lay.preset = null;
 						ctx.state.dashPreset = null;
 						persistDashLayout();
@@ -600,10 +528,10 @@ return baseclass.extend({
 						ctx.redrawActiveCanvasesAfterLayout();
 					}
 				});
-				chk.checked = !!sec.visible;
 
 				return E('div', {
 					'class': 'sm-popover-row',
+					'data-popover-row': sec.id,
 					'style': sec.visible ? '' : 'opacity:0.58;color:var(--obs-text3);',
 					'draggable': 'true',
 					'dragstart': function() { dragIdx = idx; },
@@ -619,7 +547,7 @@ return baseclass.extend({
 				}, [
 					E('label', { 'style': 'display:flex;align-items:center;gap:6px;cursor:pointer;margin:0;flex:1;min-width:0;' }, [
 						E('span', { 'class': 'obs-mono', 'style': 'cursor:grab;font-size:var(--obs-text-xs);color:var(--obs-text3);' }, '⋮⋮'),
-						chk,
+						toggle,
 						E('span', { 'style': 'font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;' }, sec.label)
 					]),
 					E('div', { 'style': 'display:flex;gap:3px;align-items:center;flex-shrink:0;' }, utils.notNull([
@@ -683,6 +611,8 @@ return baseclass.extend({
 							'type': 'button',
 							'class': 'obs-chip',
 							'style': 'padding:2px 6px;font-size:var(--obs-text-2xs);',
+							'aria-label': 'Поднять блок ' + sec.label,
+							'data-focus-key': 'up',
 							'disabled': idx === 0 ? 'disabled' : null,
 							'click': function() { moveDashSection(idx, -1, false); }
 						}, '↑'),
@@ -690,6 +620,8 @@ return baseclass.extend({
 							'type': 'button',
 							'class': 'obs-chip',
 							'style': 'padding:2px 6px;font-size:var(--obs-text-2xs);',
+							'aria-label': 'Опустить блок ' + sec.label,
+							'data-focus-key': 'down',
 							'disabled': idx === lay.sections.length - 1 ? 'disabled' : null,
 							'click': function() { moveDashSection(idx, 1, false); }
 						}, '↓')
@@ -699,11 +631,11 @@ return baseclass.extend({
 
 			var popoverEl = E('div', {
 				'id': 'sm-dash-preset-popover',
-				'class': 'sm-popover' + (isOpen ? ' open' : ''),
+				'class': 'sm-popover',
 				'click': function(ev) { ev.stopPropagation(); }
 			}, [
 				E('div', { 'class': 'sm-popover-head' }, [
-					E('span', { 'class': 'obs-label' }, 'Вид и пресеты'),
+					ui_kit.makeHeading(2, 'Вид и пресеты', { 'class': 'obs-label' }),
 					E('div', { 'style': 'display:flex;gap:4px;align-items:center;' }, [
 						E('button', {
 							'type': 'button',
@@ -716,14 +648,15 @@ return baseclass.extend({
 							'class': 'obs-chip',
 							'style': 'padding:2px 8px;font-size:var(--obs-text-2xs);',
 							'title': 'Закрыть',
-							'click': function() { closePopoverDomOnly(); }
+							'click': function() { presets.close(); }
 						}, '✕')
 					])
 				]),
-				E('div', { 'class': 'obs-label', 'style': 'margin:6px 0 6px;' }, 'Пресеты раскладки'),
+				ui_kit.makeHeading(3, 'Пресеты раскладки', { 'class': 'obs-label', 'style': 'margin:6px 0 6px;' }),
 				E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px;' }, presetBtns),
+				editControl,
 				activeMeta ? E('div', { 'style': 'font-size:var(--obs-text-xs);color:var(--obs-text3);margin-bottom:8px;line-height:1.4;' }, activeMeta.desc) : null,
-				E('div', { 'class': 'obs-label', 'style': 'margin:8px 0 6px;' }, 'Графики и плотность'),
+				ui_kit.makeHeading(3, 'Графики и плотность', { 'class': 'obs-label', 'style': 'margin:8px 0 6px;' }),
 				E('div', { 'class': 'obs-kv' }, [
 					E('span', { 'class': 'k' }, 'Колонки графиков'),
 					E('span', { 'class': 'v', 'style': 'display:inline-flex;gap:4px;' }, [
@@ -784,25 +717,22 @@ return baseclass.extend({
 						}, '340px')
 					])
 				]),
-				E('div', { 'class': 'obs-label', 'style': 'margin:8px 0 4px;' }, 'Блоки (порядок и видимость)'),
+				ui_kit.makeHeading(3, 'Блоки (порядок и видимость)', { 'class': 'obs-label', 'style': 'margin:8px 0 4px;' }),
 				E('div', { 'style': 'display:flex;flex-direction:column;gap:2px;' }, sectionRows)
 			].filter(Boolean));
 
 			var activePill = E('span', {
-				'class': 'obs-pill ' + (lay.preset ? 'ok' : 'dim'),
-				'style': lay.preset ? 'background:var(--sm-info-bg);color:var(--obs-cyan);' : '',
+				'class': 'obs-pill ' + (lay.preset ? 'info' : 'dim'),
 				'title': activeMeta ? activeMeta.desc : 'Пользовательская конфигурация блоков'
 			}, activeMeta ? activeMeta.label : 'Свой вид');
 
-			if (isOpen) {
-				setTimeout(positionPresetPopover, 0);
-			}
+			var presets = ui_kit.bindPopover(triggerBtn, popoverEl, { right: true, label: 'Вид и пресеты' });
 
 			return E('div', {
 				'id': 'sm-dash-preset-wrap',
 				'class': 'sm-popover-wrap',
 				'style': 'gap:6px;'
-			}, [activePill, triggerBtn, popoverEl]);
+			}, utils.notNull([compactLabel ? null : activePill, triggerBtn, popoverEl]));
 		}
 
 		return {

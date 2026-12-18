@@ -324,6 +324,24 @@ var callRunDiagnosticsRpc = rpc.declare({
 	params: ['live_probes']
 });
 
+var callCheckEngineUpdatesRpc = rpc.declare({
+	object: 'luci.truba_proxy',
+	method: 'checkEngineUpdates',
+	params: ['engine', 'force']
+});
+
+var callTestDnsLookupRpc = rpc.declare({
+	object: 'luci.truba_proxy',
+	method: 'testDnsLookup',
+	params: ['domain', 'qtype', 'target']
+});
+
+var callFlushDnsCacheRpc = rpc.declare({
+	object: 'luci.truba_proxy',
+	method: 'flushDnsCache',
+	params: ['clear_fakeip']
+});
+
 var _detectCache = null;
 var _detectPromise = null;
 var _lastStatus = null;
@@ -576,8 +594,15 @@ function runAsyncJob(op, params, fallbackFn, opts) {
 						return;
 					}
 					if (st.state === 'error' || st.ok === false) {
-						var errObj = new Error(st.error || st.detail || st.message || st.step || 'Фоновая задача завершилась с ошибкой');
-						if (st.detail) errObj.detail = st.detail;
+						var errMsg = String(st.error || st.detail || st.message || st.step || 'Фоновая задача завершилась с ошибкой');
+						var errDetail = String(st.detail || '').trim();
+						if (errDetail && st.error && errDetail !== String(st.error))
+							errMsg = String(st.error) + ' — ' + errDetail;
+						else if (errDetail && !st.error)
+							errMsg = errDetail;
+						var errObj = new Error(errMsg);
+						errObj.detail = errDetail;
+						if (st.error) errObj.error = String(st.error);
 						if (st.result) errObj.result = st.result;
 						errObj.jobStatus = st;
 						reject(errObj);
@@ -915,6 +940,23 @@ return baseclass.extend({
 		return runAsyncJob('diagnostics', { live_probes: live }, function() {
 			return callRunDiagnosticsRpc(live);
 		}, { pollIntervalMs: 400, timeoutMs: 120000 });
+	},
+	checkEngineUpdates: function(engine, force, opts) {
+		var eng = String(engine || '');
+		var forceFlag = !!force;
+		return runAsyncJob('check-engine-updates', { engine: eng, force: forceFlag }, function() {
+			return callCheckEngineUpdatesRpc(eng, forceFlag);
+		}, opts);
+	},
+	testDnsLookup: function(domain, qtype, target) {
+		return callTestDnsLookupRpc(
+			String(domain || ''),
+			String(qtype || 'A'),
+			String(target || 'singbox')
+		);
+	},
+	flushDnsCache: function(clearFakeip) {
+		return callFlushDnsCacheRpc(!!clearFakeip);
 	},
 	exportOutbounds: callExportOutboundsRpc,
 	importOutbounds: function(payload) {

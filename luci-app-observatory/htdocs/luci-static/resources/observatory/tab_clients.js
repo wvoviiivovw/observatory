@@ -3,6 +3,7 @@
 'require observatory.utils as utils';
 'require observatory.icons as icons';
 'require observatory.truba_api as truba_api';
+'require observatory.ui_kit as ui_kit';
 
 function createClientsTab(ctx) {
 	var state = ctx.state;
@@ -140,15 +141,15 @@ function createClientsTab(ctx) {
 	}
 
 	function getClientStatusMeta(c) {
-		if (!c) return { cls: 'dim', label: 'away' };
+		if (!c) return { cls: 'dim', label: 'Офлайн' };
 		if (c.blocked)
-			return { cls: 'crit', label: 'blocked' };
+			return { cls: 'crit', label: 'Блок' };
 		var active = isClientActive(c);
-		if (c.online === false) return { cls: 'dim', label: 'away' };
-		if (active) return { cls: 'ok', label: 'online' };
+		if (c.online === false) return { cls: 'dim', label: 'Офлайн' };
+		if (active) return { cls: 'ok', label: 'Онлайн' };
 		if (c.online === true || c.arp_verified || c.fdb_verified || isClientWifi(c) || isClientVpn(c))
-			return { cls: 'warn', label: 'idle' };
-		return { cls: 'dim', label: 'away' };
+			return { cls: 'warn', label: 'Ожидание' };
+		return { cls: 'dim', label: 'Офлайн' };
 	}
 
 	function getFilteredClients() {
@@ -265,12 +266,10 @@ function createClientsTab(ctx) {
 				statusBadges.push(E('span', {
 					'class': 'obs-pill ' + trubaMeta.cls,
 					'style': 'margin-left:5px;cursor:pointer;',
-					'title': trubaMeta.title + ' (нажмите для перехода в политики устройств Proxy)',
+					'title': trubaMeta.title + ' (нажмите для настройки политики прокси в карточке клиента)',
 					'click': function(ev) {
 						if (ev && ev.stopPropagation) ev.stopPropagation();
-						state.proxySubTab = 'devices';
-						state.trubaDevicesSearch = c.ip || c.hostname || '';
-						if (ctx.switchTab) ctx.switchTab('proxy');
+						openDrawer();
 					}
 				}, trubaMeta.label));
 			}
@@ -399,7 +398,7 @@ function createClientsTab(ctx) {
 
 		var headEl = E('div', { 'class': 'obs-panel-head' }, [
 			E('div', { 'style': 'display:flex;align-items:center;gap:8px;' }, [
-				E('span', { 'class': 'obs-label' }, 'Клиенты сети'),
+				ui_kit.makeHeading(3, 'Клиенты сети', { 'class': 'obs-label' }),
 				E('span', { 'id': 'sm-clients-count', 'class': 'obs-pill dim' },
 					shownClients === totalClients ? String(totalClients) : (shownClients + ' / ' + totalClients))
 			]),

@@ -1,5 +1,6 @@
 'use strict';
 'require baseclass';
+'require observatory.ui_kit as ui_kit';
 'require ui';
 'require observatory.api as api';
 'require observatory.utils as utils';
@@ -46,7 +47,7 @@ return baseclass.extend({
 				'.sm-wrap .obs-dns-cell-latency { text-align:right; }',
 				'.sm-wrap .obs-dns-head-center { text-align:center; }',
 				'.sm-wrap .obs-dns-head-right { text-align:right; }',
-				'.obs-dns-proxy-popover { position:fixed;z-index:10000;box-sizing:border-box;padding:10px;background:var(--obs-bg1);color:var(--obs-text);border:1px solid var(--obs-line2);border-radius:var(--obs-r);box-shadow:var(--obs-shadow-lg);font-family:var(--obs-sans);font-size:var(--obs-text-sm);max-height:min(440px,calc(100vh - 16px));overflow-y:auto; }',
+				'.obs-dns-proxy-popover { width:340px;position:fixed;z-index:10000;box-sizing:border-box;padding:10px;background:var(--obs-bg1);color:var(--obs-text);border:1px solid var(--obs-line2);border-radius:var(--obs-r);box-shadow:var(--obs-shadow-lg);font-family:var(--obs-sans);font-size:var(--obs-text-sm);max-height:min(440px,calc(100vh - 16px));overflow-y:auto; }',
 				'.obs-dns-proxy-popover * { box-sizing:border-box; }',
 				'.obs-dns-proxy-head { padding:2px 4px 9px;margin-bottom:6px;border-bottom:1px solid var(--obs-line); }',
 				'.obs-dns-proxy-title { font-weight:700;color:var(--obs-text); }',
@@ -129,72 +130,21 @@ return baseclass.extend({
 			return promise;
 		}
 
-		var dnsProxyPopover = null;
-		var dnsProxyPopoverAnchor = null;
-
-		function closeDnsProxyPopover(restoreFocus) {
-			if (!dnsProxyPopover) return;
-			var pop = dnsProxyPopover;
-			var anchor = dnsProxyPopoverAnchor;
-			document.removeEventListener('mousedown', pop._onOutside, true);
-			document.removeEventListener('keydown', pop._onKey, true);
-			document.removeEventListener('scroll', pop._onPosition, true);
-			window.removeEventListener('resize', pop._onPosition);
-			if (pop.parentNode) pop.parentNode.removeChild(pop);
-			if (anchor) {
-				anchor.setAttribute('aria-expanded', 'false');
-				if (restoreFocus && anchor.isConnected) anchor.focus({ preventScroll: true });
-			}
-			dnsProxyPopover = null;
-			dnsProxyPopoverAnchor = null;
-		}
-
-		function positionDnsProxyPopover() {
-			var pop = dnsProxyPopover;
-			var anchor = dnsProxyPopoverAnchor;
-			if (!pop || !anchor) return;
-			if (!anchor.isConnected) {
-				closeDnsProxyPopover(false);
-				return;
-			}
-			var vw = window.innerWidth || document.documentElement.clientWidth;
-			var vh = window.innerHeight || document.documentElement.clientHeight;
-			var width = Math.min(340, Math.max(0, vw - 16));
-			pop.style.width = width + 'px';
-			var rect = anchor.getBoundingClientRect();
-			var height = pop.offsetHeight;
-			var left = vw <= 640
-				? (vw - width) / 2
-				: Math.max(8, Math.min(rect.right - width, vw - width - 8));
-			var top = rect.bottom + 6;
-			if (vw <= 640) {
-				top = Math.max(8, (vh - height) / 2);
-			} else if (top + height > vh - 8) {
-				top = Math.max(8, rect.top - height - 6);
-			}
-			pop.style.left = Math.round(left) + 'px';
-			pop.style.top = Math.round(top) + 'px';
-		}
+		var dnsPicker = null;
 
 		function openDnsProxyPicker(domain, btn) {
-			if (dnsProxyPopover && dnsProxyPopoverAnchor === btn) {
-				closeDnsProxyPopover(true);
+			if (dnsPicker && dnsPicker.trigger === btn) {
+				dnsPicker.close();
 				return;
 			}
-			closeDnsProxyPopover(false);
 			var cleanDom = String(domain || '').trim().replace(/\.$/, '');
 			if (!cleanDom || !btn) return;
 
 			var pop = E('div', {
-				'class': 'xui-dropdown-portal obs-dns-proxy-popover',
+				'class': 'obs-dns-proxy-popover',
 				'role': 'dialog',
 				'aria-label': 'Выбор секции проксирования',
 				'tabindex': '-1'
-			});
-			var themeSource = document.querySelector('.sm-wrap') || document.documentElement;
-			['data-sm-theme', 'data-sm-mode', 'data-sm-density', 'data-sm-font', 'data-sm-font-size'].forEach(function(attr) {
-				var val = themeSource.getAttribute(attr) || document.documentElement.getAttribute(attr);
-				if (val) pop.setAttribute(attr, val);
 			});
 			var list = E('div', { 'class': 'obs-dns-proxy-list' });
 			pop.appendChild(E('div', { 'class': 'obs-dns-proxy-head' }, [
@@ -205,7 +155,7 @@ return baseclass.extend({
 			pop.appendChild(E('div', { 'class': 'obs-dns-proxy-foot' }, 'После добавления нажмите «Применить» во вкладке Proxy.'));
 
 			function chooseSection(sec) {
-				closeDnsProxyPopover(false);
+				picker.close();
 				runTrubaQuickAdd(cleanDom, 'proxy', sec);
 			}
 
@@ -233,7 +183,7 @@ return baseclass.extend({
 			}
 
 			function renderConfig(cfg) {
-				if (dnsProxyPopover !== pop) return;
+				if (dnsPicker !== picker) return;
 				var sections = (cfg && Array.isArray(cfg.sections) ? cfg.sections : []).filter(function(sec) {
 					return sec && typeof sec === 'object';
 				});
@@ -243,16 +193,18 @@ return baseclass.extend({
 				} else {
 					list.appendChild(makeChoice({ id: '', name: 'Основная секция', outbound_ref: 'proxy' }, true));
 				}
-				positionDnsProxyPopover();
+				picker.position();
+				picker.focus(list.querySelector('button'));
 			}
 
 			function loadSections(force) {
-				if (dnsProxyPopover !== pop) return;
+				if (dnsPicker !== picker) return;
 				list.innerHTML = '';
 				list.appendChild(E('div', { 'class': 'obs-dns-proxy-status' }, 'Загрузка секций…'));
-				positionDnsProxyPopover();
+				picker.position();
+				picker.focus(pop);
 				loadDnsTrubaConfig(force).then(renderConfig).catch(function(err) {
-					if (dnsProxyPopover !== pop) return;
+					if (dnsPicker !== picker) return;
 					list.innerHTML = '';
 					list.appendChild(E('div', { 'class': 'obs-dns-proxy-status err' }, 'Ошибка: ' + ((err && err.message) || 'конфигурация недоступна')));
 					list.appendChild(E('button', {
@@ -260,31 +212,17 @@ return baseclass.extend({
 						'class': 'obs-dns-proxy-choice',
 						'click': function() { loadSections(true); }
 					}, 'Повторить загрузку'));
-					positionDnsProxyPopover();
+					picker.position();
+					picker.focus(list.querySelector('button'));
 				});
 			}
 
-			dnsProxyPopover = pop;
-			dnsProxyPopoverAnchor = btn;
-			btn.setAttribute('aria-expanded', 'true');
-			pop._onOutside = function(ev) {
-				if (!pop.contains(ev.target) && ev.target !== btn && !btn.contains(ev.target))
-					closeDnsProxyPopover(false);
-			};
-			pop._onKey = function(ev) {
-				if (ev.key === 'Escape') {
-					ev.preventDefault();
-					closeDnsProxyPopover(true);
-				}
-			};
-			pop._onPosition = positionDnsProxyPopover;
-			document.addEventListener('mousedown', pop._onOutside, true);
-			document.addEventListener('keydown', pop._onKey, true);
-			document.addEventListener('scroll', pop._onPosition, true);
-			window.addEventListener('resize', pop._onPosition);
-			document.body.appendChild(pop);
+			var picker = ui_kit.bindPopover(btn, pop, {
+				right: true, arrows: true, transient: true,
+				onToggle: function(open) { dnsPicker = open ? picker : null; }
+			});
+			picker.open();
 			loadSections(false);
-			pop.focus({ preventScroll: true });
 		}
 
 		function runTrubaQuickAdd(domain, targetType, section) {
@@ -1327,6 +1265,7 @@ return baseclass.extend({
 		}
 
 		function populateDnsStream(streamEl, pager, animateNew) {
+			if (dnsPicker && streamEl.contains(dnsPicker.trigger)) return;
 			var snap = ctx.state.snapshot || {};
 			var allQueries = snap.dns_queries || [];
 			var dstats = snap.dns_stats || {};
@@ -1887,12 +1826,13 @@ return baseclass.extend({
 				? ('Точные мс из лога dnsmasq (' + (ds.dnsmasq_measured_count || ds.syslog_measured_count || 0) + ' отв.).')
 				: 'Стандартный syslog OpenWrt пишет время до секунд — ответы <1с не имеют мс (в ленте помечаются как --, ≥2с как ~Xs).';
 
-			var probeMs = ds.probe_dns_ms != null ? ds.probe_dns_ms : (ds.probe_rtt_ms != null ? ds.probe_rtt_ms : ds.upstream_rtt_ms);
-			var probeTarget = ds.probe_upstream || ds.probe_target || ds.probe_upstream_ip || 'не определён';
+			var probeStatus = utils.getDnsProbeState(ds);
+			var probeMs = probeStatus.rtt;
+			var probeTarget = probeStatus.target || 'не определён';
 			var isLocalProxy = !!(ds.probe_upstream_is_local_proxy || ds.upstream_is_local);
 			var probeValStr = (probeMs != null)
 				? (fmtDnsMs(probeMs) + ' ms' + (ds.probe_median_ms != null ? (' (мед. ' + fmtDnsMs(ds.probe_median_ms) + ' ms)') : ''))
-				: ((ds.probe_upstream || ds.probe_target) ? 'таймаут / ошибка nslookup' : 'нет цели для проверки');
+				: probeStatus.text;
 			var probeSubParts = ['До: ' + probeTarget];
 			if (ds.local_rtt_ms != null)
 				probeSubParts.push('Лок. dnsmasq (127.0.0.1): ' + fmtDnsMs(ds.local_rtt_ms) + ' ms');
@@ -1927,7 +1867,7 @@ return baseclass.extend({
 							E('strong', { 'style': 'font-size:var(--obs-text-sm);' }, '2. Проверочный DNS-запрос (nslookup)'),
 							E('span', { 'class': 'obs-pill ' + (probeMs != null ? 'ok' : 'warn') }, probeTarget)
 						]),
-						E('div', { 'class': 'obs-mono', 'style': 'font-size:var(--obs-text-sm);font-weight:700;margin-top:3px;color:' + (probeMs != null ? 'var(--obs-cyan)' : 'var(--obs-amber)') + ';' }, probeValStr),
+						E('div', { 'style': 'margin-top:3px;' }, ui_kit.makeStatus(probeStatus.tone, probeValStr)),
 						E('div', { 'style': 'font-size:var(--obs-text-xs);color:var(--obs-text3);margin-top:2px;' }, probeSubParts.join(' · '))
 					]),
 					E('div', { 'class': 'obs-kv', 'style': 'flex-direction:column;align-items:stretch;' }, [
@@ -2195,6 +2135,7 @@ return baseclass.extend({
 		}
 
 		function updateDnsInPlace() {
+			if (dnsPicker) return;
 			var snap = ctx.state.snapshot;
 			if (!snap) return;
 			var r = snap.router || {};

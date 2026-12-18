@@ -253,159 +253,6 @@ function buildFastPathCard(nftCheck) {
 	]);
 }
 
-function buildRouteTesterCard(ctx, h) {
-	var state = (ctx && ctx.state) || {};
-	if (!state._proxyDiagRoute || typeof state._proxyDiagRoute !== 'object') {
-		state._proxyDiagRoute = { target: '', source_ip: '', port: '443', network: 'tcp', loading: false, result: null, error: '' };
-	}
-	var rt = state._proxyDiagRoute;
-
-	var targetInp = E('input', {
-		'id': 'sm-proxy-diag-route-target',
-		'type': 'text',
-		'class': 'obs-inp obs-mono',
-		'style': 'flex:2 1 220px;min-width:160px;',
-		'placeholder': 'Домен или IP (например: youtube.com, ya.ru, 1.1.1.1)',
-		'value': rt.target || ''
-	});
-	var srcInp = E('input', {
-		'id': 'sm-proxy-diag-route-src',
-		'type': 'text',
-		'class': 'obs-inp obs-mono',
-		'style': 'flex:1 1 130px;min-width:110px;',
-		'placeholder': 'IP клиента (опц.)',
-		'value': rt.source_ip || ''
-	});
-	var portInp = E('input', {
-		'id': 'sm-proxy-diag-route-port',
-		'type': 'number',
-		'class': 'obs-inp obs-mono',
-		'style': 'width:82px;flex:0 0 auto;',
-		'min': '1',
-		'max': '65535',
-		'value': rt.port || '443'
-	});
-	var protoSel = E('select', {
-		'id': 'sm-proxy-diag-route-proto',
-		'class': 'obs-inp',
-		'style': 'width:86px;flex:0 0 auto;'
-	}, [
-		E('option', { 'value': 'tcp', 'selected': rt.network !== 'udp' ? 'selected' : null }, 'TCP'),
-		E('option', { 'value': 'udp', 'selected': rt.network === 'udp' ? 'selected' : null }, 'UDP')
-	]);
-
-	var resultHost = E('div', { 'style': 'margin-top:8px;' });
-
-	function renderResult() {
-		resultHost.innerHTML = '';
-		if (rt.loading) {
-			resultHost.appendChild(E('div', { 'class': 'xui-alert info' }, [
-				icons.svg('spinner', { size: 15, class: 'obs-inline-icon obs-icon-spin' }),
-				E('div', {}, 'Проверяю маршрут для ' + rt.target + '...')
-			]));
-			return;
-		}
-		if (rt.error) {
-			resultHost.appendChild(E('div', { 'class': 'xui-alert err' }, [
-				icons.svg('alert', { size: 15, class: 'obs-inline-icon' }),
-				E('div', {}, rt.error)
-			]));
-			return;
-		}
-		if (!rt.result) return;
-		var r = rt.result;
-		var act = String(r.action || 'direct');
-		var actTagCls = act === 'block' ? 'block' : (act === 'direct' ? 'direct' : 'net');
-		var actLabel = act === 'block' ? 'Блокировка (Reject)' : (act === 'direct' ? 'Напрямую (Direct)' : ('Прокси → ' + (r.outbound_name || r.outbound || 'proxy')));
-		resultHost.appendChild(E('div', { 'class': 'obs-diag-route-res' }, [
-			E('div', { 'style': 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' }, [
-				E('span', { 'class': 'obs-mono', 'style': 'font-weight:600;' }, (r.target || rt.target) + ':' + (r.port || 443) + '/' + String(r.network || 'tcp').toUpperCase()),
-				E('span', { 'class': 'xui-tag ' + actTagCls }, actLabel),
-				r.matched_by ? E('span', { 'class': 'xui-tag muted obs-mono' }, r.matched_by) : null
-			]),
-			E('div', { 'class': 'obs-set-desc', 'style': 'margin-top:4px;' },
-				'Сработало правило: ' + (r.rule_name || r.rule_id || '—') +
-				(r.evaluated_rules != null ? (' (проверено правил: ' + r.evaluated_rules + ')') : ''))
-		]));
-	}
-
-	function runCheck() {
-		var t = String(targetInp.value || '').trim();
-		rt.target = t;
-		rt.source_ip = String(srcInp.value || '').trim();
-		rt.port = String(portInp.value || '443').trim();
-		rt.network = protoSel.value === 'udp' ? 'udp' : 'tcp';
-		if (!t) {
-			rt.error = 'Введите домен или IP-адрес для проверки маршрута.';
-			rt.result = null;
-			renderResult();
-			return;
-		}
-		rt.loading = true;
-		rt.error = '';
-		runBtn.disabled = true;
-		renderResult();
-		truba_api.testRoute({
-			target: rt.target,
-			port: Number(rt.port) || 443,
-			network: rt.network,
-			source_ip: rt.source_ip
-		}).then(function(res) {
-			rt.loading = false;
-			runBtn.disabled = false;
-			if (!res || res.ok === false) {
-				rt.result = null;
-				rt.error = (res && (res.detail || res.error || res.message)) || 'Ошибка проверки маршрута';
-			} else {
-				rt.result = res;
-				rt.error = '';
-			}
-			if (resultHost.isConnected) renderResult();
-			else if (h && typeof h.renderSubTabPanel === 'function') h.renderSubTabPanel();
-		}).catch(function(err) {
-			rt.loading = false;
-			runBtn.disabled = false;
-			rt.result = null;
-			rt.error = 'Ошибка RPC testRoute: ' + ((err && err.message) || err || '');
-			if (resultHost.isConnected) renderResult();
-			else if (h && typeof h.renderSubTabPanel === 'function') h.renderSubTabPanel();
-		});
-	}
-
-	var runBtn = E('button', {
-		'type': 'button',
-		'class': 'xui-btn primary',
-		'disabled': rt.loading ? 'disabled' : null,
-		'click': runCheck
-	}, [icons.svg('search', { size: 14, class: 'obs-inline-icon' }), 'Проверить маршрут']);
-
-	targetInp.addEventListener('input', function() { rt.target = targetInp.value; });
-	srcInp.addEventListener('input', function() { rt.source_ip = srcInp.value; });
-	portInp.addEventListener('input', function() { rt.port = portInp.value; });
-	protoSel.addEventListener('change', function() { rt.network = protoSel.value; });
-	targetInp.addEventListener('keydown', function(ev) {
-		if (ev.key === 'Enter') { ev.preventDefault(); runCheck(); }
-	});
-
-	renderResult();
-
-	return E('section', { 'class': 'xui-card' }, [
-		E('div', { 'class': 'xui-card-head' }, [
-			E('div', { 'style': 'display:flex;align-items:center;gap:8px;' }, [
-				icons.svg('radar', { size: 15, class: 'obs-inline-icon' }),
-				E('span', {}, 'Симулятор маршрута домена / IP')
-			]),
-			E('span', { 'class': 'obs-set-desc' }, 'Проверка правил секций, исключений и политик клиентов')
-		]),
-		E('div', { 'class': 'xui-card-body' }, [
-			E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;' }, [
-				targetInp, srcInp, portInp, protoSel, runBtn
-			]),
-			resultHost
-		])
-	]);
-}
-
 function buildProxyDiagnosticsPanel(ctx, h) {
 	var state = (ctx && ctx.state) || {};
 	var diag = state.trubaDiagData || null;
@@ -626,7 +473,6 @@ function buildProxyDiagnosticsPanel(ctx, h) {
 				}, [icons.svg('play', { size: 14, class: 'obs-inline-icon' }), 'Запустить диагностику']) : null
 			])
 		]));
-		sections.push(buildRouteTesterCard(ctx, h));
 		return E('div', { 'id': 'sm-proxy-diag-panel', 'class': 'xui-wrap' }, utils.notNull(sections));
 	}
 
@@ -845,9 +691,6 @@ function buildProxyDiagnosticsPanel(ctx, h) {
 			]);
 		})));
 	}
-
-	// 5. Inline Route Tester
-	sections.push(buildRouteTesterCard(ctx, h));
 
 	// 6. Technical Inspection Dumps (collapsible, Podkop check_nft / check_dns style)
 	var raw = diag.raw_dump || {};

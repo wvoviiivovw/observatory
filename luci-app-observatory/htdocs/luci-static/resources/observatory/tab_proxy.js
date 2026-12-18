@@ -4,6 +4,7 @@
 'require observatory.api as api';
 'require observatory.utils as utils';
 'require observatory.icons as icons';
+'require observatory.ui_kit as ui_kit';
 'require observatory.proxy_panels as proxy_panels';
 'require observatory.truba_api as truba_api';
 'require observatory.proxy_sections_ui as proxy_sections_ui';
@@ -17,25 +18,24 @@ return baseclass.extend({
 	create: function(ctx) {
 		var _panelLogsTimer = null;
 		var _trubaProbeRetryTimer = null;
-		var _maintMenuOpen = false;
-		var _maintMenuCleanup = null;
+		var _maintMenuHandle = null;
 		var _localSelectInteractEl = null;
 		var _localSelectInteractAtMs = 0;
 
-		var BUSY_BTN_BG = 'color-mix(in srgb, var(--obs-amber, #f59e0b) 28%, var(--obs-bg2))';
+		var BUSY_BTN_BG = 'color-mix(in oklab, var(--obs-amber, #f59e0b) 28%, var(--obs-bg2))';
 		var BUSY_BTN_COLOR = 'var(--obs-amber, #f59e0b)';
 		var BUSY_BTN_STYLE = 'background:' + BUSY_BTN_BG + ';border-color:' + BUSY_BTN_COLOR + ';color:' + BUSY_BTN_COLOR + ';';
 
 		function isInteractiveFormSubTab(subTabId) {
 			var st = normalizeProxySubTab(subTabId);
-			return st === 'settings' || st === 'dns' || st === 'clients' || st === 'diagnostics';
+			return st === 'settings' || st === 'dns' || st === 'diagnostics';
 		}
 
 		function hasOpenModal() {
 			if (ctx && typeof ctx.hasOpenModal === 'function' && ctx.hasOpenModal())
 				return true;
 			if (typeof document === 'undefined' || !document.querySelector) return false;
-			var m = document.querySelector('.xui-modal-backdrop, .obs-fw-modal');
+			var m = document.querySelector('dialog.obs-dialog[open]');
 			return !!(m && m.isConnected && !m.hidden);
 		}
 
@@ -80,7 +80,7 @@ return baseclass.extend({
 			opts = opts || {};
 			var subHost = getSubPanelHost(opts.scopeNode);
 			if (!subHost) return false;
-			if (isFormControlFocused(subHost) || hasOpenModal()) {
+			if (isFormControlFocused(subHost) || hasOpenModal() || ui_kit.hasOpenPopover(subHost)) {
 				ctx.state._proxySubpanelRenderDeferred = true;
 				return false;
 			}
@@ -111,11 +111,10 @@ return baseclass.extend({
 		}
 
 		function cleanupMaintMenu() {
-			_maintMenuOpen = false;
-			if (typeof _maintMenuCleanup === 'function') {
-				try { _maintMenuCleanup(); } catch (_) {}
-				_maintMenuCleanup = null;
+			if (_maintMenuHandle && typeof _maintMenuHandle.close === 'function') {
+				try { _maintMenuHandle.close(); } catch (_) {}
 			}
+			_maintMenuHandle = null;
 		}
 
 		function stopPanelLogsTimer() {
@@ -129,12 +128,12 @@ return baseclass.extend({
 			var id = String(subTabId || 'overview');
 			if (id === 'nodes') return 'outbounds';
 			if (id === 'sections' || id === 'geo' || id === 'rules') return 'routing';
-			if (id === 'devices') return 'clients';
+			if (id === 'devices' || id === 'clients') return 'overview';
 			if (id === 'schedule') return 'schedules';
 			if (id === 'diag' || id === 'diagnostic') return 'diagnostics';
 			if (id === 'logs') return 'logs';
 			if (id === 'core' || id === 'providers') return 'settings';
-			return (id === 'overview' || id === 'outbounds' || id === 'routing' || id === 'clients' || id === 'schedules' || id === 'dns' || id === 'diagnostics' || id === 'logs' || id === 'settings') ? id : 'overview';
+			return (id === 'overview' || id === 'outbounds' || id === 'routing' || id === 'schedules' || id === 'dns' || id === 'diagnostics' || id === 'logs' || id === 'settings') ? id : 'overview';
 		}
 
 		function getProxySubTab() {
@@ -695,20 +694,45 @@ return baseclass.extend({
 
 		function getSubTabDefs() {
 			return [
-				{ id: 'overview', label: 'Дашборд' },
-				{ id: 'outbounds', label: 'Outbounds' },
-				{ id: 'routing', label: 'Маршрутизация' },
-				{ id: 'clients', label: 'Клиенты' },
+				{ id: 'overview', label: 'Состояние' },
+				{ id: 'outbounds', label: 'Узлы и подписки' },
+				{ id: 'routing', label: 'Маршруты' },
 				{ id: 'schedules', label: 'Расписания' },
-				{ id: 'dns', label: 'DNS' },
+				{ id: 'dns', label: 'Proxy DNS' },
 				{ id: 'diagnostics', label: 'Диагностика' },
-				{ id: 'logs', label: 'Логи' },
-				{ id: 'settings', label: 'Настройки' }
+				{ id: 'logs', label: 'Журнал' },
+				{ id: 'settings', label: 'Параметры ядра' }
 			];
 		}
 
 		function getSubTabsSig() {
-			return 'proxy-9-tabs';
+			return 'proxy-8-tabs-v2';
+		}
+
+		function syncLogsSubTabErrorBadge(scopeNode) {
+			var rootNode = (scopeNode && scopeNode.querySelector) ? scopeNode : ctx.contentEl;
+			var proxyRoot = (rootNode && rootNode.id === 'sm-proxy-root') ? rootNode : (rootNode ? rootNode.querySelector('#sm-proxy-root') : null);
+			if (!proxyRoot) return;
+			var logsBtn = proxyRoot.querySelector('#sm-proxy-subtab-logs');
+			if (!logsBtn) return;
+			var lastErr = ctx.state.trubaLastActionError;
+			var hasErr = !!(lastErr && lastErr.message);
+			var existing = logsBtn.querySelector('[data-proxy-logs-err-badge="1"]');
+			if (hasErr) {
+				var errTxt = (lastErr.prefix ? (lastErr.prefix + ': ') : '') + lastErr.message;
+				if (!existing) {
+					logsBtn.appendChild(E('span', {
+						'data-proxy-logs-err-badge': '1',
+						'class': 'xui-tag block',
+						'style': 'padding:0 5px;min-height:16px;font-size:10px;line-height:16px;',
+						'aria-label': 'Есть ошибка последней операции'
+					}, 'ERR'));
+				}
+				logsBtn.setAttribute('title', 'Журнал — ошибка: ' + errTxt);
+			} else {
+				if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+				logsBtn.removeAttribute('title');
+			}
 		}
 
 		function rebuildSubTabsBar(scopeNode, force) {
@@ -718,8 +742,10 @@ return baseclass.extend({
 			var barHost = proxyRoot.querySelector('#sm-proxy-subtabs');
 			if (!barHost) return;
 			var sig = getSubTabsSig();
-			if (!force && barHost.getAttribute('data-subtabs-sig') === sig && barHost.childNodes.length > 0)
+			if (!force && barHost.getAttribute('data-subtabs-sig') === sig && barHost.childNodes.length > 0) {
+				syncLogsSubTabErrorBadge(proxyRoot);
 				return;
+			}
 			barHost.setAttribute('data-subtabs-sig', sig);
 			barHost.innerHTML = '';
 			var defs = getSubTabDefs();
@@ -764,6 +790,8 @@ return baseclass.extend({
 					}
 				}, st.label));
 			});
+			syncLogsSubTabErrorBadge(proxyRoot);
+			ui_kit.attachScrollFadeFallback(barHost);
 		}
 
 		function probeTrubaAvailable(force) {
@@ -814,6 +842,8 @@ return baseclass.extend({
 				if (res && res.ok === true) {
 					ctx.state.trubaAvailable = true;
 					ctx.state.trubaStatus = res;
+					var ruRule = ctx.contentEl.querySelector('.obs-ru-direct');
+					if (ruRule && ruRule.syncStatus) ruRule.syncStatus(res);
 				}
 				if (ctx.state.activeTab === 'proxy') {
 					rebuildSubTabsBar(ctx.contentEl, false);
@@ -1105,6 +1135,7 @@ return baseclass.extend({
 					ts: '',
 					level: infLvl,
 					op: 'log',
+					stage: '',
 					message: txt,
 					detail: ''
 				};
@@ -1121,6 +1152,7 @@ return baseclass.extend({
 				rawTs: String(ts || ''),
 				level: level,
 				op: op,
+				stage: String(item.stage || '').trim(),
 				message: message,
 				detail: String(detail || '').trim()
 			};
@@ -1161,6 +1193,17 @@ return baseclass.extend({
 			}
 		}
 
+		function getPanelLogCategory(entry) {
+			var op = String((entry && entry.op) || '').toLowerCase();
+			if (op === 'update-subs') return 'subs';
+			if (op === 'install-engine' || op === 'check-engine-updates') return 'engine';
+			if (op === 'update-geo' || op === 'update-rulesets' || op === 'update-all') return 'geo';
+			if (op === 'config') return 'config';
+			if (op === 'dns' || op === 'test-dns') return 'dns';
+			if (op === 'apply' || op === 'restart' || op === 'stop' || op === 'restore' || op === 'apply-net' || op === 'stop-net' || op === 'compile' || op === 'sync-fw4') return 'apply';
+			return '';
+		}
+
 		function getFilteredPanelLogsState() {
 			var state = ctx.state;
 			var data = state.trubaPanelLogsData || {};
@@ -1170,18 +1213,21 @@ return baseclass.extend({
 						: (Array.isArray(data.items) ? data.items : [])));
 			var entries = rawLogs.map(normalizePanelLogEntry);
 			var lvlFilter = String(state.trubaPanelLogsLevel || 'all').toLowerCase();
+			var catFilter = String(state.trubaPanelLogsCat || 'all').toLowerCase();
 			var q = String(state.trubaPanelLogsSearch || '').trim().toLowerCase();
 			var viewMode = state.trubaPanelLogsView || 'both';
 
 			var filteredEntries = entries.filter(function(e) {
 				if (lvlFilter !== 'all' && e.level.toLowerCase() !== lvlFilter) return false;
+				if (catFilter !== 'all' && getPanelLogCategory(e) !== catFilter) return false;
 				if (!q) return true;
-				return [e.ts, e.level, e.op, e.message, e.detail].join(' ').toLowerCase().indexOf(q) >= 0;
+				return [e.ts, e.level, e.op, e.stage, e.message, e.detail].join(' ').toLowerCase().indexOf(q) >= 0;
 			});
 
 			return {
 				entries: entries,
 				lvlFilter: lvlFilter,
+				catFilter: catFilter,
 				q: q,
 				viewMode: viewMode,
 				filteredEntries: filteredEntries
@@ -1223,7 +1269,9 @@ return baseclass.extend({
 					: (entry.level === 'WARN' ? 'warn'
 						: (entry.level === 'ERR' ? 'block' : 'net'));
 				var hasDetail = !!entry.detail;
-				var isOpen = !!state.trubaPanelLogsExpanded[entry.key];
+				var hasStage = !!(entry.stage && entry.stage !== entry.op);
+				var opLabel = hasStage ? (entry.op + ' · ' + entry.stage) : entry.op;
+				var isOpen = (entry.level === 'ERR') ? (state.trubaPanelLogsExpanded[entry.key] !== false) : !!state.trubaPanelLogsExpanded[entry.key];
 				var detailPre = hasDetail ? E('pre', {
 					'class': 'obs-mono obs-px-code-block',
 					'hidden': isOpen ? null : 'hidden',
@@ -1241,6 +1289,18 @@ return baseclass.extend({
 						toggleBtn.textContent = next ? 'Скрыть детали ▴' : 'Детали ▾';
 					}
 				}, isOpen ? 'Скрыть детали ▴' : 'Детали ▾') : null;
+				var copyEntryBtn = hasDetail ? E('button', {
+					'type': 'button',
+					'class': 'xui-btn sm ghost',
+					'title': 'Скопировать запись',
+					'aria-label': 'Скопировать запись журнала',
+					'click': function() {
+						var head = '[' + (entry.ts || '—') + '] [' + entry.level + '] '
+							+ '[' + (entry.op || 'panel') + (hasStage ? ('/' + entry.stage) : '') + '] '
+							+ (entry.message || '');
+						copyLogsToClipboard(head + (entry.detail ? ('\n' + entry.detail) : ''), 'Запись журнала');
+					}
+				}, [icons.svg('copy', { size: 12, class: 'obs-inline-icon' })]) : null;
 
 				return E('div', {
 					'style': 'padding:8px 10px;border-bottom:1px solid var(--obs-line);display:flex;flex-direction:column;gap:4px;'
@@ -1248,9 +1308,10 @@ return baseclass.extend({
 					E('div', { 'style': 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' }, utils.notNull([
 						E('span', { 'class': 'obs-mono sm-text-muted', 'title': entry.rawTs || '', 'style': 'font-size:var(--xui-text-xs);min-width:64px;' }, entry.ts || '—'),
 						E('span', { 'class': 'xui-tag ' + lvlCls }, entry.level),
-						E('span', { 'class': 'xui-tag addr obs-mono' }, entry.op),
+						E('span', { 'class': 'xui-tag addr obs-mono' }, opLabel),
 						E('span', { 'style': 'flex:1 1 240px;min-width:0;word-break:break-word;font-size:var(--xui-text-sm);color:var(--obs-text);' }, entry.message || '—'),
-						toggleBtn
+						toggleBtn,
+						copyEntryBtn
 					])),
 					detailPre
 				]));
@@ -1318,6 +1379,7 @@ return baseclass.extend({
 
 			if (state.trubaPanelLogsAuto === undefined) state.trubaPanelLogsAuto = true;
 			if (!state.trubaPanelLogsLevel) state.trubaPanelLogsLevel = 'all';
+			if (!state.trubaPanelLogsCat) state.trubaPanelLogsCat = 'all';
 			if (!state.trubaPanelLogsView) state.trubaPanelLogsView = 'both';
 			if (!state.trubaPanelLogsExpanded) state.trubaPanelLogsExpanded = {};
 
@@ -1372,6 +1434,35 @@ return baseclass.extend({
 						updatePanelLogsInPlace();
 					}
 				}, lv.label);
+			})));
+
+			var catChips = E('div', {
+				'class': 'obs-px-filter-chips',
+				'style': viewMode === 'engine' ? 'display:none;' : null
+			}, [E('span', { 'class': 'obs-label' }, 'Категория:')].concat([
+				{ id: 'all', label: 'Все' },
+				{ id: 'subs', label: 'Подписки' },
+				{ id: 'apply', label: 'Применение' },
+				{ id: 'engine', label: 'Движок' },
+				{ id: 'geo', label: 'Geo / Списки' },
+				{ id: 'config', label: 'Конфиг' },
+				{ id: 'dns', label: 'DNS' }
+			].map(function(cat) {
+				var act = (st.catFilter || 'all') === cat.id;
+				return E('button', {
+					'type': 'button',
+					'class': 'xui-chip',
+					'aria-pressed': act ? 'true' : 'false',
+					'click': function(ev) {
+						state.trubaPanelLogsCat = cat.id;
+						var curBtn = ev && ev.currentTarget;
+						var btns = catChips.querySelectorAll('button');
+						for (var i = 0; i < btns.length; i++) {
+							btns[i].setAttribute('aria-pressed', btns[i] === curBtn ? 'true' : 'false');
+						}
+						updatePanelLogsInPlace();
+					}
+				}, cat.label);
 			})));
 
 			var searchIn = E('input', {
@@ -1563,7 +1654,7 @@ return baseclass.extend({
 			var panelNodes = [];
 			panelNodes.push(E('div', { 'class': 'xui-card', 'style': 'padding:12px;' }, [
 				E('div', { 'class': 'xui-toolbar', 'style': 'margin-bottom:8px;' }, [
-					E('div', { 'class': 'xui-toolbar-left' }, [viewSeg, lvlChips]),
+					E('div', { 'class': 'xui-toolbar-left' }, [viewSeg, lvlChips, catChips]),
 					E('div', { 'class': 'xui-toolbar-right' }, [searchIn, autoBtn, refreshBtn, copyBtn, clearBtn])
 				])
 			]));
@@ -1583,11 +1674,11 @@ return baseclass.extend({
 				panelNodes.push(E('section', { 'class': 'xui-card' }, [
 					E('div', { 'class': 'xui-card-head' }, [
 						E('div', { 'class': 'xui-toolbar-left' }, [
-							E('span', {}, 'Логи панели (truba-proxy)'),
+							ui_kit.makeHeading(3, 'Логи панели (truba-proxy)'),
 							E('span', { 'id': 'sm-panel-logs-count', 'class': 'xui-tag count' }, st.filteredEntries.length + ' / ' + st.entries.length)
 						]),
 						E('div', { 'class': 'xui-toolbar-right' }, [
-							E('span', { 'class': 'xui-tag muted' }, 'compile · validate · apply · net · dns · rollback')
+							E('span', { 'class': 'xui-tag muted' }, 'подписки · конфиг · движок · apply · net · dns')
 						])
 					]),
 					E('div', { 'id': 'sm-panel-logs-body', 'class': 'xui-card-body' }, [buildPanelLogsListNode(st)])
@@ -1611,7 +1702,7 @@ return baseclass.extend({
 			var proxyRoot = (rootNode && rootNode.id === 'sm-proxy-root') ? rootNode : (rootNode ? rootNode.querySelector('#sm-proxy-root') : null);
 			if (!proxyRoot) return;
 			var subHost = proxyRoot.querySelector('#sm-proxy-subpanel-wrap');
-			if (!subHost) return;
+			if (!subHost || ui_kit.hasOpenPopover(subHost)) return;
 
 			var activeEl = (typeof document !== 'undefined') ? document.activeElement : null;
 			var activeInPanel = !!(activeEl && subHost.contains(activeEl));
@@ -1624,24 +1715,22 @@ return baseclass.extend({
 
 			var subTab = getProxySubTab();
 			subHost.innerHTML = '';
-			if ((subTab === 'outbounds' || subTab === 'routing' || subTab === 'clients' || subTab === 'schedules' || subTab === 'dns' || subTab === 'diagnostics' || subTab === 'logs') && !ctx.state.trubaAvailable) {
+			if ((subTab === 'outbounds' || subTab === 'routing' || subTab === 'schedules' || subTab === 'dns' || subTab === 'diagnostics' || subTab === 'logs') && !ctx.state.trubaAvailable) {
 				subHost.appendChild(E('div', { 'class': 'xui-wrap' }, [
 					E('div', { 'class': 'xui-alert info' }, [
 						icons.svg('alert', { class: 'obs-inline-icon' }),
-						E('div', {}, 'Пакет оркестратора truba-proxy не обнаружен на роутере. Установите truba-proxy для управления Outbounds, маршрутизацией, клиентами, расписаниями, DNS, диагностикой и логами.')
+						E('div', {}, 'Пакет оркестратора truba-proxy не обнаружен на роутере. Установите truba-proxy для управления Outbounds, маршрутизацией, расписаниями, DNS, диагностикой и логами.')
 					]),
 					E('div', {}, E('button', {
 						'type': 'button',
 						'class': 'xui-btn primary',
 						'click': function() { switchProxySubTab('settings'); }
-					}, 'Открыть Настройки'))
+					}, 'Открыть Параметры ядра'))
 				]));
 			} else if (subTab === 'outbounds') {
 				subHost.appendChild(proxy_nodes_ui.buildProxyNodesPanel(ctx, panelHelpers));
 			} else if (subTab === 'routing') {
 				subHost.appendChild(proxy_sections_ui.buildProxySectionsPanel(ctx, panelHelpers));
-			} else if (subTab === 'clients') {
-				subHost.appendChild(proxy_settings_ui.buildProxyDevicesPanel(ctx, panelHelpers));
 			} else if (subTab === 'schedules') {
 				subHost.appendChild(proxy_panels.buildProxySchedulesPanel(ctx, panelHelpers));
 			} else if (subTab === 'dns') {
@@ -1704,6 +1793,16 @@ return baseclass.extend({
 			ctx.state.proxySubTab = normalizeProxySubTab(subTabId);
 			var rootNode = proxyRoot || (ctx.contentEl ? ctx.contentEl.querySelector('#sm-proxy-root') : null);
 			syncSubTabsVisibility(rootNode, ctx.state.proxyData);
+			var activeSubBtn = rootNode ? rootNode.querySelector('#sm-proxy-subtab-' + ctx.state.proxySubTab) : null;
+			if (activeSubBtn && typeof activeSubBtn.scrollIntoView === 'function') {
+				try {
+					activeSubBtn.scrollIntoView({ block: 'nearest', inline: 'nearest', container: 'nearest' });
+				} catch (_) {
+					try {
+						activeSubBtn.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+					} catch (__) {}
+				}
+			}
 			ensurePanelLogsTimer();
 			if (ctx.state.proxySubTab === 'overview') {
 				if (ctx.state.proxyData) updateProxyInPlace(rootNode || ctx.contentEl, ctx.state.proxyData);
@@ -2261,6 +2360,7 @@ return baseclass.extend({
 			}
 
 			function draw() {
+				var focused = host.contains(document.activeElement);
 				host.innerHTML = '';
 				var pc = ctx.state.pendingConfirms || {};
 				var entry = pc[key];
@@ -2293,7 +2393,6 @@ return baseclass.extend({
 					if (entry) clearKey();
 					host.appendChild(E('button', {
 						'type': 'button',
-						'role': 'menuitem',
 						'class': 'xui-dropdown-item' + (opts.danger ? ' danger' : ''),
 						'title': opts.title || '',
 						'click': function(ev) {
@@ -2312,6 +2411,7 @@ return baseclass.extend({
 						opts.label
 					])));
 				}
+				if (focused) (host.querySelector('.ghost') || host.querySelector('button')).focus();
 			}
 
 			draw();
@@ -2325,9 +2425,12 @@ return baseclass.extend({
 			var tCfgG = (ctx.state.trubaConfig && ctx.state.trubaConfig.global) || {};
 
 			var isRunning = !!(tStat.running || (cs.reachable && cs.auth_ok !== false));
-			var stBadge = isRunning
-				? E('span', { 'class': 'xui-tag direct' }, '● Работает')
-				: E('span', { 'class': 'xui-tag muted' }, '○ Остановлен');
+			var stBadge;
+			if (isRunning) stBadge = ui_kit.makeStatus('ok', 'Работает');
+			else if (tStat.running === false) stBadge = ui_kit.makeStatus('dim', 'Остановлен');
+			else if (cs.reachable && cs.auth_ok === false) stBadge = ui_kit.makeStatus('warn', 'Ошибка авторизации API');
+			else if (cs.reachable === false && (cs.detected || cs.api_url)) stBadge = ui_kit.makeStatus('warn', 'API не отвечает');
+			else stBadge = ui_kit.makeStatus('dim', 'Нет данных о запуске');
 
 			var curMode = String(cs.mode || '').toLowerCase();
 			var apiReady = !!(cs.reachable && cs.auth_ok !== false);
@@ -2373,21 +2476,21 @@ return baseclass.extend({
 
 			var trubaModePill = null;
 			var trubaApplyTopBtn = null;
-			var trubaStopTopBtn = null;
+			var stopAction = null;
 			if (ctx.state.trubaAvailable) {
 				var iModeTxt = String(tStat.intercept_mode || (tStat.low_ram_effective ? 'tproxy' : (tCfgG.intercept_mode || 'tproxy'))).toUpperCase();
 				var effScope = String(tStat.effective_scope || '');
 				var rawScope = String(tStat.intercept_scope || tCfgG.intercept_scope || 'selective');
 				var scopeLbl = (effScope === 'all' || effScope === 'all_fallback' || (!effScope && rawScope === 'all'))
 					? 'Full'
-					: 'Fast Path';
+					: (effScope === 'selective_realip_ru_bypass' ? 'Fast Path · GeoIP RU' : 'Fast Path');
 				var modePillCls = (effScope === 'all_fallback') ? 'warn' : (tStat.low_ram_effective ? 'warn' : 'net');
 				var openDiagOnClick = (effScope === 'all_fallback' || effScope === 'selective_realip_ru_bypass' || tStat.config_applied_match === false);
 				var modePillTargetTab = openDiagOnClick ? 'diagnostics' : 'settings';
 				var effReason = String(tStat.effective_scope_reason || '').trim();
 				var modePillTitle = 'Режим перехвата трафика (' + iModeTxt + ' · ' + scopeLbl + (effScope ? (', ' + effScope) : '') + ')' +
 					(effReason ? (': ' + effReason) : '') +
-					(openDiagOnClick ? ' — нажмите для диагностики' : ' — нажмите для перехода в Настройки');
+					(openDiagOnClick ? ' — нажмите для диагностики' : ' — нажмите для перехода в Параметры ядра');
 				trubaModePill = E('span', {
 					'role': 'button',
 					'tabindex': '0',
@@ -2404,12 +2507,12 @@ return baseclass.extend({
 				}, iModeTxt + ' · ' + scopeLbl + (tStat.low_ram_effective ? ' · Low-RAM' : ''));
 
 				var applyIsBusy = !!(ctx.state.trubaApplying || (ctx.state.trubaActionBusy && (ctx.state.trubaActionOp === 'apply' || ctx.state.trubaActionOp === 'restart')));
-				var stopIsBusy = !!(ctx.state.trubaStopping || (ctx.state.trubaActionBusy && (ctx.state.trubaActionOp === 'stop' || ctx.state.trubaActionOp === 'stop-proxy')));
+				var needsApply = tStat.config_applied_match === false;
 
 				trubaApplyTopBtn = E('button', {
 					'type': 'button',
 					'id': 'sm-proxy-apply-top-btn',
-					'class': 'xui-btn primary' + (applyIsBusy ? ' is-busy' : ''),
+					'class': 'xui-btn' + (needsApply ? ' primary' : '') + (applyIsBusy ? ' is-busy' : ''),
 					'disabled': (ctx.state.trubaActionBusy || ctx.state.trubaApplying || ctx.state.trubaStopping) ? 'disabled' : null,
 					'aria-busy': applyIsBusy ? 'true' : null,
 					'style': applyIsBusy ? BUSY_BTN_STYLE : null,
@@ -2424,17 +2527,15 @@ return baseclass.extend({
 							errorPrefix: 'Ошибка применения конфигурации'
 						});
 					}
-				}, [icons.svg('play', { class: 'obs-inline-icon' }), 'Применить']);
+				}, [icons.svg('play', { class: 'obs-inline-icon' }), needsApply ? 'Применить изменения' : 'Применить']);
 
-				trubaStopTopBtn = E('button', {
-					'type': 'button',
-					'id': 'sm-proxy-stop-top-btn',
-					'class': 'xui-btn danger' + (stopIsBusy ? ' is-busy' : ''),
-					'disabled': (ctx.state.trubaActionBusy || ctx.state.trubaStopping || ctx.state.trubaApplying || !tStat.running) ? 'disabled' : null,
-					'aria-busy': stopIsBusy ? 'true' : null,
-					'style': stopIsBusy ? BUSY_BTN_STYLE : null,
-					'title': 'Остановить прокси-ядро и вернуть прямой интернет (настройки сохраняются)',
-					'click': function() {
+				stopAction = {
+					label: 'Остановить',
+					icon: 'pause',
+					danger: true,
+					disabled: ctx.state.trubaActionBusy || ctx.state.trubaStopping || ctx.state.trubaApplying || !tStat.running,
+					title: 'Остановить прокси-ядро и вернуть прямой интернет (настройки сохраняются)',
+					onClick: function() {
 						runProxyAction('stop-proxy', {
 							initialMessage: 'Остановка прокси...',
 							fallbackFn: function() {
@@ -2447,267 +2548,148 @@ return baseclass.extend({
 							errorPrefix: 'Ошибка остановки прокси'
 						});
 					}
-				}, [icons.svg('pause', { class: 'obs-inline-icon' }), 'Остановить']);
+				};
 			}
 
-			// Maintenance dropdown menu (fixed-position portal on document.body so it never collides with subtabs)
-			var menuWrap = E('div', { 'class': 'xui-dropdown' });
+			// Maintenance popover menu via ui_kit.buildPopoverMenu
 			var menuTrigger = E('button', {
 				'id': 'sm-proxy-maint-trigger',
 				'type': 'button',
-				'class': 'xui-btn ghost',
-				'aria-haspopup': 'menu',
-				'aria-expanded': 'false',
+				'class': 'xui-icon-btn',
+				'aria-label': 'Обслуживание Proxy',
 				'title': 'Обслуживание и дополнительные действия Proxy'
-			}, [
-				icons.svg('moreHorizontal', { class: 'obs-inline-icon' }),
-				'Обслуживание',
-				icons.svg('chevronDown', { class: 'obs-inline-icon' })
-			]);
-			var menuPop = E('div', {
-				'id': 'sm-proxy-maint-menu',
-				'class': 'xui-dropdown-portal',
-				'role': 'menu',
-				'hidden': 'hidden'
-			});
+			}, icons.svg('moreHorizontal', { size: 18, class: 'obs-inline-icon' }));
 
-			function applyThemeToPortal(el) {
-				if (!el || typeof document === 'undefined') return;
-				var src = document.querySelector('.sm-wrap') || document.documentElement;
-				var rootEl = document.documentElement;
-				if (!src || typeof src.getAttribute !== 'function') return;
-				['data-sm-theme', 'data-sm-mode', 'data-sm-density', 'data-sm-font', 'data-sm-font-size'].forEach(function(attr) {
-					var val = src.getAttribute(attr) || (rootEl && rootEl.getAttribute(attr));
-					if (val) el.setAttribute(attr, val);
+			var menuItems = [];
+			var zUrl = utils.resolveZashboardUrl(cs);
+			if (zUrl) {
+				menuItems.push({
+					label: 'Открыть Zashboard (/ui/)',
+					icon: 'externalLink',
+					title: 'Открыть веб-интерфейс Zashboard (' + zUrl + ')',
+					onClick: function() {
+						window.open(zUrl, '_blank', 'noopener,noreferrer');
+					}
 				});
 			}
 
-			function positionPortal(el, triggerEl) {
-				if (!el || !triggerEl || typeof window === 'undefined') return;
-				var rect = triggerEl.getBoundingClientRect();
-				var vw = window.innerWidth || document.documentElement.clientWidth || 1024;
-				var vh = window.innerHeight || document.documentElement.clientHeight || 768;
-				var pad = 8;
-				var gap = 4;
-				el.style.visibility = 'hidden';
-				el.style.top = '0px';
-				el.style.left = '0px';
-				el.hidden = false;
-				var mRect = el.getBoundingClientRect();
-				var mw = mRect.width || 240;
-				var mh = mRect.height || 200;
-				var left = Math.max(pad, Math.min(rect.right - mw, vw - mw - pad));
-				var spaceBelow = vh - rect.bottom - gap - pad;
-				var spaceAbove = rect.top - gap - pad;
-				var top;
-				if (spaceBelow >= mh || spaceBelow >= spaceAbove) {
-					top = rect.bottom + gap;
-					if (top + mh > vh - pad) top = Math.max(pad, vh - mh - pad);
-				} else {
-					top = rect.top - mh - gap;
-					if (top < pad) top = pad;
-				}
-				el.style.left = Math.round(left) + 'px';
-				el.style.top = Math.round(top) + 'px';
-				el.style.visibility = '';
-			}
-
-			function closeMenu(returnFocus) {
-				menuPop.hidden = true;
-				if (menuPop.parentNode) menuPop.parentNode.removeChild(menuPop);
-				menuTrigger.setAttribute('aria-expanded', 'false');
-				cleanupMaintMenu();
-				if (typeof window !== 'undefined' && window._xuiActiveDropdownClose === closeMenu)
-					window._xuiActiveDropdownClose = null;
-				if (returnFocus && menuTrigger.isConnected && typeof menuTrigger.focus === 'function')
-					menuTrigger.focus({ preventScroll: true });
-			}
-
-			function openMenu() {
-				if (typeof window !== 'undefined' && typeof window._xuiActiveDropdownClose === 'function' && window._xuiActiveDropdownClose !== closeMenu) {
-					try { window._xuiActiveDropdownClose(); } catch (_) {}
-				}
-				cleanupMaintMenu();
-				applyThemeToPortal(menuPop);
-				document.body.appendChild(menuPop);
-				positionPortal(menuPop, menuTrigger);
-				menuTrigger.setAttribute('aria-expanded', 'true');
-				_maintMenuOpen = true;
-				if (typeof window !== 'undefined') window._xuiActiveDropdownClose = closeMenu;
-				var onDocClick = function(ev) {
-					if (!menuWrap.isConnected) {
-						closeMenu(false);
-						return;
-					}
-					if (!menuWrap.contains(ev.target) && !menuPop.contains(ev.target))
-						closeMenu(false);
-				};
-				var onDocKey = function(ev) {
-					if (!menuWrap.isConnected) {
-						closeMenu(false);
-						return;
-					}
-					if (ev.key === 'Escape') {
-						ev.preventDefault();
-						closeMenu(true);
-					}
-				};
-				var onScrollOrResize = function(ev) {
-					if (ev && ev.type === 'scroll' && ev.target && (ev.target === menuPop || (menuPop.contains && menuPop.contains(ev.target))))
-						return;
-					closeMenu(false);
-				};
-				document.addEventListener('click', onDocClick);
-				document.addEventListener('keydown', onDocKey);
-				window.addEventListener('scroll', onScrollOrResize, true);
-				window.addEventListener('resize', onScrollOrResize);
-				_maintMenuCleanup = function() {
-					document.removeEventListener('click', onDocClick);
-					document.removeEventListener('keydown', onDocKey);
-					window.removeEventListener('scroll', onScrollOrResize, true);
-					window.removeEventListener('resize', onScrollOrResize);
-					if (menuPop.parentNode) menuPop.parentNode.removeChild(menuPop);
-				};
-			}
-
-			menuTrigger.addEventListener('click', function(ev) {
-				if (ev && ev.stopPropagation) ev.stopPropagation();
-				if (menuPop.hidden) openMenu();
-				else closeMenu(false);
-			});
-
-			var zUrl = utils.resolveZashboardUrl(cs);
-			if (zUrl) {
-				menuPop.appendChild(E('button', {
-					'type': 'button',
-					'role': 'menuitem',
-					'class': 'xui-dropdown-item',
-					'title': 'Открыть веб-интерфейс Zashboard (' + zUrl + ')',
-					'click': function() {
-						closeMenu(false);
-						window.open(zUrl, '_blank', 'noopener,noreferrer');
-					}
-				}, [icons.svg('externalLink', { class: 'obs-inline-icon' }), 'Открыть Zashboard (/ui/)']));
-			}
-
-			menuPop.appendChild(E('button', {
-				'type': 'button',
-				'role': 'menuitem',
-				'class': 'xui-dropdown-item',
-				'click': function() {
-					closeMenu(false);
+			menuItems.push({
+				label: 'Параметры ядра',
+				icon: 'sliders',
+				onClick: function() {
 					openProxyCore();
 				}
-			}, [icons.svg('sliders', { class: 'obs-inline-icon' }), 'Настройки ядра']));
+			});
 
 			if (apiReady) {
-				menuPop.appendChild(E('div', { 'class': 'xui-dropdown-sep', 'role': 'separator' }));
-				menuPop.appendChild(E('button', {
-					'type': 'button',
-					'role': 'menuitem',
-					'class': 'xui-dropdown-item',
-					'title': 'Очистить пул FakeIP в ядре прокси',
-					'click': function(ev) {
-						closeMenu(false);
-						runMaintenanceAction('flush_fakeip', 'Сброс FakeIP', ev.currentTarget);
-					}
-				}, [icons.svg('refresh', { class: 'obs-inline-icon' }), 'Сбросить FakeIP']));
-
-				menuPop.appendChild(E('button', {
-					'type': 'button',
-					'role': 'menuitem',
-					'class': 'xui-dropdown-item',
-					'title': 'Сбросить внутренний DNS кэш прокси-ядра',
-					'click': function(ev) {
-						closeMenu(false);
-						runMaintenanceAction('flush_dns', 'Сброс DNS кэша', ev.currentTarget);
-					}
-				}, [icons.svg('refresh', { class: 'obs-inline-icon' }), 'Сбросить DNS кэш']));
-
-				menuPop.appendChild(buildMenuConfirmItem({
-					key: 'proxy_maint_reload',
-					label: 'Reload конфига',
-					promptText: 'Reload конфига?',
+				menuItems.push({ sep: true });
+				menuItems.push({
+					label: 'Сбросить FakeIP',
 					icon: 'refresh',
-					title: 'Перезагрузить конфигурацию прокси без полного рестарта',
-					onConfirm: function() { runMaintenanceAction('reload_config', 'Reload конфига'); }
-				}, closeMenu));
-
-				menuPop.appendChild(buildMenuConfirmItem({
-					key: 'proxy_maint_restart',
-					label: 'Рестарт прокси',
-					promptText: 'Рестарт ядра?',
-					icon: 'alert',
-					danger: true,
-					title: 'Перезапустить сервис прокси-ядра',
-					onConfirm: function() {
-						if (ctx.state.trubaAvailable) {
-							runProxyAction('restart', {
-								initialMessage: 'Перезапуск ядра...',
-								fallbackFn: function() { return api.callProxyMaintenance('restart_service'); },
-								successMessage: 'Прокси-ядро перезапущено',
-								errorPrefix: 'Ошибка перезапуска прокси'
-							});
-						} else {
-							runMaintenanceAction('restart_service', 'Рестарт прокси');
-						}
+					title: 'Очистить пул FakeIP в ядре прокси',
+					onClick: function(ev) {
+						runMaintenanceAction('flush_fakeip', 'Сброс FakeIP', ev && ev.currentTarget);
 					}
-				}, closeMenu));
-
-				menuPop.appendChild(buildMenuConfirmItem({
-					key: 'proxy_close_all',
-					label: 'Сбросить все сессии',
-					promptText: 'Закрыть все?',
-					icon: 'close',
-					danger: true,
-					title: 'Закрыть все активные соединения в Clash/Sing-box',
-					onConfirm: function() {
-						api.callCloseProxyConn('all').then(function(res) {
-							if (res && res.status === 'error') {
-								ui.addNotification(null, E('p', res.message || 'Не удалось закрыть сессии'), 'warning');
-							} else {
-								ui.addNotification(null, E('p', (res && res.message) || 'Все активные proxy-сессии закрыты'), 'info');
+				});
+				menuItems.push({
+					label: 'Сбросить DNS кэш',
+					icon: 'refresh',
+					title: 'Сбросить внутренний DNS кэш прокси-ядра',
+					onClick: function(ev) {
+						runMaintenanceAction('flush_dns', 'Сброс DNS кэша', ev && ev.currentTarget);
+					}
+				});
+				menuItems.push({
+					render: function(popApi) {
+						return buildMenuConfirmItem({
+							key: 'proxy_maint_reload',
+							label: 'Reload конфига',
+							promptText: 'Reload конфига?',
+							icon: 'refresh',
+							title: 'Перезагрузить конфигурацию прокси без полного рестарта',
+							onConfirm: function() { runMaintenanceAction('reload_config', 'Reload конфига'); }
+						}, popApi.close);
+					}
+				});
+				menuItems.push({
+					render: function(popApi) {
+						return buildMenuConfirmItem({
+							key: 'proxy_maint_restart',
+							label: 'Рестарт прокси',
+							promptText: 'Рестарт ядра?',
+							icon: 'alert',
+							danger: true,
+							title: 'Перезапустить сервис прокси-ядра',
+							onConfirm: function() {
+								if (ctx.state.trubaAvailable) {
+									runProxyAction('restart', {
+										initialMessage: 'Перезапуск ядра...',
+										fallbackFn: function() { return api.callProxyMaintenance('restart_service'); },
+										successMessage: 'Прокси-ядро перезапущено',
+										errorPrefix: 'Ошибка перезапуска прокси'
+									});
+								} else {
+									runMaintenanceAction('restart_service', 'Рестарт прокси');
+								}
 							}
-							fetchProxyData(true);
-						}).catch(function(err) {
-							ui.addNotification(null, E('p', 'Ошибка сброса сессий: ' + (err ? err.message : '')), 'danger');
-						});
+						}, popApi.close);
 					}
-				}, closeMenu));
+				});
+				menuItems.push({
+					render: function(popApi) {
+						return buildMenuConfirmItem({
+							key: 'proxy_close_all',
+							label: 'Сбросить все сессии',
+							promptText: 'Закрыть все?',
+							icon: 'close',
+							danger: true,
+							title: 'Закрыть все активные соединения в Clash/Sing-box',
+							onConfirm: function() {
+								api.callCloseProxyConn('all').then(function(res) {
+									if (res && res.status === 'error') {
+										ui.addNotification(null, E('p', res.message || 'Не удалось закрыть сессии'), 'warning');
+									} else {
+										ui.addNotification(null, E('p', (res && res.message) || 'Все активные proxy-сессии закрыты'), 'info');
+									}
+									fetchProxyData(true);
+								}).catch(function(err) {
+									ui.addNotification(null, E('p', 'Ошибка сброса сессий: ' + (err ? err.message : '')), 'danger');
+								});
+							}
+						}, popApi.close);
+					}
+				});
 			}
 
-			if (ctx.state.trubaAvailable) {
-				menuPop.appendChild(E('div', { 'class': 'xui-dropdown-sep', 'role': 'separator' }));
-				menuPop.appendChild(buildMenuConfirmItem({
-					key: 'truba_top_restore',
-					label: 'Прямой WAN',
-					promptText: 'Сбросить прокси?',
-					icon: 'shield',
-					danger: true,
-					title: 'Аварийный сброс перехвата truba-proxy и возврат прямого доступа в интернет (< 2 сек)',
-					onConfirm: function() {
-						runProxyAction('restore', {
-							initialMessage: 'Восстановление прямого WAN...',
-							successMessage: 'Прямой доступ в WAN восстановлен',
-							successType: 'warning',
-							errorPrefix: 'Ошибка Прямой WAN'
-						});
+			if (stopAction) {
+				menuItems.push({ sep: true }, stopAction);
+				menuItems.push({
+					render: function(popApi) {
+						return buildMenuConfirmItem({
+							key: 'truba_top_restore',
+							label: 'Прямой WAN',
+							promptText: 'Сбросить прокси?',
+							icon: 'shield',
+							danger: true,
+							title: 'Аварийный сброс перехвата truba-proxy и возврат прямого доступа в интернет (< 2 сек)',
+							onConfirm: function() {
+								runProxyAction('restore', {
+									initialMessage: 'Восстановление прямого WAN...',
+									successMessage: 'Прямой доступ в WAN восстановлен',
+									successType: 'warning',
+									errorPrefix: 'Ошибка Прямой WAN'
+								});
+							}
+						}, popApi.close);
 					}
-				}, closeMenu));
+				});
 			}
 
-			menuWrap.appendChild(menuTrigger);
-
-			var trubaLogsTopBtn = ctx.state.trubaAvailable ? E('button', {
-				'type': 'button',
-				'class': 'xui-btn ghost' + (getProxySubTab() === 'logs' ? ' active' : ''),
-				'title': 'Открыть журнал операций панели (truba-proxy) и логи ядра sing-box',
-				'click': function() { openPanelLogs(); }
-			}, utils.notNull([
-				icons.svg(ctx.state.trubaLastActionError ? 'alert' : 'menu', { class: 'obs-inline-icon' }),
-				'Логи',
-				ctx.state.trubaLastActionError ? E('span', { 'class': 'xui-tag block' }, 'ERR') : null
-			])) : null;
+			var menuHandle = ui_kit.buildPopoverMenu(menuTrigger, menuItems, {
+				right: true,
+				label: 'Обслуживание Proxy'
+			});
+			_maintMenuHandle = menuHandle;
 
 			var liveActionBadge = ctx.state.trubaActionBusy ? E('span', {
 				'id': 'sm-proxy-action-status',
@@ -2729,12 +2711,10 @@ return baseclass.extend({
 				]),
 				E('div', { 'class': 'obs-px-topbar-controls' }, utils.notNull([
 					apiReady ? E('div', { 'class': 'xui-seg', 'role': 'group', 'aria-label': 'Режим маршрутизации' }, modeBtns) : null,
-					trubaApplyTopBtn ? E('span', { 'class': 'obs-px-divider', 'aria-hidden': 'true' }) : null,
+					(apiReady && trubaApplyTopBtn) ? E('span', { 'class': 'obs-px-divider', 'aria-hidden': 'true' }) : null,
 					trubaApplyTopBtn,
-					trubaStopTopBtn,
-					trubaLogsTopBtn,
-					E('span', { 'class': 'obs-px-divider', 'aria-hidden': 'true' }),
-					menuWrap
+					(apiReady || trubaApplyTopBtn) ? E('span', { 'class': 'obs-px-divider', 'aria-hidden': 'true' }) : null,
+					menuHandle.wrap
 				]))
 			]);
 
@@ -2778,7 +2758,7 @@ return baseclass.extend({
 			var desc;
 			if (!tStat.running) {
 				title = 'Прокси-ядро остановлено';
-				desc = 'Добавьте узлы или подписки во вкладке «Outbounds», настройте правила в «Маршрутизация» и нажмите «Применить» вверху для запуска.';
+				desc = 'Добавьте узлы или подписки во вкладке «Узлы и подписки», настройте правила в «Маршруты» и нажмите «Применить» вверху для запуска.';
 			} else if (errText && !data) {
 				title = 'Ожидание статистики от прокси-ядра';
 				desc = 'Ядро запущено, сбор live-метрик инициализируется…';
@@ -2792,17 +2772,17 @@ return baseclass.extend({
 					'type': 'button',
 					'class': 'xui-btn primary',
 					'click': function() { switchProxySubTab('outbounds'); }
-				}, 'Перейти в Outbounds'),
+				}, 'Узлы и подписки'),
 				E('button', {
 					'type': 'button',
 					'class': 'xui-btn ghost',
 					'click': function() { switchProxySubTab('routing'); }
-				}, 'Маршрутизация'),
+				}, 'Маршруты'),
 				E('button', {
 					'type': 'button',
 					'class': 'xui-btn ghost',
 					'click': openProxyCore
-				}, 'Настройки'),
+				}, 'Параметры ядра'),
 				E('button', {
 					'type': 'button',
 					'class': 'xui-btn ghost',
@@ -3297,10 +3277,11 @@ return baseclass.extend({
 				var delayBadge = buildDelayTag(n.delayMeta, n.isTesting);
 
 				var isExpanded = !!ctx.state.proxyGroupExpanded[gName];
-				var isLarge = children.length > 12;
+				var groupLimit = 5;
+				var isLarge = children.length > groupLimit;
 				var visibleChildren = children;
 				if (isLarge && !isExpanded) {
-					visibleChildren = children.slice(0, 12);
+					visibleChildren = children.slice(0, groupLimit);
 					if (gNow) {
 						var hasActiveInSlice = visibleChildren.some(function(ce) { return ce.tag === gNow; });
 						if (!hasActiveInSlice) {
@@ -3476,13 +3457,13 @@ return baseclass.extend({
 			if (domainSections.length) {
 				domainSections.forEach(function(sec) { bodyChildren.push(sec); });
 			} else {
-				bodyChildren.push(E('div', { 'class': 'xui-dash-empty' }, 'Нет настроенных прокси-узлов. Добавьте сервер или подписку во вкладке «Outbounds».'));
+				bodyChildren.push(E('div', { 'class': 'xui-dash-empty' }, 'Нет настроенных прокси-узлов. Добавьте сервер или подписку во вкладке «Узлы и подписки».'));
 			}
 
 			return E('div', { 'class': 'xui-card' }, [
 				E('div', { 'class': 'xui-card-head' }, [
 					E('div', { 'class': 'xui-dash-head-left' }, [
-						E('span', {}, 'Узлы и статус работы'),
+						ui_kit.makeHeading(3, 'Узлы и статус работы'),
 						E('span', { 'class': 'xui-tag ' + (workingCount > 0 ? 'direct' : 'muted') },
 							'Активно: ' + workingCount + ' / ' + nodeEntries.length)
 					]),
@@ -3490,6 +3471,24 @@ return baseclass.extend({
 				]),
 				E('div', { 'class': 'xui-card-body', 'style': 'display:flex;flex-direction:column;gap:8px;' }, bodyChildren)
 			]);
+		}
+
+		function analyticsRows(items, key) {
+			return ctx.state['proxyExpanded_' + key] ? items : items.slice(0, 5);
+		}
+
+		function analyticsToggle(items, key) {
+			if (items.length <= 5) return null;
+			var expanded = !!ctx.state['proxyExpanded_' + key];
+			return E('button', {
+				'type': 'button',
+				'class': 'xui-btn sm ghost',
+				'aria-expanded': expanded ? 'true' : 'false',
+				'click': function() {
+					ctx.state['proxyExpanded_' + key] = !expanded;
+					updateProxyAnalyticsInPlace(ctx.contentEl, ctx.state.proxyData);
+				}
+			}, expanded ? 'Свернуть до 5' : 'Показать все (' + items.length + ')');
 		}
 
 		function buildProxyShareBarList(items, mode) {
@@ -3506,7 +3505,7 @@ return baseclass.extend({
 			var useSpeed = totalSpeed > 0;
 			var denom = Math.max(1, useSpeed ? totalSpeed : totalBytes);
 
-			return E('div', { 'class': 'xui-dash-list' }, list.slice(0, 12).map(function(it) {
+			return E('div', { 'class': 'xui-dash-list' }, analyticsRows(list, mode).map(function(it) {
 				var key = mode === 'rule' ? (it.rule || '—') : (it.name || '—');
 				var nodeMeta = mode === 'rule' ? null : resolveProxyNodeMeta(key);
 				var dispKey = mode === 'rule' ? formatProxyRuleShort(key) : nodeMeta.name;
@@ -3562,7 +3561,7 @@ return baseclass.extend({
 			var byRule = (data && Array.isArray(data.by_rule)) ? data.by_rule : [];
 			var clientNameByIp = buildProxyClientMap(data);
 
-			var clientsListEl = byClient.length ? E('div', { 'class': 'xui-dash-list' }, byClient.slice(0, 12).map(function(cl) {
+			var clientsListEl = byClient.length ? E('div', { 'class': 'xui-dash-list' }, analyticsRows(byClient, 'clients').map(function(cl) {
 				var ip = cl.ip || '';
 				var rawCliName = String(cl.name || '').trim();
 				var resolvedHost = (rawCliName && rawCliName !== ip && rawCliName !== 'unknown')
@@ -3604,15 +3603,16 @@ return baseclass.extend({
 				]);
 			})) : E('div', { 'class': 'xui-dash-empty' }, 'Нет клиентов через Proxy');
 
-			var clientsCard = E('div', { 'class': 'xui-card' }, [
+			var clientsCard = E('div', { 'class': 'xui-card' }, utils.notNull([
 				E('div', { 'class': 'xui-card-head' }, [
 					E('div', { 'class': 'xui-dash-head-left' }, [
-						E('span', {}, 'Клиенты через Proxy'),
+						ui_kit.makeHeading(3, 'Клиенты через Proxy'),
 						E('span', { 'class': 'xui-tag count' }, String(byClient.length))
 					])
 				]),
-				clientsListEl
-			]);
+				clientsListEl,
+				analyticsToggle(byClient, 'clients')
+			]));
 
 			var mode = ctx.state.proxyBreakdownMode === 'rule' ? 'rule' : 'outbound';
 			var modeToggle = E('div', { 'class': 'xui-seg sm', 'role': 'group', 'aria-label': 'Группировка трафика' }, [
@@ -3636,13 +3636,15 @@ return baseclass.extend({
 				}, 'Правила')
 			]);
 
-			var breakdownCard = E('div', { 'class': 'xui-card' }, [
+			var breakdownItems = mode === 'rule' ? byRule : byOutbound;
+			var breakdownCard = E('div', { 'class': 'xui-card' }, utils.notNull([
 				E('div', { 'class': 'xui-card-head' }, [
-					E('span', {}, 'Распределение трафика'),
+					ui_kit.makeHeading(3, 'Распределение трафика'),
 					E('div', { 'class': 'xui-dash-head-right' }, [modeToggle])
 				]),
-				buildProxyShareBarList(mode === 'rule' ? byRule : byOutbound, mode)
-			]);
+				buildProxyShareBarList(breakdownItems, mode),
+				analyticsToggle(breakdownItems, mode)
+			]));
 
 			return E('div', { 'class': 'xui-dash-grid-2' }, [clientsCard, breakdownCard]);
 		}
@@ -3850,9 +3852,14 @@ return baseclass.extend({
 				}, utils.notNull([label, sortIcon ? ' ' : null, sortIcon]));
 			}
 
+			var DEFAULT_CONNS_CAP = 10;
+			var showAllConns = !!ctx.state.proxyConnsShowAll;
+			var hasOverflow = list.length > DEFAULT_CONNS_CAP;
+			var visibleList = (hasOverflow && !showAllConns) ? list.slice(0, DEFAULT_CONNS_CAP) : list;
+
 			var rows = [];
-			if (list.length) {
-				list.forEach(function(c) {
+			if (visibleList.length) {
+				visibleList.forEach(function(c) {
 					var cName = resolveConnClientName(c, clientNameByIp);
 					var hostRaw = c.host || c.sniff_host || c.dst_ip || '';
 					var hostMain = hostRaw || '—';
@@ -3967,6 +3974,7 @@ return baseclass.extend({
 							'class': 'xui-icon-btn danger',
 							'style': 'width:26px;height:26px;min-width:26px;min-height:26px;',
 							'title': 'Закрыть proxy-соединение',
+							'aria-label': 'Закрыть proxy-соединение',
 							'click': function(ev) {
 								if (ev && ev.stopPropagation) ev.stopPropagation();
 								if (!isClashMonitoringEnabled()) {
@@ -4061,7 +4069,7 @@ return baseclass.extend({
 					res.total === 0 ? 'Нет активных proxy-соединений' : 'Нет соединений по текущему фильтру')));
 			}
 
-			var wrap = E('div', {
+			var tableWrap = E('div', {
 				'id': 'sm-proxy-conns-table-wrap',
 				'class': 'xui-dash-conns-wrap'
 			}, [
@@ -4089,6 +4097,29 @@ return baseclass.extend({
 					E('tbody', {}, rows)
 				])
 			]);
+
+			var wrap = tableWrap;
+			if (hasOverflow) {
+				var capBar = E('div', {
+					'class': 'xui-toolbar',
+					'style': 'padding:8px 14px;border-top:1px solid var(--obs-line);background:var(--obs-bg1);'
+				}, [
+					E('span', { 'class': 'sm-caption', 'style': 'margin:0;' },
+						showAllConns
+							? ('Показаны все ' + list.length + ' соединений')
+							: ('Показано ' + visibleList.length + ' из ' + list.length + ' соединений')),
+					E('button', {
+						'type': 'button',
+						'id': 'sm-proxy-conns-toggle-all',
+						'class': 'xui-btn sm ghost',
+						'click': function() {
+							ctx.state.proxyConnsShowAll = !ctx.state.proxyConnsShowAll;
+							refreshProxyConnsOnly();
+						}
+					}, showAllConns ? ('Свернуть до ' + DEFAULT_CONNS_CAP) : ('Показать все (' + list.length + ')'))
+				]);
+				wrap = E('div', {}, [tableWrap, capBar]);
+			}
 
 			ctx.state.proxyScrollPaused = false;
 			return { wrap: wrap, shown: list.length, total: res.total, list: list };
@@ -4122,15 +4153,14 @@ return baseclass.extend({
 				ctx.state.trubaApplying ? '1' : '0',
 				ctx.state.trubaStopping ? '1' : '0',
 				String(ctx.state.trubaActionOp || ''),
-				getProxySubTab() === 'logs' ? '1' : '0',
 				lastErr && lastErr.message ? (String(lastErr.prefix || '') + '|' + String(lastErr.message)) : ''
 			].join('|');
 		}
 
 		function updateProxyTopbarInPlace(containerEl, data) {
 			var rootNode = (containerEl && containerEl.querySelector) ? containerEl : ctx.contentEl;
-			var openMenuEl = (typeof document !== 'undefined') ? document.getElementById('sm-proxy-maint-menu') : null;
-			if (_maintMenuOpen && openMenuEl && openMenuEl.isConnected && !openMenuEl.hidden)
+			syncLogsSubTabErrorBadge(rootNode);
+			if (_maintMenuHandle && _maintMenuHandle.trigger.getAttribute('aria-expanded') === 'true')
 				return;
 			var pc = ctx.state.pendingConfirms || {};
 			var now = Date.now();
@@ -4157,9 +4187,11 @@ return baseclass.extend({
 				}
 				return;
 			}
+			var restorePopover = ui_kit.beforePopoverRender(host);
 			host.setAttribute('data-topbar-sig', nextSig);
 			host.innerHTML = '';
 			if (data || ctx.state.trubaAvailable) host.appendChild(buildProxyTopbarEl(data));
+			if (restorePopover) restorePopover();
 		}
 
 		function updateProxyGroupsInPlace(containerEl, data) {
@@ -4482,7 +4514,7 @@ return baseclass.extend({
 			var liveChartPanel = E('div', { 'id': 'sm-proxy-live-chart-panel', 'class': 'xui-card obs-px-live-card' }, [
 				E('div', { 'class': 'xui-card-head' }, [
 					E('div', { 'class': 'xui-dash-head-left' }, [
-						E('span', {}, 'Трафик в реальном времени')
+						ui_kit.makeHeading(3, 'Трафик в реальном времени')
 					]),
 					E('div', { 'class': 'xui-dash-head-right' }, [
 						E('span', { 'class': 'xui-tag muted addr' }, '1 Гц · /traffic')
@@ -4504,7 +4536,7 @@ return baseclass.extend({
 			var connsPanel = E('div', { 'id': 'sm-proxy-conns-panel', 'class': 'xui-card' }, [
 				E('div', { 'class': 'xui-card-head' }, [
 					E('div', { 'class': 'xui-dash-head-left' }, [
-						E('span', {}, 'Активные соединения'),
+						ui_kit.makeHeading(3, 'Соединения через Proxy'),
 						E('span', { 'id': 'sm-proxy-conns-count', 'class': 'xui-tag count' }, '0'),
 						pauseBadge
 					]),

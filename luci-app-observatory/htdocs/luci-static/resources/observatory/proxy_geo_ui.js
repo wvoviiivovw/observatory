@@ -1,5 +1,6 @@
 'use strict';
 'require baseclass';
+'require observatory.ui_kit as ui_kit';
 'require ui';
 'require observatory.truba_api as truba_api';
 'require observatory.utils as utils';
@@ -284,70 +285,14 @@ function refreshConfig(helpers) {
 	return Promise.resolve(null);
 }
 
-function copyThemeAttrs(el) {
-	if (!el || typeof document === 'undefined') return;
-	var sourceEl = document.querySelector('.sm-wrap') || document.documentElement;
-	var rootEl = document.documentElement;
-	if (!sourceEl || typeof sourceEl.getAttribute !== 'function') return;
-	['data-sm-theme', 'data-sm-mode', 'data-sm-density', 'data-sm-font', 'data-sm-font-size'].forEach(function(attr) {
-		var val = sourceEl.getAttribute(attr) || (rootEl && rootEl.getAttribute(attr));
-		if (val) el.setAttribute(attr, val);
+function mountModal(title, content, footer, wide) {
+	return ui_kit.openDialog({
+		title: title,
+		content: content,
+		footer: footer,
+		wide: !!wide,
+		catalog: wide === 'catalog'
 	});
-}
-
-function mountModal(title, bodyEl, footerEl, wide) {
-	var backdrop = E('div', { 'class': 'xui-modal-backdrop' });
-	copyThemeAttrs(backdrop);
-	var modal = E('section', {
-		'class': 'xui-modal' + (wide === 'catalog' ? ' wide catalog' : (wide ? ' wide' : '')),
-		'role': 'dialog',
-		'aria-modal': 'true',
-		'aria-label': title
-	});
-	var closeBtn = E('button', {
-		'type': 'button',
-		'class': 'xui-icon-btn',
-		'aria-label': 'Закрыть',
-		'click': function() { close(); }
-	}, icons.svg('close', { size: 17 }));
-	modal.appendChild(E('div', { 'class': 'xui-modal-head' }, [
-		E('strong', {}, title), closeBtn
-	]));
-	modal.appendChild(E('div', { 'class': 'xui-modal-body' }, bodyEl));
-	if (footerEl) modal.appendChild(E('div', { 'class': 'xui-modal-foot' }, footerEl));
-	backdrop.appendChild(modal);
-
-	var mount = document.querySelector('.sm-wrap');
-	var ownedMount = null;
-	if (!mount) {
-		ownedMount = E('div', { 'class': 'sm-wrap' });
-		copyThemeAttrs(ownedMount);
-		document.body.appendChild(ownedMount);
-		mount = ownedMount;
-	}
-	mount.appendChild(backdrop);
-
-	function onKey(ev) {
-		if (ev.key === 'Escape') {
-			var all = document.querySelectorAll('.xui-modal-backdrop');
-			if (all.length && all[all.length - 1] !== backdrop) return;
-			ev.preventDefault();
-			close();
-		}
-	}
-	document.addEventListener('keydown', onKey);
-	backdrop.addEventListener('click', function(ev) {
-		if (ev.target === backdrop) close();
-	});
-	var closed = false;
-	function close() {
-		if (closed) return;
-		closed = true;
-		document.removeEventListener('keydown', onKey);
-		if (backdrop.parentNode) backdrop.parentNode.removeChild(backdrop);
-		if (ownedMount && ownedMount.parentNode) ownedMount.parentNode.removeChild(ownedMount);
-	}
-	return { backdrop: backdrop, modal: modal, close: close, closeButton: closeBtn };
 }
 
 function inputEl(opts) {
@@ -370,27 +315,8 @@ function selectEl(options, value, style) {
 	return sel;
 }
 
-function setSwitchState(btn, checked) {
-	if (!btn) return;
-	btn._smChecked = !!checked;
-	btn.setAttribute('aria-pressed', checked ? 'true' : 'false');
-}
-
-function makeSwitch(checked, onChange, ariaLabel) {
-	var btn = E('button', {
-		'type': 'button',
-		'class': 'xui-switch',
-		'aria-label': ariaLabel || 'Включить или отключить',
-		'aria-pressed': checked ? 'true' : 'false'
-	});
-	btn._smChecked = !!checked;
-	btn.addEventListener('click', function(ev) {
-		ev.stopPropagation();
-		var next = !btn._smChecked;
-		setSwitchState(btn, next);
-		if (typeof onChange === 'function') onChange(next, btn);
-	});
-	return btn;
+function makeSwitch(checked, onChange, label) {
+	return ui_kit.makeSwitch({ checked: checked, onChange: onChange, label: label, stopPropagation: true });
 }
 
 function geoToken(kind, asset, tag, attr) {
@@ -1482,57 +1408,23 @@ function openCustomRulesetModal(ctx, helpers, editItem, opts) {
 		dynamicHost.innerHTML = '';
 		if (t === 'remote_list' || t === 'remote_srs') {
 			urlIn.placeholder = t === 'remote_srs' ? 'https://example.com/ruleset.srs' : 'https://example.com/domains.lst';
-			dynamicHost.appendChild(E('div', { 'class': 'xui-form-row' }, [
-				E('label', { 'class': 'xui-form-label' }, 'Основной URL'),
-				E('div', { 'class': 'xui-form-ctrl' }, [
-					E('div', { 'style': 'width:100%;display:flex;flex-direction:column;gap:5px;' }, [
-						urlIn,
-						E('span', { 'class': 'xui-form-hint' }, t === 'remote_srs' ? 'Бинарный .srs файл rule-set (HTTP/HTTPS)' : 'Текстовый список доменов/IP .lst или .txt (HTTP/HTTPS)')
-					])
-				])
-			]));
-			dynamicHost.appendChild(E('div', { 'class': 'xui-form-row' }, [
-				E('label', { 'class': 'xui-form-label' }, 'Резервное зеркало (URL, необязательно)'),
-				E('div', { 'class': 'xui-form-ctrl' }, [
-					E('div', { 'style': 'width:100%;display:flex;flex-direction:column;gap:5px;' }, [
-						mirrorIn,
-						E('span', { 'class': 'xui-form-hint' }, 'Используется автоматически, если основной URL не отвечает')
-					])
-				])
-			]));
-			dynamicHost.appendChild(E('div', { 'class': 'xui-form-row' }, [
-				E('label', { 'class': 'xui-form-label' }, 'Интервал обновления (часов)'),
-				E('div', { 'class': 'xui-form-ctrl' }, intervalSel)
-			]));
+			dynamicHost.appendChild(ui_kit.formRow('Основной URL', urlIn, t === 'remote_srs' ? 'Бинарный .srs файл rule-set (HTTP/HTTPS)' : 'Текстовый список доменов/IP .lst или .txt (HTTP/HTTPS)'));
+			dynamicHost.appendChild(ui_kit.formRow('Резервное зеркало (URL, необязательно)', mirrorIn, 'Используется автоматически, если основной URL не отвечает'));
+			dynamicHost.appendChild(ui_kit.formRow('Интервал обновления (часов)', intervalSel));
 		} else if (t === 'local_list' || t === 'local_srs') {
 			pathIn.placeholder = t === 'local_srs' ? '/etc/truba_proxy/geo/custom.srs' : '/etc/truba_proxy/lists/custom.lst';
-			dynamicHost.appendChild(E('div', { 'class': 'xui-form-row' }, [
-				E('label', { 'class': 'xui-form-label' }, 'Локальный путь'),
-				E('div', { 'class': 'xui-form-ctrl' }, [
-					E('div', { 'style': 'width:100%;display:flex;flex-direction:column;gap:6px;' }, [
-						E('div', { 'class': 'xui-input-group' }, [pathIn, uploadBtn]),
-						fileInput,
-						E('span', { 'class': 'xui-form-hint' }, t === 'local_srs' ? 'Путь к .srs / .json на роутере или загрузка с ПК' : 'Путь к .lst / .txt на роутере или загрузка с ПК')
-					])
-				])
-			]));
+			dynamicHost.appendChild(ui_kit.formRow('Локальный путь', [E('div', { 'class': 'xui-input-group' }, [pathIn, uploadBtn]), fileInput], t === 'local_srs' ? 'Путь к .srs / .json на роутере или загрузка с ПК' : 'Путь к .lst / .txt на роутере или загрузка с ПК'));
 		} else {
-			dynamicHost.appendChild(E('div', { 'class': 'xui-form-row' }, [
-				E('label', { 'class': 'xui-form-label' }, 'Geo-база'),
-				E('div', { 'class': 'xui-form-ctrl' }, geoAssetIn)
-			]));
-			dynamicHost.appendChild(E('div', { 'class': 'xui-form-row' }, [
-				E('label', { 'class': 'xui-form-label' }, 'Категории'),
-				E('div', { 'class': 'xui-form-ctrl' }, geoTagsIn)
-			]));
+			dynamicHost.appendChild(ui_kit.formRow('Geo-база', geoAssetIn));
+			dynamicHost.appendChild(ui_kit.formRow('Категории', geoTagsIn));
 		}
 	}
 	typeSel.addEventListener('change', renderDynamic);
 	renderDynamic();
 
 	var body = E('div', { 'class': 'xui-form' }, [
-		E('div', { 'class': 'xui-form-row' }, [E('label', { 'class': 'xui-form-label' }, 'Название'), E('div', { 'class': 'xui-form-ctrl' }, nameIn)]),
-		E('div', { 'class': 'xui-form-row' }, [E('label', { 'class': 'xui-form-label' }, 'Тип источника'), E('div', { 'class': 'xui-form-ctrl' }, typeSel)]),
+		ui_kit.formRow('Название', nameIn),
+		ui_kit.formRow('Тип источника', typeSel),
 		dynamicHost
 	]);
 	var cancelBtn = E('button', { 'type': 'button', 'class': 'xui-btn' }, 'Отмена');
@@ -2449,7 +2341,7 @@ function buildGeofilesCard(ctx, helpers) {
 			}).catch(function(err) {
 				if (btnEl.isConnected) {
 					btnEl.disabled = false;
-					setSwitchState(btnEl, !next);
+					ui_kit.setSwitchState(btnEl, !next);
 				}
 				notifyError('Ошибка переключения ' + filename, err, h);
 			});
@@ -2904,11 +2796,11 @@ function openCustomGeoSourceModal(ctx, helpers) {
 	var defaultStorage = (cfg.global && cfg.global.geo_storage === 'tmp') ? 'tmp' : (customDir ? 'custom' : 'flash');
 	var storageSel = selectEl(storageChoices, defaultStorage);
 	var body = E('div', { 'class': 'xui-form' }, [
-		E('div', { 'class': 'xui-form-row' }, [E('label', { 'class': 'xui-form-label' }, 'Название'), E('div', { 'class': 'xui-form-ctrl' }, nameIn)]),
-		E('div', { 'class': 'xui-form-row' }, [E('label', { 'class': 'xui-form-label' }, 'HTTPS URL .dat'), E('div', { 'class': 'xui-form-ctrl' }, urlIn)]),
-		E('div', { 'class': 'xui-form-row' }, [E('label', { 'class': 'xui-form-label' }, 'Резервное зеркало (URL)'), E('div', { 'class': 'xui-form-ctrl' }, mirrorIn)]),
-		E('div', { 'class': 'xui-form-row' }, [E('label', { 'class': 'xui-form-label' }, 'Тип'), E('div', { 'class': 'xui-form-ctrl' }, kindSel)]),
-		E('div', { 'class': 'xui-form-row' }, [E('label', { 'class': 'xui-form-label' }, 'Хранилище'), E('div', { 'class': 'xui-form-ctrl' }, storageSel)])
+		ui_kit.formRow('Название', nameIn),
+		ui_kit.formRow('HTTPS URL .dat', urlIn),
+		ui_kit.formRow('Резервное зеркало (URL)', mirrorIn),
+		ui_kit.formRow('Тип', kindSel),
+		ui_kit.formRow('Хранилище', storageSel)
 	]);
 	var cancelBtn = E('button', { 'type': 'button', 'class': 'xui-btn' }, 'Отмена');
 	var saveBtn = E('button', { 'type': 'button', 'class': 'xui-btn primary' }, 'Добавить');
@@ -3019,13 +2911,7 @@ function buildGeoAutoUpdateCard(ctx, helpers) {
 			draft[key] = next ? '1' : '0';
 			onDraftChange(key);
 		}, label);
-		return E('div', { 'class': 'xui-form-row', 'data-setting-key': key }, [
-			E('label', { 'class': 'xui-form-label' }, dirtyLabel(label, key)),
-			E('div', { 'class': 'xui-form-ctrl' }, utils.notNull([
-				sw,
-				hint ? E('span', { 'class': 'xui-form-hint' }, hint) : null
-			]))
-		]);
+		return ui_kit.formRow(dirtyLabel(label, key), sw, hint, { settingKey: key });
 	}
 
 	var cronPresets = [
@@ -3074,10 +2960,7 @@ function buildGeoAutoUpdateCard(ctx, helpers) {
 		placeholder: 'https://ghfast.top/',
 		mono: true
 	});
-	var customMirrorRow = E('div', { 'class': 'xui-form-row', 'data-setting-key': 'github_mirror_custom' }, [
-		E('label', { 'class': 'xui-form-label' }, dirtyLabel('Mirror URL-префикс', 'github_mirror_custom')),
-		E('div', { 'class': 'xui-form-ctrl' }, mirrorCustomIn)
-	]);
+	var customMirrorRow = ui_kit.formRow(dirtyLabel('Mirror URL-префикс', 'github_mirror_custom'), mirrorCustomIn, null, { settingKey: 'github_mirror_custom' });
 	customMirrorRow.hidden = (draft.github_mirror_mode || 'auto') !== 'custom';
 
 	mirrorModeSel.addEventListener('change', function() {
@@ -3270,41 +3153,13 @@ function buildGeoAutoUpdateCard(ctx, helpers) {
 			makeFlagRow('auto_update_geofiles', 'Geo-базы (.dat)'),
 			makeFlagRow('auto_update_rulesets', 'Пользовательские и каталожные списки (.srs / .lst)'),
 			makeFlagRow('auto_update_subs', 'Подписки (Outbounds)'),
-			E('div', { 'class': 'xui-form-row', 'data-setting-key': 'auto_update_cron' }, [
-				E('label', { 'class': 'xui-form-label' }, dirtyLabel('Периодичность', 'auto_update_cron')),
-				E('div', { 'class': 'xui-form-ctrl' }, [cronPresetSel, cronIn])
-			]),
-			E('div', { 'class': 'xui-form-row', 'data-setting-key': 'github_mirror_mode' }, [
-				E('label', { 'class': 'xui-form-label' }, dirtyLabel('Зеркала при недоступности GitHub', 'github_mirror_mode')),
-				E('div', { 'class': 'xui-form-ctrl' }, [
-					E('div', { 'style': 'width:100%;display:flex;flex-direction:column;gap:5px;' }, [
-						mirrorModeSel,
-						E('span', { 'class': 'xui-form-hint' }, 'При таймауте или ошибке GitHub запросы автоматически перенаправляются через выбранное зеркало (jsDelivr / ghfast.top) или собственный mirror-префикс.')
-					])
-				])
-			]),
+			ui_kit.formRow(dirtyLabel('Периодичность', 'auto_update_cron'), [cronPresetSel, cronIn], null, { settingKey: 'auto_update_cron' }),
+			ui_kit.formRow(dirtyLabel('Зеркала при недоступности GitHub', 'github_mirror_mode'), mirrorModeSel, 'При таймауте или ошибке GitHub запросы автоматически перенаправляются через выбранное зеркало (jsDelivr / ghfast.top) или собственный mirror-префикс.', { settingKey: 'github_mirror_mode' }),
 			customMirrorRow,
-			E('div', { 'class': 'xui-form-row', 'data-setting-key': 'geo_update_outbound' }, [
-				E('label', { 'class': 'xui-form-label' }, dirtyLabel('Скачивать через outbound', 'geo_update_outbound')),
-				E('div', { 'class': 'xui-form-ctrl' }, outboundSel)
-			]),
-			E('div', { 'class': 'xui-form-row', 'data-setting-key': 'ru_direct_source' }, [
-				E('label', { 'class': 'xui-form-label' }, dirtyLabel('Источник встроенных RU списков (.srs)', 'ru_direct_source')),
-				E('div', { 'class': 'xui-form-ctrl' }, [
-					E('div', { 'style': 'width:100%;display:flex;flex-direction:column;gap:5px;' }, [
-						ruDirectSel,
-						E('span', { 'class': 'xui-form-hint' }, 'Откуда скачивать встроенные .srs списки для прямого трафика РФ (если активен Direct РФ).')
-					])
-				])
-			]),
-			E('div', { 'class': 'xui-form-row', 'data-setting-key': 'catalog_default_source' }, [
-				E('label', { 'class': 'xui-form-label' }, dirtyLabel('Источник каталога по умолчанию', 'catalog_default_source')),
-				E('div', { 'class': 'xui-form-ctrl' }, catDefSel)
-			]),
-			E('div', { 'class': 'xui-form-row', 'data-setting-key': 'catalog_enabled_sources' }, [
-				E('label', { 'class': 'xui-form-label' }, dirtyLabel('Источники в каталоге пресетов', 'catalog_enabled_sources')),
-				E('div', { 'class': 'xui-form-ctrl' }, catSourcesHost)
-			])
+			ui_kit.formRow(dirtyLabel('Скачивать через outbound', 'geo_update_outbound'), outboundSel, null, { settingKey: 'geo_update_outbound' }),
+			ui_kit.formRow(dirtyLabel('Источник встроенных RU списков (.srs)', 'ru_direct_source'), ruDirectSel, 'Откуда скачивать встроенные .srs списки для прямого трафика РФ (если активен Direct РФ).', { settingKey: 'ru_direct_source' }),
+			ui_kit.formRow(dirtyLabel('Источник каталога по умолчанию', 'catalog_default_source'), catDefSel, null, { settingKey: 'catalog_default_source' }),
+			ui_kit.formRow(dirtyLabel('Источники в каталоге пресетов', 'catalog_enabled_sources'), catSourcesHost, null, { settingKey: 'catalog_enabled_sources' })
 		]),
 		E('div', { 'style': 'margin:12px 0 6px;font-size:var(--xui-text-sm);font-weight:600;' }, 'Пользовательские источники .dat'),
 		sourceHost,

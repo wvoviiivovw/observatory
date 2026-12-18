@@ -4,6 +4,7 @@
 'require observatory.utils as utils';
 'require observatory.icons as icons';
 'require observatory.charts as charts';
+'require observatory.ui_kit as ui_kit';
 
 return baseclass.extend({
 	create: function(ctx, hooks) {
@@ -30,6 +31,7 @@ return baseclass.extend({
 					if (!ev) return;
 					if (ev.key === 'Enter' || ev.key === ' ' || ev.key === 'Spacebar') {
 						if (ev.preventDefault) ev.preventDefault();
+						if (ev.stopPropagation) ev.stopPropagation();
 						onActivate(ev);
 					}
 				}
@@ -233,16 +235,19 @@ return baseclass.extend({
 			var v = computeKpiValues(snap);
 			var s = v.s;
 
+			var completenessBadgeText = v.completenessBadgeShow ? E('span', {}, v.completenessLabel) : null;
 			var completenessBadge = v.completenessBadgeShow ? E('span', {
 				'class': 'obs-pill warn',
 				'title': 'Учёт может быть неполным: проверьте предупреждение ниже (offload / счётчики ядра)'
-			}, v.completenessLabel) : null;
+			}, [icons.svg('alert', { size: 11, class: 'obs-inline-icon' }), completenessBadgeText]) : null;
 
+			var errKpiBadgeText = v.hwErrDeltaTotal > 0 ? E('span', {}, '+' + v.hwErrDeltaTotal + ' err') : null;
 			var errKpiBadge = v.hwErrDeltaTotal > 0 ? E('span', {
 				'class': 'obs-pill crit',
 				'title': 'Рост аппаратных ошибок (RX/TX errors) за последний интервал'
-			}, '▲ +' + v.hwErrDeltaTotal + ' err') : null;
+			}, [icons.svg('alert', { size: 11, class: 'obs-inline-icon' }), errKpiBadgeText]) : null;
 
+			var dns53KpiBadgeText = v.extDns53Count > 0 ? E('span', {}, 'DNS :53: ' + v.extDns53Count) : null;
 			var dns53KpiBadge = v.extDns53Count > 0 ? E('span', buttonA11yAttrs({
 				'class': 'obs-pill warn',
 				'style': 'cursor:pointer;',
@@ -254,8 +259,9 @@ return baseclass.extend({
 				ctx.state.ssMode = 'conntrack';
 				if (ctx.updateContextBar) ctx.updateContextBar();
 				ctx.switchTab('connections');
-			}), 'DNS :53: ' + v.extDns53Count) : null;
+			}), [icons.svg('alert', { size: 11, class: 'obs-inline-icon' }), dns53KpiBadgeText]) : null;
 
+			var dohKpiBadgeText = v.dohSuspectCount > 0 ? E('span', {}, 'DoH/DoT: ' + v.dohSuspectCount) : null;
 			var dohKpiBadge = v.dohSuspectCount > 0 ? E('span', buttonA11yAttrs({
 				'class': 'obs-pill warn',
 				'style': 'cursor:pointer;',
@@ -267,7 +273,7 @@ return baseclass.extend({
 				ctx.state.ssMode = 'conntrack';
 				if (ctx.updateContextBar) ctx.updateContextBar();
 				ctx.switchTab('connections');
-			}), 'DoH/DoT: ' + v.dohSuspectCount) : null;
+			}), [icons.svg('alert', { size: 11, class: 'obs-inline-icon' }), dohKpiBadgeText]) : null;
 
 			var clientsValEl = E('div', { 'class': 'v', 'id': 'obs-kpi-clients' }, fmtInt(v.onlineCnt));
 			var clientsSubEl = E('div', { 'class': 'd' }, utils.notNull([
@@ -301,7 +307,8 @@ return baseclass.extend({
 				}, function() { ctx.switchTab('clients'); }), [
 					E('div', { 'class': 'label obs-label' }, [
 						E('span', { 'class': 'obs-kpi-dot', 'aria-hidden': 'true' }),
-						'Клиенты онлайн'
+						'Клиенты онлайн',
+						E('span', { 'aria-hidden': 'true', 'style': 'margin-left:auto;opacity:0.55;font-size:0.9em;' }, '↗')
 					]),
 					clientsValEl,
 					clientsSubEl
@@ -313,7 +320,8 @@ return baseclass.extend({
 				}, function() { ctx.switchTab('connections'); }), [
 					E('div', { 'class': 'label obs-label' }, [
 						E('span', { 'class': 'obs-kpi-dot', 'aria-hidden': 'true' }),
-						'Соединения'
+						'Соединения',
+						E('span', { 'aria-hidden': 'true', 'style': 'margin-left:auto;opacity:0.55;font-size:0.9em;' }, '↗')
 					]),
 					connsValEl,
 					connsSubEl
@@ -325,7 +333,8 @@ return baseclass.extend({
 				}, function() { ctx.switchTab('dns'); }), [
 					E('div', { 'class': 'label obs-label' }, [
 						E('span', { 'class': 'obs-kpi-dot', 'aria-hidden': 'true' }),
-						'DNS запросов/мин'
+						'DNS запросов/мин',
+						E('span', { 'aria-hidden': 'true', 'style': 'margin-left:auto;opacity:0.55;font-size:0.9em;' }, '↗')
 					]),
 					dnsValEl,
 					dnsSubEl
@@ -359,7 +368,8 @@ return baseclass.extend({
 				}, function() { ctx.switchTab('firewall'); }), [
 					E('div', { 'class': 'label obs-label' }, [
 						E('span', { 'class': 'obs-kpi-dot', 'aria-hidden': 'true' }),
-						'Отброшено FW'
+						'Отброшено FW',
+						E('span', { 'aria-hidden': 'true', 'style': 'margin-left:auto;opacity:0.55;font-size:0.9em;' }, '↗')
 					]),
 					fwValEl,
 					fwSubEl
@@ -403,9 +413,13 @@ return baseclass.extend({
 			wrap._smKpiRefs = {
 				structKey: v.structKey,
 				completenessBadge: completenessBadge,
+				completenessBadgeText: completenessBadgeText,
 				errKpiBadge: errKpiBadge,
+				errKpiBadgeText: errKpiBadgeText,
 				dns53KpiBadge: dns53KpiBadge,
+				dns53KpiBadgeText: dns53KpiBadgeText,
 				dohKpiBadge: dohKpiBadge,
+				dohKpiBadgeText: dohKpiBadgeText,
 				clientsValEl: clientsValEl,
 				clientsSubSpan: clientsSubEl.firstChild,
 				connsValEl: connsValEl,
@@ -432,10 +446,10 @@ return baseclass.extend({
 				kpiWrap.appendChild(buildKpiStrip(snap));
 				return false;
 			}
-			if (refs.completenessBadge) refs.completenessBadge.textContent = v.completenessLabel;
-			if (refs.errKpiBadge) refs.errKpiBadge.textContent = '▲ +' + v.hwErrDeltaTotal + ' err';
-			if (refs.dns53KpiBadge) refs.dns53KpiBadge.textContent = 'DNS :53: ' + v.extDns53Count;
-			if (refs.dohKpiBadge) refs.dohKpiBadge.textContent = 'DoH/DoT: ' + v.dohSuspectCount;
+			if (refs.completenessBadgeText) refs.completenessBadgeText.textContent = v.completenessLabel;
+			if (refs.errKpiBadgeText) refs.errKpiBadgeText.textContent = '+' + v.hwErrDeltaTotal + ' err';
+			if (refs.dns53KpiBadgeText) refs.dns53KpiBadgeText.textContent = 'DNS :53: ' + v.extDns53Count;
+			if (refs.dohKpiBadgeText) refs.dohKpiBadgeText.textContent = 'DoH/DoT: ' + v.dohSuspectCount;
 
 			refs.clientsValEl.textContent = fmtInt(v.onlineCnt);
 			if (refs.clientsSubSpan) refs.clientsSubSpan.textContent = formatClientsSub(v);
@@ -1000,6 +1014,97 @@ return baseclass.extend({
 			});
 		}
 
+		function getUplinkState(meta) {
+			if (meta.isDown || meta.healthStatus === 'err' || meta.healthStatus === 'down')
+				return { text: 'Недоступен', tone: 'crit' };
+			if (meta.healthStatus === 'icmp_filtered')
+				return { text: 'ICMP фильтруется', tone: 'warn' };
+			if (meta.healthStatus === 'warn' || meta.healthStatus === 'stale')
+				return { text: meta.statusLabel, tone: 'warn' };
+			if (meta.isServer) return { text: 'Слушает', tone: 'ok' };
+			if (meta.healthStatus === 'ok') return { text: 'В норме', tone: 'ok' };
+			return { text: 'Ожидание данных', tone: 'dim' };
+		}
+
+		function networkStateText(state) {
+			return ui_kit.makeStatus(state.tone, state.text);
+		}
+
+		function buildNetworkStatus(snap) {
+			var wan = { text: 'Нет данных', tone: 'dim' };
+			var wanDevice = null;
+			var severity = { ok: 0, dim: 1, warn: 2, crit: 3 };
+			var uplinks = Array.isArray(snap.uplink_health) ? snap.uplink_health : [];
+			uplinks.forEach(function(u) {
+				var meta = utils.resolveUplinkHealthMeta(u, snap);
+				if (meta.isVpn) return;
+				var state = getUplinkState(meta);
+				if (!wanDevice || severity[state.tone] > severity[wan.tone]) {
+					wan = state;
+					wanDevice = u.dev;
+				}
+			});
+
+			var dnsState = utils.getDnsProbeState(snap.dns_stats || {});
+
+			var proxy = (snap.router || {}).clash_status;
+			var proxyState = { text: 'Нет данных', tone: 'dim' };
+			if (proxy) {
+				if (proxy.monitoring_enabled === false) proxyState.text = 'Мониторинг выключен';
+				else if (proxy.reachable && proxy.auth_ok === false) proxyState = { text: 'Ошибка авторизации API', tone: 'warn' };
+				else if (proxy.reachable) proxyState = { text: 'API доступен', tone: 'ok' };
+				else if (proxy.detected || proxy.api_url) proxyState = { text: 'API не отвечает', tone: 'warn' };
+				else proxyState.text = 'Не обнаружен';
+			}
+
+			return [
+				['WAN', wan, wanDevice],
+				['DNS', dnsState, dnsState.target],
+				['Proxy', proxyState, proxy && proxy.engine]
+			].map(function(entry) {
+				return E('div', { 'class': 'obs-network-status-item' }, utils.notNull([
+					E('dt', {}, entry[0]),
+					E('dd', {}, utils.notNull([
+						networkStateText(entry[1]),
+						entry[2] ? E('small', {}, entry[2]) : null
+					]))
+				]));
+			});
+		}
+
+		function buildDashboardUplinkTable(snap) {
+			var list = Array.isArray(snap.uplink_health) ? snap.uplink_health : [];
+			if (!list.length) return E('p', { 'class': 'obs-network-empty' }, 'Нет данных об аплинках и VPN.');
+			return E('table', { 'class': 'obs-network-table', 'aria-labelledby': 'obs-network-uplinks-title' }, [
+				E('thead', {}, E('tr', {}, ['Интерфейс', 'Состояние', 'Измерения'].map(function(title) {
+					return E('th', { 'scope': 'col' }, title);
+				}))),
+				E('tbody', {}, list.map(function(u) {
+					var meta = utils.resolveUplinkHealthMeta(u, snap);
+					var role = meta.isServer ? 'VPN-сервер' : (meta.isVpn ? 'VPN' : 'WAN');
+					var transport = u.underlay_dev ? ' · через ' + u.underlay_dev : '';
+					var measurements = [];
+					if (!meta.isServer && meta.healthStatus !== 'icmp_filtered' && u.rtt_ms != null) {
+						measurements.push(utils.fmtRtt(u.rtt_ms));
+						if (u.loss_pct != null) measurements.push('потери ' + u.loss_pct + '%');
+					}
+					if (meta.isVpn) {
+						if (u.latest_handshake_sec != null) measurements.push('HS ' + utils.fmtHandshakeAge(u.latest_handshake_sec));
+						if (meta.isServer) measurements.push('пиры ' + (u.active_peers || 0) + '/' + (u.peer_count || 0));
+					} else if (u.gw_neigh_state && !measurements.length) {
+						measurements.push('шлюз ' + u.gw_neigh_state);
+					}
+					return E('tr', { 'data-uplink-dev': u.dev }, [
+						E('th', { 'scope': 'row' }, [E('strong', {}, u.dev || '—'), E('small', {}, role + transport)]),
+						E('td', {}, networkStateText(getUplinkState(meta))),
+						E('td', { 'class': 'obs-network-measurements' }, measurements.length ? measurements.map(function(value) {
+							return E('span', {}, value);
+						}) : '—')
+					]);
+				}))
+			]);
+		}
+
 		function buildDashboardUplinkHealthBody(snap) {
 			var list = (snap && Array.isArray(snap.uplink_health)) ? snap.uplink_health : [];
 			if (!list.length) {
@@ -1020,7 +1125,7 @@ return baseclass.extend({
 				if (meta.isServer) {
 					var srvBadgeCls = meta.isDown ? 'dim' : 'ok';
 					var srvStatusLbl = meta.isDown ? String(u.state || 'down').toUpperCase() : 'Сервер UP';
-					return E('div', { 'class': 'obs-zone', 'style': borderStyle }, utils.notNull([
+					return E('div', { 'class': 'obs-zone', 'style': borderStyle, 'data-uplink-dev': u.dev }, utils.notNull([
 						E('div', { 'style': 'display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0;' }, [
 							E('div', { 'style': 'display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:0;' }, utils.notNull([
 								E('span', { 'class': 'zn' }, u.dev || '—'),
@@ -1056,7 +1161,7 @@ return baseclass.extend({
 					? E('span', { 'style': Number(u.loss_pct) > 0 ? 'color:var(--obs-amber);font-weight:700;' : '' }, 'Loss: ' + u.loss_pct + '%')
 					: null;
 
-				return E('div', { 'class': 'obs-zone', 'style': borderStyle }, utils.notNull([
+				return E('div', { 'class': 'obs-zone', 'style': borderStyle, 'data-uplink-dev': u.dev }, utils.notNull([
 					E('div', { 'style': 'display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0;' }, [
 						E('div', { 'style': 'display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:0;' }, utils.notNull([
 							E('span', { 'class': 'zn' }, u.dev || '—'),
@@ -1310,7 +1415,7 @@ return baseclass.extend({
 
 			var cardCpu = E('div', { 'class': 'obs-dp-card' }, [
 				E('div', { 'class': 'obs-dp-card-head' }, [
-					E('span', { 'class': 'obs-label' }, 'CPU Breakdown (' + (cpu.cores || perCore.length || 1) + ' ядер)'),
+					ui_kit.makeHeading(4, 'CPU Breakdown (' + (cpu.cores || perCore.length || 1) + ' ядер)', { 'class': 'obs-label' }),
 					E('div', { 'style': 'display:flex;gap:4px;align-items:center;flex-wrap:wrap;' }, [
 						pillEl(busyP >= 85 ? 'crit' : (busyP >= 60 ? 'warn' : 'ok'), 'Busy ' + busyP.toFixed(1) + '%'),
 						pillEl(Number(cpu.max_core_busy_pct || 0) >= 90 ? 'crit' : (Number(cpu.max_core_busy_pct || 0) >= 75 ? 'warn' : 'dim'),
@@ -1366,7 +1471,7 @@ return baseclass.extend({
 			});
 			var cardProcs = E('div', { 'class': 'obs-dp-card' }, [
 				E('div', { 'class': 'obs-dp-card-head' }, [
-					E('span', { 'class': 'obs-label' }, 'Топ сетевых процессов (CPU)'),
+					ui_kit.makeHeading(4, 'Топ сетевых процессов (CPU)', { 'class': 'obs-label' }),
 					pillEl('dim', procs.length ? (procs.length + ' проц.') : 'нет активных')
 				]),
 				procRows.length
@@ -1443,7 +1548,7 @@ return baseclass.extend({
 			}
 			var cardFastpath = E('div', { 'class': 'obs-dp-card' }, [
 				E('div', { 'class': 'obs-dp-card-head' }, [
-					E('span', { 'class': 'obs-label' }, 'Fast Path vs TPROXY'),
+					ui_kit.makeHeading(4, 'Fast Path vs TPROXY', { 'class': 'obs-label' }),
 					pillEl(scopeCls, fp.truba_active ? scopeText : 'неактивен', null, 'Режим перехвата: ' + (fp.intercept_mode || 'tun') + ' · scope: ' + (fp.intercept_scope || 'all') + (fp.effective_scope ? (' → ' + fp.effective_scope) : ''))
 				])
 			].concat(fpBodyEls));
@@ -1480,7 +1585,7 @@ return baseclass.extend({
 
 			var cardSoftnet = E('div', { 'class': 'obs-dp-card' }, [
 				E('div', { 'class': 'obs-dp-card-head' }, [
-					E('span', { 'class': 'obs-label' }, 'Softnet & Диагностика'),
+					ui_kit.makeHeading(4, 'Softnet & Диагностика', { 'class': 'obs-label' }),
 					pillEl(diagCls, diagLbl)
 				]),
 				E('div', { 'class': 'obs-dp-softnet-rows obs-mono' }, [
@@ -2252,15 +2357,15 @@ return baseclass.extend({
 				E('div', { 'class': 'obs-panel-body obs-chart-wrap obs-history-chart-wrap' }, [hCanvas, hTip]),
 				E('div', { 'class': 'sm-grid-3', 'style': 'padding:10px 14px 12px;border-top:1px solid var(--obs-line);' }, [
 					E('div', {}, [
-						E('div', { 'class': 'obs-label', 'style': 'margin-bottom:6px;' }, 'Топ клиенты (' + (hd.range || ctx.state.historyRange) + ')'),
+						ui_kit.makeHeading(4, 'Топ клиенты (' + (hd.range || ctx.state.historyRange) + ')', { 'class': 'obs-label', 'style': 'margin-bottom:6px;' }),
 						E('div', {}, buildTopList(topCli, 'client'))
 					]),
 					E('div', {}, [
-						E('div', { 'class': 'obs-label', 'style': 'margin-bottom:6px;' }, 'Топ аплинки (' + (hd.range || ctx.state.historyRange) + ')'),
+						ui_kit.makeHeading(4, 'Топ аплинки (' + (hd.range || ctx.state.historyRange) + ')', { 'class': 'obs-label', 'style': 'margin-bottom:6px;' }),
 						E('div', {}, buildTopList(topUp, 'uplink'))
 					]),
 					E('div', {}, [
-						E('div', { 'class': 'obs-label', 'style': 'margin-bottom:6px;' }, 'Топ домены (' + (hd.range || ctx.state.historyRange) + ')'),
+						ui_kit.makeHeading(4, 'Топ домены (' + (hd.range || ctx.state.historyRange) + ')', { 'class': 'obs-label', 'style': 'margin-bottom:6px;' }),
 						E('div', {}, buildTopList(topDom, 'domain'))
 					])
 				])
@@ -2349,7 +2454,7 @@ return baseclass.extend({
 			}, [
 				E('div', { 'class': 'obs-panel-head' }, [
 					E('div', { 'style': 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;' }, utils.notNull([
-						E('span', { 'class': 'obs-label' }, 'Профиль обновлений (p50 / P95 / max · N)'),
+						ui_kit.makeHeading(3, 'Профиль обновлений (p50 / P95 / max · N)', { 'class': 'obs-label' }),
 						pillEl('info', 'fast: ' + ctx.getEffectivePollMs() + 'ms'),
 						(function() {
 							var ds = (api && api.getDaemonState) ? api.getDaemonState() : null;
@@ -2392,7 +2497,7 @@ return baseclass.extend({
 				E('div', { 'class': 'obs-panel-body' }, utils.notNull([
 					E('div', { 'style': 'display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px;' }, [
 						E('div', { 'class': 'obs-kpi', 'style': 'padding:10px 12px;' }, [
-							E('div', { 'class': 'obs-label', 'style': 'margin-bottom:6px;' }, '1. Быстрый опрос getFastStats'),
+							ui_kit.makeHeading(4, '1. Быстрый опрос getFastStats', { 'class': 'obs-label', 'style': 'margin-bottom:6px;' }),
 							renderTripletRow('Роутер (backend)', fastBack, 120),
 							renderTripletRow('Браузер RTT', fastRpc, 250),
 							E('div', { 'class': 'obs-kv' }, [
@@ -2401,7 +2506,7 @@ return baseclass.extend({
 							])
 						]),
 						E('div', { 'class': 'obs-kpi', 'style': 'padding:10px 12px;' }, [
-							E('div', { 'class': 'obs-label', 'style': 'margin-bottom:6px;' }, '2. Полный снимок getSnapshot (≥3с)'),
+							ui_kit.makeHeading(4, '2. Полный снимок getSnapshot (≥3с)', { 'class': 'obs-label', 'style': 'margin-bottom:6px;' }),
 							renderTripletRow('Роутер (backend)', snapBack, 600),
 							renderTripletRow('Браузер RTT', snapRpc, 900),
 							E('div', { 'class': 'obs-kv' }, [
@@ -2410,7 +2515,7 @@ return baseclass.extend({
 							])
 						]),
 						E('div', { 'class': 'obs-kpi', 'style': 'padding:10px 12px;' }, [
-							E('div', { 'class': 'obs-label', 'style': 'margin-bottom:6px;' }, '3. Браузер (DOM и Canvas, ≤30 FPS)'),
+							ui_kit.makeHeading(4, '3. Браузер (DOM и Canvas, ≤30 FPS)', { 'class': 'obs-label', 'style': 'margin-bottom:6px;' }),
 							renderTripletRow('Fast DOM patch', fastDom, 30),
 							renderTripletRow('Full DOM update', fullDom, 60),
 							renderTripletRow('Отрисовка графиков', chartDraw, 25)
@@ -2437,6 +2542,8 @@ return baseclass.extend({
 			buildDashboardIfaceThead: buildDashboardIfaceThead,
 			buildDashboardIfaceRows: buildDashboardIfaceRows,
 			patchDashboardIfaceRows: patchDashboardIfaceRows,
+			buildNetworkStatus: buildNetworkStatus,
+			buildDashboardUplinkTable: buildDashboardUplinkTable,
 			buildDashboardUplinkHealthBody: buildDashboardUplinkHealthBody,
 			buildKernelNetStrip: buildKernelNetStrip,
 			buildDataPlaneSummaryBadges: buildDataPlaneSummaryBadges,

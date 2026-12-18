@@ -4,6 +4,7 @@
 'require observatory.api as api';
 'require observatory.utils as utils';
 'require observatory.icons as icons';
+'require observatory.ui_kit as ui_kit';
 
 var FW_POLICIES = ['ACCEPT', 'REJECT', 'DROP'];
 
@@ -20,7 +21,7 @@ function createFirewallTab(ctx) {
 		delete state.fwPendingToggle[ruleId];
 	}
 
-	var activeModalKeyHandler = null;
+	var activeZoneDialog = null;
 
 	function ensureFirewallData(force) {
 		if (ctx.fetchFirewallData) {
@@ -130,9 +131,10 @@ function createFirewallTab(ctx) {
 	}
 
 	function closeZoneEditModal() {
-		if (activeModalKeyHandler) {
-			document.removeEventListener('keydown', activeModalKeyHandler);
-			activeModalKeyHandler = null;
+		if (activeZoneDialog) {
+			var dlg = activeZoneDialog;
+			activeZoneDialog = null;
+			if (typeof dlg.close === 'function') dlg.close();
 		}
 		var existing = document.getElementById('sm-fw-zone-modal-root');
 		if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
@@ -197,18 +199,20 @@ function createFirewallTab(ctx) {
 			]);
 		}
 
+		var modalSwitches = [];
 		function buildSwitchRow(title, hint, fieldKey) {
-			var sw = E('button', {
-				'type': 'button',
-				'class': 'obs-fw-toggle',
-				'aria-pressed': draft[fieldKey] ? 'true' : 'false',
-				'aria-label': title,
-				'click': function() {
-					if (saving) return;
-					draft[fieldKey] = !draft[fieldKey];
-					sw.setAttribute('aria-pressed', draft[fieldKey] ? 'true' : 'false');
+			var sw = ui_kit.makeSwitch({
+				checked: !!draft[fieldKey],
+				label: title,
+				onChange: function(next) {
+					if (saving) {
+						ui_kit.setSwitchState(sw, !!draft[fieldKey]);
+						return;
+					}
+					draft[fieldKey] = !!next;
 				}
 			});
+			modalSwitches.push(sw);
 			return E('div', {
 				'style': 'display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid var(--obs-line);'
 			}, [
@@ -268,15 +272,26 @@ function createFirewallTab(ctx) {
 			}
 		}, 'Отмена');
 
+		function setModalBusy(isBusy) {
+			saving = !!isBusy;
+			saveBtn.disabled = saving || !api.callSaveFirewallZone;
+			cancelBtn.disabled = saving;
+			for (var si = 0; si < modalSwitches.length; si++) {
+				ui_kit.setSwitchState(modalSwitches[si], !!modalSwitches[si]._smChecked, { disabled: saving });
+			}
+			if (activeZoneDialog && activeZoneDialog.modal) {
+				var closeBtn = activeZoneDialog.modal.querySelector('.obs-dialog-close');
+				if (closeBtn) closeBtn.disabled = saving;
+			}
+		}
+
 		var saveBtn = E('button', {
 			'type': 'button',
 			'class': 'obs-btn',
 			'disabled': !api.callSaveFirewallZone ? 'disabled' : null,
 			'click': function() {
 				if (saving || !api.callSaveFirewallZone) return;
-				saving = true;
-				saveBtn.disabled = true;
-				cancelBtn.disabled = true;
+				setModalBusy(true);
 				saveBtn.innerHTML = '';
 				saveBtn.appendChild(icons.svg('spinner', { class: 'obs-inline-icon obs-icon-spin' }));
 				saveBtn.appendChild(document.createTextNode('Применение...'));
@@ -296,58 +311,31 @@ function createFirewallTab(ctx) {
 				};
 
 				api.callSaveFirewallZone(payload).then(function(res) {
-					saving = false;
 					if (res && res.ok === false) {
-						saveBtn.disabled = false;
-						cancelBtn.disabled = false;
+						setModalBusy(false);
 						saveBtn.textContent = 'Сохранить и применить';
 						ui.addNotification(null, E('p', res.message || res.error || 'Не удалось сохранить зону фаервола'), 'danger');
 						return;
 					}
+					saving = false;
 					closeZoneEditModal();
 					ui.addNotification(null, E('p', (res && res.message) || ('Зона «' + draft.name + '» сохранена и применена')), 'info');
 					ensureFirewallData(true);
 					if (ctx.pollOnce) ctx.pollOnce();
 				}).catch(function(err) {
-					saving = false;
-					saveBtn.disabled = false;
-					cancelBtn.disabled = false;
+					setModalBusy(false);
 					saveBtn.textContent = 'Сохранить и применить';
 					ui.addNotification(null, E('p', 'Ошибка сохранения зоны: ' + (err && err.message ? err.message : String(err))), 'danger');
 				});
 			}
 		}, 'Сохранить и применить');
 
-		var closeXBtn = E('button', {
-			'type': 'button',
-			'class': 'obs-chip',
-			'aria-label': 'Закрыть',
-			'style': 'padding:3px 9px;',
-			'click': function() {
-				if (!saving) closeZoneEditModal();
-			}
-		}, '✕');
-
 		var nets = Array.isArray(zone.networks) ? zone.networks : [];
-		var modalEl = E('div', {
-			'class': 'obs-fw-modal',
-			'role': 'dialog',
-			'aria-modal': 'true',
-			'aria-label': 'Настройка зоны ' + draft.name,
-			'click': function(ev) { ev.stopPropagation(); }
-		}, utils.notNull([
-			E('div', {
-				'style': 'display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding-bottom:10px;border-bottom:1px solid var(--obs-line);'
-			}, [
-				E('div', { 'style': 'min-width:0;' }, utils.notNull([
-					E('div', { 'class': 'obs-label', 'style': 'margin-bottom:3px;' }, 'Редактор зоны фаервола (UCI / fw4)'),
-					E('div', { 'style': 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' }, utils.notNull([
-						E('span', { 'style': 'font-size:var(--obs-text-lg);font-weight:700;color:var(--obs-text);' }, draft.name),
-						nets.length ? E('span', { 'class': 'obs-pill dim', 'style': 'font-size:var(--obs-text-xs);font-family:var(--obs-mono);' }, nets.join(', ')) : null
-					]))
-				])),
-				closeXBtn
-			]),
+		var modalContent = E('div', { 'style': 'display:flex;flex-direction:column;gap:12px;' }, utils.notNull([
+			E('div', { 'style': 'display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;' }, utils.notNull([
+				E('span', { 'class': 'obs-label' }, 'Редактор зоны фаервола (UCI / fw4)'),
+				nets.length ? E('span', { 'class': 'obs-pill dim obs-mono', 'style': 'font-size:var(--obs-text-xs);' }, nets.join(', ')) : null
+			])),
 			E('div', { 'style': 'display:flex;flex-direction:column;gap:4px;' }, [
 				buildPolicyRow('INPUT (Входящий)', 'Трафик к самому роутеру из этой зоны', 'input'),
 				buildPolicyRow('OUTPUT (Исходящий)', 'Трафик от роутера в эту зону', 'output'),
@@ -355,31 +343,29 @@ function createFirewallTab(ctx) {
 				buildSwitchRow('MASQ (NAT)', 'Включить маскарадинг (SNAT) для исходящего трафика через эту зону', 'masq'),
 				buildSwitchRow('MTU Fix (MSS clamping)', 'Автоматическая корректировка TCP MSS для PPPoE/VPN туннелей', 'mtu_fix')
 			]),
-			fwdSection,
-			E('div', {
-				'style': 'display:flex;align-items:center;justify-content:flex-end;gap:8px;padding-top:10px;border-top:1px solid var(--obs-line);'
-			}, [cancelBtn, saveBtn])
+			fwdSection
 		]));
 
-		var backdropEl = E('div', {
-			'id': 'sm-fw-zone-modal-root',
-			'class': 'obs-fw-modal-backdrop',
-			'style': 'position:fixed;inset:0;z-index:9996;display:flex;align-items:center;justify-content:center;padding:16px;',
-			'click': function() {
-				if (!saving) closeZoneEditModal();
-			}
-		}, [modalEl]);
+		var footerActions = E('div', {
+			'style': 'margin-left:auto;display:flex;align-items:center;gap:8px;'
+		}, [cancelBtn, saveBtn]);
 
-		activeModalKeyHandler = function(ev) {
-			if (ev.key === 'Escape' && !saving) {
-				ev.preventDefault();
-				closeZoneEditModal();
+		activeZoneDialog = ui_kit.openDialog({
+			title: 'Зона фаервола: ' + draft.name,
+			content: modalContent,
+			footer: [footerActions],
+			wide: false,
+			onClose: function() {
+				activeZoneDialog = null;
+				state.fwZoneModalOpen = false;
 			}
-		};
-		document.addEventListener('keydown', activeModalKeyHandler);
-
-		var host = document.querySelector('.sm-wrap') || document.body;
-		host.appendChild(backdropEl);
+		});
+		if (activeZoneDialog && activeZoneDialog.dialog) {
+			activeZoneDialog.dialog.id = 'sm-fw-zone-modal-root';
+			activeZoneDialog.dialog.addEventListener('cancel', function(ev) {
+				if (saving && ev.cancelable) ev.preventDefault();
+			});
+		}
 	}
 
 	function renderZoneCards(fwData) {
@@ -527,7 +513,7 @@ function createFirewallTab(ctx) {
 
 		return E('div', { 'class': 'obs-panel', 'id': 'sm-fw-matrix-panel', 'style': 'margin-bottom:14px;' }, [
 			E('div', { 'class': 'obs-panel-head' }, [
-				E('span', { 'class': 'obs-label' }, 'Матрица пересылки зон · Источник → Назначение'),
+				ui_kit.makeHeading(3, 'Матрица пересылки зон · Источник → Назначение', { 'class': 'obs-label' }),
 				E('div', { 'class': 'right', 'style': 'font-size:var(--obs-text-xs);color:var(--obs-text3);gap:10px;' }, [
 					E('span', { 'style': 'color:var(--obs-mint);font-weight:600;' }, '✓ разрешено'),
 					E('span', { 'style': 'color:var(--obs-red);font-weight:600;' }, '✕ запрещено'),
@@ -639,19 +625,16 @@ function createFirewallTab(ctx) {
 					])
 				];
 			} else {
-				toggleCellContent = [E('button', {
-					'type': 'button',
-					'class': 'obs-fw-toggle',
-					'aria-pressed': r.enabled ? 'true' : 'false',
-					'aria-label': (r.enabled ? 'Выключить' : 'Включить') + ' правило ' + (r.name || r.id || ''),
-					'title': busy ? 'Применение правила...' : (r.enabled ? 'Отключить правило (потребуется подтверждение)' : 'Включить правило (потребуется подтверждение)'),
-					'disabled': (busy || !canToggle) ? 'disabled' : null,
-					'style': busy ? 'opacity:0.5;cursor:wait;' : null,
-					'click': function(ev) {
-						if (ev && ev.stopPropagation) ev.stopPropagation();
+				toggleCellContent = [ui_kit.makeSwitch({
+					checked: r.enabled,
+					label: 'Правило ' + (r.name || r.id || ''),
+					title: busy ? 'Применение правила...' : (r.enabled ? 'Отключить правило (потребуется подтверждение)' : 'Включить правило (потребуется подтверждение)'),
+					disabled: busy || !canToggle,
+					deferChange: true,
+					stopPropagation: true,
+					onChange: function(nextEnabled) {
 						if (!r.id || state.fwToggling[r.id] || !api.callToggleFirewallRule) return;
 						clearFwPendingToggle(r.id);
-						var nextEnabled = !r.enabled;
 						var timer = setTimeout(function() {
 							delete state.fwPendingToggle[r.id];
 							refreshFwRowsOnly();
@@ -755,7 +738,7 @@ function createFirewallTab(ctx) {
 
 		var rulesPanel = E('div', { 'class': 'obs-panel' }, [
 			E('div', { 'class': 'obs-panel-head' }, [
-				E('span', { 'class': 'obs-label' }, 'Правила фильтрации · счётчики совпадений живые' + dropInfo),
+				ui_kit.makeHeading(3, 'Правила фильтрации · счётчики совпадений живые' + dropInfo, { 'class': 'obs-label' }),
 				E('div', { 'class': 'right' }, [hideOffBtn, searchIn, refreshBtn])
 			]),
 			E('div', { 'style': 'overflow-x:auto;' }, [
@@ -792,7 +775,7 @@ function createFirewallTab(ctx) {
 	}
 
 	function updateFirewallInPlace() {
-		if (ctx.hasOpenModal && ctx.hasOpenModal()) {
+		if (state.fwZoneModalOpen || (ctx.hasOpenModal && ctx.hasOpenModal())) {
 			return;
 		}
 		var bodyEl = document.getElementById('sm-fw-body');

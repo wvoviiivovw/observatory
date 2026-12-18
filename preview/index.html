@@ -3419,12 +3419,15 @@
 				};
 			}
 
+			var previewVpnIncidentTs = Math.floor(Date.now() / 1000) - 18;
 			function buildIncidentsPayload() {
 				var nowS = Math.floor(Date.now() / 1000);
 				return {
 					ok: true,
 					ts: nowS,
 					state_events: [
+						{ ts: previewVpnIncidentTs, source: 'state', severity: 'warn', tag: 'awg0', message: 'Статус awg0: OK → Handshake stale',
+							vpn: { from: 'OK', to: 'Handshake stale', handshake_age_sec: 192, underlay_dev: 'eth1', underlay_status: 'ICMP filtered', dns: { rtt_ms: 21, age_sec: 4 } } },
 						{ ts: nowS - 1800, source: 'state', severity: 'warn', tag: 'awg0', message: 'Статус awg0: OK → Handshake stale (192s)' },
 						{ ts: nowS - 1740, source: 'state', severity: 'ok', tag: 'awg0', message: 'Статус awg0: Handshake stale → OK' }
 					],
@@ -3785,6 +3788,7 @@
 							},
 							interfaces: JSON.parse(JSON.stringify(ifaces)),
 							uplink_health: JSON.parse(JSON.stringify(uplinkHealth)),
+							state_incidents: buildIncidentsPayload().state_events,
 							kernel_net: JSON.parse(JSON.stringify(kernelNet)),
 							clients: JSON.parse(JSON.stringify(clients)),
 							connections: JSON.parse(JSON.stringify(connections)),
@@ -5499,7 +5503,7 @@
 					var reqs = [];
 					var cleaned = src
 						.replace(/['"]use strict['"];?/g, '')
-						.replace(/['"]require\s+(\S+)(?:\s+as\s+([a-zA-Z_]\S*))?['"];?/g, function(_, mod, alias) {
+						.replace(/['"]require\s+([\w.]+)(?:\s+as\s+([a-zA-Z_]\w*))?['"];?/g, function(_, mod, alias) {
 							reqs.push({ mod: mod.trim(), alias: (alias || mod).replace(/\./g, '_') });
 							return '';
 						});

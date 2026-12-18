@@ -5,6 +5,7 @@
 'require observatory.truba_api as truba_api';
 'require observatory.utils as utils';
 'require observatory.icons as icons';
+'require observatory.ui_kit as ui_kit';
 
 var DNS_RCODE_MAP = {
 	'0': { label: 'NOERROR', tone: 'ok' },
@@ -526,7 +527,7 @@ function buildProxyRulesPanel(ctx, helpers) {
 
 	var testerCard = E('div', { 'class': 'obs-panel' }, [
 		E('div', { 'class': 'obs-panel-head' }, [
-			E('span', { 'class': 'obs-label' }, 'Тестер домена / IP'),
+			ui_kit.makeHeading(3, 'Тестер домена / IP', { 'class': 'obs-label' }),
 			E('div', { 'class': 'right' }, [
 				E('span', { 'class': 'obs-pill ok' }, 'Rule Match + Clash DNS')
 			])
@@ -653,7 +654,7 @@ function buildProxyRulesPanel(ctx, helpers) {
 	var rulesCard = E('div', { 'class': 'obs-panel' }, [
 		E('div', { 'class': 'obs-panel-head' }, [
 			E('div', { 'class': 'obs-px-filter-chips' }, [
-				E('span', { 'class': 'obs-label' }, 'Правила маршрутизации'),
+				ui_kit.makeHeading(3, 'Правила маршрутизации', { 'class': 'obs-label' }),
 				countBadge
 			]),
 			E('div', { 'class': 'right' }, [rulesSearchIn, refreshBtn])
@@ -798,7 +799,7 @@ function buildProxyProvidersPanel(ctx, helpers) {
 	var proxyProvPanel = E('div', { 'class': 'obs-panel' }, [
 		E('div', { 'class': 'obs-panel-head' }, [
 			E('div', { 'class': 'obs-px-filter-chips' }, [
-				E('span', { 'class': 'obs-label' }, 'Подписки / Proxy Providers'),
+				ui_kit.makeHeading(3, 'Подписки / Proxy Providers', { 'class': 'obs-label' }),
 				E('span', { 'class': 'obs-pill dim' }, String(pList.length))
 			]),
 			E('div', { 'class': 'right' }, pHeadActions)
@@ -852,7 +853,7 @@ function buildProxyProvidersPanel(ctx, helpers) {
 	var ruleProvPanel = E('div', { 'class': 'obs-panel' }, [
 		E('div', { 'class': 'obs-panel-head' }, [
 			E('div', { 'class': 'obs-px-filter-chips' }, [
-				E('span', { 'class': 'obs-label' }, 'Наборы правил / Rule Providers'),
+				ui_kit.makeHeading(3, 'Наборы правил / Rule Providers', { 'class': 'obs-label' }),
 				E('span', { 'class': 'obs-pill dim' }, String(rList.length))
 			]),
 			E('div', { 'class': 'right' }, rHeadActions)
@@ -1048,7 +1049,7 @@ function buildProxyLogsPanel(ctx, helpers) {
 	return E('div', { 'id': 'sm-proxy-logs-panel', 'class': 'obs-panel' }, [
 		E('div', { 'class': 'obs-panel-head' }, [
 			E('div', { 'class': 'obs-px-filter-chips' }, [
-				E('span', { 'class': 'obs-label' }, 'Логи Proxy-ядра'),
+				ui_kit.makeHeading(3, 'Логи Proxy-ядра', { 'class': 'obs-label' }),
 				countBadge,
 				srcBadge
 			]),
@@ -1120,92 +1121,17 @@ function formatDayShort(rawDay) {
 	return String(rawDay || '').trim();
 }
 
-function applyThemeAttrsToOverlay(el) {
-	if (!el || typeof document === 'undefined') return;
-	var src = document.querySelector('.sm-wrap') || document.documentElement;
-	var rootEl = document.documentElement;
-	if (!src || typeof src.getAttribute !== 'function') return;
-	['data-sm-theme', 'data-sm-mode', 'data-sm-density', 'data-sm-font', 'data-sm-font-size'].forEach(function(attr) {
-		var val = src.getAttribute(attr) || (rootEl && rootEl.getAttribute(attr));
-		if (val) el.setAttribute(attr, val);
-	});
-}
-
 function mountScheduleModal(title, bodyEl, footerNodes) {
-	var backdrop = E('div', { 'class': 'xui-modal-backdrop' });
-	applyThemeAttrsToOverlay(backdrop);
-	var modal = E('section', {
-		'class': 'xui-modal wide',
-		'role': 'dialog',
-		'aria-modal': 'true',
-		'aria-label': title
+	return ui_kit.openDialog({
+		title: title,
+		content: bodyEl,
+		footer: footerNodes,
+		wide: true
 	});
-	var closed = false;
-	function close() {
-		if (closed) return;
-		closed = true;
-		document.removeEventListener('keydown', onKey);
-		if (backdrop.parentNode) backdrop.parentNode.removeChild(backdrop);
-		if (ownedMount && ownedMount.parentNode) ownedMount.parentNode.removeChild(ownedMount);
-	}
-	function onKey(ev) {
-		if (ev.key === 'Escape') {
-			var all = document.querySelectorAll('.xui-modal-backdrop');
-			if (all.length && all[all.length - 1] !== backdrop) return;
-			ev.preventDefault();
-			close();
-		}
-	}
-	var closeBtn = E('button', {
-		'type': 'button',
-		'class': 'xui-icon-btn',
-		'aria-label': 'Закрыть',
-		'click': close
-	}, icons.svg('close', { size: 17 }));
-	modal.appendChild(E('div', { 'class': 'xui-modal-head' }, [E('strong', {}, title), closeBtn]));
-	modal.appendChild(E('div', { 'class': 'xui-modal-body' }, bodyEl));
-	if (footerNodes && footerNodes.length)
-		modal.appendChild(E('div', { 'class': 'xui-modal-foot' }, footerNodes));
-	backdrop.appendChild(modal);
-
-	var mount = document.querySelector('.sm-wrap');
-	var ownedMount = null;
-	if (!mount) {
-		ownedMount = E('div', { 'class': 'sm-wrap' });
-		applyThemeAttrsToOverlay(ownedMount);
-		document.body.appendChild(ownedMount);
-		mount = ownedMount;
-	}
-	mount.appendChild(backdrop);
-	document.addEventListener('keydown', onKey);
-	backdrop.addEventListener('click', function(ev) {
-		if (ev.target === backdrop) close();
-	});
-	return { backdrop: backdrop, modal: modal, close: close };
 }
 
-function makeScheduleSwitch(checked, onChange, ariaLabel) {
-	var btn = E('button', {
-		'type': 'button',
-		'class': 'xui-switch',
-		'aria-label': ariaLabel || 'Включить или отключить',
-		'aria-pressed': checked ? 'true' : 'false'
-	});
-	btn._smChecked = !!checked;
-	btn.addEventListener('click', function(ev) {
-		ev.stopPropagation();
-		var next = !btn._smChecked;
-		btn._smChecked = next;
-		btn.setAttribute('aria-pressed', next ? 'true' : 'false');
-		if (typeof onChange === 'function') onChange(next, btn);
-	});
-	return btn;
-}
-
-function setScheduleSwitchState(btn, checked) {
-	if (!btn) return;
-	btn._smChecked = !!checked;
-	btn.setAttribute('aria-pressed', checked ? 'true' : 'false');
+function makeSwitch(checked, onChange, label) {
+	return ui_kit.makeSwitch({ checked: checked, onChange: onChange, label: label, stopPropagation: true });
 }
 
 function resolveClientDisplay(entry, snapClients) {
@@ -1268,10 +1194,7 @@ function openScheduleRuleModal(ctx, helpers, editRule) {
 	};
 
 	function formRow(label, control, full) {
-		return E('div', { 'class': 'xui-form-row' + (full ? ' full align-top' : '') }, [
-			E('label', { 'class': 'xui-form-label' }, label),
-			E('div', { 'class': 'xui-form-ctrl' }, control)
-		]);
+		return ui_kit.formRow(label, control, null, { className: full ? 'full align-top' : '' });
 	}
 
 	var errorBanner = E('div', { 'class': 'xui-alert err', 'hidden': 'hidden' });
@@ -1288,7 +1211,7 @@ function openScheduleRuleModal(ctx, helpers, editRule) {
 		);
 	}
 
-	var enabledSw = makeScheduleSwitch(draft.enabled, function(next) {
+	var enabledSw = makeSwitch(draft.enabled, function(next) {
 		draft.enabled = next;
 	}, 'Включить расписание');
 
@@ -1606,7 +1529,7 @@ function openScheduleRuleModal(ctx, helpers, editRule) {
 	var cancelBtn = E('button', { 'type': 'button', 'class': 'xui-btn' }, 'Отмена');
 	var saveBtn = E('button', { 'type': 'button', 'class': 'xui-btn primary' }, isNew ? 'Создать расписание' : 'Сохранить');
 	var modal = mountScheduleModal(isNew ? 'Новое расписание доступа' : 'Редактировать расписание', formEl, [cancelBtn, saveBtn]);
-	cancelBtn.addEventListener('click', modal.close);
+	cancelBtn.addEventListener('click', function() { modal.close('cancel'); });
 
 	saveBtn.addEventListener('click', function() {
 		showValidationError('');
@@ -1803,7 +1726,7 @@ function buildProxySchedulesPanel(ctx, helpers) {
 			var endT = String(rule.end_time || '23:59');
 			var wrapsMidnight = parseTimeMinutes(startT) > parseTimeMinutes(endT);
 
-			var toggleSw = makeScheduleSwitch(enabled, function(next, swBtn) {
+			var toggleSw = makeSwitch(enabled, function(next, swBtn) {
 				swBtn.disabled = true;
 				var payload = Object.assign({}, rule, { id: rid, enabled: next ? '1' : '0' });
 				truba_api.saveScheduleRule(payload).then(function(res) {
@@ -1814,7 +1737,7 @@ function buildProxySchedulesPanel(ctx, helpers) {
 					return refreshSchedulePanelsData(h);
 				}).catch(function(err) {
 					swBtn.disabled = false;
-					setScheduleSwitchState(swBtn, !next);
+					ui_kit.setSwitchState(swBtn, !next);
 					ui.addNotification(null, E('p', 'Ошибка переключения расписания: ' + ((err && err.message) || err || '')), 'danger');
 				});
 			}, 'Включить или отключить расписание');
@@ -1896,19 +1819,25 @@ function buildProxySchedulesPanel(ctx, helpers) {
 				'aria-label': 'Удалить расписание',
 				'click': function() {
 					var label = rule.name || rid;
-					if (typeof window.confirm === 'function' && !window.confirm('Удалить расписание «' + label + '»?'))
-						return;
-					deleteBtn.disabled = true;
-					truba_api.deleteScheduleRule(rid).then(function(res) {
-						if (!res || res.ok === false)
-							throw new Error((res && (res.error || res.message)) || 'Не удалось удалить расписание');
-						return truba_api.syncSchedules(false).catch(function() { return null; });
-					}).then(function() {
-						ui.addNotification(null, E('p', 'Расписание «' + label + '» удалено'), 'info');
-						return refreshSchedulePanelsData(h);
-					}).catch(function(err) {
-						deleteBtn.disabled = false;
-						ui.addNotification(null, E('p', 'Ошибка удаления расписания: ' + ((err && err.message) || err || '')), 'danger');
+					ui_kit.openConfirm({
+						title: 'Удаление расписания',
+						message: 'Удалить расписание «' + label + '»?',
+						confirmLabel: 'Удалить',
+						danger: true,
+						onConfirm: function() {
+							deleteBtn.disabled = true;
+							truba_api.deleteScheduleRule(rid).then(function(res) {
+								if (!res || res.ok === false)
+									throw new Error((res && (res.error || res.message)) || 'Не удалось удалить расписание');
+								return truba_api.syncSchedules(false).catch(function() { return null; });
+							}).then(function() {
+								ui.addNotification(null, E('p', 'Расписание «' + label + '» удалено'), 'info');
+								return refreshSchedulePanelsData(h);
+							}).catch(function(err) {
+								deleteBtn.disabled = false;
+								ui.addNotification(null, E('p', 'Ошибка удаления расписания: ' + ((err && err.message) || err || '')), 'danger');
+							});
+						}
 					});
 				}
 			}, icons.svg('trash', { size: 14 }));

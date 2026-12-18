@@ -2,7 +2,7 @@
 
 import * as fs from 'fs';
 import * as uci from 'uci';
-import { PING_CACHE_TTL_SEC, SCHEMA_VERSION, S } from 'observatory.state';
+import { DNS_PROBE_CACHE_TTL_SEC, PING_CACHE_TTL_SEC, SCHEMA_VERSION, S } from 'observatory.state';
 import { calc_cpu_detail, calc_cpu_pct, classify_iface_kind, compute_iface_role, ensure_acct_enabled, ensure_uci_file, find_bin, is_neigh_alive, is_valid_ip, is_valid_ipv4, is_valid_ipv6, lookup_map_ip, now_ms, parse_float_2, parse_json_relaxed, parse_nud_state, read_basic_sys_metrics, read_cpu_detail, read_cpu_stat, read_observatory_proxy_settings, read_softnet_stats, read_sysfs_phy, read_trimmed, round1, run_cmd, url_encode_component } from 'observatory.common';
 import { get_history_path } from 'observatory.history';
 import { get_router_net_meta, get_wg_dump_cached, get_wg_meta_cached } from 'observatory.net_meta';
@@ -922,14 +922,16 @@ function read_qdisc_stats() {
 	return items;
 }
 
-function push_incident_event(ts_s, source, severity, tag, message) {
-	push(S.incident_events, {
+function push_incident_event(ts_s, source, severity, tag, message, vpn) {
+	let event = {
 		ts: ts_s,
 		source: source,
 		severity: severity,
 		tag: tag,
 		message: message
-	});
+	};
+	if (vpn) event.vpn = vpn;
+	push(S.incident_events, event);
 	if (length(S.incident_events) > 80)
 		S.incident_events = slice(S.incident_events, length(S.incident_events) - 80);
 }
@@ -937,6 +939,11 @@ function push_incident_event(ts_s, source, severity, tag, message) {
 function record_state_incidents(uplink_health, cstatus, kernel_net, data_plane) {
 	let now_s = time();
 	let cur_up = {};
+	let uplink_by_dev = {};
+	for (let i = 0; i < length(uplink_health || []); i++) {
+		let u = uplink_health[i];
+		if (u && u.dev) uplink_by_dev[u.dev] = u;
+	}
 	for (let i = 0; i < length(uplink_health || []); i++) {
 		let u = uplink_health[i];
 		if (!u || !u.dev || u.wg_role == 'server') continue;
@@ -948,7 +955,22 @@ function record_state_incidents(uplink_health, cstatus, kernel_net, data_plane) 
 			let prev_u = S.prev_incident_state.uplinks[u.dev];
 			if (prev_u.status != u.health_status) {
 				let sev = (u.health_status == 'err') ? 'err' : ((u.health_status == 'warn' || u.health_status == 'idle') ? 'warn' : 'ok');
-				push_incident_event(now_s, 'state', sev, u.dev, 'Статус ' + u.dev + ': ' + (prev_u.label || prev_u.status) + ' → ' + (u.status_label || u.health_status));
+				let vpn = null;
+				if (u.wg_role == 'uplink' || u.kind == 'vpn') {
+					let underlay = u.underlay_dev ? uplink_by_dev[u.underlay_dev] : null;
+					vpn = {
+						from: prev_u.label || prev_u.status,
+						to: u.status_label || u.health_status,
+						handshake_age_sec: u.latest_handshake_sec,
+						underlay_dev: u.underlay_dev,
+						underlay_status: underlay ? (underlay.status_label || underlay.health_status) : null
+					};
+					let dns = S.dns_probe_cache;
+					let dns_age = now_s - dns.ts;
+					if (dns.ts > 0 && dns_age >= 0 && dns_age <= DNS_PROBE_CACHE_TTL_SEC && dns.probe_dns_ms != null)
+						vpn.dns = { rtt_ms: dns.probe_dns_ms, age_sec: dns_age };
+				}
+				push_incident_event(now_s, 'state', sev, u.dev, 'Статус ' + u.dev + ': ' + (prev_u.label || prev_u.status) + ' → ' + (u.status_label || u.health_status), vpn);
 			}
 		}
 	}

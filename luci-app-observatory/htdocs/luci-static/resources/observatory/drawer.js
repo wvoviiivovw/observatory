@@ -3,6 +3,7 @@
 'require ui';
 'require observatory.utils as utils';
 'require observatory.icons as icons';
+'require observatory.ui_kit as ui_kit';
 'require observatory.truba_api as truba_api';
 
 var SVG_NS = 'http://www.w3.org/2000/svg';
@@ -22,15 +23,59 @@ function svgEl(tag, attrs, children) {
 
 return baseclass.extend({
 	create: function(ctx) {
+		var previousFocus = null;
+		var escKeyHandler = null;
+
+		function detachEscListener() {
+			if (escKeyHandler && typeof document !== 'undefined') {
+				document.removeEventListener('keydown', escKeyHandler);
+				escKeyHandler = null;
+			}
+		}
+
+		function attachEscListener() {
+			if (escKeyHandler || typeof document === 'undefined') return;
+			escKeyHandler = function(ev) {
+				if (!ctx.state.drawerEntity || !ctx.drawerHostEl || !ctx.drawerHostEl.isConnected) {
+					detachEscListener();
+					return;
+				}
+				if (!ev || ev.key !== 'Escape' || ev.defaultPrevented) return;
+				if (document.querySelector('dialog.obs-dialog[open]'))
+					return;
+				if (ev.preventDefault) ev.preventDefault();
+				if (ev.stopPropagation) ev.stopPropagation();
+				closeEntityDrawer();
+			};
+			document.addEventListener('keydown', escKeyHandler);
+		}
+
 		function closeEntityDrawer() {
+			detachEscListener();
+			var restoreEl = previousFocus;
+			previousFocus = null;
 			ctx.state.drawerEntity = null;
 			ctx.drawerHostEl._smRefs = null;
 			ctx.drawerHostEl.innerHTML = '';
+			if (restoreEl && restoreEl.isConnected && typeof restoreEl.focus === 'function') {
+				try {
+					restoreEl.focus({ preventScroll: true });
+				} catch (_) {
+					try { restoreEl.focus(); } catch (__) {}
+				}
+			}
 			if (ctx.syncChartAnimLoop)
 				ctx.syncChartAnimLoop();
 		}
 
 		function openEntityDrawer(type, key, title, payload) {
+			var alreadyOpen = !!(ctx.state.drawerEntity && ctx.drawerHostEl && ctx.drawerHostEl.firstChild);
+			if (!alreadyOpen && typeof document !== 'undefined') {
+				var activeEl = document.activeElement;
+				if (activeEl && (!ctx.drawerHostEl || !ctx.drawerHostEl.contains(activeEl))) {
+					previousFocus = activeEl;
+				}
+			}
 			ctx.state.drawerEntity = {
 				type: type,
 				key: key,
@@ -39,9 +84,15 @@ return baseclass.extend({
 			};
 			ensureDrawerTrubaLoaded();
 			renderEntityDrawer();
+			attachEscListener();
 			var closeBtn = document.getElementById('obs-cd-close');
-			if (closeBtn && typeof closeBtn.focus === 'function')
-				closeBtn.focus();
+			if (closeBtn && typeof closeBtn.focus === 'function') {
+				try {
+					closeBtn.focus({ preventScroll: true });
+				} catch (_) {
+					closeBtn.focus();
+				}
+			}
 			if (ctx.syncChartAnimLoop)
 				ctx.syncChartAnimLoop();
 		}
@@ -328,7 +379,7 @@ return baseclass.extend({
 
 			return E('div', { 'class': 'obs-sect' }, [
 				E('div', { 'style': 'display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;flex-wrap:wrap;' }, utils.notNull([
-					E('span', { 'class': 'obs-label', 'style': 'margin-bottom:0;' }, isClient ? 'Трафик устройства · live' : 'Трафик домена · live'),
+					ui_kit.makeHeading(3, isClient ? 'Трафик устройства · live' : 'Трафик домена · live', { 'class': 'obs-label', 'style': 'margin-bottom:0;' }),
 					modeBtns
 				])),
 				E('div', { 'class': 'obs-chart-wrap', 'style': 'height:150px;background:var(--obs-bg0);border:1px solid var(--obs-line);border-radius:6px;padding:4px;' }, [canvas, hoverTip]),
@@ -395,13 +446,13 @@ return baseclass.extend({
 				offline: 'var(--obs-bg3)'
 			};
 			var segTitle = {
-				online: 'online',
-				idle: 'idle',
-				offline: 'offline'
+				online: 'Онлайн',
+				idle: 'Ожидание',
+				offline: 'Офлайн'
 			};
 
 			return E('div', { 'class': 'obs-sect' }, [
-				E('span', { 'class': 'obs-label' }, 'Активность · 24 часа'),
+				ui_kit.makeHeading(3, 'Активность · 24 часа', { 'class': 'obs-label' }),
 				E('div', { 'class': 'obs-tl' }, slots.map(function(st, si) {
 					var hrsAgo = Math.round(((totalSlots - 1 - si) * 0.5) * 10) / 10;
 					var lbl = (si === totalSlots - 1 ? 'сейчас' : ('-' + hrsAgo + 'ч')) + ': ' + segTitle[st];
@@ -416,9 +467,9 @@ return baseclass.extend({
 					E('span', {}, 'сейчас')
 				]),
 				E('div', { 'class': 'obs-tl-legend' }, [
-					E('span', {}, [E('i', { 'style': 'background:var(--obs-mint);' }), 'online']),
-					E('span', {}, [E('i', { 'style': 'background:var(--obs-amber);' }), 'idle']),
-					E('span', {}, [E('i', { 'style': 'background:var(--obs-bg3);border:1px solid var(--obs-line2);' }), 'offline'])
+					E('span', {}, [E('i', { 'style': 'background:var(--obs-mint);' }), 'Онлайн']),
+					E('span', {}, [E('i', { 'style': 'background:var(--obs-amber);' }), 'Ожидание']),
+					E('span', {}, [E('i', { 'style': 'background:var(--obs-bg3);border:1px solid var(--obs-line2);' }), 'Офлайн'])
 				])
 			]);
 		}
@@ -458,7 +509,7 @@ return baseclass.extend({
 			var threshY = rssiToY(-75).toFixed(1);
 
 			return E('div', { 'class': 'obs-sect' }, [
-				E('span', { 'class': 'obs-label' }, 'RSSI · 24ч, dBm'),
+				ui_kit.makeHeading(3, 'RSSI · 24ч, dBm', { 'class': 'obs-label' }),
 				svgEl('svg', { 'viewBox': '0 0 380 44', 'style': 'width:100%;height:44px;display:block;' }, [
 					svgEl('line', {
 						'x1': '0', 'y1': threshY, 'x2': '380', 'y2': threshY,
@@ -511,7 +562,7 @@ return baseclass.extend({
 			var blkPct = dnsTotal > 0 ? (' · заблокировано ' + ((dnsBlocked / dnsTotal) * 100).toFixed(1) + '%') : '';
 
 			return E('div', { 'class': 'obs-sect' }, [
-				E('span', { 'class': 'obs-label' }, 'Топ доменов · 24ч' + blkPct),
+				ui_kit.makeHeading(3, 'Топ доменов · 24ч' + blkPct, { 'class': 'obs-label' }),
 				list.length ? E('div', {}, list.map(function(item) {
 					var metaTxt = item.count + (item.bytes > 0 ? (' · ' + utils.fmtBytes(item.bytes)) : '') + (item.blocked ? ' · блок' : '');
 					return E('div', { 'class': 'obs-dom-row' }, [
@@ -916,7 +967,7 @@ return baseclass.extend({
 				refs.flowsBodyWrap = flowsBodyWrap;
 				bodySecs.push(E('div', { 'class': 'obs-sect' }, [
 					E('div', { 'style': 'display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:9px;' }, [
-						E('span', { 'class': 'obs-label', 'style': 'margin-bottom:0;' }, 'Активные потоки conntrack'),
+						ui_kit.makeHeading(3, 'Активные потоки conntrack', { 'class': 'obs-label', 'style': 'margin-bottom:0;' }),
 						flowsCountBadge
 					]),
 					flowsBodyWrap
@@ -928,7 +979,7 @@ return baseclass.extend({
 				refs.dnsBodyWrap = dnsBodyWrap;
 				bodySecs.push(E('div', { 'class': 'obs-sect' }, [
 					E('div', { 'style': 'display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:9px;' }, [
-						E('span', { 'class': 'obs-label', 'style': 'margin-bottom:0;' }, 'Недавние DNS-запросы'),
+						ui_kit.makeHeading(3, 'Недавние DNS-запросы', { 'class': 'obs-label', 'style': 'margin-bottom:0;' }),
 						dnsCountBadge
 					]),
 					dnsBodyWrap
@@ -964,7 +1015,7 @@ return baseclass.extend({
 				]));
 
 				bodySecs.push(E('div', { 'class': 'obs-sect' }, [
-					E('span', { 'class': 'obs-label' }, 'DNS и L7 маршрутизация'),
+					ui_kit.makeHeading(3, 'DNS и L7 маршрутизация', { 'class': 'obs-label' }),
 					E('div', { 'class': 'obs-kv' }, [E('span', { 'class': 'k' }, 'домен'), E('span', { 'class': 'v' }, dom)]),
 					E('div', { 'class': 'obs-kv' }, [E('span', { 'class': 'k' }, 'ip-адреса'), E('span', { 'class': 'v' }, Object.keys(dd.resolvedIpSet).slice(0, 6).join(', ') || '—')]),
 					E('div', { 'class': 'obs-kv' }, [E('span', { 'class': 'k' }, 'cname цепочка'), E('span', { 'class': 'v' }, Object.keys(dd.cnameSet).join(' → ') || '—')]),
@@ -978,7 +1029,7 @@ return baseclass.extend({
 				var reqClients = Object.keys(dd.cliMap);
 				bodySecs.push(E('div', { 'class': 'obs-sect' }, [
 					E('div', { 'style': 'display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:9px;' }, [
-						E('span', { 'class': 'obs-label', 'style': 'margin-bottom:0;' }, 'Запрашивающие клиенты'),
+						ui_kit.makeHeading(3, 'Запрашивающие клиенты', { 'class': 'obs-label', 'style': 'margin-bottom:0;' }),
 						E('span', { 'class': 'obs-pill dim' }, String(reqClients.length))
 					]),
 					reqClients.length ? E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:6px;' }, reqClients.map(function(cip) {
@@ -996,7 +1047,7 @@ return baseclass.extend({
 				refs.domFlowsWrap = domFlowsWrap;
 				bodySecs.push(E('div', { 'class': 'obs-sect' }, [
 					E('div', { 'style': 'display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:9px;' }, [
-						E('span', { 'class': 'obs-label', 'style': 'margin-bottom:0;' }, 'Активные потоки'),
+						ui_kit.makeHeading(3, 'Активные потоки', { 'class': 'obs-label', 'style': 'margin-bottom:0;' }),
 						domFlowsCountBadge
 					]),
 					domFlowsWrap
@@ -1050,7 +1101,7 @@ return baseclass.extend({
 				]));
 
 				bodySecs.push(E('div', { 'class': 'obs-sect' }, [
-					E('span', { 'class': 'obs-label' }, 'Сводка сервиса'),
+					ui_kit.makeHeading(3, 'Сводка сервиса', { 'class': 'obs-label' }),
 					E('div', { 'class': 'obs-kv' }, [E('span', { 'class': 'k' }, 'сервис'), E('span', { 'class': 'v' }, svcKey)]),
 					E('div', { 'class': 'obs-kv' }, [E('span', { 'class': 'k' }, 'порты / протоколы'), E('span', { 'class': 'v' }, Object.keys(portSet).slice(0, 10).join(', ') || '—')]),
 					E('div', { 'class': 'obs-kv' }, [E('span', { 'class': 'k' }, 'активных потоков'), E('span', { 'class': 'v' }, String(sFlows.length))]),
@@ -1073,7 +1124,7 @@ return baseclass.extend({
 				]));
 
 				bodySecs.push(E('div', { 'class': 'obs-sect' }, [
-					E('span', { 'class': 'obs-label' }, 'Топ клиенты сервиса'),
+					ui_kit.makeHeading(3, 'Топ клиенты сервиса', { 'class': 'obs-label' }),
 					topClientsSvc.length ? E('div', {}, topClientsSvc.map(function(cl) {
 						return E('div', { 'class': 'obs-dom-row' }, [
 							E('b', {
@@ -1087,7 +1138,7 @@ return baseclass.extend({
 
 				if (topDomsSvc.length) {
 					bodySecs.push(E('div', { 'class': 'obs-sect' }, [
-						E('span', { 'class': 'obs-label' }, 'Топ домены сервиса'),
+						ui_kit.makeHeading(3, 'Топ домены сервиса', { 'class': 'obs-label' }),
 						E('div', {}, topDomsSvc.map(function(dm) {
 							return E('div', { 'class': 'obs-dom-row' }, [
 								E('b', {
@@ -1204,10 +1255,12 @@ return baseclass.extend({
 
 		function renderEntityDrawer() {
 			if (!ctx.state.drawerEntity) {
+				detachEscListener();
 				ctx.drawerHostEl._smRefs = null;
 				ctx.drawerHostEl.innerHTML = '';
 				return;
 			}
+			attachEscListener();
 			var prevBody = document.getElementById('sm-drawer-body');
 			var prevScroll = prevBody ? prevBody.scrollTop : 0;
 			var refs = {};

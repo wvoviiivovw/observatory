@@ -18,6 +18,7 @@
 'require observatory.tab_proxy as tab_proxy';
 'require observatory.tab_settings as tab_settings';
 'require observatory.icons as icons';
+'require observatory.ui_kit as ui_kit';
 
 return view.extend({
 	handleSaveApply: null,
@@ -251,7 +252,6 @@ var smStore = store.createStore({
 			incidentsLoading: false,
 			incidentsOnlyErr: false,
 			lastIncidentsFetchMs: 0,
-			dashCustomizerOpen: false,
 			prevNonFastPollMs: 2000,
 			dashLayout: null,
 			sankeyMetric: 'speed', // speed | bytes
@@ -316,7 +316,6 @@ var smStore = store.createStore({
 			ifaceVisibleCols: savedIfaceCols,
 			ifaceSortBy: savedIfaceSortBy,
 			ifaceSortDir: savedIfaceSortDir,
-			ifaceColsPopOpen: false,
 			selectedIface: 'ALL_SUM',
 			historyRange: '24h', // 1h | 24h | 7d | 30d
 			historyData: null,
@@ -1083,6 +1082,7 @@ var helpBtn = E('button', {
 			'class': 'obs-chip',
 			'title': 'Горячие клавиши (?)',
 			'aria-label': 'Горячие клавиши (?)',
+			'aria-expanded': 'false',
 			'click': function() { toggleShortcutsModal(); }
 		}, '?');
 
@@ -1090,14 +1090,8 @@ var shellActionsToggleBtn = E('button', {
 			'type': 'button',
 			'class': 'obs-chip obs-shell-actions-toggle',
 			'id': 'obs-shell-actions-toggle',
-			'aria-expanded': 'false',
-			'aria-controls': 'obs-shell-actions-menu',
 			'aria-label': 'Открыть действия Observatory',
-			'title': 'Действия Observatory',
-			'click': function(ev) {
-				if (ev && ev.stopPropagation) ev.stopPropagation();
-				setShellActionsOpen(!shellActionsOpen);
-			}
+			'title': 'Действия Observatory'
 		}, 'Действия');
 
 var shellActionsMenuEl = E('div', {
@@ -1105,58 +1099,34 @@ var shellActionsMenuEl = E('div', {
 			'id': 'obs-shell-actions-menu'
 		}, [searchToggleBtn, refreshBtn, pauseBtn, helpBtn]);
 var shellActionsEl = E('div', { 'class': 'obs-shell-actions' }, [shellActionsToggleBtn, shellActionsMenuEl]);
-var shellActionsOpen = false;
-var shellActionsCompact = false;
+var shellActionsCompact = null;
 var shellActionsMedia = window.matchMedia ? window.matchMedia('(max-width: 768px)') : null;
+var shellActions = ui_kit.bindPopover(shellActionsToggleBtn, shellActionsMenuEl, {
+			right: true, label: 'Действия Observatory',
+			onToggle: function(open) {
+				shellActionsToggleBtn.setAttribute('aria-label', open ? 'Закрыть действия Observatory' : 'Открыть действия Observatory');
+				setButtonIconLabel(shellActionsToggleBtn, open ? 'close' : 'menu', 'Действия');
+			}
+		});
 
 function syncShellActions() {
 			var compact = !!(shellActionsMedia && shellActionsMedia.matches);
-			var focusEl = document.activeElement || null;
-			var focusWasInMenu = !!(focusEl && shellActionsMenuEl.contains(focusEl));
-			var focusWasOnToggle = focusEl === shellActionsToggleBtn;
-			var restoreShellFocus = false;
-			if (compact !== shellActionsCompact) {
-				shellActionsCompact = compact;
-				shellActionsOpen = false;
-				restoreShellFocus = compact ? focusWasInMenu : focusWasOnToggle;
-			}
-			shellActionsToggleBtn.hidden = !shellActionsCompact;
-			shellActionsToggleBtn.style.display = shellActionsCompact ? '' : 'none';
-			shellActionsMenuEl.hidden = shellActionsCompact && !shellActionsOpen;
-			shellActionsMenuEl.style.display = (shellActionsCompact && !shellActionsOpen) ? 'none' : '';
-			shellActionsToggleBtn.setAttribute('aria-expanded', shellActionsOpen ? 'true' : 'false');
-			shellActionsToggleBtn.setAttribute('aria-label', shellActionsOpen ? 'Закрыть действия Observatory' : 'Открыть действия Observatory');
-			setButtonIconLabel(shellActionsToggleBtn, shellActionsOpen ? 'close' : 'menu', 'Действия');
-			if (shellActionsCompact && shellActionsOpen && utils.positionAnchoredPopover) {
-				utils.positionAnchoredPopover(shellActionsMenuEl, shellActionsToggleBtn, { preferAlign: 'right', gap: 6, pad: 8 });
-			} else if (utils.resetPopoverPosition) {
-				utils.resetPopoverPosition(shellActionsMenuEl);
-			}
-			if (restoreShellFocus) {
-				var nextFocusEl = shellActionsCompact ? shellActionsToggleBtn : shellActionsMenuEl.querySelector('button');
-				if (nextFocusEl && typeof nextFocusEl.focus === 'function') nextFocusEl.focus();
-			}
+			if (compact === shellActionsCompact) return;
+			var active = document.activeElement;
+			var inside = shellActionsMenuEl.contains(active);
+			shellActions.close(false);
+			shellActionsCompact = compact;
+			shellActionsToggleBtn.hidden = !compact;
+			shellActionsMenuEl.hidden = compact;
+			if (inside && compact) shellActionsToggleBtn.focus();
+			else if (!compact && (active === shellActionsToggleBtn || inside))
+				(inside ? active : searchToggleBtn).focus();
 		}
 
-function setShellActionsOpen(open, opts) {
-			opts = opts || {};
-			shellActionsOpen = shellActionsCompact && !!open;
-			syncShellActions();
-			if (!shellActionsOpen && opts.focusToggle && typeof shellActionsToggleBtn.focus === 'function')
-				shellActionsToggleBtn.focus();
-		}
-
+// Close before dispatching the action so search and dialogs can take focus.
 shellActionsMenuEl.addEventListener('click', function(ev) {
-			if (!shellActionsCompact || !shellActionsOpen) return;
-			var el = ev ? ev.target : null;
-			while (el && el !== shellActionsMenuEl) {
-				if (String(el.tagName || '').toUpperCase() === 'BUTTON') {
-					setShellActionsOpen(false, { focusToggle: true });
-					return;
-				}
-				el = el.parentNode;
-			}
-		});
+			if (shellActionsCompact && ev.target.closest('button')) shellActions.close();
+		}, true);
 
 setButtonIconLabel(searchToggleBtn, 'search', 'Поиск /');
 setButtonIconLabel(refreshBtn, 'refresh', 'Обновить');
@@ -1171,13 +1141,13 @@ var hsWanEl = E('span', { 'class': 'v up', 'id': 'obs-hs-wan' }, '—');
 var hsMemEl = E('span', { 'class': 'v', 'id': 'obs-hs-mem' }, '—');
 
 var pageMetaEl = E('div', { 'class': 'obs-page-meta' }, [
-			E('span', { 'class': 'obs-meta-item' }, [E('span', { 'class': 'obs-label' }, 'аптайм '), hsUptimeEl]),
+			E('span', { 'class': 'obs-meta-item' }, [E('span', { 'class': 'obs-label' }, 'Аптайм '), hsUptimeEl]),
 			E('span', { 'class': 'obs-meta-sep', 'aria-hidden': 'true' }, '·'),
-			E('span', { 'class': 'obs-meta-item' }, [E('span', { 'class': 'obs-label' }, 'нагрузка '), hsLoadEl]),
+			E('span', { 'class': 'obs-meta-item' }, [E('span', { 'class': 'obs-label' }, 'Нагрузка '), hsLoadEl]),
 			E('span', { 'class': 'obs-meta-sep', 'aria-hidden': 'true' }, '·'),
 			E('span', { 'class': 'obs-meta-item' }, [E('span', { 'class': 'obs-label' }, 'WAN '), hsWanEl]),
 			E('span', { 'class': 'obs-meta-sep', 'aria-hidden': 'true' }, '·'),
-			E('span', { 'class': 'obs-meta-item' }, [E('span', { 'class': 'obs-label' }, 'память '), hsMemEl])
+			E('span', { 'class': 'obs-meta-item' }, [E('span', { 'class': 'obs-label' }, 'Память '), hsMemEl])
 		]);
 
 var pageHeadEl = E('div', { 'class': 'obs-page-head', 'id': 'obs-top' }, [
@@ -1297,6 +1267,7 @@ var navEl = E('ul', { 'class': 'cbi-tabmenu obs-tabmenu', 'role': 'tablist', 'ar
 			tabItemEls[t.id] = liEl;
 			return liEl;
 		}));
+var detachNavScrollFade = ui_kit.attachScrollFadeFallback(navEl);
 var navigationEl = E('div', { 'class': 'obs-nav-strip' }, [navEl, rangeChipsWrapEl]);
 
 var tickerTrackEl = E('div', { 'class': 'obs-ticker-track', 'id': 'obs-ticker-track' });
@@ -1348,6 +1319,8 @@ if (typeof MutationObserver !== 'undefined') {
 						if (!root.isConnected) {
 							if (unsubOpenWrtTheme) { unsubOpenWrtTheme(); unsubOpenWrtTheme = null; }
 							if (disposeNotifyAutoDismiss) { disposeNotifyAutoDismiss(); disposeNotifyAutoDismiss = null; }
+							if (detachNavScrollFade) { detachNavScrollFade(); detachNavScrollFade = null; }
+							closeShortcutsModal();
 							removeShellActionsMediaListener();
 							if (typeof window !== 'undefined' && window.removeEventListener && typeof onHashChange === 'function') {
 								window.removeEventListener('hashchange', onHashChange);
@@ -1383,56 +1356,66 @@ var shortcutRowsDef = [
 			{ keys: ['?'], desc: 'Показать / скрыть окно горячих клавиш' }
 		];
 
-var shortcutModalEl = E('div', {
-			'id': 'sm-shortcut-modal',
-			'class': 'sm-shortcut-modal',
-			'role': 'dialog',
-			'aria-modal': 'true',
-			'aria-label': 'Горячие клавиши',
-			'click': function(ev) {
-				if (ev && ev.stopPropagation) ev.stopPropagation();
-			}
-		}, [
-			E('div', {
-				'style': 'display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:8px;border-bottom:1px solid var(--sm-border-default);'
-			}, [
-				E('strong', { 'style': 'font-size:var(--obs-text-md);' }, 'Горячие клавиши'),
-				E('button', {
-					'type': 'button',
-					'class': 'sm-btn quiet sm',
-					'title': 'Закрыть (Esc)',
-					'aria-label': 'Закрыть',
-					'click': function() {
-						closeShortcutsModal();
-					}
-				}, icons.svg('close', { size: 16 }))
-			]),
-			E('div', {}, shortcutRowsDef.map(function(row) {
-				return E('div', { 'class': 'sm-shortcut-row' }, [
-					E('span', {}, row.desc),
-					buildShortcutKbdGroup(row.keys)
-				]);
-			})),
-			E('div', { 'class': 'sm-caption', 'style': 'padding-top:4px;' },
-				'Примечание: на холсте Топологии стрелки, + / - / 0, Enter и Space управляют камерой и узлами.')
-		]);
+var shortcutsDialogHandle = null;
 
-var shortcutBackdropEl = E('div', {
-			'id': 'sm-shortcut-backdrop',
-			'class': 'sm-shortcut-backdrop',
-			'style': 'display:none;',
-			'click': function() {
-				closeShortcutsModal();
-			}
-		}, [shortcutModalEl]);
+function buildShortcutsModalContent() {
+			return E('div', { 'id': 'sm-shortcut-modal', 'style': 'display:flex;flex-direction:column;gap:10px;' }, [
+				E('div', {}, shortcutRowsDef.map(function(row) {
+					return E('div', { 'class': 'sm-shortcut-row' }, [
+						E('span', {}, row.desc),
+						buildShortcutKbdGroup(row.keys)
+					]);
+				})),
+				E('div', { 'class': 'sm-caption', 'style': 'padding-top:4px;' },
+					'Примечание: на холсте Топологии стрелки, + / - / 0, Enter и Space управляют камерой и узлами.')
+			]);
+		}
 
-function syncShortcutsModalDom() {
-			var isOpen = !!state.shortcutsModalOpen;
-			shortcutBackdropEl.style.display = isOpen ? 'flex' : 'none';
+function syncShortcutsTriggerAttrs(isOpen) {
+			if (helpBtn) {
+				helpBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+			}
 			if (ctx && ctx.ctxShortcutsBtnEl) {
 				ctx.ctxShortcutsBtnEl.className = 'sm-btn quiet sm' + (isOpen ? ' is-active' : '');
 				ctx.ctxShortcutsBtnEl.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
 			}
+		}
+
+function syncShortcutsModalDom() {
+			var isOpen = !!state.shortcutsModalOpen;
+			if (isOpen && !shortcutsDialogHandle) {
+				var dlgHandle = ui_kit.openDialog({
+					title: 'Горячие клавиши',
+					content: buildShortcutsModalContent(),
+					onClose: function() {
+						if (shortcutsDialogHandle === dlgHandle) {
+							shortcutsDialogHandle = null;
+							if (ctx) {
+								ctx.shortcutBackdropEl = null;
+								ctx.shortcutModalEl = null;
+							}
+							if (state.shortcutsModalOpen) {
+								state.shortcutsModalOpen = false;
+							}
+							syncShortcutsTriggerAttrs(false);
+						}
+					}
+				});
+				shortcutsDialogHandle = dlgHandle;
+				if (ctx) {
+					ctx.shortcutBackdropEl = dlgHandle.dialog;
+					ctx.shortcutModalEl = dlgHandle.modal;
+				}
+			} else if (!isOpen && shortcutsDialogHandle) {
+				var closing = shortcutsDialogHandle;
+				shortcutsDialogHandle = null;
+				if (ctx) {
+					ctx.shortcutBackdropEl = null;
+					ctx.shortcutModalEl = null;
+				}
+				closing.close('close');
+			}
+			syncShortcutsTriggerAttrs(isOpen);
 		}
 
 function openShortcutsModal() {
@@ -1441,7 +1424,7 @@ function openShortcutsModal() {
 		}
 
 function closeShortcutsModal() {
-			if (!state.shortcutsModalOpen && shortcutBackdropEl.style.display === 'none')
+			if (!state.shortcutsModalOpen && !shortcutsDialogHandle)
 				return;
 			state.shortcutsModalOpen = false;
 			syncShortcutsModalDom();
@@ -1462,8 +1445,6 @@ root.appendChild(mainWrapEl);
 
 root.appendChild(drawerHostEl);
 
-root.appendChild(shortcutBackdropEl);
-
 		var lastErrorBannerKey = '';
 		var lastTickerFp = '';
 
@@ -1478,8 +1459,8 @@ root.appendChild(shortcutBackdropEl);
 			pauseBtn: pauseBtn,
 			errorBanner: errorBanner,
 			anomalyStripEl: anomalyStripEl,
-			shortcutBackdropEl: shortcutBackdropEl,
-			shortcutModalEl: shortcutModalEl,
+			shortcutBackdropEl: null,
+			shortcutModalEl: null,
 			ctxSearchIn: ctxSearchIn,
 			ctxPillsEl: ctxPillsEl,
 			ctxBarEl: ctxBarEl,
@@ -2329,7 +2310,6 @@ function switchTab(tabId, opts) {
 			}
 			state.topoExpanded = false;
 			state.expandedChartId = null;
-			state.ifaceColsPopOpen = false;
 			stopChartAnim();
 			exitNativeFullscreen();
 			if (api.resetDaemonBackoff) api.resetDaemonBackoff();
@@ -2344,6 +2324,14 @@ function switchTab(tabId, opts) {
 					tabItemEls[k].classList.toggle('cbi-tab-disabled', !selected);
 				}
 			});
+			var activeTabEl = tabEls[normTab];
+			if (activeTabEl && typeof activeTabEl.scrollIntoView === 'function') {
+				try {
+					activeTabEl.scrollIntoView({ block: 'nearest', inline: 'nearest', container: 'nearest' });
+				} catch (_) {
+					activeTabEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+				}
+			}
 			if (!opts.skipHashSync) {
 				try {
 					if (typeof window !== 'undefined' && window.history && typeof window.history.pushState === 'function') {
@@ -2585,7 +2573,7 @@ var lastSelectInteractAtMs = 0;
 
 function hasOpenModal() {
 			if (typeof document === 'undefined' || !document.querySelector) return false;
-			var modal = document.querySelector('.xui-modal-backdrop, .obs-fw-modal');
+			var modal = document.querySelector('dialog.obs-dialog[open]');
 			return !!(modal && modal.isConnected && !modal.hidden);
 		}
 
@@ -2621,12 +2609,13 @@ function hasFocusedFormControl(container) {
 function renderTab(opts) {
 			opts = opts || {};
 			if (opts.background && contentEl && contentEl.childNodes && contentEl.childNodes.length > 0) {
-				if (hasFocusedFormControl(contentEl) || hasOpenModal()) {
+				if (hasFocusedFormControl(contentEl) || hasOpenModal() || ui_kit.hasOpenPopover(contentEl)) {
 					state._pendingBackgroundRenderTab = true;
 					return;
 				}
 			}
 			state._pendingBackgroundRenderTab = false;
+			var restorePopover = ui_kit.beforePopoverRender(contentEl);
 			ctx.stopGraphAnim();
 			stopChartAnim();
 			contentEl.innerHTML = '';
@@ -2644,6 +2633,7 @@ function renderTab(opts) {
 					]
 				});
 				contentEl.appendChild(E('div', { 'style': 'padding:24px 12px;' }, authCallout));
+				navigationEl.appendChild(rangeChipsWrapEl);
 				return;
 			}
 			if (state.activeTab === 'dashboard')
@@ -2662,6 +2652,9 @@ function renderTab(opts) {
 				contentEl.appendChild(ctx.buildFirewallTab());
 			else if (state.activeTab === 'settings')
 				contentEl.appendChild(ctx.buildSettingsTab());
+			var rangeHost = contentEl.querySelector('#obs-network-range-slot') || navigationEl;
+			if (rangeChipsWrapEl.parentNode !== rangeHost) rangeHost.appendChild(rangeChipsWrapEl);
+			if (restorePopover) restorePopover();
 		}
 
 function mergeHistoryArray(existingArr, ringPts) {
@@ -3697,11 +3690,6 @@ function onDocKeyDown(ev) {
 			if (!ev) return;
 			if (ev.ctrlKey || ev.metaKey || ev.altKey)
 				return;
-			if (ev.key === 'Escape' && shellActionsCompact && shellActionsOpen) {
-				if (ev.preventDefault) ev.preventDefault();
-				setShellActionsOpen(false, { focusToggle: true });
-				return;
-			}
 			var tgt = ev.target || null;
 			var act = (typeof document !== 'undefined' && document.activeElement) ? document.activeElement : null;
 			if (isEditableKeyTarget(tgt) || isEditableKeyTarget(act))
@@ -3714,38 +3702,8 @@ function onDocKeyDown(ev) {
 					closeShortcutsModal();
 					return;
 				}
-				if (state.dashCustomizerOpen || state.ifaceColsPopOpen) {
-					if (ev.preventDefault) ev.preventDefault();
-					if (state.dashCustomizerOpen) {
-						state.dashCustomizerOpen = false;
-						var presetPop = document.getElementById('sm-dash-preset-popover');
-						if (presetPop) {
-							presetPop.classList.remove('open');
-							if (utils.resetPopoverPosition) utils.resetPopoverPosition(presetPop);
-						}
-						var presetBtn = document.getElementById('sm-dash-preset-btn');
-						if (presetBtn) {
-							presetBtn.className = 'obs-chip';
-							presetBtn.setAttribute('aria-expanded', 'false');
-							presetBtn.setAttribute('aria-pressed', 'false');
-						}
-					}
-					if (state.ifaceColsPopOpen) {
-						state.ifaceColsPopOpen = false;
-						var colsPop = document.getElementById('sm-dash-cols-pop');
-						if (colsPop) {
-							colsPop.style.display = 'none';
-							if (utils.resetPopoverPosition) utils.resetPopoverPosition(colsPop);
-						}
-						var ifPanelEsc = document.getElementById('sm-dash-ifaces-panel');
-						if (ifPanelEsc) {
-							ifPanelEsc.style.zIndex = '10';
-							var ifSecEsc = ifPanelEsc.closest ? ifPanelEsc.closest('.sm-dash-sec') : null;
-							if (ifSecEsc) ifSecEsc.style.zIndex = '';
-						}
-					}
+				if (hasOpenModal())
 					return;
-				}
 				if (state.drawerEntity) {
 					if (ev.preventDefault) ev.preventDefault();
 					ctx.closeEntityDrawer();
@@ -3762,15 +3720,20 @@ function onDocKeyDown(ev) {
 				return;
 			}
 
-			if (key === '/' && !ev.shiftKey) {
+			if (key === '?' || (key === '/' && ev.shiftKey)) {
+				if (!state.shortcutsModalOpen && hasOpenModal())
+					return;
 				if (ev.preventDefault) ev.preventDefault();
-				toggleSearchBar(true);
+				toggleShortcutsModal();
 				return;
 			}
 
-			if (key === '?' || (key === '/' && ev.shiftKey)) {
+			if (hasOpenModal())
+				return;
+
+			if (key === '/' && !ev.shiftKey) {
 				if (ev.preventDefault) ev.preventDefault();
-				toggleShortcutsModal();
+				toggleSearchBar(true);
 				return;
 			}
 
@@ -3796,40 +3759,6 @@ function onDocKeyDown(ev) {
 				if (ev.preventDefault) ev.preventDefault();
 				if (refreshBtn && typeof refreshBtn.click === 'function')
 					refreshBtn.click();
-			}
-		}
-
-function onDocClickOutside(ev) {
-			if (!root.isConnected) {
-				if (document.removeEventListener) document.removeEventListener('click', onDocClickOutside);
-				return;
-			}
-			var clickTarget = ev ? ev.target : null;
-			if (shellActionsCompact && shellActionsOpen && clickTarget && !shellActionsEl.contains(clickTarget))
-				setShellActionsOpen(false);
-			if (!state.ifaceColsPopOpen) return;
-			var el = clickTarget;
-			var inside = false;
-			while (el && el !== document) {
-				if (el.classList && el.classList.contains('sm-col-picker-wrap')) {
-					inside = true;
-					break;
-				}
-				el = el.parentNode;
-			}
-			if (!inside) {
-				state.ifaceColsPopOpen = false;
-				var pop = document.getElementById('sm-dash-cols-pop');
-				if (pop) {
-					pop.style.display = 'none';
-					if (utils.resetPopoverPosition) utils.resetPopoverPosition(pop);
-				}
-				var ifPanelOut = document.getElementById('sm-dash-ifaces-panel');
-				if (ifPanelOut) {
-					ifPanelOut.style.zIndex = '10';
-					var ifSecOut = ifPanelOut.closest ? ifPanelOut.closest('.sm-dash-sec') : null;
-					if (ifSecOut) ifSecOut.style.zIndex = '';
-				}
 			}
 		}
 
@@ -3978,7 +3907,6 @@ function onDocSelectDone(ev) {
 
 if (document.addEventListener) {
 			document.addEventListener('keydown', onDocKeyDown);
-			document.addEventListener('click', onDocClickOutside);
 			document.addEventListener('visibilitychange', onVisibilityChange);
 			document.addEventListener('fullscreenchange', onFullscreenChange);
 			document.addEventListener('pointerdown', onDocSelectInteract, true);

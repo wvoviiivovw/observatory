@@ -1,5 +1,6 @@
 'use strict';
 'require baseclass';
+'require observatory.ui_kit as ui_kit';
 'require ui';
 'require observatory.truba_api as truba_api';
 'require observatory.utils as utils';
@@ -46,245 +47,8 @@ function renderPanel(helpers) {
 	if (helpers && typeof helpers.renderSubTabPanel === 'function') helpers.renderSubTabPanel();
 }
 
-function setSwitchState(btn, checked) {
-	if (!btn) return;
-	btn._smChecked = !!checked;
-	btn.setAttribute('aria-pressed', checked ? 'true' : 'false');
-	btn.setAttribute('aria-label', checked ? 'Включено' : 'Отключено');
-}
-
-function makeSwitchBtn(opts) {
-	opts = opts || {};
-	var btn = E('button', {
-		'type': 'button',
-		'class': 'xui-switch',
-		'aria-pressed': opts.checked ? 'true' : 'false',
-		'aria-label': opts.checked ? 'Включено' : 'Отключено',
-		'title': opts.title || 'Включить или отключить',
-		'disabled': opts.disabled ? 'disabled' : null
-	});
-	btn._smChecked = !!opts.checked;
-	btn.addEventListener('click', function() {
-		var next = !btn._smChecked;
-		setSwitchState(btn, next);
-		if (typeof opts.onChange === 'function') opts.onChange(next, btn);
-	});
-	return btn;
-}
-
-function formRow(label, control, hint) {
-	return E('div', { 'class': 'xui-form-row' }, [
-		E('label', { 'class': 'xui-form-label' }, label),
-		E('div', { 'class': 'xui-form-ctrl' }, utils.notNull([
-			control,
-			hint ? E('span', { 'class': 'obs-px-field-hint' }, hint) : null
-		]))
-	]);
-}
-
-function applyThemeToBackdrop(backdrop) {
-	if (!backdrop || typeof document === 'undefined') return;
-	var src = document.querySelector('.sm-wrap') || document.documentElement;
-	var rootEl = document.documentElement;
-	if (!src || typeof src.getAttribute !== 'function') return;
-	['data-sm-theme', 'data-sm-mode', 'data-sm-density', 'data-sm-font', 'data-sm-font-size'].forEach(function(attr) {
-		var val = src.getAttribute(attr) || (rootEl && rootEl.getAttribute(attr));
-		if (val) backdrop.setAttribute(attr, val);
-	});
-}
-
-function openModal(opts) {
-	opts = opts || {};
-	var previousFocus = typeof document !== 'undefined' ? document.activeElement : null;
-	var titleId = 'xui-modal-title-' + Date.now() + '-' + Math.floor(Math.random() * 1000);
-	var body = E('div', { 'class': 'xui-modal-body' });
-	var foot = E('div', { 'class': 'xui-modal-foot' });
-	var modal = E('div', {
-		'class': 'xui-modal' + (opts.wide ? ' wide' : ''),
-		'role': 'dialog',
-		'aria-modal': 'true',
-		'aria-labelledby': titleId
-	});
-	var backdrop = E('div', { 'class': 'xui-modal-backdrop' }, modal);
-	applyThemeToBackdrop(backdrop);
-	var closed = false;
-
-	function close() {
-		if (closed) return;
-		closed = true;
-		document.removeEventListener('keydown', onKey);
-		if (backdrop.parentNode) backdrop.parentNode.removeChild(backdrop);
-		if (previousFocus && previousFocus.isConnected && typeof previousFocus.focus === 'function')
-			previousFocus.focus({ preventScroll: true });
-		if (typeof opts.onClose === 'function') opts.onClose();
-	}
-
-	function onKey(ev) {
-		if (ev.key === 'Escape') {
-			ev.preventDefault();
-			close();
-		}
-	}
-
-	var closeBtn = E('button', {
-		'type': 'button',
-		'class': 'xui-icon-btn',
-		'aria-label': 'Закрыть окно',
-		'click': close
-	}, icons.svg('close', { size: 15 }));
-	modal.appendChild(E('div', { 'class': 'xui-modal-head' }, [
-		E('span', { 'id': titleId }, opts.title || ''),
-		closeBtn
-	]));
-	if (opts.content) body.appendChild(opts.content);
-	modal.appendChild(body);
-	if (opts.footer && opts.footer.length) {
-		opts.footer.forEach(function(el) { if (el) foot.appendChild(el); });
-		modal.appendChild(foot);
-	}
-	backdrop.addEventListener('click', function(ev) {
-		if (ev.target === backdrop && opts.dismissible !== false) close();
-	});
-	document.addEventListener('keydown', onKey);
-	document.body.appendChild(backdrop);
-	setTimeout(function() {
-		var target = body.querySelector('input:not([type="hidden"]), textarea, select, button');
-		if (target && typeof target.focus === 'function') target.focus({ preventScroll: true });
-		else closeBtn.focus({ preventScroll: true });
-	}, 0);
-	return { backdrop: backdrop, modal: modal, body: body, foot: foot, close: close };
-}
-
-function openConfirm(opts) {
-	var confirmBtn = E('button', { 'type': 'button', 'class': 'xui-btn danger' }, opts.confirmLabel || 'Подтвердить');
-	var modal = openModal({
-		title: opts.title || 'Подтверждение',
-		content: E('div', { 'class': 'xui-alert warn' }, opts.message || 'Подтвердите действие.'),
-		footer: [
-			E('button', { 'type': 'button', 'class': 'xui-btn ghost', 'click': function() { modal.close(); } }, 'Отмена'),
-			confirmBtn
-		]
-	});
-	confirmBtn.addEventListener('click', function() {
-		modal.close();
-		if (typeof opts.onConfirm === 'function') opts.onConfirm();
-	});
-	return modal;
-}
-
-function positionPortalMenu(menu, trigger, alignRight) {
-	if (!menu || !trigger || typeof window === 'undefined') return;
-	var rect = trigger.getBoundingClientRect();
-	var vw = window.innerWidth || document.documentElement.clientWidth || 1024;
-	var vh = window.innerHeight || document.documentElement.clientHeight || 768;
-	var pad = 8;
-	var gap = 4;
-	menu.style.visibility = 'hidden';
-	menu.style.top = '0px';
-	menu.style.left = '0px';
-	menu.hidden = false;
-	var mRect = menu.getBoundingClientRect();
-	var mw = mRect.width || 220;
-	var mh = mRect.height || 160;
-	var left = alignRight ? (rect.right - mw) : rect.left;
-	left = Math.max(pad, Math.min(left, vw - mw - pad));
-	var spaceBelow = vh - rect.bottom - gap - pad;
-	var spaceAbove = rect.top - gap - pad;
-	var top;
-	if (spaceBelow >= mh || spaceBelow >= spaceAbove) {
-		top = rect.bottom + gap;
-		if (top + mh > vh - pad) top = Math.max(pad, vh - mh - pad);
-	} else {
-		top = rect.top - mh - gap;
-		if (top < pad) top = pad;
-	}
-	menu.style.left = Math.round(left) + 'px';
-	menu.style.top = Math.round(top) + 'px';
-	menu.style.visibility = '';
-}
-
 function buildDropdown(trigger, items, right) {
-	var wrap = E('div', { 'class': 'xui-dropdown' });
-	var menu = E('div', { 'class': 'xui-dropdown-portal', 'role': 'menu', 'hidden': 'hidden' });
-	var open = false;
-	trigger.setAttribute('aria-haspopup', 'menu');
-	trigger.setAttribute('aria-expanded', 'false');
-
-	function cleanup() {
-		document.removeEventListener('click', onDocumentClick);
-		document.removeEventListener('keydown', onDocumentKey);
-		window.removeEventListener('scroll', onScrollOrResize, true);
-		window.removeEventListener('resize', onScrollOrResize);
-		if (menu.parentNode) menu.parentNode.removeChild(menu);
-		if (typeof window !== 'undefined' && window._xuiActiveDropdownClose === close)
-			window._xuiActiveDropdownClose = null;
-	}
-	function close() {
-		open = false;
-		menu.hidden = true;
-		trigger.setAttribute('aria-expanded', 'false');
-		cleanup();
-	}
-	function onDocumentClick(ev) {
-		if (!wrap.isConnected || !trigger.isConnected) { close(); return; }
-		if (!wrap.contains(ev.target) && !menu.contains(ev.target)) close();
-	}
-	function onDocumentKey(ev) {
-		if (!trigger.isConnected) { close(); return; }
-		if (ev.key === 'Escape') {
-			ev.preventDefault();
-			close();
-			if (trigger.isConnected) trigger.focus({ preventScroll: true });
-		}
-	}
-	function onScrollOrResize(ev) {
-		if (ev && ev.type === 'scroll' && ev.target && (ev.target === menu || (menu.contains && menu.contains(ev.target))))
-			return;
-		close();
-	}
-	function show() {
-		if (typeof window !== 'undefined' && typeof window._xuiActiveDropdownClose === 'function' && window._xuiActiveDropdownClose !== close) {
-			try { window._xuiActiveDropdownClose(); } catch (_) {}
-		}
-		open = true;
-		applyThemeToBackdrop(menu);
-		document.body.appendChild(menu);
-		positionPortalMenu(menu, trigger, !!right);
-		trigger.setAttribute('aria-expanded', 'true');
-		if (typeof window !== 'undefined') window._xuiActiveDropdownClose = close;
-		document.addEventListener('click', onDocumentClick);
-		document.addEventListener('keydown', onDocumentKey);
-		window.addEventListener('scroll', onScrollOrResize, true);
-		window.addEventListener('resize', onScrollOrResize);
-	}
-	trigger.addEventListener('click', function(ev) {
-		ev.stopPropagation();
-		if (open) close(); else show();
-	});
-	items.forEach(function(item) {
-		if (!item) return;
-		if (item.sep) {
-			menu.appendChild(E('div', { 'class': 'xui-dropdown-sep', 'role': 'separator' }));
-			return;
-		}
-		menu.appendChild(E('button', {
-			'type': 'button',
-			'role': 'menuitem',
-			'class': 'xui-dropdown-item' + (item.danger ? ' danger' : ''),
-			'disabled': item.disabled ? 'disabled' : null,
-			'click': function(ev) {
-				ev.stopPropagation();
-				if (item.disabled) return;
-				close();
-				if (typeof item.onClick === 'function') item.onClick();
-			}
-		}, utils.notNull([
-			item.icon ? icons.svg(item.icon, { size: 14, class: 'obs-inline-icon' }) : null,
-			E('span', {}, item.label)
-		])));
-	});
-	wrap.appendChild(trigger);
-	return wrap;
+	return ui_kit.buildPopoverMenu(trigger, items, { right: right }).wrap;
 }
 
 function copyText(text) {
@@ -733,7 +497,7 @@ function saveOutbound(ctx, helpers, payload, label, onSaved) {
 
 function openBuiltinInfo(ob) {
 	var direct = isBuiltinKind(ob, 'direct');
-	openModal({
+	ui_kit.openDialog({
 		title: direct ? 'Встроенный Direct' : 'Встроенный Block',
 		content: E('div', { 'class': 'xui-alert info' }, direct
 			? 'Direct использует freedom и отправляет трафик напрямую в WAN. Этот системный исходящий нельзя удалить или отключить.'
@@ -1553,7 +1317,7 @@ function openOutboundEditor(ctx, helpers, editOb) {
 	var lastParsedYamlRes = null;
 	var saving = false;
 	var saveBtn = E('button', { 'type': 'button', 'class': 'xui-btn primary' }, editing ? 'Сохранить' : 'Добавить');
-	var modal = openModal({
+	var modal = ui_kit.openDialog({
 		title: editing ? 'Редактировать исходящий' : 'Добавить исходящий',
 		wide: true,
 		footer: [
@@ -1721,11 +1485,11 @@ function openOutboundEditor(ctx, helpers, editOb) {
 		var nameIn = E('input', { 'type': 'text', 'class': 'obs-inp', 'value': draft.name, 'placeholder': 'Название узла' });
 		nameIn.addEventListener('input', function() { draft.name = nameIn.value; });
 		host.appendChild(E('div', { 'class': 'xui-form' }, [
-			formRow('Ссылка / URI', raw),
-			formRow('Название', nameIn),
-			formRow('Detour', buildDetourSelect(cfg, draft, draft.id), 'Необязательная цепочка через другой исходящий.'),
-			formRow('Состояние', makeSwitchBtn({ checked: draft.enabled, onChange: function(next) { draft.enabled = next; } })),
-			formRow('Действия', E('div', { 'class': 'xui-toolbar-left' }, [toJsonBtn])),
+			ui_kit.formRow('Ссылка / URI', raw),
+			ui_kit.formRow('Название', nameIn),
+			ui_kit.formRow('Detour', buildDetourSelect(cfg, draft, draft.id), 'Необязательная цепочка через другой исходящий.'),
+			ui_kit.formRow('Состояние', ui_kit.makeSwitch({ checked: draft.enabled, onChange: function(next) { draft.enabled = next; } })),
+			ui_kit.formRow('Действия', E('div', { 'class': 'xui-toolbar-left' }, [toJsonBtn])),
 			previewHost
 		]));
 		parsePreview();
@@ -1871,18 +1635,18 @@ function openOutboundEditor(ctx, helpers, editOb) {
 		});
 
 		host.appendChild(E('div', { 'class': 'xui-form' }, [
-			formRow('Шаблон', E('div', { 'class': 'xui-toolbar-left', 'style': 'width:100%;flex-wrap:wrap;gap:8px;' }, [
+			ui_kit.formRow('Шаблон', E('div', { 'class': 'xui-toolbar-left', 'style': 'width:100%;flex-wrap:wrap;gap:8px;' }, [
 				E('div', { 'style': 'flex:1 1 220px;min-width:0;' }, tplSel),
 				applyTplBtn,
 				formatBtn
 			]), '14 готовых шаблонов sing-box (MASQUE, AnyTLS, TrustTunnel, XHTTP, AWG и др.).'),
-			formRow('JSON (sing-box)', jsonArea),
+			ui_kit.formRow('JSON (sing-box)', jsonArea),
 			statusHost,
 			compatHost,
-			formRow('Название', nameIn, 'Если заполнено — задаёт имя узла и синхронизируется с tag.'),
-			formRow('Detour', detourSel, 'Необязательная цепочка через другой исходящий.'),
-			formRow('Bind Interface', bindIfSel, 'Необязательная привязка исходящих соединений к интерфейсу.'),
-			formRow('Состояние', makeSwitchBtn({ checked: draft.enabled, onChange: function(next) { draft.enabled = next; } }))
+			ui_kit.formRow('Название', nameIn, 'Если заполнено — задаёт имя узла и синхронизируется с tag.'),
+			ui_kit.formRow('Detour', detourSel, 'Необязательная цепочка через другой исходящий.'),
+			ui_kit.formRow('Bind Interface', bindIfSel, 'Необязательная привязка исходящих соединений к интерфейсу.'),
+			ui_kit.formRow('Состояние', ui_kit.makeSwitch({ checked: draft.enabled, onChange: function(next) { draft.enabled = next; } }))
 		]));
 		syncStatusAndCompat();
 	}
@@ -2019,19 +1783,19 @@ function openOutboundEditor(ctx, helpers, editOb) {
 		}, 'Открыть в JSON-редакторе');
 
 		host.appendChild(E('div', { 'class': 'xui-form' }, [
-			formRow('Шаблон', E('div', { 'class': 'xui-toolbar-left', 'style': 'width:100%;flex-wrap:wrap;gap:8px;' }, [
+			ui_kit.formRow('Шаблон', E('div', { 'class': 'xui-toolbar-left', 'style': 'width:100%;flex-wrap:wrap;gap:8px;' }, [
 				E('div', { 'style': 'flex:1 1 220px;min-width:0;' }, tplSel),
 				applyTplBtn,
 				toJsonBtn
 			]), 'Готовые примеры Mihomo YAML (VLESS Reality, Hysteria2, AWG, MASQUE и др.).'),
-			formRow('YAML (Mihomo)', yamlArea),
+			ui_kit.formRow('YAML (Mihomo)', yamlArea),
 			statusHost,
 			compatHost,
 			previewHost,
-			formRow('Название', nameIn, 'Для одиночного узла переопределяет имя; при импорте нескольких узлов берутся имена из YAML.'),
-			formRow('Detour', buildDetourSelect(cfg, draft, draft.id), 'Необязательная цепочка через другой исходящий.'),
-			formRow('Bind Interface', buildBindInterfaceSelect(cfg, draft), 'Необязательная привязка исходящих соединений к интерфейсу.'),
-			formRow('Состояние', makeSwitchBtn({ checked: draft.enabled, onChange: function(next) { draft.enabled = next; } }))
+			ui_kit.formRow('Название', nameIn, 'Для одиночного узла переопределяет имя; при импорте нескольких узлов берутся имена из YAML.'),
+			ui_kit.formRow('Detour', buildDetourSelect(cfg, draft, draft.id), 'Необязательная цепочка через другой исходящий.'),
+			ui_kit.formRow('Bind Interface', buildBindInterfaceSelect(cfg, draft), 'Необязательная привязка исходящих соединений к интерфейсу.'),
+			ui_kit.formRow('Состояние', ui_kit.makeSwitch({ checked: draft.enabled, onChange: function(next) { draft.enabled = next; } }))
 		]));
 		parseYamlPreview();
 	}
@@ -2051,8 +1815,8 @@ function openOutboundEditor(ctx, helpers, editOb) {
 		serverIn.addEventListener('input', function() { draft.server = serverIn.value; });
 		var portIn = E('input', { 'type': 'number', 'class': 'xui-input obs-inp obs-mono', 'min': '1', 'max': '65535', 'value': draft.port, 'placeholder': '443' });
 		portIn.addEventListener('input', function() { draft.port = portIn.value; });
-		var serverRow = formRow('Сервер', serverIn);
-		var portRow = formRow('Порт', portIn);
+		var serverRow = ui_kit.formRow('Сервер', serverIn);
+		var portRow = ui_kit.formRow('Порт', portIn);
 		var protoHost = E('div', {});
 		var compatHost = E('div', {});
 
@@ -2104,66 +1868,66 @@ function openOutboundEditor(ctx, helpers, editOb) {
 			var m = draft.manual;
 
 			if (t === 'vless') {
-				rows.push(formRow('UUID', mInput('uuid', '00000000-0000-0000-0000-000000000000')));
-				rows.push(formRow('Flow', mInput('flow', 'xtls-rprx-vision (опционально)')));
-				rows.push(formRow('Транспорт', mSelect('transport_type', [['tcp', 'TCP'], ['ws', 'WebSocket (ws)'], ['grpc', 'gRPC'], ['xhttp', 'XHTTP']], renderProtoFields)));
+				rows.push(ui_kit.formRow('UUID', mInput('uuid', '00000000-0000-0000-0000-000000000000')));
+				rows.push(ui_kit.formRow('Flow', mInput('flow', 'xtls-rprx-vision (опционально)')));
+				rows.push(ui_kit.formRow('Транспорт', mSelect('transport_type', [['tcp', 'TCP'], ['ws', 'WebSocket (ws)'], ['grpc', 'gRPC'], ['xhttp', 'XHTTP']], renderProtoFields)));
 				if (m.transport_type && m.transport_type !== 'tcp') {
-					rows.push(formRow(m.transport_type === 'grpc' ? 'Service Name' : 'Path', mInput('transport_path', m.transport_type === 'grpc' ? 'grpc' : '/xhttp')));
-					rows.push(formRow('Host (опц.)', mInput('transport_host', 'cdn.example.com')));
+					rows.push(ui_kit.formRow(m.transport_type === 'grpc' ? 'Service Name' : 'Path', mInput('transport_path', m.transport_type === 'grpc' ? 'grpc' : '/xhttp')));
+					rows.push(ui_kit.formRow('Host (опц.)', mInput('transport_host', 'cdn.example.com')));
 				}
-				rows.push(formRow('Безопасность', mSelect('security', [['tls', 'TLS'], ['reality', 'REALITY'], ['none', 'Без TLS']], renderProtoFields)));
+				rows.push(ui_kit.formRow('Безопасность', mSelect('security', [['tls', 'TLS'], ['reality', 'REALITY'], ['none', 'Без TLS']], renderProtoFields)));
 				if (m.security === 'tls' || m.security === 'reality') {
-					rows.push(formRow('SNI', mInput('sni', 'www.google.com')));
-					rows.push(formRow('uTLS Fingerprint', mInput('utls_fp', 'chrome')));
+					rows.push(ui_kit.formRow('SNI', mInput('sni', 'www.google.com')));
+					rows.push(ui_kit.formRow('uTLS Fingerprint', mInput('utls_fp', 'chrome')));
 				}
 				if (m.security === 'reality') {
-					rows.push(formRow('REALITY Public Key', mInput('reality_pbk', 'public_key')));
-					rows.push(formRow('REALITY Short ID', mInput('reality_sid', 'short_id')));
+					rows.push(ui_kit.formRow('REALITY Public Key', mInput('reality_pbk', 'public_key')));
+					rows.push(ui_kit.formRow('REALITY Short ID', mInput('reality_sid', 'short_id')));
 				}
 			} else if (t === 'vmess') {
-				rows.push(formRow('UUID', mInput('uuid', '00000000-0000-0000-0000-000000000000')));
-				rows.push(formRow('Транспорт', mSelect('transport_type', [['tcp', 'TCP'], ['ws', 'WebSocket'], ['grpc', 'gRPC']], renderProtoFields)));
+				rows.push(ui_kit.formRow('UUID', mInput('uuid', '00000000-0000-0000-0000-000000000000')));
+				rows.push(ui_kit.formRow('Транспорт', mSelect('transport_type', [['tcp', 'TCP'], ['ws', 'WebSocket'], ['grpc', 'gRPC']], renderProtoFields)));
 				if (m.transport_type && m.transport_type !== 'tcp')
-					rows.push(formRow('Path', mInput('transport_path', '/ws')));
-				rows.push(formRow('TLS', makeSwitchBtn({ checked: !!m.tls_enabled, onChange: function(n) { m.tls_enabled = n; renderProtoFields(); } })));
-				if (m.tls_enabled) rows.push(formRow('SNI', mInput('sni', 'server.example.com')));
+					rows.push(ui_kit.formRow('Path', mInput('transport_path', '/ws')));
+				rows.push(ui_kit.formRow('TLS', ui_kit.makeSwitch({ checked: !!m.tls_enabled, onChange: function(n) { m.tls_enabled = n; renderProtoFields(); } })));
+				if (m.tls_enabled) rows.push(ui_kit.formRow('SNI', mInput('sni', 'server.example.com')));
 			} else if (t === 'trojan') {
-				rows.push(formRow('Пароль', mInput('password', 'password')));
-				rows.push(formRow('Транспорт', mSelect('transport_type', [['tcp', 'TCP'], ['ws', 'WebSocket'], ['grpc', 'gRPC']], renderProtoFields)));
+				rows.push(ui_kit.formRow('Пароль', mInput('password', 'password')));
+				rows.push(ui_kit.formRow('Транспорт', mSelect('transport_type', [['tcp', 'TCP'], ['ws', 'WebSocket'], ['grpc', 'gRPC']], renderProtoFields)));
 				if (m.transport_type && m.transport_type !== 'tcp')
-					rows.push(formRow('Path', mInput('transport_path', '/ws')));
-				rows.push(formRow('SNI', mInput('sni', 'server.example.com')));
-				rows.push(formRow('Insecure TLS', makeSwitchBtn({ checked: !!m.insecure, onChange: function(n) { m.insecure = n; } })));
+					rows.push(ui_kit.formRow('Path', mInput('transport_path', '/ws')));
+				rows.push(ui_kit.formRow('SNI', mInput('sni', 'server.example.com')));
+				rows.push(ui_kit.formRow('Insecure TLS', ui_kit.makeSwitch({ checked: !!m.insecure, onChange: function(n) { m.insecure = n; } })));
 			} else if (t === 'shadowsocks') {
-				rows.push(formRow('Метод', mSelect('method', ['2022-blake3-aes-128-gcm', '2022-blake3-aes-256-gcm', 'aes-256-gcm', 'aes-128-gcm', 'chacha20-ietf-poly1305'])));
-				rows.push(formRow('Пароль', mInput('password', 'password')));
+				rows.push(ui_kit.formRow('Метод', mSelect('method', ['2022-blake3-aes-128-gcm', '2022-blake3-aes-256-gcm', 'aes-256-gcm', 'aes-128-gcm', 'chacha20-ietf-poly1305'])));
+				rows.push(ui_kit.formRow('Пароль', mInput('password', 'password')));
 			} else if (t === 'hysteria2') {
-				rows.push(formRow('Пароль', mInput('password', 'password')));
-				rows.push(formRow('Up / Down Mbps', E('div', { 'class': 'xui-form-grid-2' }, [
+				rows.push(ui_kit.formRow('Пароль', mInput('password', 'password')));
+				rows.push(ui_kit.formRow('Up / Down Mbps', E('div', { 'class': 'xui-form-grid-2' }, [
 					mInput('up_mbps', '50', { type: 'number' }),
 					mInput('down_mbps', '200', { type: 'number' })
 				])));
-				rows.push(formRow('Obfs', mSelect('obfs_type', [['', 'Нет'], ['salamander', 'salamander']], renderProtoFields)));
-				if (m.obfs_type === 'salamander') rows.push(formRow('Obfs Password', mInput('obfs_password', 'salamander-key')));
-				rows.push(formRow('SNI', mInput('sni', 'hy2.example.com')));
-				rows.push(formRow('Insecure TLS', makeSwitchBtn({ checked: !!m.insecure, onChange: function(n) { m.insecure = n; } })));
+				rows.push(ui_kit.formRow('Obfs', mSelect('obfs_type', [['', 'Нет'], ['salamander', 'salamander']], renderProtoFields)));
+				if (m.obfs_type === 'salamander') rows.push(ui_kit.formRow('Obfs Password', mInput('obfs_password', 'salamander-key')));
+				rows.push(ui_kit.formRow('SNI', mInput('sni', 'hy2.example.com')));
+				rows.push(ui_kit.formRow('Insecure TLS', ui_kit.makeSwitch({ checked: !!m.insecure, onChange: function(n) { m.insecure = n; } })));
 			} else if (t === 'hysteria') {
-				rows.push(formRow('Auth String', mInput('auth_str', 'auth_str')));
-				rows.push(formRow('Протокол', mSelect('hy1_proto', ['udp', 'wechat-video', 'faketcp'])));
-				rows.push(formRow('Up / Down Mbps', E('div', { 'class': 'xui-form-grid-2' }, [
+				rows.push(ui_kit.formRow('Auth String', mInput('auth_str', 'auth_str')));
+				rows.push(ui_kit.formRow('Протокол', mSelect('hy1_proto', ['udp', 'wechat-video', 'faketcp'])));
+				rows.push(ui_kit.formRow('Up / Down Mbps', E('div', { 'class': 'xui-form-grid-2' }, [
 					mInput('up_mbps', '50', { type: 'number' }),
 					mInput('down_mbps', '200', { type: 'number' })
 				])));
-				rows.push(formRow('SNI', mInput('sni', 'hy1.example.com')));
-				rows.push(formRow('Insecure TLS', makeSwitchBtn({ checked: !!m.insecure, onChange: function(n) { m.insecure = n; } })));
+				rows.push(ui_kit.formRow('SNI', mInput('sni', 'hy1.example.com')));
+				rows.push(ui_kit.formRow('Insecure TLS', ui_kit.makeSwitch({ checked: !!m.insecure, onChange: function(n) { m.insecure = n; } })));
 			} else if (t === 'tuic') {
-				rows.push(formRow('UUID', mInput('uuid', '00000000-0000-0000-0000-000000000000')));
-				rows.push(formRow('Пароль', mInput('password', 'password')));
-				rows.push(formRow('Congestion', mSelect('congestion_control', ['bbr', 'cubic', 'new_reno'])));
-				rows.push(formRow('UDP Relay', mSelect('udp_relay_mode', ['native', 'quic'])));
-				rows.push(formRow('SNI', mInput('sni', 'tuic.example.com')));
+				rows.push(ui_kit.formRow('UUID', mInput('uuid', '00000000-0000-0000-0000-000000000000')));
+				rows.push(ui_kit.formRow('Пароль', mInput('password', 'password')));
+				rows.push(ui_kit.formRow('Congestion', mSelect('congestion_control', ['bbr', 'cubic', 'new_reno'])));
+				rows.push(ui_kit.formRow('UDP Relay', mSelect('udp_relay_mode', ['native', 'quic'])));
+				rows.push(ui_kit.formRow('SNI', mInput('sni', 'tuic.example.com')));
 			} else if (t === 'masque') {
-				rows.push(formRow('Профиль', mSelect('masque_profile', [['cloudflare', 'cloudflare (WARP)'], ['standard', 'standard (RFC 9484)']], function(val) {
+				rows.push(ui_kit.formRow('Профиль', mSelect('masque_profile', [['cloudflare', 'cloudflare (WARP)'], ['standard', 'standard (RFC 9484)']], function(val) {
 					if (val === 'cloudflare') {
 						if (!m.masque_uri || m.masque_uri.indexOf('masque.example.com') >= 0) m.masque_uri = 'https://cloudflareaccess.com';
 						m.masque_vhttp = 'h3';
@@ -2173,85 +1937,85 @@ function openOutboundEditor(ctx, helpers, editOb) {
 					}
 					renderProtoFields();
 				})));
-				rows.push(formRow('vhttp', mSelect('masque_vhttp', ['h3', 'h2', 'auto'])));
-				rows.push(formRow('MASQUE URI', mInput('masque_uri', 'https://cloudflareaccess.com')));
+				rows.push(ui_kit.formRow('vhttp', mSelect('masque_vhttp', ['h3', 'h2', 'auto'])));
+				rows.push(ui_kit.formRow('MASQUE URI', mInput('masque_uri', 'https://cloudflareaccess.com')));
 				if (m.masque_profile !== 'standard') {
-					rows.push(formRow('Private Key', mInput('masque_private_key', 'ECDSA P-256 Base64')));
-					rows.push(formRow('Public Key', mInput('masque_public_key', 'Server Public Key Base64')));
-					rows.push(formRow('IPv4 (ip)', mInput('masque_ip', '172.16.0.2')));
-					rows.push(formRow('IPv6 (ipv6)', mInput('masque_ipv6', '2606:4700:110::2')));
-					rows.push(formRow('MTU', mInput('masque_mtu', '1280', { type: 'number' })));
+					rows.push(ui_kit.formRow('Private Key', mInput('masque_private_key', 'ECDSA P-256 Base64')));
+					rows.push(ui_kit.formRow('Public Key', mInput('masque_public_key', 'Server Public Key Base64')));
+					rows.push(ui_kit.formRow('IPv4 (ip)', mInput('masque_ip', '172.16.0.2')));
+					rows.push(ui_kit.formRow('IPv6 (ipv6)', mInput('masque_ipv6', '2606:4700:110::2')));
+					rows.push(ui_kit.formRow('MTU', mInput('masque_mtu', '1280', { type: 'number' })));
 				} else {
-					rows.push(formRow('SNI', mInput('sni', 'masque.example.com')));
-					rows.push(formRow('Insecure TLS', makeSwitchBtn({ checked: !!m.insecure, onChange: function(n) { m.insecure = n; } })));
+					rows.push(ui_kit.formRow('SNI', mInput('sni', 'masque.example.com')));
+					rows.push(ui_kit.formRow('Insecure TLS', ui_kit.makeSwitch({ checked: !!m.insecure, onChange: function(n) { m.insecure = n; } })));
 				}
 			} else if (t === 'anytls') {
-				rows.push(formRow('Пароль', mInput('password', 'password')));
-				rows.push(formRow('SNI', mInput('sni', 'anytls.example.com')));
-				rows.push(formRow('uTLS Fingerprint', mInput('utls_fp', 'chrome')));
-				rows.push(formRow('Idle check / timeout', E('div', { 'class': 'xui-form-grid-2' }, [
+				rows.push(ui_kit.formRow('Пароль', mInput('password', 'password')));
+				rows.push(ui_kit.formRow('SNI', mInput('sni', 'anytls.example.com')));
+				rows.push(ui_kit.formRow('uTLS Fingerprint', mInput('utls_fp', 'chrome')));
+				rows.push(ui_kit.formRow('Idle check / timeout', E('div', { 'class': 'xui-form-grid-2' }, [
 					mInput('idle_check', '30s'),
 					mInput('idle_timeout', '30s')
 				])));
-				rows.push(formRow('Insecure TLS', makeSwitchBtn({ checked: !!m.insecure, onChange: function(n) { m.insecure = n; } })));
+				rows.push(ui_kit.formRow('Insecure TLS', ui_kit.makeSwitch({ checked: !!m.insecure, onChange: function(n) { m.insecure = n; } })));
 			} else if (t === 'trusttunnel') {
-				rows.push(formRow('Логин (username)', mInput('username', 'user')));
-				rows.push(formRow('Пароль', mInput('password', 'password')));
-				rows.push(formRow('SNI', mInput('sni', 'tt.example.com')));
-				rows.push(formRow('uTLS Fingerprint', mInput('utls_fp', 'chrome')));
-				rows.push(formRow('Insecure TLS', makeSwitchBtn({ checked: !!m.insecure, onChange: function(n) { m.insecure = n; } })));
+				rows.push(ui_kit.formRow('Логин (username)', mInput('username', 'user')));
+				rows.push(ui_kit.formRow('Пароль', mInput('password', 'password')));
+				rows.push(ui_kit.formRow('SNI', mInput('sni', 'tt.example.com')));
+				rows.push(ui_kit.formRow('uTLS Fingerprint', mInput('utls_fp', 'chrome')));
+				rows.push(ui_kit.formRow('Insecure TLS', ui_kit.makeSwitch({ checked: !!m.insecure, onChange: function(n) { m.insecure = n; } })));
 			} else if (t === 'shadowtls') {
-				rows.push(formRow('Версия ShadowTLS', mSelect('stls_version', ['3', '2', '1'])));
-				rows.push(formRow('Пароль', mInput('password', 'password')));
-				rows.push(formRow('SNI (маскировка)', mInput('sni', 'gateway.icloud.com')));
-				rows.push(formRow('uTLS Fingerprint', mInput('utls_fp', 'chrome')));
+				rows.push(ui_kit.formRow('Версия ShadowTLS', mSelect('stls_version', ['3', '2', '1'])));
+				rows.push(ui_kit.formRow('Пароль', mInput('password', 'password')));
+				rows.push(ui_kit.formRow('SNI (маскировка)', mInput('sni', 'gateway.icloud.com')));
+				rows.push(ui_kit.formRow('uTLS Fingerprint', mInput('utls_fp', 'chrome')));
 			} else if (t === 'wireguard') {
-				rows.push(formRow('Локальные адреса', mInput('wg_address', '10.8.0.2/32')));
-				rows.push(formRow('Private Key', mInput('wg_private_key', 'WG PrivateKey')));
-				rows.push(formRow('Peer Public Key', mInput('wg_public_key', 'Peer PublicKey')));
-				rows.push(formRow('Pre-shared Key (опц.)', mInput('wg_preshared_key', 'опционально')));
-				rows.push(formRow('MTU', mInput('wg_mtu', '1280', { type: 'number' })));
-				rows.push(formRow('AmneziaWG параметры', makeSwitchBtn({ checked: !!m.wg_awg, onChange: function(n) { m.wg_awg = n; renderProtoFields(); } })));
+				rows.push(ui_kit.formRow('Локальные адреса', mInput('wg_address', '10.8.0.2/32')));
+				rows.push(ui_kit.formRow('Private Key', mInput('wg_private_key', 'WG PrivateKey')));
+				rows.push(ui_kit.formRow('Peer Public Key', mInput('wg_public_key', 'Peer PublicKey')));
+				rows.push(ui_kit.formRow('Pre-shared Key (опц.)', mInput('wg_preshared_key', 'опционально')));
+				rows.push(ui_kit.formRow('MTU', mInput('wg_mtu', '1280', { type: 'number' })));
+				rows.push(ui_kit.formRow('AmneziaWG параметры', ui_kit.makeSwitch({ checked: !!m.wg_awg, onChange: function(n) { m.wg_awg = n; renderProtoFields(); } })));
 				if (m.wg_awg) {
-					rows.push(formRow('Jc / Jmin / Jmax', E('div', { 'class': 'xui-form-grid-4' }, [
+					rows.push(ui_kit.formRow('Jc / Jmin / Jmax', E('div', { 'class': 'xui-form-grid-4' }, [
 						mInput('wg_jc', '4', { type: 'number' }),
 						mInput('wg_jmin', '40', { type: 'number' }),
 						mInput('wg_jmax', '70', { type: 'number' }),
 						mInput('wg_s1', 'S1: 0', { type: 'number' })
 					])));
-					rows.push(formRow('S2 / H1 / H2 / H3 / H4', E('div', { 'class': 'xui-form-grid-4' }, [
+					rows.push(ui_kit.formRow('S2 / H1 / H2 / H3 / H4', E('div', { 'class': 'xui-form-grid-4' }, [
 						mInput('wg_s2', '0', { type: 'number' }),
 						mInput('wg_h1', '1', { type: 'number' }),
 						mInput('wg_h2', '2', { type: 'number' }),
 						mInput('wg_h3', '3', { type: 'number' })
 					])));
-					rows.push(formRow('H4', mInput('wg_h4', '4', { type: 'number' })));
+					rows.push(ui_kit.formRow('H4', mInput('wg_h4', '4', { type: 'number' })));
 				}
 			} else if (t === 'ssh') {
-				rows.push(formRow('Пользователь', mInput('username', 'root')));
-				rows.push(formRow('Пароль', mInput('password', 'password (или ключ ниже)')));
-				rows.push(formRow('Private Key (опц.)', mInput('ssh_private_key', 'PEM private key / путь')));
+				rows.push(ui_kit.formRow('Пользователь', mInput('username', 'root')));
+				rows.push(ui_kit.formRow('Пароль', mInput('password', 'password (или ключ ниже)')));
+				rows.push(ui_kit.formRow('Private Key (опц.)', mInput('ssh_private_key', 'PEM private key / путь')));
 			} else if (t === 'socks') {
-				rows.push(formRow('Версия SOCKS', mSelect('socks_version', ['5', '4a', '4'])));
-				rows.push(formRow('Логин (опц.)', mInput('username', 'username')));
-				rows.push(formRow('Пароль (опц.)', mInput('password', 'password')));
+				rows.push(ui_kit.formRow('Версия SOCKS', mSelect('socks_version', ['5', '4a', '4'])));
+				rows.push(ui_kit.formRow('Логин (опц.)', mInput('username', 'username')));
+				rows.push(ui_kit.formRow('Пароль (опц.)', mInput('password', 'password')));
 			} else if (t === 'http') {
-				rows.push(formRow('Логин (опц.)', mInput('username', 'username')));
-				rows.push(formRow('Пароль (опц.)', mInput('password', 'password')));
-				rows.push(formRow('TLS', makeSwitchBtn({ checked: !!m.tls_enabled, onChange: function(n) { m.tls_enabled = n; renderProtoFields(); } })));
-				if (m.tls_enabled) rows.push(formRow('SNI', mInput('sni', 'proxy.example.com')));
+				rows.push(ui_kit.formRow('Логин (опц.)', mInput('username', 'username')));
+				rows.push(ui_kit.formRow('Пароль (опц.)', mInput('password', 'password')));
+				rows.push(ui_kit.formRow('TLS', ui_kit.makeSwitch({ checked: !!m.tls_enabled, onChange: function(n) { m.tls_enabled = n; renderProtoFields(); } })));
+				if (m.tls_enabled) rows.push(ui_kit.formRow('SNI', mInput('sni', 'proxy.example.com')));
 			} else if (t === 'tor') {
-				rows.push(formRow('Путь к tor', mInput('tor_exec', '/usr/bin/tor')));
-				rows.push(formRow('Data Directory', mInput('tor_data', '/tmp/truba_proxy/tor')));
+				rows.push(ui_kit.formRow('Путь к tor', mInput('tor_exec', '/usr/bin/tor')));
+				rows.push(ui_kit.formRow('Data Directory', mInput('tor_data', '/tmp/truba_proxy/tor')));
 			} else if (t === 'tailscale') {
-				rows.push(formRow('State Directory', mInput('ts_state_dir', '/var/lib/sing-box/tailscale')));
-				rows.push(formRow('Auth Key', mInput('ts_auth_key', 'tskey-auth-...')));
-				rows.push(formRow('Hostname', mInput('ts_hostname', 'openwrt-router')));
-				rows.push(formRow('Accept Routes', makeSwitchBtn({ checked: !!m.ts_accept_routes, onChange: function(n) { m.ts_accept_routes = n; } })));
+				rows.push(ui_kit.formRow('State Directory', mInput('ts_state_dir', '/var/lib/sing-box/tailscale')));
+				rows.push(ui_kit.formRow('Auth Key', mInput('ts_auth_key', 'tskey-auth-...')));
+				rows.push(ui_kit.formRow('Hostname', mInput('ts_hostname', 'openwrt-router')));
+				rows.push(ui_kit.formRow('Accept Routes', ui_kit.makeSwitch({ checked: !!m.ts_accept_routes, onChange: function(n) { m.ts_accept_routes = n; } })));
 			} else if (t === 'naive') {
-				rows.push(formRow('Логин', mInput('username', 'user')));
-				rows.push(formRow('Пароль', mInput('password', 'password')));
-				rows.push(formRow('SNI', mInput('sni', 'naive.example.com')));
+				rows.push(ui_kit.formRow('Логин', mInput('username', 'user')));
+				rows.push(ui_kit.formRow('Пароль', mInput('password', 'password')));
+				rows.push(ui_kit.formRow('SNI', mInput('sni', 'naive.example.com')));
 			}
 
 			rows.forEach(function(r) { protoHost.appendChild(r); });
@@ -2274,16 +2038,16 @@ function openOutboundEditor(ctx, helpers, editOb) {
 		}, 'Открыть в JSON-редакторе');
 
 		host.appendChild(E('div', { 'class': 'xui-form' }, [
-			formRow('Название', nameIn),
-			formRow('Протокол', typeSel),
+			ui_kit.formRow('Название', nameIn),
+			ui_kit.formRow('Протокол', typeSel),
 			serverRow,
 			portRow,
 			protoHost,
 			compatHost,
-			formRow('Detour', buildDetourSelect(cfg, draft, draft.id)),
-			formRow('Bind Interface', buildBindInterfaceSelect(cfg, draft)),
-			formRow('Состояние', makeSwitchBtn({ checked: draft.enabled, onChange: function(next) { draft.enabled = next; } })),
-			formRow('Действия', E('div', { 'class': 'xui-toolbar-left' }, [openJsonBtn]), 'Позволяет тонко донастроить или просмотреть итоговый sing-box JSON перед сохранением.')
+			ui_kit.formRow('Detour', buildDetourSelect(cfg, draft, draft.id)),
+			ui_kit.formRow('Bind Interface', buildBindInterfaceSelect(cfg, draft)),
+			ui_kit.formRow('Состояние', ui_kit.makeSwitch({ checked: draft.enabled, onChange: function(next) { draft.enabled = next; } })),
+			ui_kit.formRow('Действия', E('div', { 'class': 'xui-toolbar-left' }, [openJsonBtn]), 'Позволяет тонко донастроить или просмотреть итоговый sing-box JSON перед сохранением.')
 		]));
 		renderProtoFields();
 	}
@@ -2319,11 +2083,11 @@ function openOutboundEditor(ctx, helpers, editOb) {
 			memberList.appendChild(E('label', { 'class': 'xui-checkbox' }, [checkbox, E('span', {}, item.label)]));
 		});
 		host.appendChild(E('div', { 'class': 'xui-form' }, [
-			formRow('Название', nameIn),
-			formRow('Тип группы', typeSel),
-			formRow('Участники', memberList),
-			formRow('Detour', buildDetourSelect(cfg, draft, draft.id)),
-			formRow('Состояние', makeSwitchBtn({ checked: draft.enabled, onChange: function(next) { draft.enabled = next; } }))
+			ui_kit.formRow('Название', nameIn),
+			ui_kit.formRow('Тип группы', typeSel),
+			ui_kit.formRow('Участники', memberList),
+			ui_kit.formRow('Detour', buildDetourSelect(cfg, draft, draft.id)),
+			ui_kit.formRow('Состояние', ui_kit.makeSwitch({ checked: draft.enabled, onChange: function(next) { draft.enabled = next; } }))
 		]));
 	}
 
@@ -2373,7 +2137,7 @@ function openOutboundEditor(ctx, helpers, editOb) {
 					selected ? E('span', { 'class': 'xui-iface-check', 'aria-hidden': 'true' }, '✓') : null,
 					E('div', { 'class': 'xui-iface-top' }, [
 						E('span', { 'class': 'xui-iface-name' }, [
-							E('span', { 'class': 'xui-iface-dot' + (ifc.up ? ' up' : ''), 'title': ifc.up ? 'Активен' : 'Выкл', 'aria-hidden': 'true' }),
+							E('span', { 'class': 'xui-iface-dot' + (ifc.up ? ' up' : ''), 'role': 'img', 'aria-label': ifc.up ? 'Активен' : 'Выключен', 'title': ifc.up ? 'Активен' : 'Выключен' }),
 							ifc.device
 						]),
 						E('span', { 'class': 'xui-tag ' + kindCls }, ifc.type || ifc.proto || ifc.kind || 'net')
@@ -2390,10 +2154,10 @@ function openOutboundEditor(ctx, helpers, editOb) {
 		renderIfaceCards();
 
 		host.appendChild(E('div', { 'class': 'xui-form' }, [
-			formRow('Интерфейсы роутера', cardsHost, 'Выберите существующий интерфейс OpenWrt (WireGuard, AmneziaWG, OpenVPN, WAN и т.д.).'),
-			formRow('Имя интерфейса', ifaceIn, 'Можно указать имя интерфейса вручную, даже если он сейчас не поднят.'),
-			formRow('Название', nameIn),
-			formRow('Состояние', makeSwitchBtn({ checked: draft.enabled, onChange: function(next) { draft.enabled = next; } })),
+			ui_kit.formRow('Интерфейсы роутера', cardsHost, 'Выберите существующий интерфейс OpenWrt (WireGuard, AmneziaWG, OpenVPN, WAN и т.д.).'),
+			ui_kit.formRow('Имя интерфейса', ifaceIn, 'Можно указать имя интерфейса вручную, даже если он сейчас не поднят.'),
+			ui_kit.formRow('Название', nameIn),
+			ui_kit.formRow('Состояние', ui_kit.makeSwitch({ checked: draft.enabled, onChange: function(next) { draft.enabled = next; } })),
 			E('div', { 'class': 'xui-alert info' }, 'Создаёт исходящий sing-box (direct с bind_interface), направляющий трафик напрямую через выбранный интерфейс роутера. Его можно использовать в Маршрутизации, DNS и группах.')
 		]));
 	}
@@ -2671,7 +2435,7 @@ function openSubscriptionEditor(ctx, helpers, editSub, onSaved) {
 	};
 	var saving = false;
 	var saveBtn = E('button', { 'type': 'button', 'class': 'xui-btn primary' }, sid ? 'Сохранить подписку' : 'Добавить подписку');
-	var modal = openModal({
+	var modal = ui_kit.openDialog({
 		title: sid ? 'Редактировать подписку' : 'Новая подписка',
 		wide: true,
 		footer: [E('button', { 'type': 'button', 'class': 'xui-btn ghost', 'click': function() { if (!saving) modal.close(); } }, 'Отмена'), saveBtn]
@@ -2692,15 +2456,15 @@ function openSubscriptionEditor(ctx, helpers, editSub, onSaved) {
 	]);
 	groupSel.addEventListener('change', function() { draft.group_mode = groupSel.value; });
 	[
-		formRow('Название', input('name', 'text', 'Main Provider')),
-		formRow('URL', input('url', 'url', 'https://provider.example/subscription')),
-		formRow('Формат', formatSel),
-		formRow('Группа узлов', groupSel),
-		formRow('Интервал, часов', input('update_interval_h', 'number', '12')),
-		formRow('Include Regex', input('filter_include', 'text', 'NL|DE|FI')),
-		formRow('Exclude Regex', input('filter_exclude', 'text', 'Traffic|Expire')),
-		formRow('Detour', buildDetourSelect(cfg, draft, '')),
-		formRow('Состояние', makeSwitchBtn({ checked: draft.enabled, onChange: function(next) { draft.enabled = next; } }))
+		ui_kit.formRow('Название', input('name', 'text', 'Main Provider')),
+		ui_kit.formRow('URL', input('url', 'url', 'https://provider.example/subscription')),
+		ui_kit.formRow('Формат', formatSel),
+		ui_kit.formRow('Группа узлов', groupSel),
+		ui_kit.formRow('Интервал, часов', input('update_interval_h', 'number', '12')),
+		ui_kit.formRow('Include Regex', input('filter_include', 'text', 'NL|DE|FI')),
+		ui_kit.formRow('Exclude Regex', input('filter_exclude', 'text', 'Traffic|Expire')),
+		ui_kit.formRow('Detour', buildDetourSelect(cfg, draft, '')),
+		ui_kit.formRow('Состояние', ui_kit.makeSwitch({ checked: draft.enabled, onChange: function(next) { draft.enabled = next; } }))
 	].forEach(function(el) { form.appendChild(el); });
 	modal.body.appendChild(form);
 	saveBtn.addEventListener('click', function() {
@@ -2737,20 +2501,202 @@ function openSubscriptionEditor(ctx, helpers, editSub, onSaved) {
 			detour: draft.detour || ''
 		}).then(function(res) {
 			var error = saveResponseError(res, 'RPC saveSubscription вернул пустой ответ');
-			if (error) throw new Error(error);
+			if (error) {
+				var detail = (res && res.detail) ? String(res.detail).trim() : '';
+				var msg = (res && res.ok !== true && !res.error && !res.message && detail) ? detail : error;
+				var saveErr = new Error(msg);
+				if (detail && detail !== msg) saveErr.detail = detail;
+				throw saveErr;
+			}
 			ui.addNotification(null, E('p', 'Подписка «' + draft.name + '» сохранена'), 'info');
 			return refreshAfterSave(helpers).then(function() {
 				modal.close();
 				if (typeof onSaved === 'function') onSaved();
 			});
 		}).catch(function(err) {
-			ui.addNotification(null, E('p', 'Ошибка сохранения подписки: ' + (err ? err.message : '')), 'danger');
+			var errMsg = (err && err.message) ? String(err.message) : '';
+			var errDetail = (err && err.detail) ? String(err.detail).trim() : '';
+			if (errDetail && errDetail !== errMsg) {
+				if (errDetail.indexOf('\n') !== -1) {
+					ui.addNotification(null, E('div', {}, [
+						E('p', { 'style': 'margin:0 0 6px;' }, 'Ошибка сохранения подписки: ' + errMsg),
+						E('details', {}, [
+							E('summary', { 'style': 'cursor:pointer;' }, 'Подробности'),
+							E('pre', {
+								'class': 'obs-mono',
+								'style': 'margin:6px 0 0;max-height:180px;overflow:auto;white-space:pre-wrap;font-size:12px;'
+							}, errDetail)
+						])
+					]), 'danger');
+				} else {
+					ui.addNotification(null, E('p', 'Ошибка сохранения подписки: ' + errMsg + ' — ' + errDetail), 'danger');
+				}
+			} else {
+				ui.addNotification(null, E('p', 'Ошибка сохранения подписки: ' + errMsg), 'danger');
+			}
 		}).then(function() {
 			saving = false;
 			saveBtn.disabled = false;
 			saveBtn.textContent = sid ? 'Сохранить подписку' : 'Добавить подписку';
 		});
 	});
+}
+
+function formatSubRefreshError(res, err) {
+	var r = (res && typeof res === 'object' && !Array.isArray(res))
+		? res
+		: ((err && err.subResult && typeof err.subResult === 'object')
+			? err.subResult
+			: ((err && err.result && typeof err.result === 'object') ? err.result : null));
+
+	var itemCauses = [];
+	var itemDetails = [];
+	var results = (r && Array.isArray(r.results)) ? r.results : [];
+	var multiResults = results.length > 1;
+	var failedItems = results.filter(function(item) {
+		return item && item.ok !== true && (
+			item.ok === false || item.error || item.detail || Number(item.http_code) > 0 || item.error_code
+		);
+	});
+
+	failedItems.forEach(function(item) {
+		var itemLabel = String(item.name || item.id || '').trim();
+		var code = Number(item.http_code);
+		var itemErr = String(item.error || item.message || '').trim();
+		var itemErrCode = String(item.error_code || '').trim();
+		var itemDetail = String(item.detail || '').trim();
+
+		var headParts = [];
+		if (isFinite(code) && code > 0) {
+			var codeStr = String(code);
+			if (!itemErr || itemErr.indexOf(codeStr) === -1)
+				headParts.push('HTTP ' + codeStr);
+		}
+		if (itemErr) headParts.push(itemErr);
+		else if (itemErrCode) headParts.push(itemErrCode);
+
+		var itemCause = headParts.join(' — ');
+		if (!itemCause && itemDetail)
+			itemCause = itemDetail.split(/\r?\n/)[0].trim();
+		if (itemCause)
+			itemCauses.push((multiResults && itemLabel) ? (itemLabel + ': ' + itemCause) : itemCause);
+		if (itemDetail && itemDetail !== itemCause)
+			itemDetails.push((multiResults && itemLabel) ? (itemLabel + ': ' + itemDetail) : itemDetail);
+	});
+
+	var resError = String((r && (r.error || r.message)) || '').trim();
+	var resDetail = String((r && r.detail) || '').trim();
+	var errError = String((err && err.error) || '').trim();
+	var errDetail = String((err && err.detail) || '').trim();
+	var errMessage = String((err && err.message) || '').trim();
+
+	var cause = '';
+	if (itemCauses.length) {
+		cause = itemCauses.join('; ');
+	} else if (resError) {
+		cause = resError;
+	} else if (resDetail) {
+		cause = resDetail.split(/\r?\n/)[0].trim();
+	} else if (errError) {
+		cause = errError;
+	} else if (errMessage) {
+		cause = errMessage;
+	} else if (errDetail) {
+		cause = errDetail.split(/\r?\n/)[0].trim();
+	}
+
+	var detailParts = [];
+	function addDetailPart(text) {
+		var t = String(text || '').trim();
+		if (!t || t === cause) return;
+		if (detailParts.indexOf(t) === -1) detailParts.push(t);
+	}
+	if (itemDetails.length) addDetailPart(itemDetails.join('\n'));
+	if (resDetail) addDetailPart(resDetail);
+	if (errDetail) addDetailPart(errDetail);
+
+	if (!cause && detailParts.length)
+		cause = detailParts[0].split(/\r?\n/)[0].trim();
+	if (!cause)
+		cause = 'Не удалось обновить подписку';
+
+	var detail = detailParts.join('\n');
+	if (detail === cause) detail = '';
+
+	return {
+		cause: cause,
+		detail: detail
+	};
+}
+
+function notifySubRefreshError(helpers, prefix, info) {
+	var cause = (info && info.cause) ? String(info.cause) : 'Не удалось обновить подписку';
+	var detail = (info && info.detail) ? String(info.detail).trim() : '';
+	if (detail && detail !== cause && detail.indexOf('\n') !== -1) {
+		ui.addNotification(null, E('div', {}, [
+			E('p', { 'style': 'margin:0 0 6px;' }, (prefix ? (prefix + ': ') : '') + cause),
+			E('details', {}, [
+				E('summary', { 'style': 'cursor:pointer;' }, 'Подробности'),
+				E('pre', {
+					'class': 'obs-mono',
+					'style': 'margin:6px 0 0;max-height:180px;overflow:auto;white-space:pre-wrap;font-size:12px;'
+				}, detail)
+			])
+		]), 'danger');
+		return;
+	}
+	var msg = (detail && detail !== cause) ? (cause + ' — ' + detail) : cause;
+	if (helpers && typeof helpers.notifyActionError === 'function')
+		helpers.notifyActionError(prefix, msg);
+	else
+		ui.addNotification(null, E('p', (prefix ? (prefix + ': ') : '') + msg), 'danger');
+}
+
+function notifySubRefreshSuccess(label, res, isAll, subId) {
+	var warnings = (res && Array.isArray(res.warnings)) ? res.warnings.map(function(w) {
+		if (typeof w === 'string') return w.trim();
+		if (w && typeof w === 'object') return String(w.message || w.warning || w.detail || '').trim();
+		return String(w || '').trim();
+	}).filter(Boolean) : [];
+	if (!warnings.length && res && Array.isArray(res.results)) {
+		res.results.forEach(function(item) {
+			if (item && item.warning) warnings.push(String(item.warning).trim());
+		});
+		warnings = warnings.filter(Boolean);
+	}
+	if (warnings.length) {
+		var warnTitle = isAll
+			? 'Подписки обновлены с предупреждениями'
+			: ('Подписка «' + label + '» обновлена с предупреждениями');
+		ui.addNotification(null, E('div', {}, [
+			E('p', { 'style': 'margin:0 0 4px;' }, warnTitle + ':'),
+			warnings.length === 1
+				? E('p', { 'style': 'margin:0;' }, warnings[0])
+				: E('ul', { 'style': 'margin:0;padding-left:18px;' }, warnings.map(function(w) { return E('li', {}, w); }))
+		]), 'warning');
+		return;
+	}
+	var nodeCount = (res && res.node_count != null) ? Number(res.node_count) : null;
+	if (nodeCount == null && res && Array.isArray(res.results)) {
+		if (isAll) {
+			var hasCount = false;
+			var sum = 0;
+			res.results.forEach(function(item) {
+				if (item && item.node_count != null && isFinite(Number(item.node_count))) {
+					hasCount = true;
+					sum += Number(item.node_count);
+				}
+			});
+			if (hasCount) nodeCount = sum;
+		} else {
+			var matched = res.results.filter(function(item) { return item && (!subId || item.id === subId); })[0] || res.results[0];
+			if (matched && matched.node_count != null && isFinite(Number(matched.node_count)))
+				nodeCount = Number(matched.node_count);
+		}
+	}
+	var countSuffix = (nodeCount != null && isFinite(nodeCount)) ? (' (' + nodeCount + ' узлов)') : '';
+	var okMsg = (isAll ? 'Все подписки обновлены' : ('Подписка «' + label + '» обновлена')) + countSuffix;
+	ui.addNotification(null, E('p', okMsg), 'info');
 }
 
 function refreshSubscription(ctx, helpers, sub, onDone) {
@@ -2767,13 +2713,20 @@ function refreshSubscription(ctx, helpers, sub, onDone) {
 			if (msg) ctx.state.trubaSubStep = String(msg);
 		}
 	}).then(function(res) {
-		if (!res || res.ok !== true) throw new Error((res && (res.detail || res.error || res.message)) || 'Ошибка обновления');
-		ui.addNotification(null, E('p', 'Подписка «' + (sub.name || sid) + '» обновлена'), 'info');
+		if (!res || res.ok !== true) {
+			var info = formatSubRefreshError(res);
+			var err = new Error(info.cause);
+			if (info.detail) err.detail = info.detail;
+			err.subResult = res;
+			err.subErrorInfo = info;
+			throw err;
+		}
+		notifySubRefreshSuccess(sub.name || sid, res, false, sid);
 		return refreshAfterSave(helpers);
 	}).catch(function(err) {
-		var msg = (err && (err.detail || err.message)) || '';
-		if (helpers && typeof helpers.notifyActionError === 'function') helpers.notifyActionError('Ошибка обновления подписки', msg);
-		else ui.addNotification(null, E('p', 'Ошибка обновления подписки: ' + msg), 'danger');
+		var info = (err && err.subErrorInfo) ? err.subErrorInfo : formatSubRefreshError(err && (err.subResult || err.result), err);
+		notifySubRefreshError(helpers, 'Ошибка обновления подписки «' + (sub.name || sid) + '»', info);
+		return refreshAfterSave(helpers).catch(function() {});
 	}).then(function() {
 		delete ctx.state.trubaSubRefreshing[sid];
 		ctx.state.trubaSubStep = '';
@@ -2784,7 +2737,7 @@ function refreshSubscription(ctx, helpers, sub, onDone) {
 
 function deleteSubscription(ctx, helpers, sub, onDone) {
 	var sid = outboundId(sub);
-	openConfirm({
+	ui_kit.openConfirm({
 		title: 'Удалить подписку',
 		message: 'Удалить подписку «' + (sub.name || sid) + '» и её кэшированные узлы?',
 		confirmLabel: 'Удалить',
@@ -2805,7 +2758,8 @@ function deleteSubscription(ctx, helpers, sub, onDone) {
 }
 
 function openSubscriptionsManager(ctx, helpers) {
-	var modal = openModal({ title: 'Подписки', wide: true });
+	var modal = ui_kit.openDialog({ title: 'Подписки', wide: true });
+	var expandedErrors = ctx.state.trubaSubErrorExpanded || (ctx.state.trubaSubErrorExpanded = {});
 	function draw() {
 		var state = ctx.state;
 		var subs = (state.trubaConfig && Array.isArray(state.trubaConfig.subscriptions)) ? state.trubaConfig.subscriptions : [];
@@ -2830,13 +2784,20 @@ function openSubscriptionsManager(ctx, helpers) {
 								}
 							}
 						}).then(function(res) {
-							if (!res || res.ok !== true) throw new Error((res && (res.detail || res.error || res.message)) || 'Ошибка обновления');
-							ui.addNotification(null, E('p', 'Все подписки обновлены'), 'info');
+							if (!res || res.ok !== true) {
+								var info = formatSubRefreshError(res);
+								var err = new Error(info.cause);
+								if (info.detail) err.detail = info.detail;
+								err.subResult = res;
+								err.subErrorInfo = info;
+								throw err;
+							}
+							notifySubRefreshSuccess('', res, true, '');
 							return refreshAfterSave(helpers);
 						}).catch(function(err) {
-							var msg = (err && (err.detail || err.message)) || '';
-							if (helpers && typeof helpers.notifyActionError === 'function') helpers.notifyActionError('Ошибка обновления всех подписок', msg);
-							else ui.addNotification(null, E('p', 'Ошибка обновления всех подписок: ' + msg), 'danger');
+							var info = (err && err.subErrorInfo) ? err.subErrorInfo : formatSubRefreshError(err && (err.subResult || err.result), err);
+							notifySubRefreshError(helpers, 'Ошибка обновления всех подписок', info);
+							return refreshAfterSave(helpers).catch(function() {});
 						}).then(function() {
 							state.trubaSubRefreshingAll = false;
 							state.trubaSubRefreshStep = '';
@@ -2890,7 +2851,68 @@ function openSubscriptionsManager(ctx, helpers) {
 				bodyChildren.push(E('div', { 'class': 'obs-px-field-hint' }, 'Действует до ' + expiry));
 			}
 			if (sub.last_updated) bodyChildren.push(E('div', { 'class': 'obs-px-field-hint' }, 'Обновлено: ' + formatDateTime(sub.last_updated)));
-			if (sub.last_error) bodyChildren.push(E('div', { 'class': 'xui-alert err' }, String(sub.last_error)));
+			var lastErrorText = String(sub.last_error || '').trim();
+			if (lastErrorText) {
+				var httpCode = Number(sub.last_http_code);
+				var detailText = String(sub.last_error_detail || '').trim();
+				var hasDetail = !!(detailText && detailText !== lastErrorText);
+				var isExpanded = !!(hasDetail && expandedErrors[sid]);
+				var errHeaderChildren = [];
+				if (isFinite(httpCode) && httpCode > 0)
+					errHeaderChildren.push(E('span', { 'class': 'xui-tag block obs-mono' }, 'HTTP ' + httpCode));
+				errHeaderChildren.push(E('span', { 'style': 'overflow-wrap:anywhere;flex:1;min-width:120px;' }, lastErrorText));
+				var detailBox = null;
+				if (hasDetail) {
+					var copyDetailBtn = E('button', {
+						'type': 'button',
+						'class': 'xui-icon-btn',
+						'title': 'Копировать подробности ошибки',
+						'aria-label': 'Копировать подробности ошибки',
+						'style': 'position:absolute;top:10px;right:8px;background:var(--obs-bg1);',
+						'click': function() {
+							copyText(detailText).then(function() {
+								ui.addNotification(null, E('p', 'Подробности ошибки скопированы'), 'info');
+							}).catch(function(err) {
+								ui.addNotification(null, E('p', 'Не удалось скопировать: ' + (err ? err.message : '')), 'warning');
+							});
+						}
+					}, icons.svg('copy', { size: 13 }));
+					detailBox = E('div', {
+						'style': 'position:relative;' + (isExpanded ? '' : 'display:none;')
+					}, [
+						E('pre', {
+							'class': 'obs-mono obs-px-code-block',
+							'style': 'margin-top:6px;max-height:180px;overflow:auto;white-space:pre-wrap;padding-right:36px;'
+						}, detailText),
+						copyDetailBtn
+					]);
+					var toggleBtn = E('button', {
+						'type': 'button',
+						'class': 'xui-btn sm ghost',
+						'aria-expanded': isExpanded ? 'true' : 'false',
+						'click': function() {
+							var next = !expandedErrors[sid];
+							expandedErrors[sid] = next;
+							toggleBtn.textContent = next ? 'Скрыть' : 'Подробности';
+							toggleBtn.setAttribute('aria-expanded', next ? 'true' : 'false');
+							detailBox.style.display = next ? '' : 'none';
+						}
+					}, isExpanded ? 'Скрыть' : 'Подробности');
+					errHeaderChildren.push(toggleBtn);
+				}
+				var errAlertChildren = [
+					E('div', { 'style': 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;width:100%;' }, errHeaderChildren)
+				];
+				if (detailBox) errAlertChildren.push(detailBox);
+				bodyChildren.push(E('div', {
+					'class': 'xui-alert err',
+					'style': 'flex-direction:column;gap:4px;align-items:stretch;'
+				}, errAlertChildren));
+			} else if (Number(sub.total_parsed || 0) > 0 && Number(sub.node_count || 0) === 0) {
+				bodyChildren.push(E('div', { 'class': 'xui-alert warn' },
+					'Получено ' + Number(sub.total_parsed) + ' узлов, но все они исключены фильтрами Include / Exclude regex.'
+				));
+			}
 			bodyChildren.push(E('div', { 'class': 'xui-toolbar', 'style': 'margin-top:10px;' }, [
 				E('button', { 'type': 'button', 'class': 'xui-btn sm', 'click': function() { openSubscriptionEditor(ctx, helpers, sub, draw); } }, 'Редактировать'),
 				E('button', { 'type': 'button', 'class': 'xui-btn sm danger', 'click': function() { deleteSubscription(ctx, helpers, sub, draw); } }, 'Удалить')
@@ -2910,7 +2932,7 @@ function openImportModal(ctx, helpers) {
 		'placeholder': 'JSON с массивом outbounds или по одной ссылке на строку'
 	});
 	var importBtn = E('button', { 'type': 'button', 'class': 'xui-btn primary' }, 'Импортировать');
-	var modal = openModal({
+	var modal = ui_kit.openDialog({
 		title: 'Импорт исходящих',
 		wide: true,
 		content: E('div', { 'class': 'xui-form' }, [
@@ -2977,7 +2999,7 @@ function openExportModal() {
 	downloadBtn.addEventListener('click', function() {
 		if (exportData) downloadText('truba_outbounds_' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify(exportData, null, 2));
 	});
-	openModal({
+	ui_kit.openDialog({
 		title: 'Экспорт исходящих',
 		wide: true,
 		content: E('div', { 'class': 'xui-form' }, [E('div', { 'class': 'xui-seg' }, [jsonBtn, uriBtn]), area]),
@@ -2996,7 +3018,7 @@ function openExportModal() {
 
 function deleteOutbound(ctx, helpers, ob) {
 	var id = outboundId(ob);
-	openConfirm({
+	ui_kit.openConfirm({
 		title: 'Удалить исходящий',
 		message: 'Удалить «' + (ob.name || id) + '»? Секции, которые используют его, потребуют другого выхода.',
 		confirmLabel: 'Удалить',

@@ -1,5 +1,6 @@
 'use strict';
 'require baseclass';
+'require observatory.ui_kit as ui_kit';
 'require observatory.utils as utils';
 'require observatory.topo_stability as topo_stability';
 'require observatory.topo_map as topo_map';
@@ -79,98 +80,6 @@ return baseclass.extend({
 			populateA11yNodeSelect();
 		}
 		env.rebuildGraphData = rebuildGraphData;
-		var topoPopoverOutsideBound = false;
-		var topoPopoverClickHandler = null;
-		var topoPopoverKeyHandler = null;
-		var topoPopoverResizeHandler = null;
-		function positionTopoPopover() {
-			if (typeof document === 'undefined' || !ctx.state.topoPopoverOpen) return;
-			var pop = document.getElementById('sm-topo-popover');
-			var btn = document.getElementById('sm-topo-popover-btn');
-			if (pop && btn && pop.classList.contains('open'))
-				utils.positionAnchoredPopover(pop, btn, { preferAlign: 'left', gap: 6, pad: 8 });
-		}
-		function unbindTopoPopoverOutsideClose() {
-			if (!topoPopoverOutsideBound) return;
-			topoPopoverOutsideBound = false;
-			if (typeof document !== 'undefined' && document.removeEventListener) {
-				if (topoPopoverClickHandler) document.removeEventListener('click', topoPopoverClickHandler);
-				if (topoPopoverKeyHandler) document.removeEventListener('keydown', topoPopoverKeyHandler);
-				if (topoPopoverResizeHandler) document.removeEventListener('fullscreenchange', topoPopoverResizeHandler);
-			}
-			if (typeof window !== 'undefined' && window.removeEventListener && topoPopoverResizeHandler)
-				window.removeEventListener('resize', topoPopoverResizeHandler);
-			topoPopoverClickHandler = null;
-			topoPopoverKeyHandler = null;
-			topoPopoverResizeHandler = null;
-		}
-		function closeTopoPopoverDomOnly() {
-			ctx.state.topoPopoverOpen = false;
-			if (typeof document === 'undefined') return;
-			var pop = document.getElementById('sm-topo-popover');
-			if (pop) {
-				pop.classList.remove('open');
-				utils.resetPopoverPosition(pop);
-			}
-			var btn = document.getElementById('sm-topo-popover-btn');
-			if (btn) {
-				btn.classList.remove('is-active');
-				btn.setAttribute('aria-expanded', 'false');
-			}
-		}
-		function bindTopoPopoverOutsideClose(panelEl) {
-			if (typeof document === 'undefined' || !document.addEventListener) return;
-			if (topoPopoverOutsideBound) unbindTopoPopoverOutsideClose();
-			topoPopoverOutsideBound = true;
-			var panelMounted = false;
-			function isTopoDetached() {
-				if (ctx.root && !ctx.root.isConnected) return true;
-				if (panelEl) {
-					if (panelEl.isConnected) panelMounted = true;
-					else if (panelMounted || (ctx.state && ctx.state.activeTab && ctx.state.activeTab !== 'topology')) return true;
-				}
-				return false;
-			}
-			topoPopoverClickHandler = function(ev) {
-				if (isTopoDetached()) {
-					unbindTopoPopoverOutsideClose();
-					return;
-				}
-				if (!ctx.state.topoPopoverOpen) return;
-				var el = ev ? ev.target : null;
-				while (el && el !== document) {
-					if (el.id === 'sm-topo-popover-wrap') return;
-					el = el.parentNode;
-				}
-				closeTopoPopoverDomOnly();
-			};
-			topoPopoverKeyHandler = function(ev) {
-				if (isTopoDetached()) {
-					unbindTopoPopoverOutsideClose();
-					return;
-				}
-				if (ev && ev.key === 'Escape' && ctx.state.topoPopoverOpen)
-					closeTopoPopoverDomOnly();
-			};
-			var resizeRaf = 0;
-			topoPopoverResizeHandler = function() {
-				if (isTopoDetached()) {
-					unbindTopoPopoverOutsideClose();
-					return;
-				}
-				if (!ctx.state.topoPopoverOpen) return;
-				if (resizeRaf) return;
-				resizeRaf = requestAnimationFrame(function() {
-					resizeRaf = 0;
-					positionTopoPopover();
-				});
-			};
-			document.addEventListener('click', topoPopoverClickHandler);
-			document.addEventListener('keydown', topoPopoverKeyHandler);
-			document.addEventListener('fullscreenchange', topoPopoverResizeHandler);
-			if (typeof window !== 'undefined' && window.addEventListener)
-				window.addEventListener('resize', topoPopoverResizeHandler);
-		}
 		function buildTopologyTab() {
 			if (ctx.state.topoMode !== 'map' && ctx.state.topoMode !== 'sankey')
 				ctx.state.topoMode = 'map';
@@ -186,6 +95,10 @@ return baseclass.extend({
 			var conns = snap.connections || [];
 			function makeSegGroup(items) { return E('div', { 'class': 'sm-seg-group' }, items); }
 			function makePopRow(label, controlEl) {
+				if (controlEl.classList.contains('sm-seg-group')) {
+					controlEl.setAttribute('role', 'group');
+					controlEl.setAttribute('aria-label', label);
+				}
 				return E('div', { 'class': 'sm-popover-row' }, [E('span', { 'style': 'font-weight:600;' }, label), controlEl]);
 			}
 			function makeLegendLineSample(color, dash, label) {
@@ -211,7 +124,7 @@ return baseclass.extend({
 						ctx.state.topoMode = m.id;
 						ctx.state.topoHoverPaused = false;
 						ctx.state.topoNeedsRefreshOnResume = false;
-						ctx.state.topoPopoverOpen = false;
+
 						graphCtrl.pointerInside = false;
 						graphCtrl.needsFit = true;
 						resetTopoStability();
@@ -304,6 +217,7 @@ return baseclass.extend({
 				makePopRow('Служебный трафик UI', E('button', {
 					'type': 'button', 'id': 'sm-topo-mgmt-btn',
 					'class': 'btn cbi-button sm-btn sm' + (ctx.state.topoShowMgmt ? ' is-active' : ''),
+					'aria-pressed': String(!!ctx.state.topoShowMgmt),
 					'title': 'Показать/скрыть служебный трафик веб-интерфейса (HTTP RPC опрос)',
 					'click': function() { ctx.state.topoShowMgmt = !ctx.state.topoShowMgmt; ctx.renderTab(); }
 				}, 'UI HTTP'))
@@ -312,6 +226,7 @@ return baseclass.extend({
 				var inactivePortsOn = !!(ctx.state.topoShowInactive || ctx.state.topoShowIdlePorts);
 				popFilterRows.push(makePopRow('Свободные и DOWN порты', E('button', {
 					'type': 'button', 'class': 'btn cbi-button sm-btn sm' + (inactivePortsOn ? ' is-active' : ''),
+					'aria-pressed': String(!!inactivePortsOn),
 					'title': 'Показать/скрыть свободные и неактивные порты свитча / VPN / аплинки',
 					'click': function() {
 						var nextVal = !(ctx.state.topoShowInactive || ctx.state.topoShowIdlePorts);
@@ -323,6 +238,7 @@ return baseclass.extend({
 				}, 'Неактивные порты')));
 				popFilterRows.push(makePopRow('Верхний слой L7', E('button', {
 					'type': 'button', 'class': 'btn cbi-button sm-btn sm' + (ctx.state.topoShowDomains ? ' is-active' : ''),
+					'aria-pressed': String(!!ctx.state.topoShowDomains),
 					'title': 'Показать верхний слой активных доменов/сервисов на карте',
 					'click': function() { ctx.state.topoShowDomains = !ctx.state.topoShowDomains; graphCtrl.needsFit = true; ctx.renderTab(); }
 				}, '+ Домены')));
@@ -330,6 +246,7 @@ return baseclass.extend({
 				popFilterRows.push(makePopRow('Метрика Sankey', makeSegGroup([{ id: 'speed', lbl: 'Скорость' }, { id: 'bytes', lbl: 'Объём' }].map(function(m) {
 					return E('button', {
 						'type': 'button', 'class': 'btn cbi-button sm-btn sm sm-seg-btn' + (ctx.state.sankeyMetric === m.id ? ' is-active' : ''),
+						'aria-pressed': String(!!(ctx.state.sankeyMetric === m.id)),
 						'click': function() { ctx.state.sankeyMetric = m.id; ctx.renderTab(); }
 					}, m.lbl);
 				}))));
@@ -337,17 +254,20 @@ return baseclass.extend({
 					return E('button', {
 						'type': 'button',
 						'class': 'btn cbi-button sm-btn sm sm-seg-btn' + ((ctx.state.sankeyScale || 'sqrt') === sc.id ? ' is-active' : ''),
+						'aria-pressed': String(!!((ctx.state.sankeyScale || 'sqrt') === sc.id)),
 						'title': sc.id === 'linear' ? 'Честное прямое пропорциональное масштабирование высоты' : 'Корень √: мелкие потоки остаются видимыми рядом с гигабитными',
 						'click': function() { ctx.state.sankeyScale = sc.id; ctx.persistSankeyScale(); ctx.renderTab(); }
 					}, sc.lbl);
 				}))));
 				popFilterRows.push(makePopRow('Нулевые потоки', E('button', {
 					'type': 'button', 'class': 'btn cbi-button sm-btn sm' + (ctx.state.sankeyShowIdle ? ' is-active' : ''),
+					'aria-pressed': String(!!ctx.state.sankeyShowIdle),
 					'title': 'Показывать/скрывать потоки с нулевой текущей скоростью (0 bit/s)',
 					'click': function() { ctx.state.sankeyShowIdle = !ctx.state.sankeyShowIdle; ctx.renderTab(); }
 				}, 'Idle 0 bit/s')));
 				popFilterRows.push(makePopRow('Инкапсуляция VPN', E('button', {
 					'type': 'button', 'class': 'btn cbi-button sm-btn sm' + (ctx.state.showUnderlayFlows ? ' is-active' : ''),
+					'aria-pressed': String(!!ctx.state.showUnderlayFlows),
 					'title': 'Показать/скрыть потоки инкапсуляции VPN (underlay)',
 					'click': function() { ctx.state.showUnderlayFlows = !ctx.state.showUnderlayFlows; ctx.renderTab(); }
 				}, 'Underlay')));
@@ -359,6 +279,7 @@ return baseclass.extend({
 				popViewRows.push(makePopRow('Анимация линий', E('button', {
 					'type': 'button',
 					'class': 'btn cbi-button sm-btn sm' + (pulseActive ? ' is-active' : ''),
+					'aria-pressed': String(!!pulseActive),
 					'disabled': reducedMotion ? 'disabled' : null,
 					'title': reducedMotion
 						? 'Анимация отключена (настройка ОС prefers-reduced-motion: reduce)'
@@ -392,6 +313,7 @@ return baseclass.extend({
 			if (!ctx.state.topoExpanded) {
 				popViewRows.push(makePopRow('Высота полотна', E('button', {
 					'type': 'button', 'class': 'btn cbi-button sm-btn sm' + (ctx.state.topoTall ? ' is-active' : ''),
+					'aria-pressed': String(!!ctx.state.topoTall),
 					'title': 'Увеличить высоту полотна (540px / 760px)',
 					'click': function() {
 						ctx.state.topoTall = !ctx.state.topoTall;
@@ -401,43 +323,28 @@ return baseclass.extend({
 					}
 				}, ctx.state.topoTall ? 'Высота 760px' : 'Высота +')));
 			}
-			var isPopOpen = !!ctx.state.topoPopoverOpen;
 			var popoverTriggerBtn = E('button', {
 				'id': 'sm-topo-popover-btn', 'type': 'button',
-				'class': 'btn cbi-button sm-btn sm' + (isPopOpen ? ' is-active' : ''),
-				'aria-expanded': isPopOpen ? 'true' : 'false',
-				'title': 'Дополнительные настройки вида, масштаба и фильтров топологии',
-				'click': function(ev) {
-					ev.stopPropagation();
-					var pop = document.getElementById('sm-topo-popover');
-					var currentlyOpen = pop ? pop.classList.contains('open') : !!ctx.state.topoPopoverOpen;
-					ctx.state.topoPopoverOpen = !currentlyOpen;
-					if (pop) {
-						pop.classList.toggle('open', ctx.state.topoPopoverOpen);
-						popoverTriggerBtn.classList.toggle('is-active', ctx.state.topoPopoverOpen);
-						popoverTriggerBtn.setAttribute('aria-expanded', ctx.state.topoPopoverOpen ? 'true' : 'false');
-						if (ctx.state.topoPopoverOpen)
-							utils.positionAnchoredPopover(pop, popoverTriggerBtn, { preferAlign: 'left', gap: 6, pad: 8 });
-						else
-							utils.resetPopoverPosition(pop);
-					} else {
-						ctx.renderTab();
-					}
-				}
+				'class': 'btn cbi-button sm-btn sm',
+				'title': 'Дополнительные настройки вида, масштаба и фильтров топологии'
 			}, 'Вид и фильтры ▾');
 			var popoverEl = E('div', {
-				'id': 'sm-topo-popover', 'class': 'sm-popover' + (isPopOpen ? ' open' : ''),
+				'id': 'sm-topo-popover', 'class': 'sm-popover',
 				'click': function(ev) { ev.stopPropagation(); }
 			}, utils.notNull([
 				E('div', { 'class': 'sm-popover-head' }, [
-					E('span', {}, 'Вид и фильтры'),
-					E('button', { 'type': 'button', 'class': 'btn cbi-button sm-btn xs quiet', 'title': 'Закрыть', 'click': function() { closeTopoPopoverDomOnly(); } }, '✕')
+					ui_kit.makeHeading(2, 'Вид и фильтры'),
+					E('button', { 'type': 'button', 'class': 'btn cbi-button sm-btn xs quiet', 'title': 'Закрыть', 'click': function() { filters.close(); } }, '✕')
 				]),
-				E('div', { 'class': 'sm-popover-sec-title' }, 'Фильтры и слои данных'),
+				ui_kit.makeHeading(3, 'Фильтры и слои данных', { 'class': 'sm-popover-sec-title' }),
 				E('div', { 'style': 'display:flex;flex-direction:column;gap:2px;' }, popFilterRows),
-				popViewRows.length ? E('div', { 'class': 'sm-popover-sec-title' }, 'Графика и полотно') : null,
+				popViewRows.length ? ui_kit.makeHeading(3, 'Графика и полотно', { 'class': 'sm-popover-sec-title' }) : null,
 				popViewRows.length ? E('div', { 'style': 'display:flex;flex-direction:column;gap:2px;' }, popViewRows) : null
 			]));
+			var filters = ui_kit.bindPopover(popoverTriggerBtn, popoverEl, {
+				label: 'Вид и фильтры',
+				onToggle: function(open) { popoverTriggerBtn.classList.toggle('is-active', open); }
+			});
 			var popoverWrapEl = E('div', { 'id': 'sm-topo-popover-wrap', 'class': 'sm-popover-wrap' }, [popoverTriggerBtn, popoverEl]);
 			var fullscreenBtn = E('button', {
 				'type': 'button', 'class': 'btn cbi-button sm-btn sm' + (ctx.state.topoExpanded ? ' is-active' : ''),
@@ -819,7 +726,7 @@ return baseclass.extend({
 				a11yBarEl,
 				splitWrap
 			]));
-			bindTopoPopoverOutsideClose(panel);
+
 			setTimeout(function() {
 				if (ctx.state.topoMode !== 'sankey') {
 					rebuildGraphData();
@@ -829,7 +736,6 @@ return baseclass.extend({
 					drawSankey(canvasEl);
 				}
 				syncTopoPauseBadge();
-				positionTopoPopover();
 			}, 0);
 			return panel;
 		}
@@ -837,7 +743,6 @@ return baseclass.extend({
 			graphCtrl: graphCtrl,
 			isReducedMotion: isReducedMotion,
 			stopGraphAnim: stopGraphAnim,
-			unbindTopoPopoverOutsideClose: unbindTopoPopoverOutsideClose,
 			linkThicknessFromLoad: linkThicknessFromLoad,
 			linkColorFromHealth: linkColorFromHealth,
 			applyTopoCanvasHeight: applyTopoCanvasHeight,

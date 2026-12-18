@@ -1,5 +1,6 @@
 'use strict';
 'require baseclass';
+'require observatory.ui_kit as ui_kit';
 'require dom';
 'require ui';
 'require observatory.api as api';
@@ -36,53 +37,13 @@ function configFlagEnabled(value) {
 	return !(value === false || value === 0 || value === '0' || value === 'false' || value === 'off');
 }
 
-function setSwitchState(btn, checked, onLabel, offLabel) {
-	if (!btn) return;
-	var on = !!checked;
-	btn._smChecked = on;
-	btn.setAttribute('aria-pressed', on ? 'true' : 'false');
-	btn.setAttribute('aria-label', on ? (onLabel || 'Вкл') : (offLabel || 'Выкл'));
-}
-
-function makeSwitchBtn(opts) {
-	opts = opts || {};
-	var onLabel = opts.onLabel || 'Вкл';
-	var offLabel = opts.offLabel || 'Выкл';
-	var attrs = {
-		'type': 'button',
-		'class': 'xui-switch',
-		'aria-pressed': opts.checked ? 'true' : 'false',
-		'aria-label': opts.checked ? onLabel : offLabel
-	};
-	if (opts.id) attrs.id = opts.id;
-	if (opts.title) attrs.title = opts.title;
-	if (opts.disabled) attrs.disabled = 'disabled';
-	var btn = E('button', attrs);
-	btn._smChecked = !!opts.checked;
-	btn._smOnLabel = onLabel;
-	btn._smOffLabel = offLabel;
-	btn.addEventListener('click', function() {
-		var next = !btn._smChecked;
-		setSwitchState(btn, next, onLabel, offLabel);
-		if (typeof opts.onChange === 'function') opts.onChange(next, btn);
-	});
-	return btn;
-}
-
 function makeSettingRow(title, desc, controlEl, settingKey) {
-	return E('div', {
-		'class': 'xui-form-row',
-		'data-setting-key': settingKey || null
-	}, [
-		E('label', { 'class': 'xui-form-label' }, title),
-		E('div', { 'class': 'xui-form-ctrl' }, utils.notNull([
-			E('div', { 'class': 'obs-set-input-row', 'style': 'flex:1 1 220px;min-width:0;' }, Array.isArray(controlEl) ? controlEl : [controlEl]),
-			desc ? E('div', { 'class': 'obs-set-desc', 'style': 'flex:1 1 100%;' }, desc) : null
-		]))
-	]);
+	var fields = E('div', { 'class': 'obs-set-input-row', 'style': 'flex:1 1 220px;min-width:0;' },
+		Array.isArray(controlEl) ? controlEl : [controlEl]);
+	return ui_kit.formRow(title, fields, desc, { settingKey: settingKey, hintClass: 'obs-set-desc' });
 }
 
-function buildSettingsCollapse(ctx, id, title, content, expanded, meta, cardKeys) {
+function buildSettingsCollapse(ctx, id, title, content, expanded, meta, cardKeys, iconName) {
 	var sectionsState = ctx.state.proxySettingsSections || {};
 	ctx.state.proxySettingsSections = sectionsState;
 	var open = sectionsState[id] != null ? !!sectionsState[id] : expanded !== false;
@@ -90,6 +51,12 @@ function buildSettingsCollapse(ctx, id, title, content, expanded, meta, cardKeys
 	if (Array.isArray(content)) content.forEach(function(el) { if (el) body.appendChild(el); });
 	else if (content) body.appendChild(content);
 	var dirtyBadge = E('span', { 'class': 'xui-dirty-badge', 'hidden': 'hidden' });
+	var titleNode = iconName
+		? E('span', { 'class': 'xui-collapse-title' }, [
+			icons.svg(iconName, { size: 15, class: 'obs-inline-icon' }),
+			E('span', {}, title)
+		])
+		: E('span', { 'class': 'xui-collapse-title' }, title);
 	var head = E('button', {
 		'type': 'button',
 		'class': 'xui-collapse-head',
@@ -105,7 +72,7 @@ function buildSettingsCollapse(ctx, id, title, content, expanded, meta, cardKeys
 			if (marker) marker.textContent = open ? '▴' : '▾';
 		}
 	}, [
-		E('span', {}, title),
+		titleNode,
 		E('span', { 'class': 'xui-toolbar-right' }, utils.notNull([
 			dirtyBadge,
 			meta ? E('span', { 'class': 'xui-tag muted' }, meta) : null,
@@ -154,6 +121,215 @@ function isValidGoMemLimit(value) {
 	var low = s.toLowerCase();
 	if (low === 'auto' || low === 'off' || low === 'none' || low === '0') return true;
 	return /^[1-9]\d{0,3}(KiB|MiB|GiB|KB|MB|GB|B)$/.test(s);
+}
+
+function isValidTunMtu(value) {
+	var s = String(value == null ? '' : value).trim();
+	return /^\d+$/.test(s) && Number(s) >= 1280 && Number(s) <= 9000;
+}
+
+var OFFLOAD_MODES = ['auto', 'sw_offload', 'hw_offload', 'off'];
+
+function normalizeOffloadMode(value) {
+	var s = String(value == null ? '' : value).trim();
+	return OFFLOAD_MODES.indexOf(s) >= 0 ? s : 'auto';
+}
+
+var DEFAULT_ENGINE_CATALOG = [
+	{
+		id: 'sing-box-extended',
+		name: 'sing-box-extended (Full)',
+		family: 'extended',
+		tier: 'full',
+		source_kind: 'github_pkg',
+		source_label: 'GitHub · shtorm-7/sing-box-extended',
+		repo: 'shtorm-7/sing-box-extended',
+		pkg: 'sing-box-extended',
+		flash_mb: '~20–25 МБ',
+		ram_note: 'Стандарт',
+		upx: false,
+		protocols: ['XHTTP', 'AWG', 'MASQUE', 'WireGuard', 'gVisor'],
+		summary: 'Полный OpenWrt-пакет с XHTTP, REALITY, AmneziaWG и MASQUE',
+		recommended_for: 'Универсальный'
+	},
+	{
+		id: 'sing-box-extended-lite',
+		name: 'sing-box-extended-lite (ELF)',
+		family: 'extended-lite',
+		tier: 'full',
+		source_kind: 'github_raw',
+		source_label: 'GitHub · MANCrimSon/sing-box-extended-lite',
+		repo: 'MANCrimSon/sing-box-extended-lite',
+		pkg: '',
+		flash_mb: '~45 МБ',
+		ram_note: 'Стандарт',
+		upx: false,
+		protocols: ['XHTTP', 'AWG', 'WireGuard', 'gVisor'],
+		summary: 'Статический бинарник без зависимостей opkg/apk',
+		recommended_for: 'Без пакетного менеджера'
+	},
+	{
+		id: 'sing-box-extended-lite-upx',
+		name: 'sing-box-extended-lite (UPX)',
+		family: 'extended-lite',
+		tier: 'compact',
+		source_kind: 'github_raw',
+		source_label: 'GitHub · MANCrimSon/sing-box-extended-lite',
+		repo: 'MANCrimSon/sing-box-extended-lite',
+		pkg: '',
+		flash_mb: '~10 МБ',
+		ram_note: 'UPX (+45 МБ RAM при старте)',
+		upx: true,
+		protocols: ['XHTTP', 'AWG', 'WireGuard', 'gVisor'],
+		summary: 'Сжатый UPX-бинарник для экономии Flash',
+		recommended_for: 'Малый Flash'
+	},
+	{
+		id: 'sing-box-lx',
+		name: 'sing-box-lx (Full)',
+		family: 'lx',
+		tier: 'full',
+		source_kind: 'github_raw',
+		source_label: 'GitHub · Leadaxe/sing-box-lx',
+		repo: 'Leadaxe/sing-box-lx',
+		pkg: '',
+		flash_mb: '~80 МБ',
+		ram_note: 'Повышенный',
+		upx: false,
+		protocols: ['XHTTP', 'AWG', 'MASQUE', 'TrustTunnel', 'DNS-Group', 'WireGuard', 'gVisor'],
+		summary: 'Максимальный набор протоколов + нативные DNS-группы',
+		recommended_for: 'Макс. протоколов'
+	},
+	{
+		id: 'sing-box-lx-upx',
+		name: 'sing-box-lx (UPX)',
+		family: 'lx',
+		tier: 'compact',
+		source_kind: 'github_raw',
+		source_label: 'GitHub · Leadaxe/sing-box-lx',
+		repo: 'Leadaxe/sing-box-lx',
+		pkg: '',
+		flash_mb: '~17 МБ',
+		ram_note: 'UPX (+80 МБ RAM при старте)',
+		upx: true,
+		protocols: ['XHTTP', 'AWG', 'MASQUE', 'TrustTunnel', 'DNS-Group', 'WireGuard', 'gVisor'],
+		summary: 'Сжатый UPX-бинарник sing-box-lx (arm64 / mipsle)',
+		recommended_for: 'Малый Flash (arm64/mipsle)'
+	},
+	{
+		id: 'podkop-engine-full',
+		name: 'podkop-engine (Full)',
+		family: 'podkop',
+		tier: 'full',
+		source_kind: 'github_pkg',
+		source_label: 'GitHub · podkop-net/podkop-engine',
+		repo: 'podkop-net/podkop-engine',
+		pkg: 'podkop-engine-full',
+		flash_mb: '~15 МБ',
+		ram_note: 'Стандарт',
+		upx: false,
+		protocols: ['XHTTP', 'AWG', 'NaiveProxy', 'WireGuard', 'gVisor'],
+		summary: 'Сборка Podkop с поддержкой всех протоколов',
+		recommended_for: 'Полный пакет'
+	},
+	{
+		id: 'podkop-engine-slim',
+		name: 'podkop-engine (Slim)',
+		family: 'podkop',
+		tier: 'compact',
+		source_kind: 'github_pkg',
+		source_label: 'GitHub · podkop-net/podkop-engine',
+		repo: 'podkop-net/podkop-engine',
+		pkg: 'podkop-engine',
+		flash_mb: '~8 МБ',
+		ram_note: 'Низкий',
+		upx: false,
+		protocols: ['XHTTP', 'AWG', 'gVisor'],
+		summary: 'Компактный OpenWrt-пакет без VMess и NaiveProxy',
+		recommended_for: 'Малый Flash'
+	},
+	{
+		id: 'sing-box',
+		name: 'sing-box (OpenWrt)',
+		family: 'stock',
+		tier: 'stock',
+		source_kind: 'openwrt_feed',
+		source_label: 'OpenWrt Feed',
+		repo: '',
+		pkg: 'sing-box',
+		flash_mb: '~40 МБ',
+		ram_note: 'Стандарт',
+		upx: false,
+		protocols: ['WireGuard', 'gVisor'],
+		summary: 'Официальный пакет из репозитория OpenWrt',
+		recommended_for: 'Официальный'
+	},
+	{
+		id: 'sing-box-tiny',
+		name: 'sing-box-tiny (OpenWrt)',
+		family: 'stock',
+		tier: 'compact',
+		source_kind: 'openwrt_feed',
+		source_label: 'OpenWrt Feed',
+		repo: '',
+		pkg: 'sing-box-tiny',
+		flash_mb: '~29 МБ',
+		ram_note: 'Низкий',
+		upx: false,
+		protocols: ['gVisor'],
+		summary: 'Облегчённый официальный пакет OpenWrt без WireGuard',
+		recommended_for: 'Официальный компактный'
+	}
+];
+
+function formatCheckedAt(ts) {
+	if (ts == null || ts === '' || ts === 0) return 'Не проверялось';
+	var d;
+	if (typeof ts === 'number' || /^\d+$/.test(String(ts))) {
+		var n = Number(ts);
+		if (!n || isNaN(n)) return 'Не проверялось';
+		d = new Date(n < 1e12 ? n * 1000 : n);
+	} else {
+		d = new Date(String(ts));
+	}
+	if (isNaN(d.getTime())) return String(ts);
+	try {
+		return d.toLocaleString('ru-RU', {
+			day: '2-digit',
+			month: '2-digit',
+			hour: '2-digit',
+			minute: '2-digit'
+		});
+	} catch (e) {
+		return d.toISOString().slice(0, 16).replace('T', ' ');
+	}
+}
+
+function describeOffloadVerdict(offload) {
+	if (!offload || typeof offload !== 'object') {
+		return { label: 'Нет данных', cls: 'muted', alertCls: 'info' };
+	}
+	var v = String(offload.verdict || '').trim().toLowerCase();
+	var compat = offload.compatible;
+	if (v === 'ok' || v === 'compatible' || v === 'optimal' || v === 'bypass_active') {
+		return {
+			label: offload.fw4_bypass_active ? 'Bypass активен' : 'Совместимо',
+			cls: 'direct',
+			alertCls: 'info'
+		};
+	}
+	if (v === 'off' || v === 'disabled' || v === 'none' || v === 'inactive') {
+		return { label: 'Offload выкл', cls: 'muted', alertCls: 'info' };
+	}
+	if (v === 'warn' || v === 'warning' || v === 'partial' || v === 'degraded' || v === 'hw_warning' || v === 'caution') {
+		return { label: 'Внимание', cls: 'warn', alertCls: 'warn' };
+	}
+	if (v === 'conflict' || v === 'incompatible' || v === 'error' || v === 'blocked') {
+		return { label: 'Конфликт', cls: 'block', alertCls: 'err' };
+	}
+	if (compat === false) return { label: offload.verdict ? String(offload.verdict) : 'Конфликт', cls: 'block', alertCls: 'err' };
+	if (compat === true) return { label: offload.verdict ? String(offload.verdict) : 'Совместимо', cls: 'direct', alertCls: 'info' };
+	return { label: offload.verdict ? String(offload.verdict) : 'Авто', cls: 'muted', alertCls: 'info' };
 }
 
 function geoStorageMetaLabel(mode) {
@@ -208,17 +384,6 @@ function buildDnsInputWithPreset(draft, key, input) {
 	]);
 }
 
-function applyThemeToBackdrop(backdrop) {
-	if (!backdrop || typeof document === 'undefined') return;
-	var src = document.querySelector('.sm-wrap') || document.documentElement;
-	var rootEl = document.documentElement;
-	if (!src || typeof src.getAttribute !== 'function') return;
-	['data-sm-theme', 'data-sm-mode', 'data-sm-density', 'data-sm-font', 'data-sm-font-size'].forEach(function(attr) {
-		var val = src.getAttribute(attr) || (rootEl && rootEl.getAttribute(attr));
-		if (val) backdrop.setAttribute(attr, val);
-	});
-}
-
 function asStringArray(val, fallback) {
 	var arr;
 	if (Array.isArray(val))
@@ -232,28 +397,16 @@ function asStringArray(val, fallback) {
 }
 
 function openConfigPreviewModal() {
-	var body = E('div', { 'class': 'xui-modal-body' }, E('div', { 'class': 'xui-alert info' }, 'Генерация предпросмотра…'));
-	var backdrop = null;
-	function close() {
-		if (backdrop && backdrop.parentNode) backdrop.parentNode.removeChild(backdrop);
-		document.removeEventListener('keydown', onKey);
-	}
-	function onKey(ev) { if (ev.key === 'Escape') close(); }
-	var modal = E('div', { 'class': 'xui-modal wide', 'role': 'dialog', 'aria-modal': 'true', 'aria-label': 'Предпросмотр конфигурации' }, [
-		E('div', { 'class': 'xui-modal-head' }, [
-			E('span', {}, 'Предпросмотр sing-box / nftables'),
-			E('button', { 'type': 'button', 'class': 'xui-icon-btn', 'aria-label': 'Закрыть', 'click': close }, icons.svg('close', { size: 15 }))
-		]),
-		body,
-		E('div', { 'class': 'xui-modal-foot' }, [
+	var modal = ui_kit.openDialog({
+		title: 'Предпросмотр sing-box / nftables',
+		wide: true,
+		content: E('div', { 'class': 'xui-alert info' }, 'Генерация предпросмотра…'),
+		footer: [
 			E('span', { 'class': 'obs-px-field-hint' }, 'Предпросмотр не изменяет конфигурацию'),
-			E('button', { 'type': 'button', 'class': 'xui-btn', 'click': close }, 'Закрыть')
-		])
-	]);
-	backdrop = E('div', { 'class': 'xui-modal-backdrop', 'click': function(ev) { if (ev.target === ev.currentTarget) close(); } }, modal);
-	applyThemeToBackdrop(backdrop);
-	document.addEventListener('keydown', onKey);
-	document.body.appendChild(backdrop);
+			E('button', { 'type': 'button', 'class': 'xui-btn', 'click': function() { modal.close(); } }, 'Закрыть')
+		]
+	});
+	var body = modal.body;
 	truba_api.previewConfig().then(function(res) {
 		var data = res || { ok: false, error: 'Пустой ответ previewConfig' };
 		var rawJson = data.config_json != null ? data.config_json : (data.singbox_json != null ? data.singbox_json : (data.config != null ? data.config : data.json));
@@ -281,334 +434,6 @@ function openConfigPreviewModal() {
 		body.innerHTML = '';
 		body.appendChild(E('div', { 'class': 'xui-alert err' }, 'Ошибка предпросмотра: ' + (err ? err.message : '')));
 	});
-}
-
-function buildPolicyChoices(outbounds) {
-	return truba_api.buildClientPolicyChoices(outbounds);
-}
-
-function encodePolicyValue(pol) {
-	return truba_api.encodeClientPolicyValue(pol);
-}
-
-function decodePolicyValue(val) {
-	return truba_api.decodeClientPolicyValue(val);
-}
-
-function renderPolicyBadge(pol, outbounds) {
-	var desc = truba_api.describeClientPolicy(pol, outbounds);
-	return E('span', { 'class': 'xui-tag ' + desc.tagClass }, desc.label);
-}
-
-function buildProxyDevicesPanel(ctx, helpers) {
-	var h = helpers || {};
-	var state = ctx.state || {};
-
-	if (!state.trubaConfig && !state.trubaConfigLoading && typeof h.fetchTrubaConfig === 'function')
-		h.fetchTrubaConfig(false);
-
-	var cfg = state.trubaConfig || {};
-	var outbounds = Array.isArray(cfg.outbounds) ? cfg.outbounds : [];
-	var policies = Array.isArray(cfg.client_policies) ? cfg.client_policies : [];
-	var snapClients = (state.snapshot && Array.isArray(state.snapshot.clients)) ? state.snapshot.clients : [];
-
-	var policyByTarget = {};
-	policies.forEach(function(p) {
-		if (!p || !p.target) return;
-		policyByTarget[String(p.target).toLowerCase()] = p;
-	});
-
-	var policyOpts = buildPolicyChoices(outbounds);
-
-	function applyClientPolicy(targetStr, commentStr, encodedVal, existingPol, opts) {
-		opts = opts || {};
-		var dec = decodePolicyValue(encodedVal);
-		var existingId = existingPol && (existingPol.id || existingPol['.name']);
-		if (dec.mode === 'default') {
-			if (!existingId) return;
-			truba_api.deleteClientPolicy(existingId).then(function(res) {
-				if (!res || res.ok !== true) {
-					ui.addNotification(null, E('p', 'Ошибка сброса политики: ' + ((res && (res.error || res.message)) || 'некорректный ответ')), 'danger');
-					return;
-				}
-				ui.addNotification(null, E('p', 'Политика для ' + targetStr + ' сброшена («По секциям»)'), 'info');
-				if (typeof opts.onSaved === 'function') opts.onSaved(null);
-				if (typeof h.fetchTrubaConfig === 'function') h.fetchTrubaConfig(true, { forceRender: !!opts.forceRender });
-			}).catch(function(err) {
-				ui.addNotification(null, E('p', 'Ошибка RPC deleteClientPolicy: ' + (err ? err.message : '')), 'danger');
-			});
-			return;
-		}
-		truba_api.saveClientPolicy({
-			id: existingId || undefined,
-			target: targetStr,
-			mode: dec.mode,
-			outbound_ref: dec.outbound_ref || '',
-			comment: commentStr || ''
-		}).then(function(res) {
-			if (!res || res.ok !== true) {
-				ui.addNotification(null, E('p', 'Ошибка сохранения политики устройства: ' + ((res && (res.error || res.message)) || 'некорректный ответ')), 'danger');
-				return;
-			}
-			ui.addNotification(null, E('p', 'Политика маршрутизации для ' + (commentStr || targetStr) + ' обновлена'), 'info');
-			if (typeof opts.onSaved === 'function') opts.onSaved({
-				id: (res && res.id) || existingId || '',
-				target: targetStr,
-				mode: dec.mode,
-				outbound_ref: dec.outbound_ref || '',
-				comment: commentStr || ''
-			});
-			if (typeof h.fetchTrubaConfig === 'function') h.fetchTrubaConfig(true, { forceRender: !!opts.forceRender });
-		}).catch(function(err) {
-			ui.addNotification(null, E('p', 'Ошибка RPC saveClientPolicy: ' + (err ? err.message : '')), 'danger');
-		});
-	}
-
-	var clientsCountBadge = E('span', { 'id': 'sm-proxy-devices-count', 'class': 'xui-tag count' }, '0');
-	var clientsTbody = E('tbody', { 'id': 'sm-proxy-devices-tbody' });
-
-	function renderClientTableRows() {
-		var curFilterMode = state.trubaDevicesFilterMode === 'custom' ? 'custom' : 'all';
-		var q = String(state.trubaDevicesSearch || '').trim().toLowerCase();
-		var filteredClients = snapClients.filter(function(cl) {
-			if (!cl || !cl.ip) return false;
-			var ipL = String(cl.ip || '').toLowerCase();
-			var macL = String(cl.mac || '').toLowerCase();
-			var hasPol = !!(policyByTarget[ipL] || (macL && policyByTarget[macL]));
-			if (curFilterMode === 'custom' && !hasPol) return false;
-			if (!q) return true;
-			var hay = [cl.hostname, cl.name, cl.ip, cl.mac, cl.iface].join(' ').toLowerCase();
-			return hay.indexOf(q) >= 0;
-		});
-
-		clientsCountBadge.textContent = String(filteredClients.length);
-		clientsTbody.innerHTML = '';
-
-		if (!filteredClients.length) {
-			clientsTbody.appendChild(E('tr', {}, E('td', { 'colspan': '5' }, E('div', { 'class': 'xui-empty' },
-				snapClients.length ? 'Устройства по текущему фильтру не найдены' : 'Список активных LAN/Wi-Fi клиентов пуст — вы можете добавить политику по IP/MAC/CIDR вручную ниже.'))));
-			return;
-		}
-
-		filteredClients.forEach(function(cl) {
-			var ip = String(cl.ip || '');
-			var mac = String(cl.mac || '').toUpperCase();
-			var name = cl.hostname || cl.name || ip;
-			var matchedPol = policyByTarget[ip.toLowerCase()] || (mac ? policyByTarget[mac.toLowerCase()] : null) || null;
-			var curVal = encodePolicyValue(matchedPol);
-
-			var modeCell = E('td', { 'data-label': 'Текущий режим' }, renderPolicyBadge(matchedPol, outbounds));
-			var rowChoices = policyOpts.slice();
-			if (curVal && curVal !== 'default' && !rowChoices.some(function(o) { return o.value === curVal; })) {
-				rowChoices.push({ value: curVal, label: truba_api.describeClientPolicy(matchedPol, outbounds).label });
-			}
-
-			var polSel = E('select', { 'class': 'xui-select obs-inp', 'style': 'min-width:210px;width:100%;' }, rowChoices.map(function(o) {
-				return E('option', {
-					'value': o.value,
-					'selected': o.value === curVal ? 'selected' : null
-				}, o.label);
-			}));
-			polSel.addEventListener('change', function() {
-				var targetToSave = (matchedPol && matchedPol.target) ? matchedPol.target : ip;
-				applyClientPolicy(targetToSave, name, polSel.value, matchedPol, {
-					forceRender: false,
-					onSaved: function(savedPol) {
-						matchedPol = savedPol;
-						if (savedPol) policyByTarget[String(targetToSave).toLowerCase()] = savedPol;
-						else delete policyByTarget[String(targetToSave).toLowerCase()];
-						modeCell.replaceChildren(renderPolicyBadge(savedPol, outbounds));
-					}
-				});
-			});
-
-			clientsTbody.appendChild(E('tr', {}, [
-				E('td', { 'data-label': 'Устройство' }, E('div', { 'class': 'xui-node-meta' }, utils.notNull([
-					E('strong', {}, name),
-					cl.iface ? E('span', { 'class': 'xui-tag muted' }, cl.iface) : null
-				]))),
-				E('td', { 'data-label': 'IP-адрес' }, E('span', { 'class': 'xui-tag addr' }, ip)),
-				E('td', { 'class': 'obs-mono sm-text-muted', 'data-label': 'MAC' }, mac || '—'),
-				modeCell,
-				E('td', { 'data-label': 'Политика маршрутизации' }, polSel)
-			]));
-		});
-	}
-
-	var filterMode = state.trubaDevicesFilterMode === 'custom' ? 'custom' : 'all';
-	var filterSeg = E('div', { 'class': 'xui-seg', 'role': 'group', 'aria-label': 'Фильтр устройств' }, [
-		{ id: 'all', label: 'Все' },
-		{ id: 'custom', label: 'С политикой' }
-	].map(function(m) {
-		return E('button', {
-			'type': 'button',
-			'class': 'xui-seg-btn' + (filterMode === m.id ? ' active' : ''),
-			'aria-pressed': filterMode === m.id ? 'true' : 'false',
-			'click': function(ev) {
-				state.trubaDevicesFilterMode = m.id;
-				var btns = filterSeg.querySelectorAll('button');
-				for (var bi = 0; bi < btns.length; bi++) {
-					var isAct = btns[bi] === ev.currentTarget;
-					btns[bi].classList.toggle('active', isAct);
-					btns[bi].setAttribute('aria-pressed', isAct ? 'true' : 'false');
-				}
-				renderClientTableRows();
-			}
-		}, m.label);
-	}));
-
-	var searchIn = E('input', {
-		'id': 'sm-truba-devices-search',
-		'data-focus-key': 'truba-devices-search',
-		'type': 'search',
-		'class': 'xui-inp obs-inp',
-		'style': 'width:250px;max-width:100%;',
-		'placeholder': 'Поиск по имени, IP, MAC...',
-		'value': state.trubaDevicesSearch || ''
-	});
-	searchIn.addEventListener('input', function() {
-		state.trubaDevicesSearch = searchIn.value;
-		renderClientTableRows();
-	});
-
-	renderClientTableRows();
-
-	// Manual IP / MAC / CIDR policy creator
-	var manTargetIn = E('input', {
-		'type': 'text',
-		'class': 'xui-inp obs-inp obs-mono',
-		'style': 'flex:1 1 220px;min-width:180px;',
-		'placeholder': 'IP, MAC или CIDR (напр. 192.168.1.50, 192.168.10.0/24)',
-		'value': state.trubaManPolTarget || ''
-	});
-	manTargetIn.addEventListener('input', function() { state.trubaManPolTarget = manTargetIn.value; });
-
-	var manCommentIn = E('input', {
-		'type': 'text',
-		'class': 'xui-inp obs-inp',
-		'style': 'flex:1 1 160px;min-width:140px;',
-		'placeholder': 'Комментарий (напр. Apple TV)',
-		'value': state.trubaManPolComment || ''
-	});
-	manCommentIn.addEventListener('input', function() { state.trubaManPolComment = manCommentIn.value; });
-
-	var manPolSel = E('select', { 'class': 'xui-select obs-inp', 'style': 'min-width:210px;' }, policyOpts.filter(function(o) { return o.value !== 'default'; }).map(function(o) {
-		return E('option', {
-			'value': o.value,
-			'selected': state.trubaManPolVal === o.value ? 'selected' : null
-		}, o.label);
-	}));
-	manPolSel.addEventListener('change', function() { state.trubaManPolVal = manPolSel.value; });
-
-	var addManPolBtn = E('button', {
-		'type': 'button',
-		'class': 'xui-btn primary',
-		'click': function() {
-			var tgt = String(state.trubaManPolTarget || '').trim();
-			if (!tgt) {
-				ui.addNotification(null, E('p', 'Укажите IP, MAC или подсеть CIDR клиента'), 'warning');
-				manTargetIn.focus();
-				return;
-			}
-			var val = manPolSel.value || 'direct';
-			applyClientPolicy(tgt, String(state.trubaManPolComment || '').trim(), val, policyByTarget[tgt.toLowerCase()], { forceRender: true });
-			state.trubaManPolTarget = '';
-			state.trubaManPolComment = '';
-		}
-	}, [icons.svg('plus', { size: 14, class: 'obs-inline-icon' }), 'Сохранить политику']);
-
-	var savedPolRows = policies.map(function(p) {
-		var pid = p.id || p['.name'] || '';
-
-		function doDeletePol() {
-			truba_api.deleteClientPolicy(pid).then(function(res) {
-				if (!res || res.ok !== true) {
-					ui.addNotification(null, E('p', 'Ошибка удаления политики: ' + ((res && (res.error || res.message)) || 'некорректный ответ')), 'danger');
-					return;
-				}
-				ui.addNotification(null, E('p', 'Политика клиента удалена'), 'info');
-				if (typeof h.fetchTrubaConfig === 'function') h.fetchTrubaConfig(true, { forceRender: true });
-			}).catch(function(err) {
-				ui.addNotification(null, E('p', 'Ошибка RPC deleteClientPolicy: ' + (err ? err.message : '')), 'danger');
-			});
-		}
-
-		var delBtn = ctx.renderConfirmBtn ? ctx.renderConfirmBtn({
-			key: 'del_cp_' + pid,
-			label: 'Удалить',
-			promptText: 'Удалить?',
-			btnClass: 'xui-btn sm danger',
-			onConfirm: doDeletePol
-		}) : E('button', {
-			'type': 'button',
-			'class': 'xui-btn sm danger',
-			'click': doDeletePol
-		}, [icons.svg('trash', { size: 13, class: 'obs-inline-icon' }), 'Удалить']);
-
-		return E('tr', {}, [
-			E('td', { 'data-label': 'IP / MAC / CIDR' }, E('span', { 'class': 'xui-tag addr' }, p.target || '—')),
-			E('td', { 'data-label': 'Комментарий' }, p.comment || '—'),
-			E('td', { 'data-label': 'Режим' }, renderPolicyBadge(p, outbounds)),
-			E('td', { 'data-label': 'Действие' }, delBtn)
-		]);
-	});
-
-	var container = E('div', {
-		'id': 'sm-proxy-devices-panel',
-		'class': 'xui-wrap'
-	});
-
-	container.appendChild(E('section', { 'class': 'xui-card' }, [
-		E('div', { 'class': 'xui-card-head' }, [
-			E('div', { 'class': 'xui-toolbar-left' }, [
-				E('span', {}, 'Устройства сети (LAN / Wi-Fi / VPN)'),
-				clientsCountBadge
-			]),
-			E('div', { 'class': 'xui-toolbar-right' }, [filterSeg, searchIn])
-		]),
-		E('div', { 'class': 'xui-table-wrap' }, [
-			E('table', { 'class': 'xui-table' }, [
-				E('thead', {}, E('tr', {}, [
-					E('th', {}, 'Устройство'),
-					E('th', {}, 'IP-адрес'),
-					E('th', {}, 'MAC'),
-					E('th', {}, 'Текущий режим'),
-					E('th', {}, 'Политика маршрутизации')
-				])),
-				clientsTbody
-			])
-		])
-	]));
-
-	container.appendChild(E('section', { 'class': 'xui-card' }, utils.notNull([
-		E('div', { 'class': 'xui-card-head' }, [
-			E('div', { 'class': 'xui-toolbar-left' }, [
-				E('span', {}, 'Ручные правила клиентов (IP / MAC / CIDR)'),
-				E('span', { 'class': 'xui-tag count' }, String(policies.length))
-			])
-		]),
-		E('div', { 'class': 'xui-card-body' }, [
-			E('div', { 'class': 'xui-toolbar' }, [
-				manTargetIn,
-				manCommentIn,
-				manPolSel,
-				addManPolBtn
-			])
-		]),
-		savedPolRows.length ? E('div', { 'class': 'xui-table-wrap' }, [
-			E('table', { 'class': 'xui-table' }, [
-				E('thead', {}, E('tr', {}, [
-					E('th', {}, 'IP / MAC / CIDR'),
-					E('th', {}, 'Комментарий'),
-					E('th', {}, 'Режим'),
-					E('th', {}, 'Действие')
-				])),
-				E('tbody', {}, savedPolRows)
-			])
-		]) : E('div', { 'class': 'xui-empty' }, 'Нет сохранённых ручных политик клиентов.')
-	])));
-
-	return container;
 }
 
 function buildSetupWizardEl(ctx, helpers) {
@@ -867,7 +692,6 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 			remote_dns: g.remote_dns || 'https://1.1.1.1/dns-query',
 			local_dns: g.local_dns || 'udp://192.168.1.1',
 			bootstrap_dns: g.bootstrap_dns || '1.1.1.1',
-			exclude_ru_default: g.exclude_ru_default !== '0' ? '1' : '0',
 			geo_storage: g.geo_storage || 'flash',
 			geo_custom_dir: g.geo_custom_dir || '',
 			auto_update_enabled: configFlagEnabled(g.auto_update_enabled) ? '1' : '0',
@@ -884,6 +708,11 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 				? g.catalog_enabled_sources.filter(Boolean)
 				: (g.catalog_enabled_sources ? String(g.catalog_enabled_sources).split(/[\s,]+/).filter(Boolean) : []),
 			watchdog_enabled: g.watchdog_enabled !== '0' ? '1' : '0',
+			offload_mode: normalizeOffloadMode(g.offload_mode),
+			tcp_fast_open: (g.tcp_fast_open === '1' || g.tcp_fast_open === true || g.tcp_fast_open === 1) ? '1' : '0',
+			udp_fragment: (g.udp_fragment === '1' || g.udp_fragment === true || g.udp_fragment === 1) ? '1' : '0',
+			tcp_multi_path: (g.tcp_multi_path === '1' || g.tcp_multi_path === true || g.tcp_multi_path === 1) ? '1' : '0',
+			tun_mtu: (g.tun_mtu != null && String(g.tun_mtu).trim() !== '') ? String(g.tun_mtu).trim() : '1500',
 			router_traffic_mode: (g.router_traffic_mode === 'direct' || g.router_traffic_mode === 'proxy') ? g.router_traffic_mode : 'sections',
 			router_traffic_outbound: String(g.router_traffic_outbound || ''),
 			router_bypass_lan: g.router_bypass_lan !== '0' && g.router_bypass_lan !== false && g.router_bypass_lan !== 0 ? '1' : '0',
@@ -902,6 +731,11 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 	if (draft.router_traffic_outbound == null) draft.router_traffic_outbound = '';
 	if (draft.router_bypass_lan == null) draft.router_bypass_lan = '1';
 	if (draft.router_bypass_ports == null) draft.router_bypass_ports = '';
+	draft.offload_mode = normalizeOffloadMode(draft.offload_mode);
+	if (draft.tcp_fast_open == null) draft.tcp_fast_open = '0';
+	if (draft.udp_fragment == null) draft.udp_fragment = '0';
+	if (draft.tcp_multi_path == null) draft.tcp_multi_path = '0';
+	if (draft.tun_mtu == null || String(draft.tun_mtu).trim() === '') draft.tun_mtu = '1500';
 
 	function normScalar(v) {
 		if (v === true) return '1';
@@ -1046,19 +880,154 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 		]));
 	}
 
-	// Interception & Engine controls
-	var enabledSw = makeSwitchBtn({
-		checked: draft.enabled === '1',
-		onLabel: 'Активен',
-		offLabel: 'Отключён',
-		onChange: function(next) { draft.enabled = next ? '1' : '0'; syncDirtyUi(); }
-	});
+	// Interception, Engine & Offload controls
+	var hasEngineInfo = !!(st.engine && typeof st.engine === 'object');
+	var engInfo = hasEngineInfo ? st.engine : {};
+	var engVersion = engInfo.version ? String(engInfo.version).trim() : '';
+	var engVersionLabel = engVersion ? (/^v/i.test(engVersion) ? engVersion : 'v' + engVersion) : '';
+	var engVariant = String(engInfo.engine_variant || 'sing-box');
+	var engPath = String(engInfo.path || '');
+	var memMb = st.mem_total_kb ? Math.round(Number(st.mem_total_kb) / 1024) : null;
+	var flashFreeKb = (st.flash_free_kb != null && Number(st.flash_free_kb) >= 0) ? Number(st.flash_free_kb) : null;
+	var flashFreeMb = flashFreeKb != null ? Math.round(flashFreeKb / 1024) : null;
+	var effGomem = st.gomemlimit_effective != null ? String(st.gomemlimit_effective).trim() : '';
+	var offloadData = (st.offload && typeof st.offload === 'object') ? st.offload : null;
+
+	function getEngineUpdatesState() {
+		return state.trubaEngineUpdates || st.engine_updates || null;
+	}
+
+	function getEffectiveScopeMeta() {
+		var eff = String(st.effective_scope || '').trim();
+		var effReason = String(st.effective_scope_reason || '').trim();
+		var suffixParts = [];
+		if (st.proxy_cidrs_count != null) suffixParts.push('CIDR: ' + st.proxy_cidrs_count);
+		if (st.nftset_domains_count != null) suffixParts.push('nftset: ' + st.nftset_domains_count);
+		var extra = suffixParts.length ? (' (' + suffixParts.join(', ') + ')') : '';
+		var reasonSuffix = effReason ? (' — ' + effReason) : '';
+		if (eff === 'selective_fakeip')
+			return { label: 'Fast Path · FakeIP', cls: 'direct', title: 'Активный режим: Selective Fast Path (FakeIP)' + extra };
+		if (eff === 'selective_realip_nftset')
+			return { label: 'Fast Path · RealIP nftset', cls: 'direct', title: 'Активный режим: Selective Fast Path (RealIP через dnsmasq nftset)' + extra };
+		if (eff === 'selective_realip_ru_bypass')
+			return { label: 'Fast Path · RU Bypass', cls: 'net', title: 'Активный режим: Selective Fast Path с обходом RU-префиксов' + extra + reasonSuffix };
+		if (eff === 'all_fallback')
+			return { label: 'Full TPROXY (Fallback)', cls: 'warn', title: 'Включён fallback на полный перехват трафика через sing-box' + extra + reasonSuffix };
+		if (eff === 'all')
+			return { label: 'Full TPROXY', cls: 'net', title: 'Весь трафик направляется через sing-box (Sniff)' + extra };
+		return draft.intercept_scope === 'all'
+			? { label: 'Full TPROXY', cls: 'net', title: 'Выбран полный перехват всего трафика через sing-box' }
+			: { label: 'Fast Path', cls: 'direct', title: 'Выбран выборочный Fast Path перехват' };
+	}
+
+	// Top 4-Card Summary Strip
+	var summaryGrid = E('div', { 'class': 'sm-px-set-summary-grid' });
+	function renderSummaryStrip() {
+		var updates = getEngineUpdatesState();
+		var uItems = (updates && updates.items && typeof updates.items === 'object') ? updates.items : {};
+		var activeUpd = (hasEngineInfo && engInfo.found && uItems[engVariant]) ? uItems[engVariant] : null;
+		var hasActiveUpdate = !!(activeUpd && activeUpd.update_available === true);
+		var engPillCls = !hasEngineInfo ? 'muted' : (!engInfo.found ? 'block' : (hasActiveUpdate ? 'warn' : 'direct'));
+		var engPillText = !hasEngineInfo
+			? 'Загрузка'
+			: (!engInfo.found
+				? 'Не найден'
+				: (hasActiveUpdate ? ('Обновление → ' + (activeUpd.latest_version || activeUpd.latest_tag || 'новое')) : 'Установлен'));
+		var engValText = !hasEngineInfo
+			? 'Загрузка…'
+			: (engInfo.found ? (engVariant + (engVersionLabel ? ' ' + engVersionLabel : '')) : 'Не установлен');
+		var engSubText = (draft.engine === 'auto' ? 'Автовыбор' : ('Выбран: ' + draft.engine)) + (engPath ? (' · ' + engPath) : '');
+
+		var effMeta = getEffectiveScopeMeta();
+		var isTunMode = draft.intercept_mode === 'tun';
+		var interceptValText = isTunMode
+			? ('TUN · ' + (draft.tun_iface || 'singtun0'))
+			: ('TPROXY :' + (draft.tproxy_port || '10805'));
+		var interceptSubText = isTunMode
+			? ('Стек: ' + (draft.tun_stack || 'mixed') + ' · MTU ' + (draft.tun_mtu || '1500'))
+			: ('fwmark ' + (st.mark_mask || '0x000000ff') + ' · IPv6: ' + (draft.ipv6_mode || 'prefer_v4'));
+
+		var offVerdict = describeOffloadVerdict(offloadData);
+		var offValText = 'Стандарт (CPU)';
+		if (offloadData) {
+			if (offloadData.fw_hw || offloadData.fw4_hw_flag) offValText = 'HW + SW Offload';
+			else if (offloadData.fw_sw || offloadData.fw4_flowtable) offValText = 'SW Flow Offload';
+		} else {
+			offValText = draft.offload_mode === 'off' ? 'Отключён' : 'Нет телеметрии';
+		}
+		var offSubParts = [];
+		if (offloadData && offloadData.hw_crypto_label) offSubParts.push(String(offloadData.hw_crypto_label));
+		else if (offloadData && offloadData.hw_crypto) offSubParts.push(String(offloadData.hw_crypto));
+		else offSubParts.push('Режим: ' + (draft.offload_mode || 'auto'));
+		if (offloadData && offloadData.offload_conns != null && Number(offloadData.offload_conns) > 0)
+			offSubParts.push('потоков: ' + offloadData.offload_conns);
+
+		var ramPillCls = st.low_ram_effective ? 'warn' : (memMb != null ? 'direct' : 'muted');
+		var ramPillText = st.low_ram_effective ? 'Low-RAM (GOGC=20)' : (memMb != null ? 'Стандарт RAM' : '—');
+		var resValText = (memMb != null ? (memMb + ' МБ RAM') : 'RAM —') + ' · ' + (flashFreeMb != null ? (flashFreeMb + ' МБ Flash') : 'Flash —');
+		var resSubText = 'GOMEMLIMIT: ' + (effGomem || draft.gomemlimit || 'auto') + (st.arch ? (' · ' + st.arch) : '');
+
+		summaryGrid.replaceChildren(
+			E('div', { 'class': 'sm-px-set-summary-card' }, [
+				E('div', { 'class': 'sm-px-set-summary-head' }, [
+					E('span', { 'class': 'sm-px-set-summary-label' }, [icons.svg('server', { size: 13, class: 'obs-inline-icon' }), 'Движок']),
+					E('span', { 'class': 'xui-tag ' + engPillCls }, engPillText)
+				]),
+				E('div', { 'class': 'sm-px-set-summary-val', 'title': engValText }, engValText),
+				E('div', { 'class': 'sm-px-set-summary-sub', 'title': engSubText }, engSubText)
+			]),
+			E('div', { 'class': 'sm-px-set-summary-card' }, [
+				E('div', { 'class': 'sm-px-set-summary-head' }, [
+					E('span', { 'class': 'sm-px-set-summary-label' }, [icons.svg('layers', { size: 13, class: 'obs-inline-icon' }), 'Перехват']),
+					E('span', { 'class': 'xui-tag ' + effMeta.cls, 'title': effMeta.title }, effMeta.label)
+				]),
+				E('div', { 'class': 'sm-px-set-summary-val', 'title': interceptValText }, interceptValText),
+				E('div', { 'class': 'sm-px-set-summary-sub', 'title': interceptSubText }, interceptSubText)
+			]),
+			E('div', { 'class': 'sm-px-set-summary-card' }, [
+				E('div', { 'class': 'sm-px-set-summary-head' }, [
+					E('span', { 'class': 'sm-px-set-summary-label' }, [icons.svg('zap', { size: 13, class: 'obs-inline-icon' }), 'Ускорение (Offload)']),
+					E('span', { 'class': 'xui-tag ' + offVerdict.cls, 'title': (offloadData && offloadData.note) || '' }, offVerdict.label)
+				]),
+				E('div', { 'class': 'sm-px-set-summary-val', 'title': offValText }, offValText),
+				E('div', { 'class': 'sm-px-set-summary-sub', 'title': offSubParts.join(' · ') }, offSubParts.join(' · '))
+			]),
+			E('div', { 'class': 'sm-px-set-summary-card' }, [
+				E('div', { 'class': 'sm-px-set-summary-head' }, [
+					E('span', { 'class': 'sm-px-set-summary-label' }, [icons.svg('sliders', { size: 13, class: 'obs-inline-icon' }), 'Ресурсы']),
+					E('span', { 'class': 'xui-tag ' + ramPillCls }, ramPillText)
+				]),
+				E('div', { 'class': 'sm-px-set-summary-val', 'title': resValText }, resValText),
+				E('div', { 'class': 'sm-px-set-summary-sub', 'title': resSubText }, resSubText)
+			])
+		);
+	}
+	renderSummaryStrip();
+	container.appendChild(summaryGrid);
+
+	var tunIfaceRow = null;
+	var tunStackRow = null;
+	var tunMtuInterceptRow = null;
+	var tproxyPortRow = null;
+
+	function syncInterceptModeRows() {
+		var isTun = draft.intercept_mode === 'tun';
+		if (tunIfaceRow) tunIfaceRow.hidden = !isTun;
+		if (tunStackRow) tunStackRow.hidden = !isTun;
+		if (tunMtuInterceptRow) tunMtuInterceptRow.hidden = !isTun;
+		if (tproxyPortRow) tproxyPortRow.hidden = isTun;
+	}
 
 	var interceptSel = E('select', { 'class': 'xui-select obs-inp obs-set-select' }, [
 		E('option', { 'value': 'tproxy', 'selected': draft.intercept_mode === 'tproxy' ? 'selected' : null }, 'TPROXY (nftables fwmark 0x1/0xff — минимум ОЗУ)'),
 		E('option', { 'value': 'tun', 'selected': draft.intercept_mode === 'tun' ? 'selected' : null }, 'TUN (виртуальный интерфейс — TCP/UDP)')
 	]);
-	interceptSel.addEventListener('change', function() { draft.intercept_mode = interceptSel.value; syncDirtyUi(); });
+	interceptSel.addEventListener('change', function() {
+		draft.intercept_mode = interceptSel.value;
+		syncInterceptModeRows();
+		renderSummaryStrip();
+		syncDirtyUi();
+	});
 
 	var tunIfaceIn = E('input', {
 		'type': 'text',
@@ -1066,14 +1035,22 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 		'placeholder': 'singtun0',
 		'value': draft.tun_iface
 	});
-	tunIfaceIn.addEventListener('input', function() { draft.tun_iface = tunIfaceIn.value; syncDirtyUi(); });
+	tunIfaceIn.addEventListener('input', function() {
+		draft.tun_iface = tunIfaceIn.value;
+		renderSummaryStrip();
+		syncDirtyUi();
+	});
 
 	var tunStackSel = E('select', { 'class': 'xui-select obs-inp obs-set-select' }, [
 		E('option', { 'value': 'mixed', 'selected': draft.tun_stack === 'mixed' ? 'selected' : null }, 'mixed (system TCP + gVisor UDP)'),
 		E('option', { 'value': 'system', 'selected': draft.tun_stack === 'system' ? 'selected' : null }, 'system (ядро Linux — меньше RAM)'),
 		E('option', { 'value': 'gvisor', 'selected': draft.tun_stack === 'gvisor' ? 'selected' : null }, 'gvisor (userspace стек)')
 	]);
-	tunStackSel.addEventListener('change', function() { draft.tun_stack = tunStackSel.value; syncDirtyUi(); });
+	tunStackSel.addEventListener('change', function() {
+		draft.tun_stack = tunStackSel.value;
+		renderSummaryStrip();
+		syncDirtyUi();
+	});
 
 	var tproxyPortIn = E('input', {
 		'type': 'number',
@@ -1090,61 +1067,183 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 		draft.tproxy_port = tproxyPortIn.value;
 		if (tproxyPortIn.getAttribute('aria-invalid') === 'true')
 			setCoreFieldError(tproxyPortIn, tproxyPortError, isValidTcpPort(draft.tproxy_port) ? '' : 'Укажите целый порт от 1 до 65535.');
+		renderSummaryStrip();
 		syncDirtyUi();
 	});
 
-	var hasEngineInfo = !!(st.engine && typeof st.engine === 'object');
-	var engInfo = hasEngineInfo ? st.engine : {};
-	var engVersion = engInfo.version ? String(engInfo.version).trim() : '';
-	var engVersionLabel = engVersion ? (/^v/i.test(engVersion) ? engVersion : 'v' + engVersion) : '';
-	var engVariant = String(engInfo.engine_variant || 'sing-box');
-	var engPath = String(engInfo.path || '');
-	function engineOptionLabel(value, label) {
-		return label + (engInfo.found && engVariant === value ? (' · установлен' + (engVersionLabel ? ' ' + engVersionLabel : '')) : '');
-	}
-
-	var engineSel = E('select', {
-		'id': 'sm-proxy-engine',
-		'data-focus-key': 'proxy-engine',
-		'class': 'xui-select obs-inp obs-set-select'
-	}, [
-		E('option', { 'value': 'auto', 'selected': draft.engine === 'auto' ? 'selected' : null }, 'Автовыбор (extended / lx / podkop → sing-box)'),
-		E('option', { 'value': 'sing-box-extended', 'selected': draft.engine === 'sing-box-extended' ? 'selected' : null }, engineOptionLabel('sing-box-extended', 'sing-box-extended full (XHTTP, REALITY, AWG, MASQUE)')),
-		E('option', { 'value': 'sing-box-extended-lite', 'selected': draft.engine === 'sing-box-extended-lite' ? 'selected' : null }, engineOptionLabel('sing-box-extended-lite', 'extended-lite ELF (~45 МБ flash, XHTTP/AWG)')),
-		E('option', { 'value': 'sing-box-extended-lite-upx', 'selected': draft.engine === 'sing-box-extended-lite-upx' ? 'selected' : null }, engineOptionLabel('sing-box-extended-lite-upx', 'extended-lite UPX (~10 МБ flash; +45 МБ RAM при старте)')),
-		E('option', { 'value': 'sing-box-lx', 'selected': draft.engine === 'sing-box-lx' ? 'selected' : null }, engineOptionLabel('sing-box-lx', 'sing-box-lx full (XHTTP, AWG 3, MASQUE; ~80 МБ)')),
-		E('option', { 'value': 'sing-box-lx-upx', 'selected': draft.engine === 'sing-box-lx-upx' ? 'selected' : null }, engineOptionLabel('sing-box-lx-upx', 'sing-box-lx UPX (~17 МБ; arm64/mipsle; +80 МБ RAM)')),
-		E('option', { 'value': 'podkop-engine-full', 'selected': draft.engine === 'podkop-engine-full' ? 'selected' : null }, engineOptionLabel('podkop-engine-full', 'podkop-engine-full (все outbounds, NaiveProxy где доступен)')),
-		E('option', { 'value': 'podkop-engine-slim', 'selected': draft.engine === 'podkop-engine-slim' ? 'selected' : null }, engineOptionLabel('podkop-engine-slim', 'podkop-engine slim (XHTTP; без VMess/Naive; пакет ~8 МБ)')),
-		E('option', { 'value': 'sing-box', 'selected': draft.engine === 'sing-box' ? 'selected' : null }, engineOptionLabel('sing-box', 'Стоковый sing-box (OpenWrt packages, полный)')),
-		E('option', { 'value': 'sing-box-tiny', 'selected': draft.engine === 'sing-box-tiny' ? 'selected' : null }, engineOptionLabel('sing-box-tiny', 'Стоковый sing-box-tiny (компактный, для роутеров с малым flash)'))
-	]);
-	var engineStatusPill = E('span', { 'class': 'xui-tag muted', 'role': 'status', 'aria-live': 'polite' });
-	var engineInstallBtn = E('button', {
-		'type': 'button',
-		'id': 'sm-proxy-engine-install',
-		'data-focus-key': 'proxy-engine-install',
-		'class': 'xui-btn primary',
-		'hidden': 'hidden'
+	// Synced TUN MTU controls (shared between Offloading section and contextual TUN section)
+	var tunMtuPresets = ['1500', '4064', '9000'];
+	var tunMtuIn = E('input', {
+		'type': 'number',
+		'id': 'sm-proxy-tun-mtu',
+		'data-focus-key': 'proxy-tun-mtu',
+		'class': 'xui-inp obs-inp obs-mono',
+		'min': '1280',
+		'max': '9000',
+		'placeholder': '1500',
+		'aria-describedby': 'sm-proxy-tun-mtu-error',
+		'value': draft.tun_mtu
 	});
+	var tunMtuError = E('div', { 'id': 'sm-proxy-tun-mtu-error', 'class': 'obs-px-field-error', 'role': 'alert', 'hidden': 'hidden' });
+	var tunMtuInterceptIn = E('input', {
+		'type': 'number',
+		'id': 'sm-proxy-tun-mtu-ctx',
+		'data-focus-key': 'proxy-tun-mtu-ctx',
+		'class': 'xui-inp obs-inp obs-mono',
+		'min': '1280',
+		'max': '9000',
+		'placeholder': '1500',
+		'aria-describedby': 'sm-proxy-tun-mtu-ctx-error',
+		'value': draft.tun_mtu
+	});
+	var tunMtuInterceptError = E('div', { 'id': 'sm-proxy-tun-mtu-ctx-error', 'class': 'obs-px-field-error', 'role': 'alert', 'hidden': 'hidden' });
+	var tunMtuChipEntries = [];
 
-	function getInstallAction(selected) {
-		var sel = String(selected || 'auto');
-		if (sel === 'auto') {
-			if (hasEngineInfo && engInfo.found)
-				return { target: engVariant, reinstall: true };
-			return { target: 'sing-box', reinstall: false };
-		}
-		if (hasEngineInfo && engInfo.found && sel === engVariant)
-			return { target: sel, reinstall: true };
-		return { target: sel, reinstall: false };
+	function syncTunMtuChips() {
+		var cur = String(draft.tun_mtu == null ? '' : draft.tun_mtu).trim();
+		tunMtuChipEntries.forEach(function(item) {
+			item.btn.setAttribute('aria-pressed', cur === item.val ? 'true' : 'false');
+		});
 	}
+
+	function applyTunMtuValue(nextVal, sourceEl) {
+		draft.tun_mtu = String(nextVal == null ? '' : nextVal);
+		if (sourceEl !== tunMtuIn) tunMtuIn.value = draft.tun_mtu;
+		if (sourceEl !== tunMtuInterceptIn) tunMtuInterceptIn.value = draft.tun_mtu;
+		var showErr = (tunMtuIn.getAttribute('aria-invalid') === 'true' || tunMtuInterceptIn.getAttribute('aria-invalid') === 'true');
+		if (showErr) {
+			var errMsg = isValidTunMtu(draft.tun_mtu) ? '' : 'Укажите целое значение MTU от 1280 до 9000.';
+			setCoreFieldError(tunMtuIn, tunMtuError, errMsg);
+			setCoreFieldError(tunMtuInterceptIn, tunMtuInterceptError, errMsg);
+		}
+		syncTunMtuChips();
+		renderSummaryStrip();
+		syncDirtyUi();
+	}
+
+	function buildTunMtuChipsHost() {
+		return E('div', { 'class': 'xui-node-meta', 'style': 'margin-top:6px;' }, tunMtuPresets.map(function(val) {
+			var btn = E('button', {
+				'type': 'button',
+				'class': 'xui-chip obs-mono',
+				'aria-pressed': String(draft.tun_mtu).trim() === val ? 'true' : 'false',
+				'click': function() {
+					setCoreFieldError(tunMtuIn, tunMtuError, '');
+					setCoreFieldError(tunMtuInterceptIn, tunMtuInterceptError, '');
+					applyTunMtuValue(val, null);
+				}
+			}, val === '1500' ? '1500 (стандарт)' : (val === '4064' ? '4064 (gVisor/TUN)' : '9000 (Jumbo)'));
+			tunMtuChipEntries.push({ val: val, btn: btn });
+			return btn;
+		}));
+	}
+	var tunMtuChipsHost = buildTunMtuChipsHost();
+	var tunMtuInterceptChipsHost = buildTunMtuChipsHost();
+	syncTunMtuChips();
+
+	tunMtuIn.addEventListener('input', function() { applyTunMtuValue(tunMtuIn.value, tunMtuIn); });
+	tunMtuInterceptIn.addEventListener('input', function() { applyTunMtuValue(tunMtuInterceptIn.value, tunMtuInterceptIn); });
+
+	// Engine Manager & Update Checker
+	var engineCatalog = (Array.isArray(st.engine_catalog) && st.engine_catalog.length) ? st.engine_catalog : DEFAULT_ENGINE_CATALOG;
+	if (!state.trubaEngineFilter) state.trubaEngineFilter = 'all';
+
+	var engineInstallProgressEl = E('div', { 'class': 'sm-engine-progress', 'hidden': 'hidden', 'role': 'status', 'aria-live': 'polite' });
+	var engineAutoToggleBtn = E('button', { 'type': 'button', 'class': 'xui-chip', 'aria-pressed': draft.engine === 'auto' ? 'true' : 'false' });
+	var engineCheckUpdatesBtn = E('button', { 'type': 'button', 'class': 'xui-btn sm' });
+	var engineLastCheckedEl = E('span', { 'class': 'obs-px-field-hint' });
+	var engineFilterChipsHost = E('div', { 'class': 'sm-engine-filters' });
+	var engineGridEl = E('div', { 'class': 'sm-engine-grid' });
 
 	function stopEngineInstallPoll() {
 		if (state.trubaEngineInstallTimer) {
 			clearInterval(state.trubaEngineInstallTimer);
 			state.trubaEngineInstallTimer = null;
 		}
+	}
+
+	function syncEngineAutoToggle() {
+		var isAuto = String(draft.engine || 'auto') === 'auto';
+		engineAutoToggleBtn.setAttribute('aria-pressed', isAuto ? 'true' : 'false');
+		engineAutoToggleBtn.classList.toggle('active', isAuto);
+		var autoTargetLabel = (hasEngineInfo && engInfo.found) ? ('Авто → ' + engVariant) : 'Автовыбор движка';
+		dom.content(engineAutoToggleBtn, [
+			icons.svg(isAuto ? 'check' : 'zap', { size: 12, class: 'obs-inline-icon' }),
+			isAuto ? autoTargetLabel : 'Автовыбор движка'
+		]);
+	}
+
+	engineAutoToggleBtn.addEventListener('click', function() {
+		var isAuto = String(draft.engine || 'auto') === 'auto';
+		draft.engine = isAuto ? ((hasEngineInfo && engInfo.found && engVariant) ? engVariant : 'sing-box') : 'auto';
+		syncEngineAutoToggle();
+		renderEngineCards();
+		renderSummaryStrip();
+		syncDirtyUi();
+	});
+
+	function syncEngineCheckUpdatesBtn() {
+		var checking = !!state.trubaEngineCheckingUpdates;
+		engineCheckUpdatesBtn.disabled = checking;
+		engineCheckUpdatesBtn.classList.toggle('is-busy', checking);
+		dom.content(engineCheckUpdatesBtn, checking
+			? [icons.svg('spinner', { size: 14, class: 'obs-inline-icon obs-icon-spin' }), 'Проверка…']
+			: [icons.svg('refresh', { size: 14, class: 'obs-inline-icon' }), 'Проверить обновления']);
+		var updates = getEngineUpdatesState();
+		var checkedText = updates && updates.checked_at ? formatCheckedAt(updates.checked_at) : 'Не проверялось';
+		engineLastCheckedEl.textContent = 'Проверено: ' + checkedText + (updates && updates.cached ? ' (кэш)' : '');
+	}
+
+	function renderEngineProgress() {
+		var inst = state.trubaEngineInstall;
+		var installing = !!state.trubaEngineInstalling || (inst && inst.state === 'running');
+		if (installing) {
+			var stepText = (inst && (inst.step || inst.detail)) || ('Установка ' + ((inst && inst.target) || '') + '…');
+			engineInstallProgressEl.hidden = false;
+			engineInstallProgressEl.className = 'sm-engine-progress xui-alert info';
+			dom.content(engineInstallProgressEl, [
+				icons.svg('spinner', { size: 15, class: 'obs-inline-icon obs-icon-spin' }),
+				E('div', {}, stepText)
+			]);
+		} else if (inst && inst.state === 'error') {
+			engineInstallProgressEl.hidden = false;
+			engineInstallProgressEl.className = 'sm-engine-progress xui-alert err';
+			dom.content(engineInstallProgressEl, [
+				icons.svg('alert', { size: 15, class: 'obs-inline-icon' }),
+				E('div', {}, 'Ошибка установки: ' + (inst.detail || inst.error || 'неизвестная ошибка'))
+			]);
+		} else {
+			engineInstallProgressEl.hidden = true;
+			engineInstallProgressEl.innerHTML = '';
+		}
+	}
+
+	function startEngineInstall(targetId) {
+		if (!targetId || state.trubaEngineInstalling) return;
+		state.trubaEngineInstalling = true;
+		state.trubaEngineInstall = { state: 'running', target: targetId, step: 'Запуск установки ' + targetId + '…' };
+		renderEngineProgress();
+		renderEngineCards();
+		truba_api.installEngine(targetId).then(function(res) {
+			if (!res || res.ok !== true) {
+				state.trubaEngineInstalling = false;
+				state.trubaEngineInstall = res || { state: 'error', error: 'ошибка RPC' };
+				ui.addNotification(null, E('p', 'Не удалось запустить установку ' + targetId + ': ' + ((res && (res.detail || res.error)) || 'ошибка RPC')), 'danger');
+				renderEngineProgress();
+				renderEngineCards();
+				return;
+			}
+			state.trubaEngineInstall = res;
+			renderEngineProgress();
+			renderEngineCards();
+			pollEngineInstallStatus();
+		}).catch(function(err) {
+			state.trubaEngineInstalling = false;
+			state.trubaEngineInstall = { state: 'error', error: err ? err.message : '' };
+			ui.addNotification(null, E('p', 'Ошибка RPC installEngine: ' + (err ? err.message : '')), 'danger');
+			renderEngineProgress();
+			renderEngineCards();
+		});
 	}
 
 	function pollEngineInstallStatus() {
@@ -1154,7 +1253,8 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 				if (!res || typeof res !== 'object') return;
 				if (res.state === 'running') {
 					state.trubaEngineInstall = res;
-					renderEngineStatus();
+					renderEngineProgress();
+					renderEngineCards();
 					return;
 				}
 				stopEngineInstallPoll();
@@ -1175,93 +1275,249 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 							(ctx && typeof ctx.isFormControlFocused === 'function' && ctx.isFormControlFocused(container));
 						var modalOpen = !!(ctx && typeof ctx.hasOpenModal === 'function' && ctx.hasOpenModal());
 						if (!isFocused && !modalOpen && typeof h.renderSubTabPanel === 'function') h.renderSubTabPanel();
-						else renderEngineStatus();
+						else {
+							renderEngineProgress();
+							syncEngineAutoToggle();
+							renderEngineCards();
+							renderSummaryStrip();
+							syncDirtyUi();
+						}
 					});
-				} else if (res.state === 'error' || res.ok === false) {
-					ui.addNotification(null, E('p', 'Ошибка установки движка: ' + (res.detail || res.error || 'неизвестная ошибка')), 'danger');
-					renderEngineStatus();
 				} else {
-					renderEngineStatus();
+					if (res.state === 'error' || res.ok === false) {
+						ui.addNotification(null, E('p', 'Ошибка установки движка: ' + (res.detail || res.error || 'неизвестная ошибка')), 'danger');
+					}
+					renderEngineProgress();
+					renderEngineCards();
 				}
 			}).catch(function() {});
 		}, 1500);
 	}
 
-	function renderEngineStatus() {
-		var selected = String(draft.engine || 'auto');
-		var installing = !!state.trubaEngineInstalling || (state.trubaEngineInstall && state.trubaEngineInstall.state === 'running');
-		var act = getInstallAction(selected);
-		var target = act.target;
-		var isReinstall = !!act.reinstall;
-		var tone = 'muted';
-		var text = 'Проверка движка на роутере…';
-
-		if (installing) {
-			var curStep = (state.trubaEngineInstall && state.trubaEngineInstall.step) || ('Установка ' + (target || selected) + '...');
-			tone = 'net';
-			text = curStep;
-		} else if (hasEngineInfo && engInfo.found) {
-			var installed = engVariant + (engVersionLabel ? ' ' + engVersionLabel : '') + (engPath ? ' (' + engPath + ')' : '');
-			if (selected === 'auto') {
-				tone = 'direct';
-				text = 'Авто → ' + installed;
-			} else if (selected === engVariant) {
-				tone = 'direct';
-				text = 'Установлен: ' + installed;
-			} else {
-				tone = 'warn';
-				text = 'Не найден (сейчас: ' + engVariant + (engVersionLabel ? ' ' + engVersionLabel : '') + ')';
-			}
-		} else if (hasEngineInfo && engInfo.found === false) {
-			tone = 'block';
-			text = 'Движок не установлен на роутере';
-		}
-
-		engineStatusPill.className = 'xui-tag ' + tone;
-		engineStatusPill.textContent = text;
-
-		engineSel.disabled = installing;
-		if (installing || target) {
-			engineInstallBtn.hidden = false;
-			engineInstallBtn.disabled = installing;
-			engineInstallBtn.className = isReinstall && !installing ? 'xui-btn ghost' : 'xui-btn primary';
-			engineInstallBtn.title = isReinstall
-				? ('Переустановить пакет ' + target)
-				: ('Установить пакет ' + target);
-			dom.content(engineInstallBtn, installing
-				? [icons.svg('spinner', { class: 'obs-inline-icon obs-icon-spin' }), 'Установка…']
-				: (isReinstall
-					? [icons.svg('refresh', { class: 'obs-inline-icon' }), 'Переустановить']
-					: [icons.svg('download', { class: 'obs-inline-icon' }), 'Установить ' + target]));
-		} else {
-			engineInstallBtn.hidden = true;
-			engineInstallBtn.disabled = false;
-		}
+	function matchEngineFilter(item, filterKey) {
+		if (!item) return false;
+		if (filterKey === 'recommended') return item.tier === 'full';
+		if (filterKey === 'extended') return item.source_kind !== 'openwrt_feed';
+		if (filterKey === 'stock_light') return item.source_kind === 'openwrt_feed' || item.tier === 'compact';
+		return true;
 	}
 
-	engineInstallBtn.addEventListener('click', function() {
-		var act = getInstallAction(draft.engine);
-		var target = act.target;
-		if (!target || state.trubaEngineInstalling) return;
-		state.trubaEngineInstalling = true;
-		state.trubaEngineInstall = { state: 'running', target: target, step: (act.reinstall ? 'Переустановка ' : 'Запуск установки ') + target + '...' };
-		renderEngineStatus();
-		truba_api.installEngine(target).then(function(res) {
-			if (!res || res.ok !== true) {
-				state.trubaEngineInstalling = false;
-				state.trubaEngineInstall = res || { state: 'error' };
-				ui.addNotification(null, E('p', 'Не удалось запустить установку ' + target + ': ' + ((res && (res.detail || res.error)) || 'ошибка RPC')), 'danger');
-				renderEngineStatus();
+	function renderEngineFilterChips() {
+		var cats = [
+			{ id: 'all', label: 'Все' },
+			{ id: 'recommended', label: 'Рекомендуемые' },
+			{ id: 'extended', label: 'Расширенные' },
+			{ id: 'stock_light', label: 'Официальные / Лёгкие' }
+		];
+		engineFilterChipsHost.replaceChildren.apply(engineFilterChipsHost, cats.map(function(cat) {
+			var active = state.trubaEngineFilter === cat.id;
+			return E('button', {
+				'type': 'button',
+				'class': 'xui-chip' + (active ? ' active' : ''),
+				'aria-pressed': active ? 'true' : 'false',
+				'click': function() {
+					state.trubaEngineFilter = cat.id;
+					renderEngineFilterChips();
+					renderEngineCards();
+				}
+			}, cat.label);
+		}));
+	}
+
+	function sourceKindLabel(kind) {
+		if (kind === 'openwrt_feed') return 'Пакет OpenWrt';
+		if (kind === 'github_pkg') return 'GitHub .ipk/.apk';
+		return 'GitHub бинарник';
+	}
+
+	function renderEngineCards() {
+		var updates = getEngineUpdatesState();
+		var uItems = (updates && updates.items && typeof updates.items === 'object') ? updates.items : {};
+		var installing = !!state.trubaEngineInstalling || (state.trubaEngineInstall && state.trubaEngineInstall.state === 'running');
+		var installTarget = (state.trubaEngineInstall && state.trubaEngineInstall.target) || '';
+		var filterKey = state.trubaEngineFilter || 'all';
+		var filtered = engineCatalog.filter(function(item) { return matchEngineFilter(item, filterKey); });
+
+		if (!filtered.length) {
+			engineGridEl.replaceChildren(E('div', { 'class': 'xui-empty' }, 'Нет движков для выбранного фильтра.'));
+			return;
+		}
+
+		engineGridEl.replaceChildren.apply(engineGridEl, filtered.map(function(item) {
+			var isInstalled = hasEngineInfo && engInfo.found && engVariant === item.id;
+			var isSelected = String(draft.engine || 'auto') === item.id;
+			var upd = uItems[item.id] || null;
+			var archSupported = !(upd && upd.arch_supported === false);
+			var hasUpdate = !!(isInstalled && upd && upd.update_available === true);
+			var curVer = isInstalled ? (engVersionLabel || (updates && updates.installed_version) || '') : '';
+			var latestVer = (upd && (upd.latest_version || upd.latest_tag)) ? String(upd.latest_version || upd.latest_tag) : '';
+			var versionText = 'Не проверено';
+			var versionTitle = '';
+			if (upd && upd.error) {
+				versionText = 'Ошибка проверки';
+				versionTitle = String(upd.error);
+			} else if (isInstalled && latestVer && hasUpdate) {
+				versionText = (curVer || 'тек.') + ' → ' + latestVer;
+			} else if (isInstalled && latestVer) {
+				versionText = latestVer + (curVer && curVer !== latestVer ? (' (уст. ' + curVer + ')') : ' (актуальна)');
+			} else if (latestVer) {
+				versionText = latestVer;
+			} else if (isInstalled && curVer) {
+				versionText = curVer;
+			}
+
+			var statusPillCls = 'muted';
+			var statusPillText = 'Доступен';
+			if (!archSupported) {
+				statusPillCls = 'block';
+				statusPillText = 'Несовм. арх.';
+			} else if (hasUpdate && isInstalled) {
+				statusPillCls = 'warn';
+				statusPillText = 'Обновление';
+			} else if (isInstalled) {
+				statusPillCls = 'direct';
+				statusPillText = 'Установлен';
+			} else if (isSelected) {
+				statusPillCls = 'net';
+				statusPillText = 'Выбран';
+			} else if (hasUpdate) {
+				statusPillCls = 'warn';
+				statusPillText = 'Обновление';
+			}
+
+			var isThisInstalling = installing && installTarget === item.id;
+			var selectBtn = E('button', {
+				'type': 'button',
+				'class': 'xui-btn sm ' + (isSelected ? 'active' : 'ghost'),
+				'disabled': (isSelected || installing || !archSupported) ? 'disabled' : null,
+				'aria-pressed': isSelected ? 'true' : 'false',
+				'click': function() {
+					draft.engine = item.id;
+					syncEngineAutoToggle();
+					renderEngineCards();
+					renderSummaryStrip();
+					syncDirtyUi();
+				}
+			}, isSelected ? [icons.svg('check', { size: 13, class: 'obs-inline-icon' }), 'Выбран'] : 'Выбрать');
+
+			var installBtnCls = !archSupported
+				? 'xui-btn sm ghost'
+				: (isInstalled && !hasUpdate ? 'xui-btn sm' : 'xui-btn sm primary');
+			var installBtnContent = isThisInstalling
+				? [icons.svg('spinner', { size: 13, class: 'obs-inline-icon obs-icon-spin' }), 'Установка…']
+				: (!archSupported
+					? 'Несовм. арх.'
+					: (isInstalled && hasUpdate
+						? [icons.svg('download', { size: 13, class: 'obs-inline-icon' }), 'Обновить']
+						: (isInstalled
+							? [icons.svg('refresh', { size: 13, class: 'obs-inline-icon' }), 'Переустановить']
+							: [icons.svg('download', { size: 13, class: 'obs-inline-icon' }), 'Установить'])));
+			var installBtn = E('button', {
+				'type': 'button',
+				'class': installBtnCls,
+				'disabled': (installing || !archSupported) ? 'disabled' : null,
+				'click': function() { startEngineInstall(item.id); }
+			}, installBtnContent);
+
+			var repoUrl = (upd && upd.release_url) || (item.repo ? ('https://github.com/' + item.repo) : '');
+			var releaseLink = repoUrl ? E('a', {
+				'class': 'xui-icon-btn',
+				'href': repoUrl,
+				'target': '_blank',
+				'rel': 'noopener noreferrer',
+				'title': 'Открыть релиз / репозиторий',
+				'aria-label': 'Открыть релиз ' + item.name
+			}, icons.svg('externalLink', { size: 14 })) : null;
+
+			var cardClasses = ['sm-engine-card'];
+			if (isSelected) cardClasses.push('is-selected');
+			if (isInstalled) cardClasses.push('is-installed');
+			if (!archSupported) cardClasses.push('is-incompatible');
+
+			var protocolsText = (Array.isArray(item.protocols) && item.protocols.length) ? item.protocols.join(', ') : 'Стандарт';
+
+			return E('div', { 'class': cardClasses.join(' '), 'data-engine-id': item.id }, [
+				// Zone 1: Header
+				E('div', { 'class': 'sm-engine-head' }, [
+					E('div', { 'class': 'sm-engine-title-row' }, [
+						E('span', { 'class': 'sm-engine-name' }, item.name),
+						E('span', { 'class': 'xui-tag ' + statusPillCls }, statusPillText)
+					]),
+					E('div', { 'class': 'sm-engine-badges' }, utils.notNull([
+						E('span', { 'class': 'xui-tag muted' }, item.source_label || ''),
+						(isSelected && statusPillText !== 'Выбран') ? E('span', { 'class': 'xui-tag net' }, 'Выбран') : null
+					]))
+				]),
+				// Zone 2: Summary
+				E('div', { 'class': 'sm-engine-desc' }, utils.notNull([
+					E('p', { 'class': 'sm-engine-summary' }, item.summary || ''),
+					item.recommended_for ? E('span', { 'class': 'xui-tag net sm-engine-rec' }, item.recommended_for) : null
+				])),
+				// Zone 3: Uniform 4-row Metadata
+				E('div', { 'class': 'sm-engine-meta' }, [
+					E('div', { 'class': 'sm-engine-meta-row' }, [
+						E('span', { 'class': 'sm-engine-meta-k' }, 'Версия'),
+						E('span', { 'class': 'sm-engine-meta-v', 'title': versionTitle || versionText }, versionText)
+					]),
+					E('div', { 'class': 'sm-engine-meta-row' }, [
+						E('span', { 'class': 'sm-engine-meta-k' }, 'Flash / RAM'),
+						E('span', { 'class': 'sm-engine-meta-v' }, (item.flash_mb || '—') + ' · ' + (item.ram_note || 'Стандарт'))
+					]),
+					E('div', { 'class': 'sm-engine-meta-row' }, [
+						E('span', { 'class': 'sm-engine-meta-k' }, 'Протоколы'),
+						E('span', { 'class': 'sm-engine-meta-v', 'title': protocolsText }, protocolsText)
+					]),
+					E('div', { 'class': 'sm-engine-meta-row' }, [
+						E('span', { 'class': 'sm-engine-meta-k' }, 'Тип'),
+						E('span', { 'class': 'sm-engine-meta-v' }, sourceKindLabel(item.source_kind))
+					])
+				]),
+				// Zone 4: Actions
+				E('div', { 'class': 'sm-engine-foot' }, utils.notNull([
+					E('div', { 'class': 'xui-toolbar-left' }, [selectBtn, installBtn]),
+					releaseLink
+				]))
+			]);
+		}));
+	}
+
+	engineCheckUpdatesBtn.addEventListener('click', function() {
+		if (state.trubaEngineCheckingUpdates) return;
+		state.trubaEngineCheckingUpdates = true;
+		syncEngineCheckUpdatesBtn();
+		truba_api.checkEngineUpdates('', true).then(function(res) {
+			state.trubaEngineCheckingUpdates = false;
+			if (!res || res.ok === false) {
+				ui.addNotification(null, E('p', 'Ошибка проверки обновлений движков: ' + ((res && (res.error || res.detail || res.message)) || 'некорректный ответ')), 'danger');
+				syncEngineCheckUpdatesBtn();
 				return;
 			}
-			state.trubaEngineInstall = res;
-			renderEngineStatus();
-			pollEngineInstallStatus();
+			state.trubaEngineUpdates = res;
+			if (state.trubaStatus && typeof state.trubaStatus === 'object') state.trubaStatus.engine_updates = res;
+			st.engine_updates = res;
+			var itemsMap = (res.items && typeof res.items === 'object') ? res.items : {};
+			var updCount = 0;
+			var errCount = 0;
+			Object.keys(itemsMap).forEach(function(k) {
+				var it = itemsMap[k];
+				if (!it) return;
+				if (it.update_available === true) updCount++;
+				if (it.error) errCount++;
+			});
+			if (updCount > 0) {
+				ui.addNotification(null, E('p', 'Проверка обновлений завершена: доступно обновлений — ' + updCount + (errCount > 0 ? (' (ошибок: ' + errCount + ')') : '')), 'info');
+			} else if (errCount > 0) {
+				ui.addNotification(null, E('p', 'Проверка обновлений завершена с ошибками (' + errCount + ')'), 'warning');
+			} else {
+				ui.addNotification(null, E('p', 'Все движки актуальны — обновлений не найдено'), 'info');
+			}
+			syncEngineCheckUpdatesBtn();
+			renderEngineCards();
+			renderSummaryStrip();
 		}).catch(function(err) {
-			state.trubaEngineInstalling = false;
-			state.trubaEngineInstall = { state: 'error' };
-			ui.addNotification(null, E('p', 'Ошибка RPC installEngine: ' + (err ? err.message : '')), 'danger');
-			renderEngineStatus();
+			state.trubaEngineCheckingUpdates = false;
+			ui.addNotification(null, E('p', 'Ошибка RPC checkEngineUpdates: ' + (err ? err.message : '')), 'danger');
+			syncEngineCheckUpdatesBtn();
 		});
 	});
 
@@ -1269,12 +1525,39 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 		pollEngineInstallStatus();
 	}
 
-	engineSel.addEventListener('change', function() {
-		draft.engine = engineSel.value;
-		renderEngineStatus();
-		syncDirtyUi();
-	});
-	renderEngineStatus();
+	syncEngineAutoToggle();
+	syncEngineCheckUpdatesBtn();
+	renderEngineFilterChips();
+	renderEngineProgress();
+	renderEngineCards();
+
+	var engineManagerBlock = E('div', { 'class': 'sm-engine-manager', 'data-setting-key': 'engine' }, [
+		E('div', { 'class': 'sm-engine-toolbar' }, [
+			E('div', { 'class': 'sm-engine-toolbar-top' }, [
+				E('div', { 'class': 'xui-toolbar-left' }, [
+					E('span', { 'class': 'xui-dirty-dot', 'hidden': 'hidden', 'aria-hidden': 'true' }),
+					E('strong', {}, 'Менеджер движков'),
+					engineAutoToggleBtn
+				]),
+				E('div', { 'class': 'xui-toolbar-right' }, [
+					engineLastCheckedEl,
+					engineCheckUpdatesBtn
+				])
+			]),
+			E('div', { 'class': 'sm-engine-toolbar-meta' }, utils.notNull([
+				hasEngineInfo && engInfo.found
+					? E('span', { 'class': 'xui-tag direct' }, engVariant + (engVersionLabel ? ' ' + engVersionLabel : ''))
+					: E('span', { 'class': 'xui-tag ' + (hasEngineInfo ? 'block' : 'muted') }, hasEngineInfo ? 'Движок не установлен' : 'Проверка…'),
+				engPath ? E('span', { 'class': 'xui-tag addr' }, engPath) : null,
+				st.arch ? E('span', { 'class': 'xui-tag muted' }, 'Arch: ' + st.arch) : null,
+				st.pkg_mgr ? E('span', { 'class': 'xui-tag muted' }, 'PKG: ' + st.pkg_mgr) : null,
+				flashFreeMb != null ? E('span', { 'class': 'xui-tag ' + (flashFreeMb < 20 ? 'warn' : 'muted') }, 'Flash свободно: ' + flashFreeMb + ' МБ') : null
+			])),
+			engineFilterChipsHost
+		]),
+		engineInstallProgressEl,
+		engineGridEl
+	]);
 
 	var lowRamSel = E('select', { 'class': 'xui-select obs-inp obs-set-select' }, [
 		E('option', { 'value': 'auto', 'selected': draft.low_ram_mode === 'auto' ? 'selected' : null }, 'Авто (включается при ОЗУ ≤ 128 МБ)'),
@@ -1312,6 +1595,7 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 				gomemIn.value = val;
 				setCoreFieldError(gomemIn, gomemError, '');
 				syncGomemPresetChips();
+				renderSummaryStrip();
 				syncDirtyUi();
 			}
 		}, val === 'auto' ? 'Авто' : (val === 'off' ? 'Выкл (off)' : val));
@@ -1324,6 +1608,7 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 		if (gomemIn.getAttribute('aria-invalid') === 'true')
 			setCoreFieldError(gomemIn, gomemError, isValidGoMemLimit(draft.gomemlimit) ? '' : 'Укажите значение вида 32MiB, 64MiB, 128MiB, auto или off.');
 		syncGomemPresetChips();
+		renderSummaryStrip();
 		syncDirtyUi();
 	});
 
@@ -1399,7 +1684,6 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 	});
 	geoCustomDirIn.addEventListener('input', function() { draft.geo_custom_dir = geoCustomDirIn.value; syncDirtyUi(); });
 
-	var memMb = st.mem_total_kb ? Math.round(Number(st.mem_total_kb) / 1024) : null;
 	var engText = !hasEngineInfo
 		? 'Загрузка...'
 		: (engInfo.found
@@ -1416,10 +1700,7 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 		if (t && engCapabilities.indexOf(t) < 0) engCapabilities.push(t);
 	});
 
-	var effGomem = st.gomemlimit_effective != null ? String(st.gomemlimit_effective).trim() : '';
 	var summaryMetaPills = utils.notNull([
-		E('span', { 'class': 'xui-tag muted', 'title': 'Настроенное предпочтение движка' }, 'Выбор: ' + (draft.engine || 'auto')),
-		engInfo.path ? E('span', { 'class': 'xui-tag addr', 'title': 'Точный путь обнаруженного бинарника' }, engInfo.path) : null,
 		memMb ? E('span', { 'class': 'xui-tag ' + (st.low_ram_effective ? 'warn' : 'direct') }, 'RAM: ' + memMb + ' МБ' + (st.low_ram_effective ? ' · Low-RAM (GOGC=20)' : '')) : null,
 		st.gomemlimit_effective != null ? E('span', {
 			'class': 'xui-tag ' + (effGomem ? 'direct' : 'muted'),
@@ -1430,13 +1711,8 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 	]);
 
 	var corePanel = E('div', { 'class': 'xui-form' }, utils.notNull([
-		E('div', { 'class': 'xui-node-meta' }, summaryMetaPills),
-		makeSettingRow(
-			'Движок прокси-ядра',
-			'Предпочитаемый бинарник ядра. При выборе другого движка можно установить его прямо из интерфейса.',
-			E('div', { 'class': 'obs-set-input-row obs-px-engine-ctrl' }, [engineSel, engineInstallBtn, engineStatusPill]),
-			'engine'
-		),
+		summaryMetaPills.length ? E('div', { 'class': 'xui-node-meta' }, summaryMetaPills) : null,
+		engineManagerBlock,
 		makeSettingRow(
 			'Профиль экономии памяти (Low-RAM, ≤ 128 МБ ОЗУ)',
 			'Включает агрессивный сборщик мусора (GOGC=20) и рекомендует TPROXY на слабых роутерах. Заданный ниже GOMEMLIMIT применяется всегда, независимо от этого профиля.',
@@ -1451,7 +1727,115 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 		),
 		makeFlagRow('watchdog_enabled', 'Watchdog авто-перезапуска ядра', 'Контролирует работу процесса sing-box в observatory_d и перезапускает его при сбое.')
 	]));
-	container.appendChild(buildSettingsCollapse(ctx, 'core', 'Ядро и Производительность', corePanel, true, engText, ['engine', 'low_ram_mode', 'gomemlimit', 'watchdog_enabled']));
+	container.appendChild(buildSettingsCollapse(ctx, 'core', 'Ядро и Производительность', corePanel, true, engText, ['engine', 'low_ram_mode', 'gomemlimit', 'watchdog_enabled'], 'server'));
+
+	// Software & Hardware Offloading / Acceleration Card
+	var offloadModeSel = E('select', { 'class': 'xui-select obs-inp obs-set-select' }, [
+		E('option', { 'value': 'auto', 'selected': draft.offload_mode === 'auto' ? 'selected' : null }, 'Авто (адаптация под fw4)'),
+		E('option', { 'value': 'sw_offload', 'selected': draft.offload_mode === 'sw_offload' ? 'selected' : null }, 'Режим SW Flow Offload'),
+		E('option', { 'value': 'hw_offload', 'selected': draft.offload_mode === 'hw_offload' ? 'selected' : null }, 'Режим HW Flow Offload'),
+		E('option', { 'value': 'off', 'selected': draft.offload_mode === 'off' ? 'selected' : null }, 'Выкл (не управлять fw4 bypass)')
+	]);
+	offloadModeSel.addEventListener('change', function() {
+		draft.offload_mode = normalizeOffloadMode(offloadModeSel.value);
+		renderSummaryStrip();
+		syncDirtyUi();
+	});
+
+	var offloadVerdictMeta = describeOffloadVerdict(offloadData);
+	var offloadTelemetryGrid = E('div', { 'class': 'sm-offload-grid' }, offloadData ? [
+		E('div', { 'class': 'sm-offload-stat' }, [
+			E('span', { 'class': 'sm-offload-stat-k' }, 'fw4 Flow Offload'),
+			E('span', { 'class': 'sm-offload-stat-v' },
+				(offloadData.fw_hw || offloadData.fw4_hw_flag)
+					? 'HW + SW Offload'
+					: ((offloadData.fw_sw || offloadData.fw4_flowtable) ? 'SW Flow Offload' : 'Выключен')),
+			E('span', { 'class': 'sm-offload-stat-sub' },
+				'flowtable: ' + (offloadData.fw4_flowtable ? 'да' : 'нет') + ' · hw flag: ' + (offloadData.fw4_hw_flag ? 'да' : 'нет'))
+		]),
+		E('div', { 'class': 'sm-offload-stat' }, [
+			E('span', { 'class': 'sm-offload-stat-k' }, 'truba_proxy Bypass'),
+			E('span', { 'class': 'sm-offload-stat-v' },
+				offloadData.fw4_bypass_active ? 'Активен' : 'Не активен'),
+			E('span', { 'class': 'sm-offload-stat-sub' },
+				'правил bypass: ' + (offloadData.fw4_bypass_count != null ? offloadData.fw4_bypass_count : '0'))
+		]),
+		E('div', { 'class': 'sm-offload-stat' }, [
+			E('span', { 'class': 'sm-offload-stat-k' }, 'Offload-соединения'),
+			E('span', { 'class': 'sm-offload-stat-v' },
+				String(offloadData.offload_conns != null ? offloadData.offload_conns : 0)),
+			E('span', { 'class': 'sm-offload-stat-sub' },
+				'HW offload: ' + (offloadData.hw_offload_conns != null ? offloadData.hw_offload_conns : 0))
+		]),
+		E('div', { 'class': 'sm-offload-stat' }, [
+			E('span', { 'class': 'sm-offload-stat-k' }, 'Аппаратное крипто'),
+			E('span', { 'class': 'sm-offload-stat-v' },
+				offloadData.hw_crypto_label || (offloadData.hw_crypto ? String(offloadData.hw_crypto) : 'CPU (нет HW)')),
+			E('span', { 'class': 'sm-offload-stat-sub' },
+				'TCP CC: ' + (offloadData.congestion_control || '—') + ' · TFO sysctl: ' + (offloadData.tcp_fastopen_sysctl != null ? offloadData.tcp_fastopen_sysctl : '—'))
+		])
+	] : [
+		E('div', { 'class': 'sm-offload-stat' }, [
+			E('span', { 'class': 'sm-offload-stat-k' }, 'Телеметрия Offloading'),
+			E('span', { 'class': 'sm-offload-stat-v' }, 'Ожидание данных…'),
+			E('span', { 'class': 'sm-offload-stat-sub' }, 'Проверьте статус службы truba-proxy')
+		])
+	]);
+
+	var offloadBanner = E('div', {
+		'class': 'sm-offload-verdict xui-alert ' + offloadVerdictMeta.alertCls
+	}, [
+		icons.svg(offloadVerdictMeta.alertCls === 'err' || offloadVerdictMeta.alertCls === 'warn' ? 'alert' : 'zap', { size: 15, class: 'obs-inline-icon' }),
+		E('div', {}, [
+			E('strong', {}, offloadVerdictMeta.label + ': '),
+			(offloadData && offloadData.note)
+				? String(offloadData.note)
+				: 'В режиме «Авто» truba-proxy автоматически добавляет bypass-правила для помеченного прокси-трафика, сохраняя совместимость с fw4 Flow Offloading.'
+		])
+	]);
+
+	var offloadPanel = E('div', { 'class': 'xui-form' }, [
+		offloadTelemetryGrid,
+		offloadBanner,
+		makeSettingRow(
+			'Режим управления Offloading (offload_mode)',
+			'Определяет, как truba-proxy взаимодействует с netfilter fw4 Flow Offloading: защита проксируемого трафика от обхода sing-box и адаптация под SW/HW offload.',
+			offloadModeSel,
+			'offload_mode'
+		),
+		makeFlagRow(
+			'tcp_fast_open',
+			'TCP Fast Open (TFO)',
+			'Уменьшает задержку повторных TCP-соединений (0-RTT SYN+data) для поддерживаемых прокси-узлов и inbound.'
+		),
+		makeFlagRow(
+			'udp_fragment',
+			'Разрешить фрагментацию UDP (udp_fragment)',
+			'Позволяет фрагментировать крупные UDP-дейтаграммы (QUIC, Hysteria2, WireGuard) при прохождении через каналы с пониженным MTU.'
+		),
+		makeFlagRow(
+			'tcp_multi_path',
+			'Multipath TCP (MPTCP)',
+			'Включает MPTCP для исходящих прокси-подключений. Внимание: требует обязательной поддержки MPTCP на стороне удалённого сервера и ядра Linux — при отсутствии поддержки подключения могут не устанавливаться.'
+		),
+		makeSettingRow(
+			'MTU интерфейса TUN (tun_mtu)',
+			'Размер MTU виртуального интерфейса TUN (1280–9000, по умолчанию 1500; синхронизируется с настройкой в разделе «Перехват трафика»).',
+			wrapCoreControl(tunMtuIn, tunMtuError, tunMtuChipsHost),
+			'tun_mtu'
+		)
+	]);
+	var offloadCollapse = buildSettingsCollapse(
+		ctx,
+		'offload',
+		'Ускорение и Offloading',
+		offloadPanel,
+		true,
+		offloadVerdictMeta.label,
+		['offload_mode', 'tcp_fast_open', 'udp_fragment', 'tcp_multi_path', 'tun_mtu'],
+		'zap'
+	);
+	container.appendChild(offloadCollapse);
 
 	// Network & Traffic Sources collapsible card
 	var rawSysIfaces = (Array.isArray(cfg.system_interfaces) && cfg.system_interfaces.length)
@@ -1679,7 +2063,7 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 			makeFlagRow('skip_dnsmasq', 'Не менять настройки DNS роутера', 'Для опытных: truba-proxy не будет перенаправлять dnsmasq на себя.')
 		])
 	]);
-	var networkCollapse = buildSettingsCollapse(ctx, 'network', 'Сеть и источники трафика', networkPanel, true, networkMeta, ['source_ifaces', 'wan_iface', 'restart_on_wan_up', 'skip_dnsmasq']);
+	var networkCollapse = buildSettingsCollapse(ctx, 'network', 'Сеть и источники трафика', networkPanel, true, networkMeta, ['source_ifaces', 'wan_iface', 'restart_on_wan_up', 'skip_dnsmasq'], 'globe');
 	networkCollapseMetaEl = networkCollapse.querySelector('.xui-collapse-head .xui-tag.muted');
 	container.appendChild(networkCollapse);
 
@@ -1688,30 +2072,11 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 		E('option', { 'value': 'disable', 'selected': draft.ipv6_mode === 'disable' ? 'selected' : null }, 'Отключить IPv6 в прокси (ipv4_only)'),
 		E('option', { 'value': 'dual', 'selected': draft.ipv6_mode === 'dual' ? 'selected' : null }, 'Dual-Stack (IPv4 + IPv6)')
 	]);
-	ipv6Sel.addEventListener('change', function() { draft.ipv6_mode = ipv6Sel.value; syncDirtyUi(); });
-
-	function getEffectiveScopeMeta() {
-		var eff = String(st.effective_scope || '').trim();
-		var effReason = String(st.effective_scope_reason || '').trim();
-		var suffixParts = [];
-		if (st.proxy_cidrs_count != null) suffixParts.push('CIDR: ' + st.proxy_cidrs_count);
-		if (st.nftset_domains_count != null) suffixParts.push('nftset: ' + st.nftset_domains_count);
-		var extra = suffixParts.length ? (' (' + suffixParts.join(', ') + ')') : '';
-		var reasonSuffix = effReason ? (' — ' + effReason) : '';
-		if (eff === 'selective_fakeip')
-			return { label: 'Fast Path · FakeIP', cls: 'direct', title: 'Активный режим: Selective Fast Path (FakeIP)' + extra };
-		if (eff === 'selective_realip_nftset')
-			return { label: 'Fast Path · RealIP nftset', cls: 'direct', title: 'Активный режим: Selective Fast Path (RealIP через dnsmasq nftset)' + extra };
-		if (eff === 'selective_realip_ru_bypass')
-			return { label: 'Fast Path · RU Bypass', cls: 'net', title: 'Активный режим: Selective Fast Path с обходом RU-префиксов' + extra + reasonSuffix };
-		if (eff === 'all_fallback')
-			return { label: 'Full TPROXY (Fallback)', cls: 'warn', title: 'Включён fallback на полный перехват трафика через sing-box' + extra + reasonSuffix };
-		if (eff === 'all')
-			return { label: 'Full TPROXY', cls: 'net', title: 'Весь трафик направляется через sing-box (Sniff)' + extra };
-		return draft.intercept_scope === 'all'
-			? { label: 'Full TPROXY', cls: 'net', title: 'Выбран полный перехват всего трафика через sing-box' }
-			: { label: 'Fast Path', cls: 'direct', title: 'Выбран выборочный Fast Path перехват' };
-	}
+	ipv6Sel.addEventListener('change', function() {
+		draft.ipv6_mode = ipv6Sel.value;
+		renderSummaryStrip();
+		syncDirtyUi();
+	});
 
 	var effScopeMeta = getEffectiveScopeMeta();
 	var scopeActiveBadge = E('span', {
@@ -1727,6 +2092,7 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 			if (draft.intercept_scope === 'selective') return;
 			draft.intercept_scope = 'selective';
 			syncInterceptScopeUi();
+			renderSummaryStrip();
 			syncDirtyUi();
 		}
 	}, 'Selective (Fast Path)');
@@ -1739,6 +2105,7 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 			if (draft.intercept_scope === 'all') return;
 			draft.intercept_scope = 'all';
 			syncInterceptScopeUi();
+			renderSummaryStrip();
 			syncDirtyUi();
 		}
 	}, 'Full TPROXY (Sniff)');
@@ -1822,19 +2189,18 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 	}
 	syncInterceptScopeUi();
 
-	var scopeRow = E('div', {
-		'class': 'xui-form-row',
-		'data-setting-key': 'intercept_scope'
-	}, [
-		E('label', { 'class': 'xui-form-label' }, 'Режим перехвата'),
-		E('div', { 'class': 'xui-form-ctrl' }, [
-			E('div', { 'class': 'obs-set-input-row', 'style': 'flex:1 1 220px;min-width:0;flex-wrap:wrap;gap:8px;' }, [
-				scopeSeg,
-				scopeActiveBadge
-			]),
-			scopeDescEl
-		])
-	]);
+	var scopeRow = ui_kit.formRow('Режим перехвата', [
+		E('div', { 'class': 'obs-set-input-row', 'style': 'flex:1 1 220px;min-width:0;flex-wrap:wrap;gap:8px;' }, [
+			scopeSeg, scopeActiveBadge
+		]),
+		scopeDescEl
+	], null, { settingKey: 'intercept_scope' });
+
+	tunIfaceRow = makeSettingRow('Интерфейс TUN (tun_iface)', 'Имя виртуального интерфейса для режима TUN (по умолчанию singtun0).', tunIfaceIn, 'tun_iface');
+	tunStackRow = makeSettingRow('Стек TUN', 'Сетевой стек sing-box для TUN-режима (mixed, system или gvisor).', tunStackSel, 'tun_stack');
+	tunMtuInterceptRow = makeSettingRow('MTU интерфейса TUN (tun_mtu)', 'Размер MTU виртуального интерфейса TUN (1280–9000, по умолчанию 1500).', wrapCoreControl(tunMtuInterceptIn, tunMtuInterceptError, tunMtuInterceptChipsHost), 'tun_mtu');
+	tproxyPortRow = makeSettingRow('Локальный порт TPROXY', 'TCP/UDP порт прозрачного перехвата nftables при режиме TPROXY.', wrapCoreControl(tproxyPortIn, tproxyPortError), 'tproxy_port');
+	syncInterceptModeRows();
 
 	var interceptDnsContent = E('div', { 'class': 'xui-form' }, [
 		scopeRow,
@@ -1845,13 +2211,14 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 			interceptSel,
 			'intercept_mode'
 		),
-		makeSettingRow('Интерфейс TUN (tun_iface)', 'Имя виртуального интерфейса для режима TUN (по умолчанию singtun0).', tunIfaceIn, 'tun_iface'),
-		makeSettingRow('Стек TUN', 'Сетевой стек sing-box для TUN-режима (mixed, system или gvisor).', tunStackSel, 'tun_stack'),
-		makeSettingRow('Локальный порт TPROXY', 'TCP/UDP порт прозрачного перехвата nftables при режиме TPROXY.', wrapCoreControl(tproxyPortIn, tproxyPortError), 'tproxy_port'),
+		tunIfaceRow,
+		tunStackRow,
+		tunMtuInterceptRow,
+		tproxyPortRow,
 		makeSettingRow('Политика IPv6', 'Поведение маршрутизации для IPv6 соединений.', ipv6Sel, 'ipv6_mode'),
 		makeFlagRow('block_quic_on_proxy', 'Отключать QUIC/HTTP3 на проксируемых доменах', 'Принудительно переводит браузеры с UDP/443 QUIC на TCP/TLS для стабильной маршрутизации.')
 	]);
-	container.appendChild(buildSettingsCollapse(ctx, 'intercept-dns', 'Перехват трафика', interceptDnsContent, true, effScopeMeta.label, ['intercept_scope', 'intercept_mode', 'tun_iface', 'tun_stack', 'tproxy_port', 'ipv6_mode', 'block_quic_on_proxy']));
+	container.appendChild(buildSettingsCollapse(ctx, 'intercept-dns', 'Перехват трафика', interceptDnsContent, true, effScopeMeta.label, ['intercept_scope', 'intercept_mode', 'tun_iface', 'tun_stack', 'tun_mtu', 'tproxy_port', 'ipv6_mode', 'block_quic_on_proxy'], 'layers'));
 
 	// Router Self-Traffic (OUTPUT) settings
 	var routerModeSel = E('select', { 'class': 'xui-select obs-inp obs-set-select' }, [
@@ -1954,7 +2321,8 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 		routerTrafficContent,
 		true,
 		routerTrafficMeta,
-		['router_traffic_mode', 'router_traffic_outbound', 'router_bypass_lan', 'router_bypass_ports']
+		['router_traffic_mode', 'router_traffic_outbound', 'router_bypass_lan', 'router_bypass_ports'],
+		'shield'
 	));
 
 	geoCustomDirRow = makeSettingRow('Пользовательская директория Geo (geo_custom_dir)', 'Абсолютный путь в /etc/truba_proxy/, /mnt/ или /tmp/truba_proxy/.', geoCustomDirIn, 'geo_custom_dir');
@@ -1968,7 +2336,7 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 		),
 		geoCustomDirRow
 	]);
-	var geoStorageCollapse = buildSettingsCollapse(ctx, 'geo-storage', 'Хранилище Geo-файлов', geoSettings, true, geoStorageMetaLabel(draft.geo_storage || 'flash'), ['geo_storage', 'geo_custom_dir']);
+	var geoStorageCollapse = buildSettingsCollapse(ctx, 'geo-storage', 'Хранилище Geo-файлов', geoSettings, true, geoStorageMetaLabel(draft.geo_storage || 'flash'), ['geo_storage', 'geo_custom_dir'], 'layers');
 	geoCollapseMetaEl = geoStorageCollapse.querySelector('.xui-collapse-head .xui-tag.muted');
 	container.appendChild(geoStorageCollapse);
 
@@ -2012,7 +2380,22 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 			setCoreFieldError(check.input, check.error, check.valid ? '' : check.message);
 			if (!check.valid && !firstInvalid) firstInvalid = check.input;
 		});
-		if (firstInvalid && focusFirst) firstInvalid.focus();
+		var mtuValid = isValidTunMtu(draft.tun_mtu);
+		var mtuMsg = mtuValid ? '' : 'Укажите целое значение MTU от 1280 до 9000.';
+		setCoreFieldError(tunMtuIn, tunMtuError, mtuMsg);
+		setCoreFieldError(tunMtuInterceptIn, tunMtuInterceptError, mtuMsg);
+		if (!mtuValid && !firstInvalid) {
+			firstInvalid = (!tunMtuInterceptRow.hidden && tunMtuInterceptIn.offsetParent !== null) ? tunMtuInterceptIn : tunMtuIn;
+		}
+		if (firstInvalid && focusFirst) {
+			var parentBody = firstInvalid.closest ? firstInvalid.closest('.xui-collapse-body') : null;
+			if (parentBody && parentBody.hidden) {
+				var parentCollapse = parentBody.parentNode;
+				var parentHead = parentCollapse ? parentCollapse.querySelector('.xui-collapse-head') : null;
+				if (parentHead) parentHead.click();
+			}
+			firstInvalid.focus();
+		}
 		if (firstInvalid) return false;
 		var cronVal = String(draft.auto_update_cron || '').trim();
 		if (cronVal && cronVal.split(/\s+/).length !== 5) {
@@ -2023,7 +2406,7 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 	}
 
 	function makeFlagRow(key, title, desc) {
-		return makeSettingRow(title, desc, makeSwitchBtn({
+		return makeSettingRow(title, desc, ui_kit.makeSwitch({
 			checked: draft[key] === '1',
 			onLabel: 'Вкл',
 			offLabel: 'Выкл',
@@ -2279,7 +2662,7 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 			E('div', { 'class': 'xui-toolbar-right' }, [panicBtn])
 		])
 	]);
-	container.appendChild(buildSettingsCollapse(ctx, 'maintenance', 'Резервное копирование и аварийное восстановление', maintenanceContent));
+	container.appendChild(buildSettingsCollapse(ctx, 'maintenance', 'Резервное копирование и аварийное восстановление', maintenanceContent, true, null, null, 'settings'));
 	container.appendChild(E('div', { 'class': 'xui-settings-actions' }, [
 		footerStatusHost,
 		E('div', { 'class': 'xui-toolbar-right' }, [previewBtn, saveGlobalBtn, applyBtn])
@@ -2290,6 +2673,5 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 }
 
 return baseclass.extend({
-	buildProxyDevicesPanel: buildProxyDevicesPanel,
 	buildProxyCoreSettingsPanel: buildProxyCoreSettingsPanel
 });

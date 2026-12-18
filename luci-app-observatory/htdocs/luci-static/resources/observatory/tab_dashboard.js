@@ -1,11 +1,13 @@
 'use strict';
 'require baseclass';
+'require observatory.ui_kit as ui_kit';
 'require observatory.api as api';
 'require observatory.utils as utils';
 'require observatory.charts as charts';
 'require observatory.icons as icons';
 'require observatory.dash_presets as dash_presets';
 'require observatory.dash_widgets as dash_widgets';
+'require observatory.dash_vpn_events as dash_vpn_events';
 
 var OBS_RANGES = {
 	live: { label: 'live', title: 'Трафик WAN · реальное время', bucketFallback: 1 },
@@ -17,6 +19,7 @@ var OBS_RANGES = {
 return baseclass.extend({
 	create: function(ctx) {
 		var presets = dash_presets.create(ctx);
+		var vpnEvents = dash_vpn_events.create(ctx, openVpnDiagnostics);
 		var widgets = dash_widgets.create(ctx, {
 			onSelectIface: function(ifname) {
 				ctx.state.selectedIface = ifname;
@@ -115,7 +118,8 @@ return baseclass.extend({
 			var pLeg = (typeof document !== 'undefined') ? document.getElementById('obs-traffic-legend') : null;
 			if (pLeg) {
 				pLeg.innerHTML = '';
-				formatPrimaryLegendItems(getPrimaryChartCfg()).forEach(function(el) { pLeg.appendChild(el); });
+				formatPrimaryLegendItems(getPrimaryChartCfg(), pLeg.classList.contains('obs-network-legend'))
+					.forEach(function(el) { pLeg.appendChild(el); });
 			}
 		}
 
@@ -308,9 +312,25 @@ return baseclass.extend({
 			return items;
 		}
 
-		function formatPrimaryLegendItems(chartCfg) {
+		function formatPrimaryLegendItems(chartCfg, networkOverview) {
 			var cfg = utils.normalizeChartCfg(chartCfg);
 			var range = getObsRange();
+			if (networkOverview && (range !== 'live' || cfg.metric === 'traffic')) {
+				var lines = [
+					{ id: 'rx', label: 'Приём', color: 'var(--sm-chart-rx)' },
+					{ id: 'tx', label: 'Передача', color: 'var(--sm-chart-tx)' }
+				];
+				if (cfg.series === 'total') lines = [{ id: 'total', label: 'Всего', color: 'var(--sm-chart-total)' }];
+				return lines.filter(function(line) {
+					return cfg.series === 'both' || cfg.series === line.id;
+				}).map(function(line) {
+					return E('span', { 'class': 'obs-network-series' }, utils.notNull([
+						E('i', { 'style': 'background:' + line.color, 'aria-hidden': 'true' }),
+						line.label,
+						range === 'live' ? E('strong', { 'data-network-rate': line.id }, '—') : null
+					]));
+				});
+			}
 			if (range !== 'live' || cfg.metric === 'traffic') {
 				return [
 					E('span', { 'style': 'display:inline-flex;align-items:center;' }, [E('i', { 'style': 'background:var(--sm-chart-rx);' }), 'RX входящий']),
@@ -820,7 +840,7 @@ return baseclass.extend({
 			canvas.addEventListener('touchcancel', clearChartScrub);
 		}
 
-		function buildPrimaryTrafficPanel(rawCfg, ifaces) {
+		function buildPrimaryTrafficPanel(rawCfg, ifaces, networkOverview) {
 			var cfg = utils.normalizeChartCfg(rawCfg);
 			Object.keys(cfg).forEach(function(k) { rawCfg[k] = cfg[k]; });
 			cfg = rawCfg;
@@ -868,6 +888,7 @@ return baseclass.extend({
 				'hidden': 'hidden',
 				'style': 'display:none;'
 			});
+			var eventsView = vpnEvents.attach(canvas);
 
 			bindCanvasScrubEvents(canvas, hoverTip, cfg, true);
 			if (charts.observeCanvasResize) {
@@ -887,14 +908,19 @@ return baseclass.extend({
 			return E('div', { 'id': 'sm-chart-card-' + cfg.id, 'class': 'obs-panel obs-overview-primary' + (isExp ? ' sm-chart-card sm-expanded' : '') }, [
 				E('div', { 'class': 'obs-panel-head' }, [
 					E('span', { 'class': 'label obs-label', 'id': 'obs-traffic-title' }, titleText),
-					E('div', { 'class': 'right', 'style': 'gap:8px;' }, [
-						E('div', { 'id': 'obs-traffic-legend', 'class': 'obs-legend' }, formatPrimaryLegendItems(cfg)),
-						addExtraChartBtn,
+					E('div', { 'class': 'right', 'style': 'gap:8px;' }, utils.notNull([
+						networkOverview ? E('div', { 'id': 'obs-network-range-slot' })
+							: E('div', { 'id': 'obs-traffic-legend', 'class': 'obs-legend' }, formatPrimaryLegendItems(cfg)),
+						networkOverview ? null : addExtraChartBtn,
 						cfgBtn
-					])
+					]))
 				]),
+				networkOverview ? E('div', { 'id': 'obs-traffic-legend', 'class': 'obs-legend obs-network-legend' }, formatPrimaryLegendItems(cfg, true)) : '',
 				cfgControls.cfgPanel,
-				E('div', { 'class': 'obs-panel-body obs-chart-wrap' }, [canvas, hoverTip])
+				E('div', { 'class': 'obs-panel-body obs-chart-wrap' }, [
+					E('div', { 'class': 'obs-vpn-plot' }, [canvas, eventsView.plot]), hoverTip
+				]),
+				eventsView.panel
 			]);
 		}
 
@@ -1026,6 +1052,20 @@ return baseclass.extend({
 			}
 		}
 
+		function openVpnDiagnostics() {
+			var section = presets.ensureDashLayout().sections.find(function(sec) { return sec.id === 'triage'; });
+			if (section && !section.visible) {
+				section.visible = true;
+				section.collapsed = true;
+			}
+			triggerOutageTriage();
+			var result = document.getElementById('sm-dash-triage-panel');
+			if (result) {
+				result.focus({ preventScroll: true });
+				result.scrollIntoView({ block: 'nearest' });
+			}
+		}
+
 		function triggerOutageTriage() {
 			if (ctx.state.triageLoading) return;
 			var lay = presets.ensureDashLayout();
@@ -1086,13 +1126,15 @@ return baseclass.extend({
 		}
 
 		function fetchIncidents(force) {
-			if (ctx.state.incidentsLoading) return;
+			var now = Date.now();
+			if (ctx.state.incidentsLoading || (!force && now - ctx.state.lastIncidentsFetchMs < 20000)) return;
 			ctx.state.incidentsLoading = true;
+			ctx.state.lastIncidentsFetchMs = now;
 			api.callGetIncidents(!!force).then(function(res) {
 				ctx.state.incidentsLoading = false;
-				ctx.state.lastIncidentsFetchMs = Date.now();
 				if (res && res.ok)
 					ctx.state.incidentsData = res;
+				if (ctx.state.activeTab === 'dashboard' && ctx.state.snapshot) vpnEvents.sync(ctx.state.snapshot);
 				var ib = document.getElementById('sm-dash-incidents-body');
 				if (ib) {
 					ib.innerHTML = '';
@@ -1118,6 +1160,8 @@ return baseclass.extend({
 		}
 
 		function drawChartInstance(cfg, idx, ifaces) {
+			var cnv = document.getElementById('sm-chart-cnv-' + cfg.id);
+			if (!cnv) return false;
 			var isPrimary = (idx === 0);
 			var obsRange = isPrimary ? getObsRange() : 'live';
 			var meta = utils.getMetricMeta(cfg);
@@ -1172,8 +1216,21 @@ return baseclass.extend({
 				formatChartLiveStats(pts, cfg).forEach(function(el) { liveEl.appendChild(el); });
 			}
 
-			var cnv = document.getElementById('sm-chart-cnv-' + cfg.id);
-			if (!cnv) return false;
+			var networkLegend = isPrimary ? ctx.root.querySelector('.obs-network-legend') : null;
+			if (networkLegend && obsRange === 'live' && cfg.metric === 'traffic') {
+				var point = pts[pts.length - 1];
+				var values = point ? meta.extractRaw(point) : { has1: false, has2: false };
+				var rates = {
+					rx: values.has1 ? values.v1 : null,
+					tx: values.has2 ? values.v2 : null,
+					total: (values.has1 || values.has2) ? (values.v1 || 0) + (values.v2 || 0) : null
+				};
+				networkLegend.querySelectorAll('[data-network-rate]').forEach(function(el) {
+					var rate = rates[el.getAttribute('data-network-rate')];
+					var text = rate == null ? '—' : meta.fmtVal(rate);
+					if (el.textContent !== text) el.textContent = text;
+				});
+			}
 
 			if (isPrimary && obsRange !== 'live') {
 				ensureObsRangeHistory(obsRange, false);
@@ -1300,6 +1357,11 @@ return baseclass.extend({
 				updateDashboardChartsInPlace(ifaces);
 
 			var uhBody = document.getElementById('sm-dash-uplink-health-body');
+			vpnEvents.sync(snap);
+			var networkStatus = document.getElementById('obs-network-status');
+			var uplinkTable = document.getElementById('obs-network-uplink-body');
+			if (networkStatus) L.dom.content(networkStatus, widgets.buildNetworkStatus(snap));
+			if (uplinkTable) L.dom.content(uplinkTable, widgets.buildDashboardUplinkTable(snap));
 			if (uhBody) {
 				uhBody.innerHTML = '';
 				widgets.buildDashboardUplinkHealthBody(snap).forEach(function(el) { uhBody.appendChild(el); });
@@ -1330,8 +1392,8 @@ return baseclass.extend({
 				incBadges.innerHTML = '';
 				widgets.buildIncidentsSummaryBadges(snap).forEach(function(el) { incBadges.appendChild(el); });
 			}
-			if (!ctx.state.incidentsData || (Date.now() - ctx.state.lastIncidentsFetchMs) > 20000)
-				fetchIncidents(false);
+			var needVpnEvents = !Array.isArray(snap.state_incidents) && ctx.contentEl.querySelector('.obs-vpn-events');
+			if (incBody || incBadges || needVpnEvents) fetchIncidents(false);
 
 			updateAlertsPanelInPlace();
 
@@ -1415,17 +1477,16 @@ return baseclass.extend({
 				]);
 			}
 
-			if (!ctx.state.incidentsData && !ctx.state.incidentsLoading) {
-				fetchIncidents(false);
-			}
-
 			var obsRange = getObsRange();
 			var rMeta = OBS_RANGES[obsRange] || OBS_RANGES.live;
 			if (obsRange !== 'live') ensureObsRangeHistory(obsRange, false);
 
 			var lay = presets.ensureDashLayout();
+			var networkOverview = lay.preset === 'overview';
 			var secById = {};
 			lay.sections.forEach(function(s) { if (s) secById[s.id] = s; });
+			if (secById.incidents.visible && !secById.incidents.collapsed && !ctx.state.incidentsData && !ctx.state.incidentsLoading)
+				fetchIncidents(false);
 
 			var ifaces = snap.interfaces || [];
 			var clients = snap.clients || [];
@@ -1442,7 +1503,7 @@ return baseclass.extend({
 
 			// 2. Primary WAN Traffic panel (top left of .obs-grid-overview)
 			var primaryCfg = getPrimaryChartCfg();
-			var primaryTrafficPanel = buildPrimaryTrafficPanel(primaryCfg, ifaces);
+			var primaryTrafficPanel = buildPrimaryTrafficPanel(primaryCfg, ifaces, networkOverview);
 
 			// 3. Top talkers panel (bottom left of .obs-grid-overview)
 			var talkerSortBtn = E('button', {
@@ -1580,7 +1641,7 @@ return baseclass.extend({
 			var bottomPairEl = E('div', { 'class': 'obs-bottom-pair' }, [talkersPanel, svcsPanel]);
 
 			// 6. Additional Custom Multi-Charts panel (#sm-dash-charts-grid)
-			var extraCharts = (ctx.state.charts || []).slice(1);
+			var extraCharts = networkOverview ? [] : (ctx.state.charts || []).slice(1);
 			var gridClass = 'sm-charts-grid' + ((ctx.state.chartCols === 1 || extraCharts.length <= 1) ? ' cols-1' : '') + (ctx.state.chartTall ? ' sm-tall' : '');
 			var chartsGrid = E('div', {
 				'id': 'sm-dash-charts-grid',
@@ -1649,7 +1710,7 @@ return baseclass.extend({
 				E('div', { 'id': 'sm-dash-dataplane-body' }, widgets.buildDataPlanePanelBody(snap))
 			]);
 
-			var triagePanel = E('div', { 'id': 'sm-dash-triage-panel', 'class': 'obs-panel' }, [
+			var triagePanel = E('div', { 'id': 'sm-dash-triage-panel', 'class': 'obs-panel', 'tabindex': '-1' }, [
 				E('div', { 'class': 'obs-panel-head' }, [
 					E('div', { 'style': 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' }, [
 						E('span', { 'class': 'label obs-label' }, 'L1 → L7 Outage Triage & TCP/Kernel Health'),
@@ -1709,7 +1770,6 @@ return baseclass.extend({
 			var colsPop = E('div', {
 				'id': 'sm-dash-cols-pop',
 				'class': 'sm-col-popover',
-				'style': 'display:' + (ctx.state.ifaceColsPopOpen ? 'block' : 'none') + ';',
 				'click': function(ev) { ev.stopPropagation(); }
 			});
 
@@ -1726,6 +1786,7 @@ return baseclass.extend({
 							ctx.state.ifaceVisibleCols = utils.defaultIfaceVisibleCols();
 							ctx.persistIfaceCols();
 							renderColsPopover();
+							colsPop.querySelector('button').focus({ preventScroll: true });
 							refreshDashboardIfacesTable();
 						}
 					}, 'Сбросить')
@@ -1734,75 +1795,37 @@ return baseclass.extend({
 				utils.IFACE_COLS.forEach(function(col) {
 					var isChecked = col.locked || !!visMap[col.id];
 					var stateLbl = E('span', { 'style': 'font-size:var(--obs-text-2xs);opacity:0.75;flex:none;' }, col.locked ? 'фикс.' : (isChecked ? 'Вкл' : 'Выкл'));
-					var swBtn = E('button', {
-						'type': 'button',
-						'class': 'obs-set-switch sm-col-pop-item' + (col.locked ? ' locked' : ''),
-						'style': 'width:100%;justify-content:space-between;min-height:28px;padding:3px 8px 3px 6px;margin:2px 0;border-radius:8px;font-weight:500;' + (col.locked ? 'opacity:0.65;cursor:default;' : ''),
-						'aria-pressed': isChecked ? 'true' : 'false',
-						'disabled': col.locked ? 'disabled' : null,
-						'click': function(ev) {
-							ev.stopPropagation();
-							if (col.locked) return;
+					var swBtn = ui_kit.makeSwitch({
+						checked: isChecked,
+						label: col.label,
+						disabled: col.locked,
+						stopPropagation: true,
+						onChange: function(next) {
 							if (!ctx.state.ifaceVisibleCols) ctx.state.ifaceVisibleCols = utils.defaultIfaceVisibleCols();
-							var next = !ctx.state.ifaceVisibleCols[col.id];
 							ctx.state.ifaceVisibleCols[col.id] = next;
 							ctx.state.ifaceVisibleCols.iface = true;
-							swBtn.setAttribute('aria-pressed', next ? 'true' : 'false');
 							stateLbl.textContent = next ? 'Вкл' : 'Выкл';
 							ctx.persistIfaceCols();
 							refreshDashboardIfacesTable();
 						}
-					}, [
-						E('span', { 'style': 'display:inline-flex;align-items:center;gap:7px;min-width:0;' }, [
-							E('span', { 'class': 'track', 'aria-hidden': 'true' }),
-							E('span', { 'style': 'overflow:hidden;text-overflow:ellipsis;' }, col.label)
-						]),
-						stateLbl
-					]);
-					colsPop.appendChild(swBtn);
+					});
+					colsPop.appendChild(E('label', { 'class': 'sm-col-pop-item' + (col.locked ? ' locked' : '') }, [
+						swBtn, E('span', { 'style': 'flex:1;overflow:hidden;text-overflow:ellipsis;' }, col.label), stateLbl
+					]));
 				});
 			}
-			if (ctx.state.ifaceColsPopOpen)
-				renderColsPopover();
-
-			function positionColsPopover() {
-				if (!ctx.state.ifaceColsPopOpen || !colsPop || colsPop.style.display === 'none') return;
-				if (utils.positionAnchoredPopover)
-					utils.positionAnchoredPopover(colsPop, colsBtn, { preferAlign: 'right', gap: 5, pad: 8 });
-			}
-
 			var colsBtn = E('button', {
 				'id': 'sm-dash-cols-btn',
 				'type': 'button',
 				'class': 'obs-chip',
-				'title': 'Настроить видимые столбцы таблицы интерфейсов',
-				'click': function(ev) {
-					ev.stopPropagation();
-					var opening = !ctx.state.ifaceColsPopOpen || colsPop.style.display === 'none';
-					ctx.state.ifaceColsPopOpen = opening;
-					var ifPanel = document.getElementById('sm-dash-ifaces-panel');
-					if (opening) {
-						renderColsPopover();
-						colsPop.style.display = 'block';
-						if (ifPanel) {
-							ifPanel.style.zIndex = '45';
-							var ifSecOpen = ifPanel.closest ? ifPanel.closest('.sm-dash-sec') : null;
-							if (ifSecOpen) ifSecOpen.style.zIndex = '50';
-						}
-						positionColsPopover();
-					} else {
-						colsPop.style.display = 'none';
-						if (utils.resetPopoverPosition) utils.resetPopoverPosition(colsPop);
-						if (ifPanel) {
-							ifPanel.style.zIndex = '10';
-							var ifSecClose = ifPanel.closest ? ifPanel.closest('.sm-dash-sec') : null;
-							if (ifSecClose) ifSecClose.style.zIndex = '';
-						}
-					}
-				}
+				'title': 'Настроить видимые столбцы таблицы интерфейсов'
 			}, E('span', { 'class': 'obs-inline-icon' }, [icons.svg('menu'), 'Столбцы']));
 
-			var ifaceTable = E('div', { 'id': 'sm-dash-ifaces-panel', 'class': 'obs-panel', 'style': 'overflow:visible;position:relative;z-index:' + (ctx.state.ifaceColsPopOpen ? '45' : '10') + ';' }, [
+			ui_kit.bindPopover(colsBtn, colsPop, {
+				right: true, label: 'Видимые столбцы',
+				onToggle: function(open) { if (open) renderColsPopover(); }
+			});
+			var ifaceTable = E('div', { 'id': 'sm-dash-ifaces-panel', 'class': 'obs-panel', 'style': 'overflow:visible;position:relative;z-index:10;' }, [
 				E('div', { 'class': 'obs-panel-head', 'style': 'overflow:visible;' }, [
 					E('span', { 'style': 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;' }, utils.notNull([
 						E('span', { 'id': 'sm-dash-ifaces-title', 'class': 'label obs-label' },
@@ -1888,13 +1911,12 @@ return baseclass.extend({
 				E('div', { 'id': 'sm-dash-history-body' }, widgets.buildHistoryPanelBody(fetchHistory))
 			]);
 
-			if (!ctx.state.historyData && !ctx.state.historyLoading)
+			if (secById.history.visible && !secById.history.collapsed && !ctx.state.historyData && !ctx.state.historyLoading)
 				setTimeout(function() { fetchHistory(true); }, 0);
 
 			setTimeout(function() {
 				redrawDashboardCanvases();
 				ctx.syncChartAnimLoop();
-				positionColsPopover();
 			}, 0);
 
 			var isEditMode = !!ctx.state.dashEditMode;
@@ -1933,12 +1955,29 @@ return baseclass.extend({
 				E('div', { 'class': 'obs-dash-toolbar-left' }, utils.notNull([editHintEl])),
 				E('div', { 'class': 'obs-dash-toolbar-right' }, utils.notNull([
 					resetSizesBtn,
-					editModeBtn,
-					buildEnhancedPresetPopoverControl()
+					(!networkOverview || isEditMode) ? editModeBtn : null,
+					presets.buildPresetPopoverControl(networkOverview, networkOverview && !isEditMode ? editModeBtn : null)
 				]))
 			]);
 
+			var statusHead = E('div', { 'class': 'obs-panel-head' }, [
+				ui_kit.makeHeading(2, 'Состояние сети', { 'class': 'label obs-label' })
+			]);
+			var statusPanel = E('div', { 'class': 'obs-panel obs-network-panel' }, [
+				statusHead,
+				E('dl', { 'id': 'obs-network-status', 'class': 'obs-network-status' }, widgets.buildNetworkStatus(snap))
+			]);
+
+			var uplinkTable = E('div', { 'class': 'obs-panel obs-network-panel' }, [
+				E('div', { 'class': 'obs-panel-head' }, ui_kit.makeHeading(2, 'Аплинки и VPN', {
+					'class': 'label obs-label', 'id': 'obs-network-uplinks-title'
+				})),
+				E('div', { 'id': 'obs-network-uplink-body' }, widgets.buildDashboardUplinkTable(snap))
+			]);
+
 			var sectionNodes = {
+				status: statusPanel,
+				uplinkTable: uplinkTable,
 				kpi: kpiBlock,
 				uplinks: uplinkHealthPanel,
 				dataplane: dataplanePanel,
@@ -2083,6 +2122,7 @@ return baseclass.extend({
 			}
 
 			function bindSectionDragHandle(triggerEl, secEl, sec) {
+				if (!triggerEl) return;
 				triggerEl.addEventListener('pointerdown', function(ev) {
 					if (ev.button !== 0 && ev.pointerType === 'mouse') return;
 					if (ev.target && ev.target.closest && ev.target.closest('button:not(.obs-dash-drag-grip), a, input, select, label, .obs-resize-handle')) {
@@ -2257,7 +2297,7 @@ return baseclass.extend({
 				}, [nodeEl]);
 
 				// Inject drag grip & optional Edit Mode controls cleanly into card header (or top chrome bar for headerless sections)
-				var dragGripBtn = E('button', {
+				var dragGripBtn = networkOverview && !isEditMode ? null : E('button', {
 					'type': 'button',
 					'class': 'obs-dash-drag-grip obs-mono',
 					'title': 'Перетащите, чтобы изменить порядок блока «' + sec.label + '»',
@@ -2288,7 +2328,7 @@ return baseclass.extend({
 
 				if (directPanelHead) {
 					var leadWrap = E('span', { 'class': 'obs-dash-head-grip-wrap' }, utils.notNull([dragGripBtn, sizePill]));
-					directPanelHead.insertBefore(leadWrap, directPanelHead.firstChild);
+					if (dragGripBtn || sizePill) directPanelHead.insertBefore(leadWrap, directPanelHead.firstChild);
 					if (collapseQuickBtn) {
 						var rightBox = directPanelHead.querySelector(':scope > .right');
 						if (rightBox) rightBox.appendChild(collapseQuickBtn);
@@ -2340,9 +2380,12 @@ return baseclass.extend({
 				}
 			});
 
-			var rootChildren = [dashToolbar, unifiedGrid];
+			var controlsInStatus = networkOverview && !isEditMode && secById.status.visible && !secById.status.collapsed;
+			if (controlsInStatus) statusHead.appendChild(E('div', { 'class': 'right obs-network-view' }, dashToolbar));
+			var rootChildren = controlsInStatus ? [unifiedGrid] : [dashToolbar, unifiedGrid];
 
 			var rootCls = 'sm-dash-root' + (lay.modernStyle ? ' sm-dash-modern' : '') + (lay.density === 'compact' ? ' sm-dash-compact' : '');
+			if (networkOverview) rootCls += ' obs-network-overview';
 			return E('div', { 'id': 'sm-dash-root', 'class': rootCls.trim() }, rootChildren);
 		}
 
@@ -2376,65 +2419,6 @@ return baseclass.extend({
 				if (ctx.state.activeTab === 'dashboard')
 					updateHistoryPanelInPlace();
 			});
-		}
-
-		function buildEnhancedPresetPopoverControl() {
-			var wrap = presets.buildPresetPopoverControl();
-			if (!wrap || !wrap.querySelectorAll) return wrap;
-			var lay = presets.ensureDashLayout();
-			var rows = wrap.querySelectorAll('.sm-popover-row');
-			for (var i = 0; i < rows.length; i++) {
-				(function(row, sec) {
-					var chk = row.querySelector('input[type="checkbox"]');
-					if (!chk || !sec) return;
-					var lbl = chk.closest ? chk.closest('label') : chk.parentNode;
-					var on = !!sec.visible;
-					var swBtn = E('button', {
-						'type': 'button',
-						'class': 'obs-set-switch',
-						'style': 'min-height:24px;padding:2px 5px 2px 4px;gap:4px;flex-shrink:0;',
-						'aria-pressed': on ? 'true' : 'false',
-						'aria-label': (on ? 'Скрыть блок ' : 'Показать блок ') + (sec.label || sec.id),
-						'title': on ? 'Скрыть блок' : 'Показать блок',
-						'click': function(ev) {
-							ev.stopPropagation();
-							ev.preventDefault();
-							sec.visible = !sec.visible;
-							lay.preset = null;
-							ctx.state.dashPreset = null;
-							presets.persistDashLayout();
-							ctx.renderTab();
-							ctx.redrawActiveCanvasesAfterLayout();
-						}
-					}, [
-						E('span', { 'class': 'track', 'aria-hidden': 'true' })
-					]);
-					if (lbl && lbl.parentNode === row) {
-						var handleEl = lbl.firstChild;
-						var titleEl = lbl.lastChild;
-						var rowLead = E('div', {
-							'style': 'display:flex;align-items:center;gap:6px;flex:1;min-width:0;cursor:pointer;',
-							'click': function(ev) {
-								if (ev.target && ev.target.closest && ev.target.closest('button')) return;
-								swBtn.click();
-							}
-						}, utils.notNull([
-							(handleEl && handleEl !== chk) ? handleEl : null,
-							swBtn,
-							(titleEl && titleEl !== chk && titleEl !== handleEl) ? titleEl : null
-						]));
-						row.replaceChild(rowLead, lbl);
-					} else if (chk.parentNode) {
-						chk.parentNode.replaceChild(swBtn, chk);
-					}
-				})(rows[i], lay && lay.sections ? lay.sections[i] : null);
-			}
-			var firstPill = wrap.querySelector('.obs-pill');
-			if (firstPill && firstPill.style && firstPill.style.background) {
-				firstPill.className = 'obs-pill info';
-				firstPill.removeAttribute('style');
-			}
-			return wrap;
 		}
 
 		return {
@@ -2481,7 +2465,7 @@ return baseclass.extend({
 			applyDashPreset: presets.applyDashPreset,
 			moveDashSection: presets.moveDashSection,
 			applyPollIntervalMs: applyPollIntervalMs,
-			buildDashCustomizer: buildEnhancedPresetPopoverControl,
+			buildDashCustomizer: presets.buildPresetPopoverControl,
 			buildDashboardTab: buildDashboardTab,
 			fetchHistory: fetchHistory
 		};

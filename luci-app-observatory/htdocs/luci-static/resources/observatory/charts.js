@@ -415,6 +415,7 @@ function drawConfigurableChart(canvas, allPoints, chartCfg, hoverIdx, animPhase,
 	}
 
 	if (points.length < 2) {
+		if (canvas._smPositionEvents) canvas._smPositionEvents([], [], padL, padL + plotW);
 		ctx.font = '12px ' + fontSans;
 		ctx.fillStyle = textColor;
 		ctx.textAlign = 'center';
@@ -439,6 +440,7 @@ function drawConfigurableChart(canvas, allPoints, chartCfg, hoverIdx, animPhase,
 			xs.push(padL + plotW - (anchorStatic - xi2) * dxSlide);
 		}
 	}
+	if (canvas._smPositionEvents) canvas._smPositionEvents(points, xs, padL, padL + plotW);
 
 	function drawMonotoneSegment(rx, ry, baseY, stroke, fill) {
 		var n = rx.length;

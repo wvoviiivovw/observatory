@@ -6,6 +6,7 @@
 'require observatory.styles as styles';
 'require observatory.icons as icons';
 'require observatory.dash_widgets as dash_widgets';
+'require observatory.ui_kit as ui_kit';
 
 return baseclass.extend({
 	create: function(ctx) {
@@ -29,47 +30,78 @@ return baseclass.extend({
 			]);
 		}
 
+		var settingRowUid = 0;
+
 		function setSwitchState(btn, checked, onLabel, offLabel) {
 			if (!btn) return;
-			var on = !!checked;
-			btn._smChecked = on;
-			btn.setAttribute('aria-pressed', on ? 'true' : 'false');
-			btn.setAttribute('aria-label', on ? (onLabel || 'Вкл') : (offLabel || 'Выкл'));
+			ui_kit.setSwitchState(btn, checked, onLabel, offLabel);
 		}
 
 		function makeSwitchBtn(opts) {
 			opts = opts || {};
-			var onLabel = opts.onLabel || 'Вкл';
-			var offLabel = opts.offLabel || 'Выкл';
-			var attrs = {
-				'type': 'button',
-				'class': 'obs-set-switch obs-set-switch-compact',
-				'aria-pressed': opts.checked ? 'true' : 'false',
-				'aria-label': opts.checked ? onLabel : offLabel
-			};
-			if (opts.id) attrs.id = opts.id;
-			if (opts.title) attrs.title = opts.title;
-			var btn = E('button', attrs, [
-				E('span', { 'class': 'track', 'aria-hidden': 'true' })
-			]);
-			btn._smChecked = !!opts.checked;
-			btn._smOnLabel = onLabel;
-			btn._smOffLabel = offLabel;
-			btn.addEventListener('click', function() {
-				var next = !btn._smChecked;
-				if (opts.markDirty) btn._smDirty = true;
-				setSwitchState(btn, next, onLabel, offLabel);
-				if (typeof opts.onChange === 'function') opts.onChange(next, btn);
-			});
-			return btn;
+			return ui_kit.makeSwitch(opts);
+		}
+
+		function isGenericSwitchLabel(lbl, btn) {
+			var s = String(lbl || '').trim();
+			if (!s) return true;
+			var onLbl = btn && btn._smOnLabel ? String(btn._smOnLabel).trim() : '';
+			var offLbl = btn && btn._smOffLabel ? String(btn._smOffLabel).trim() : '';
+			if (s === onLbl || s === offLbl) return true;
+			return /^(Вкл|Выкл|Включено|Отключено|Включён|Выключен|Включена|Выключена|Показана|Скрыта|Показаны|Скрыты|Активны|На паузе)$/i.test(s);
 		}
 
 		function makeSettingRow(title, desc, controlEl, opts) {
 			opts = opts || {};
 			var stacked = !!opts.stacked;
+			var titleText = (typeof title === 'string') ? title.trim() : '';
+			var singleEl = (controlEl && !Array.isArray(controlEl) && controlEl.nodeType === 1) ? controlEl : null;
+			var tagName = singleEl && singleEl.tagName ? String(singleEl.tagName).toUpperCase() : '';
+			var isSingleFormField = (tagName === 'INPUT' || tagName === 'SELECT' || tagName === 'TEXTAREA');
+			var isSingleSwitch = !!(singleEl && singleEl.getAttribute && singleEl.getAttribute('role') === 'switch');
+
+			var titleId = 'obs-set-title-' + (++settingRowUid);
+			var titleEl;
+
+			if (isSingleFormField) {
+				if (!singleEl.id) singleEl.id = 'obs-set-ctrl-' + settingRowUid;
+				titleEl = E('label', {
+					'class': 'obs-set-title',
+					'id': titleId,
+					'for': singleEl.id,
+					'style': 'display:block;margin:0;cursor:pointer;'
+				}, title);
+				if (!singleEl.getAttribute('aria-labelledby')) {
+					singleEl.setAttribute('aria-labelledby', titleId);
+				}
+			} else {
+				titleEl = E('div', { 'class': 'obs-set-title', 'id': titleId }, title);
+			}
+
+			if (isSingleSwitch && titleText) {
+				var curMetaLabel = (singleEl._obsSwitchMeta && singleEl._obsSwitchMeta.label) ? String(singleEl._obsSwitchMeta.label).trim() : '';
+				var curAriaLabel = (singleEl.getAttribute('aria-label') || '').trim();
+				if (!curMetaLabel || isGenericSwitchLabel(curMetaLabel, singleEl) || isGenericSwitchLabel(curAriaLabel, singleEl)) {
+					ui_kit.setSwitchState(singleEl, !!singleEl._smChecked, { label: titleText });
+				}
+				if (!singleEl.getAttribute('aria-labelledby')) {
+					singleEl.setAttribute('aria-labelledby', titleId);
+				}
+			}
+
+			var descEl = null;
+			if (desc) {
+				var descId = 'obs-set-desc-' + settingRowUid;
+				descEl = E('div', { 'class': 'obs-set-desc', 'id': descId }, desc);
+				if (isSingleFormField || isSingleSwitch) {
+					var existingDesc = (singleEl.getAttribute('aria-describedby') || '').trim();
+					if (!existingDesc) singleEl.setAttribute('aria-describedby', descId);
+				}
+			}
+
 			var infoEl = E('div', { 'class': 'obs-set-row-info' }, utils.notNull([
-				E('div', { 'class': 'obs-set-title' }, title),
-				desc ? E('div', { 'class': 'obs-set-desc' }, desc) : null
+				titleEl,
+				descEl
 			]));
 			if (stacked) {
 				return E('div', { 'class': 'obs-set-row obs-set-row-stacked' }, [
@@ -306,13 +338,13 @@ return baseclass.extend({
 				var resetBtn = document.getElementById('sm-set-accent-reset');
 				if (resetBtn) resetBtn.style.display = (curAccent === 'auto') ? 'none' : '';
 			}
-			setSwitchState(document.getElementById('sm-set-smooth'), !!ctx.state.chartSmoothAnim, 'Вкл (60 FPS)', 'Выкл');
-			setSwitchState(document.getElementById('sm-set-anim'), ctx.state.obsAnim !== false, 'Включены', 'Отключены');
-			setSwitchState(document.getElementById('sm-set-ticker'), !!ctx.state.showTicker, 'Показана', 'Скрыта');
-			setSwitchState(document.getElementById('sm-set-alerts'), ctx.state.showAlerts !== false, 'Показаны', 'Скрыты');
-			setSwitchState(document.getElementById('sm-set-notify-auto'), ctx.state.notifyAutoDismiss !== false, 'Вкл', 'Выкл');
-			setSwitchState(document.getElementById('sm-set-live'), !ctx.state.paused, 'Активны', 'На паузе');
-			setSwitchState(document.getElementById('sm-set-dns-router-upstream'), !!ctx.state.dnsShowRouterUpstream, 'Показаны', 'Скрыты');
+			setSwitchState(document.getElementById('sm-set-smooth'), !!ctx.state.chartSmoothAnim);
+			setSwitchState(document.getElementById('sm-set-anim'), ctx.state.obsAnim !== false);
+			setSwitchState(document.getElementById('sm-set-ticker'), !!ctx.state.showTicker);
+			setSwitchState(document.getElementById('sm-set-alerts'), ctx.state.showAlerts !== false);
+			setSwitchState(document.getElementById('sm-set-notify-auto'), ctx.state.notifyAutoDismiss !== false);
+			setSwitchState(document.getElementById('sm-set-live'), !ctx.state.paused);
+			setSwitchState(document.getElementById('sm-set-dns-router-upstream'), !!ctx.state.dnsShowRouterUpstream);
 
 			var pollSel = document.getElementById('sm-set-poll');
 			var nextPollVal = String(Number(ctx.state.pollMs) || 2000);
@@ -441,12 +473,12 @@ return baseclass.extend({
 			if (r.dns_log_enabled !== undefined) {
 				var dnsEl = document.getElementById('sm-settings-dns-chk');
 				if (isControlSafeToSync(dnsEl))
-					setSwitchState(dnsEl, !!r.dns_log_enabled, dnsEl._smOnLabel, dnsEl._smOffLabel);
+					setSwitchState(dnsEl, !!r.dns_log_enabled);
 			}
 			if (r.acct_enabled !== undefined) {
 				var acctEl = document.getElementById('sm-settings-acct-chk');
 				if (isControlSafeToSync(acctEl))
-					setSwitchState(acctEl, !!r.acct_enabled, acctEl._smOnLabel, acctEl._smOffLabel);
+					setSwitchState(acctEl, !!r.acct_enabled);
 			}
 			var histPathEl = document.getElementById('sm-settings-history-path');
 			if (isControlSafeToSync(histPathEl) && r.history_path !== undefined) {
@@ -456,7 +488,7 @@ return baseclass.extend({
 			function syncAlertSwitch(id, key) {
 				var el = document.getElementById(id);
 				if (isControlSafeToSync(el) && cfg[key] !== undefined)
-					setSwitchState(el, !!cfg[key], el._smOnLabel, el._smOffLabel);
+					setSwitchState(el, !!cfg[key]);
 			}
 			function syncAlertVal(id, key) {
 				var el = document.getElementById(id);
@@ -900,7 +932,7 @@ return baseclass.extend({
 
 			var secUi = E('section', { 'class': 'obs-panel obs-set-section', 'data-set-cat': 'ui', 'id': 'obs-set-sec-ui' }, [
 				E('div', { 'class': 'obs-panel-head' }, [
-					E('span', { 'class': 'obs-label' }, 'Оформление и интерфейс')
+					ui_kit.makeHeading(3, 'Оформление и интерфейс', { 'class': 'obs-label' })
 				]),
 				makeSettingRow(
 					'Синхронизация с темой OpenWrt',
@@ -1094,7 +1126,7 @@ return baseclass.extend({
 
 			var secPolling = E('section', { 'class': 'obs-panel obs-set-section', 'data-set-cat': 'polling', 'id': 'obs-set-sec-polling' }, [
 				E('div', { 'class': 'obs-panel-head' }, [
-					E('span', { 'class': 'obs-label' }, 'Мониторинг, транспорт и диагностика')
+					ui_kit.makeHeading(3, 'Мониторинг, транспорт и диагностика', { 'class': 'obs-label' })
 				]),
 				makeSettingRow(
 					'Транспорт и статус подсистем',
@@ -1193,7 +1225,7 @@ return baseclass.extend({
 
 			var secTelemetry = E('section', { 'class': 'obs-panel obs-set-section', 'data-set-cat': 'telemetry', 'id': 'obs-set-sec-telemetry' }, utils.notNull([
 				E('div', { 'class': 'obs-panel-head' }, [
-					E('span', { 'class': 'obs-label' }, 'Телеметрия и DNS (UCI)'),
+					ui_kit.makeHeading(3, 'Телеметрия и DNS (UCI)', { 'class': 'obs-label' }),
 					E('div', { 'class': 'right' }, [
 						E('button', {
 							'type': 'button',
@@ -1247,7 +1279,7 @@ return baseclass.extend({
 			// ==================== Section 4: Алерты демона ====================
 			var secProxyAlerts = E('section', { 'class': 'obs-panel obs-set-section', 'data-set-cat': 'proxy_alerts', 'id': 'obs-set-sec-proxy-alerts' }, [
 				E('div', { 'class': 'obs-panel-head' }, [
-					E('span', { 'class': 'obs-label' }, 'Алерты демона'),
+					ui_kit.makeHeading(3, 'Алерты демона', { 'class': 'obs-label' }),
 					E('div', { 'class': 'right' }, [
 						E('button', {
 							'type': 'button',
@@ -1358,7 +1390,7 @@ return baseclass.extend({
 
 				var headEl = E('div', { 'class': 'obs-panel-head' }, [
 					E('div', { 'style': 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;' }, utils.notNull([
-						E('span', { 'class': 'obs-label' }, 'Компоненты и пакеты OpenWrt'),
+						ui_kit.makeHeading(3, 'Компоненты и пакеты OpenWrt', { 'class': 'obs-label' }),
 						E('span', { 'class': 'obs-pill ' + mgrBadgeTone }, mgrBadgeTxt),
 						kver ? E('span', { 'class': 'obs-pill dim' }, 'kernel ' + kver) : null,
 						flashFreeKb > 0 ? E('span', {
@@ -1588,7 +1620,7 @@ return baseclass.extend({
 
 			var diagPanel = E('div', { 'class': 'obs-panel' }, [
 				E('div', { 'class': 'obs-panel-head' }, [
-					E('span', { 'class': 'obs-label' }, 'Диагностика утилит маршрутизатора')
+					ui_kit.makeHeading(3, 'Диагностика утилит маршрутизатора', { 'class': 'obs-label' })
 				]),
 				E('div', { 'id': 'sm-settings-diag', 'class': 'obs-set-diag-grid' }, buildSettingsDiagBadges(r))
 			]);
