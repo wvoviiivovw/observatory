@@ -38,7 +38,7 @@ const CLI = '/usr/libexec/truba_proxy.uc';
 const CATALOG_PATH = '/usr/share/truba-proxy/rulesets_catalog.json';
 const JOBS_DIR = '/tmp/truba_proxy/jobs';
 const CONFLICT_ALLOWLIST = ['podkop', 'homeproxy', 'openclash', 'nikki', 'passwall', 'tachyon', 'sing-box'];
-const JOB_OP_ALLOWLIST = ['apply', 'restart', 'stop', 'restore', 'test-dns', 'update-rulesets', 'update-geo', 'update-subs', 'update-all', 'preview', 'diagnostics', 'check-engine-updates'];
+const JOB_OP_ALLOWLIST = ['apply', 'restart', 'stop', 'restore', 'test-dns', 'update-rulesets', 'update-geo', 'update-subs', 'update-all', 'preview', 'core-profile', 'diagnostics', 'check-engine-updates'];
 const DNS_PROTO_ALLOWLIST = ['doh', 'h3', 'dot', 'doq', 'udp', 'tcp'];
 let job_seq = 0;
 
@@ -728,6 +728,11 @@ const methods = {
 						return { ok: false, error: 'invalid_update_all_flag', field: key };
 				}
 				params = clean;
+			} else if (op == 'core-profile') {
+				let dns = params.dns || 'auto';
+				if (dns != 'auto' && dns != 'fakeip' && dns != 'realip')
+					return { ok: false, error: 'invalid_dns_preference' };
+				params = { dns: dns };
 			} else if (op == 'diagnostics') {
 				let live = !(params.live_probes === false || params.live_probes == 0 || params.live_probes == '0' || params.live_probes == 'false');
 				params = { live_probes: live };
@@ -771,6 +776,7 @@ const methods = {
 				: (op == 'update-subs') ? 'Запуск обновления подписок...'
 				: (op == 'update-all') ? 'Запуск комплексного обновления...'
 				: (op == 'check-engine-updates') ? 'Проверка обновлений ядер...'
+				: (op == 'core-profile') ? 'Запуск автонастройки ядра...'
 				: 'Запуск сборки предпросмотра...';
 			try { fs.writefile(args_path, sprintf('%J\n', params)); } catch (e) {}
 			try {

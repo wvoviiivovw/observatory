@@ -3,11 +3,11 @@
 
 import * as fs from 'fs';
 import * as uci from 'uci';
-import { find_bin, run_cmd, run_cmd_status, run_cmd_capture, sh_quote, read_trimmed, write_if_changed, ensure_dir, free_kb_for_dir, stage_file_to_ram, persist_file_from_ram, read_memtotal_kb, is_low_ram_effective, resolve_effective_gomemlimit, is_valid_ip, is_valid_ipv4, is_valid_ipv6, is_valid_cidr, normalize_ports_spec, normalize_domain_token, normalize_domains_list, now_ms, expand_mirror_urls, http_error_code, http_fetch_detailed, panel_log, read_panel_logs, clear_panel_logs, write_active_op, clear_active_op, read_active_op, read_engine_logs, get_router_clock, eval_schedule_rule } from 'truba_proxy.common';
+import { find_bin, run_cmd, run_cmd_status, run_cmd_capture, sh_quote, read_trimmed, write_if_changed, ensure_dir, free_kb_for_dir, stage_file_to_ram, persist_file_from_ram, read_memtotal_kb, is_low_ram_effective, resolve_effective_gomemlimit, is_valid_ip, is_valid_ipv4, is_valid_ipv6, is_valid_cidr, is_valid_ifname, normalize_ports_spec, normalize_domain_token, normalize_domains_list, now_ms, expand_mirror_urls, http_error_code, http_fetch_detailed, panel_log, read_panel_logs, clear_panel_logs, write_active_op, clear_active_op, read_active_op, read_engine_logs, get_router_clock, eval_schedule_rule } from 'truba_proxy.common';
 import { parse_proxy_uri, parse_subscription_payload } from 'truba_proxy.uri_parser';
 import { ENGINE_ALLOWLIST, ENGINE_REPO_VARIANTS, ENGINE_RAW_VARIANTS, ENGINE_CATALOG, normalize_engine_version, compare_engine_versions, raw_arch_key, raw_asset_suffix, select_release_asset, select_openwrt_asset } from 'truba_proxy.engines';
 import { get_raw_config, save_outbound, merge_geo_assets, reset_default_geofiles, resolve_persist_geo_dir, resolve_persist_rs_dir, resolve_persist_subs_dir, as_list, sub_meta_path, sub_nodes_path, SUBS_DIR, RAM_GEO_DIR, GEO_PATH_PREFIXES } from 'truba_proxy.config';
-import { gather_ctx, prepare_rulesets, stage_persistent_assets, load_catalog, list_to_ruleset, http_get, is_srs, is_real_srs, write_ruleset_meta, mark_real_ruleset, resolve_ru_direct_ruleset, parse_geo_token, resolve_geo_file_path, detect_ipv6_available, inspect_dnsmasq, detect_dnsmasq_nftset, collect_neighbors, expand_clients, compute_schedule_plan, diagnose_scope, detect_tun_auto_capabilities, check_tun_auto_compatibility, summarize_tun_auto_compat, build_outbounds, analyze_selective_scope, compile_source_json, build as compile_build, RUN_DIR, RS_DIR, OBSERVATORY_D, TPROXY_MARK, TUN_MARK, SINGBOX_MARK, AUTO_REDIRECT_INPUT_MARK, AUTO_REDIRECT_OUTPUT_MARK, AUTO_REDIRECT_RESET_MARK, TPROXY_TABLE, TUN_TABLE, AUTO_REDIRECT_TABLE, AUTO_REDIRECT_RULE_INDEX, AUTO_REDIRECT_FALLBACK_RULE_INDEX, SINGBOX_NFT_TABLE, FW4_AUTO_REDIRECT_FILE, TUN_AUTO_RS_TAG } from 'truba_proxy.compiler';
+import { gather_ctx, prepare_rulesets, stage_persistent_assets, load_catalog, list_to_ruleset, http_get, is_srs, is_real_srs, write_ruleset_meta, mark_real_ruleset, resolve_ru_direct_ruleset, parse_geo_token, resolve_geo_file_path, detect_ipv6_available, inspect_dnsmasq, detect_dnsmasq_nftset, collect_neighbors, expand_clients, compute_schedule_plan, diagnose_scope, detect_tun_auto_capabilities, check_tun_auto_compatibility, summarize_tun_auto_compat, build_outbounds, analyze_selective_scope, populate_local_rs_map, compile_source_json, build as compile_build, RUN_DIR, RS_DIR, OBSERVATORY_D, TPROXY_MARK, TUN_MARK, SINGBOX_MARK, AUTO_REDIRECT_INPUT_MARK, AUTO_REDIRECT_OUTPUT_MARK, AUTO_REDIRECT_RESET_MARK, TPROXY_TABLE, TUN_TABLE, AUTO_REDIRECT_TABLE, AUTO_REDIRECT_RULE_INDEX, AUTO_REDIRECT_FALLBACK_RULE_INDEX, SINGBOX_NFT_TABLE, FW4_AUTO_REDIRECT_FILE, TUN_AUTO_RS_TAG } from 'truba_proxy.compiler';
 
 const LOCK_PATH = '/tmp/truba_proxy.runtime.lock';
 const STAGE_DIR = '/tmp/truba_proxy/stage';
@@ -812,18 +812,26 @@ function cmd_status() {
 		if ((net.mode || '') != cfg_mode) applied_match = false;
 		if ((net.intercept_scope || 'selective') != cfg_scope) applied_match = false;
 		if ((net.dns_mode || 'fakeip') != cfg_dns_mode) applied_match = false;
+		if (int(net.udp_nat_max || 0) != int(g.udp_nat_max || 0)) applied_match = false;
 		if ((net.skip_dnsmasq == true) != (g.skip_dnsmasq == '1')) applied_match = false;
 		if ((net.dns_hijack == true) != (g.dns_hijack != '0')) applied_match = false;
 		if (ru_direct_changed(net, g)) applied_match = false;
-		if (cfg_mode == 'tun_auto' || net.mode == 'tun_auto') {
+		if (cfg_mode == 'tun' || cfg_mode == 'tun_auto') {
 			if ((net.tun_iface || 'singtun0') != (g.tun_iface || 'singtun0')) applied_match = false;
 			if (int(net.tun_mtu || 1500) != int(g.tun_mtu || 1500)) applied_match = false;
-			if ((net.tun_stack || 'system') != (g.tun_auto_stack || 'system')) applied_match = false;
+			let configured_stack = cfg_mode == 'tun_auto' ? (g.tun_auto_stack || 'system') : (g.tun_stack || 'mixed');
+			if ((net.tun_stack || configured_stack) != configured_stack) applied_match = false;
+			if ((net.tun_multi_queue == true) != (configured_stack == 'native' && g.tun_multi_queue == '1')) applied_match = false;
+		}
+		if (cfg_mode == 'tun_auto') {
 			if ((net.tun_auto_strict_route == true) != (g.tun_auto_strict_route == '1')) applied_match = false;
 			if (int(net.tun_auto_table_index || AUTO_REDIRECT_TABLE) != tun_auto_caps.iproute2.table_index) applied_match = false;
 			if (int(net.tun_auto_rule_index || AUTO_REDIRECT_RULE_INDEX) != tun_auto_caps.iproute2.rule_index) applied_match = false;
 			if ((net.tun_auto_input_mark || '') != tun_auto_caps.marks.input_mark) applied_match = false;
 			if ((net.tun_auto_output_mark || '') != tun_auto_caps.marks.output_mark) applied_match = false;
+			if (int(net.tun_auto_nfqueue || 0) != int(g.tun_auto_nfqueue || 0)) applied_match = false;
+			if (tun_auto_caps.sb_reset_mark && net.tun_auto_reset_mark != tun_auto_caps.marks.reset_mark) applied_match = false;
+			if (tun_auto_caps.sb_fallback_rule && int(net.tun_auto_fallback_rule_index || 0) != tun_auto_caps.iproute2.fallback_rule_index) applied_match = false;
 		}
 	}
 	let sched_rules = full.schedule_rules || [];
@@ -843,6 +851,7 @@ function cmd_status() {
 		enabled: g.enabled == '1',
 		intercept_mode: (net && net.mode) ? net.mode : cfg_mode,
 		active_intercept_mode: (pid > 0 && net && net.mode) ? net.mode : '',
+		active_tun_stack: (pid > 0 && net) ? (net.tun_stack_effective || '') : '',
 		intercept_scope: (net && net.intercept_scope) ? net.intercept_scope : cfg_scope,
 		effective_scope: eff_scope,
 		effective_scope_reason_code: eff_reason_code,
@@ -1398,6 +1407,37 @@ function do_compile(prepare_rs, force_rs, write_stage, on_progress, offline_boot
 	return built;
 }
 
+function read_nfqueue(queue, pid) {
+	let raw = null;
+	try { raw = fs.readfile('/proc/net/netfilter/nfnetlink_queue'); } catch (e) {}
+	let result = { number: queue, readable: raw != null, bound: false, owned: false };
+	for (let line in split(raw || '', '\n')) {
+		let fields = split(trim(line), /[ \t]+/);
+		if (length(fields) < 7 || int(fields[0]) != queue) continue;
+		result.bound = true;
+		result.pending = int(fields[2]);
+		result.kernel_dropped = int(fields[5]);
+		result.userspace_dropped = int(fields[6]);
+		let port = fields[1];
+		if (pid <= 0) break;
+		let netlink = read_trimmed('/proc/net/netlink') || '';
+		for (let socket in split(netlink, '\n')) {
+			let cols = split(trim(socket), /[ \t]+/);
+			if (length(cols) < 10 || cols[1] != '12' || cols[2] != port) continue;
+			let fd_dir = '/proc/' + pid + '/fd';
+			for (let fd in (fs.lsdir(fd_dir) || [])) {
+				if (fs.readlink(fd_dir + '/' + fd) == 'socket:[' + cols[9] + ']') {
+					result.owned = true;
+					break;
+				}
+			}
+			break;
+		}
+		break;
+	}
+	return result;
+}
+
 function do_validate(dir, on_progress, op) {
 	let op_name = op || 'validate';
 	let report = function(step, pct, stage) {
@@ -1411,6 +1451,14 @@ function do_validate(dir, on_progress, op) {
 	let dns_p = dir + '/truba_proxy_dns.conf';
 	let net_meta = read_json_file(dir + '/net.json');
 
+	if (net_meta && net_meta.mode == 'tun_auto' && int(net_meta.tun_auto_nfqueue || 0) > 0) {
+		let queue = read_nfqueue(int(net_meta.tun_auto_nfqueue), managed_pid());
+		if (queue.bound && !queue.owned) {
+			let detail = 'Очередь NFQUEUE ' + queue.number + ' занята другим слушателем';
+			checks.nfqueue = { ok: false, error: detail };
+			push(errors, detail);
+		}
+	}
 	if (net_meta && (net_meta.mode == 'tun' || net_meta.mode == 'tun_auto')) {
 		report('Проверка доступности /dev/net/tun...', 66, 'validate-tun');
 		if (!fs.access('/dev/net/tun', 'r')) {
@@ -1554,6 +1602,11 @@ function probe_clash_api(config) {
 	return run_cmd_status(sh_quote(curl) + ' -fsS --max-time 2' + hdr + ' ' + sh_quote(url) + ' >/dev/null 2>&1') == 0;
 }
 
+function tun_multi_queue_live(iface) {
+	let flags = read_trimmed('/sys/class/net/' + iface + '/tun_flags') || '';
+	return (int(flags, 16) & 0x0100) != 0;
+}
+
 function health_check(config, net, op) {
 	let op_name = op || 'apply';
 	let last_pid = 0;
@@ -1568,6 +1621,8 @@ function health_check(config, net, op) {
 			stable = (pid == last_pid) ? stable + 1 : 1;
 			last_pid = pid;
 			last_tun_ok = (net.mode != 'tun' && net.mode != 'tun_auto') || fs.access('/sys/class/net/' + (net.tun_iface || 'singtun0'), 'r');
+			if (last_tun_ok && net.tun_multi_queue == true)
+				last_tun_ok = tun_multi_queue_live(net.tun_iface || 'singtun0');
 			if (net.mode == 'tun_auto') {
 				let r_idx = int(net.tun_auto_rule_index || AUTO_REDIRECT_RULE_INDEX);
 				let t_idx = int(net.tun_auto_table_index || AUTO_REDIRECT_TABLE);
@@ -5340,7 +5395,7 @@ function diag_scope_label(eff) {
 	return eff || 'unknown';
 }
 
-function diag_read_tun_auto_live(net, cfg, ip_rules4, ip_rules6, tun_if, tbl_idx, rule_idx, fb_idx) {
+function diag_read_tun_auto_live(pid, ip_rules4, ip_rules6, tun_if, tbl_idx, rule_idx, fb_idx) {
 	let tbl_exists = singbox_nft_table_exists();
 	let owned = read_tun_auto_owned();
 	let fw4_file_exists = fs.access(FW4_AUTO_REDIRECT_FILE, 'r') == true;
@@ -5353,12 +5408,15 @@ function diag_read_tun_auto_live(net, cfg, ip_rules4, ip_rules6, tun_if, tbl_idx
 	let chains = [];
 	let sets = {};
 	let counters = {};
+	let nft_parsed = false;
+	let queue_numbers = {};
 	let dump = '';
 	if (tbl_exists) {
 		let tj_raw = run_cmd('nft -j list table inet ' + SINGBOX_NFT_TABLE + ' 2>/dev/null') || '';
 		let tj = null;
 		try { tj = json(tj_raw); } catch (e) { tj = null; }
 		if (type(tj) == 'object' && type(tj.nftables) == 'array') {
+			nft_parsed = true;
 			for (let i = 0; i < length(tj.nftables); i++) {
 				let it = tj.nftables[i];
 				if (type(it) != 'object') continue;
@@ -5368,6 +5426,11 @@ function diag_read_tun_auto_live(net, cfg, ip_rules4, ip_rules6, tun_if, tbl_idx
 					sets[it.set.name] = (type(it.set.elem) == 'array') ? length(it.set.elem) : 0;
 				if (it.counter && it.counter.name)
 					counters[it.counter.name] = { packets: int(it.counter.packets || 0), bytes: int(it.counter.bytes || 0) };
+				if (it.rule && type(it.rule.expr) == 'array') {
+					for (let expr in it.rule.expr)
+						if (expr.queue && type(expr.queue.num) == 'int')
+							queue_numbers['' + expr.queue.num] = true;
+				}
 			}
 		}
 		dump = run_cmd('nft -t list table inet ' + SINGBOX_NFT_TABLE + ' 2>/dev/null') || '';
@@ -5414,6 +5477,7 @@ function diag_read_tun_auto_live(net, cfg, ip_rules4, ip_rules6, tun_if, tbl_idx
 		chains: chains,
 		sets: sets,
 		counters: counters,
+		prematch: { readable: nft_parsed, queues: map(keys(queue_numbers), function(number) { return read_nfqueue(int(number), pid); }) },
 		table_index: tbl_idx,
 		rule_index: rule_idx,
 		fallback_rule_index: fb_idx,
@@ -5854,7 +5918,7 @@ function do_diagnostics_impl(opts) {
 		: ((eng.engine_variant || 'sing-box') + (eng.version ? (' v' + eng.version) : '') +
 			(running ? (' · PID ' + pid + (rss_kb > 0 ? (' · ' + int((rss_kb + 512) / 1024) + ' МБ RAM') : '')) : ' · остановлен') +
 			(sb_check_ok === false ? ' · ошибка config.json' : ''));
-	push(checks, {
+	let engine_check = {
 		id: 'engine',
 		group: 'core',
 		title: 'Ядро прокси (sing-box)',
@@ -5863,11 +5927,13 @@ function do_diagnostics_impl(opts) {
 		details: [
 			{ k: 'Бинарник', v: eng.found ? (eng.path + ' (' + (eng.engine_variant || 'sing-box') + ' ' + (eng.version || '?') + ', ' + (eng.version_family || '?') + ')') : 'Не найден' },
 			{ k: 'Процесс', v: running ? ('Запущен (PID ' + pid + (rss_kb > 0 ? (', RSS ' + (int(rss_kb * 10 / 1024) / 10.0) + ' МБ') : '') + ')') : 'Не запущен' },
+			{ k: 'Лимит UDP NAT', v: net && int(net.udp_nat_max || 0) > 0 ? ('' + net.udp_nat_max) : 'По умолчанию в sing-box' },
 			{ k: 'Валидация config.json', v: !conf_exists ? 'Конфиг ещё не собран' : (sb_check_ok === true ? 'OK (sing-box check)' : (sb_check_ok === false ? ('Ошибка: ' + sb_check_err) : 'Не проверялось')) },
 			{ k: 'Clash API', v: !running ? 'Сервис остановлен' : (clash_ver.ok ? ('Доступен (' + (g.clash_api_listen || '127.0.0.1:9090') + (active_conns_cnt != null ? (', соединений: ' + active_conns_cnt) : '') + ')') : ('Недоступен (' + (clash_ver.error || 'timeout') + ')')) },
 			{ k: 'Резервная копия (Last-Good)', v: fs.access(LAST_GOOD_DIR + '/config.json', 'r') ? 'Есть (автооткат готов)' : 'Нет' }
 		]
-	});
+	};
+	push(checks, engine_check);
 
 	// 2. Nftables & Fast-Path counters
 	let nft_live = diag_read_nft_live();
@@ -5879,8 +5945,16 @@ function do_diagnostics_impl(opts) {
 	let ta_rule_idx = int((net && net.mode == 'tun_auto' && net.tun_auto_rule_index) ? net.tun_auto_rule_index : tun_auto_caps.iproute2.rule_index);
 	let ta_fb_idx = int((net && net.mode == 'tun_auto' && net.tun_auto_fallback_rule_index) ? net.tun_auto_fallback_rule_index : tun_auto_caps.iproute2.fallback_rule_index);
 	let tun_if = (net && net.tun_iface) ? net.tun_iface : (g.tun_iface || 'singtun0');
+	if (running && (active_mode == 'tun' || active_mode == 'tun_auto') && net) {
+		let queues = fs.lsdir('/sys/class/net/' + tun_if + '/queues') || [];
+		let rx = length(filter(queues, function(q) { return index(q, 'rx-') == 0; }));
+		push(engine_check.details, {
+			k: 'Стек и очереди TUN',
+			v: (net.tun_stack_effective || net.tun_stack || '—') + ' · ' + (tun_multi_queue_live(tun_if) ? 'multi_queue включён' : 'multi_queue выключен') + ' · RX ' + rx
+		});
+	}
 	let tun_auto_state = (is_tun_auto_active || is_tun_auto_cfg || singbox_nft_table_exists())
-		? diag_read_tun_auto_live(net, cfg, ip_rules4, ip_rules6, tun_if, ta_tbl_idx, ta_rule_idx, ta_fb_idx)
+		? diag_read_tun_auto_live(pid, ip_rules4, ip_rules6, tun_if, ta_tbl_idx, ta_rule_idx, ta_fb_idx)
 		: null;
 
 	let nft_status = 'ok';
@@ -6571,6 +6645,189 @@ function cmd_tun_auto_compat() {
 		compat: compat,
 		mode_availability: caps.mode_availability
 	});
+}
+
+function core_profile_uplink(g) {
+	let ifaces = {};
+	if (g.wan_iface && g.wan_iface != 'auto' && is_valid_ifname(g.wan_iface)) {
+		ifaces[g.wan_iface] = true;
+	} else {
+		for (let family in ['4', '6']) {
+			if (family == '6' && g.ipv6_mode == 'disable') continue;
+			let routes = run_cmd('ip -' + family + ' route show default 2>/dev/null') || '';
+			for (let line in split(routes, '\n')) {
+				let m = match(line, /[ \t]dev[ \t]+([^ \t]+)/);
+				if (m && is_valid_ifname(m[1]))
+					ifaces[m[1]] = true;
+			}
+		}
+	}
+	let link = null;
+	for (let iface in keys(ifaces)) {
+		if (iface == 'lo' || iface == (g.tun_iface || 'singtun0')) continue;
+		let mtu = int(read_trimmed('/sys/class/net/' + iface + '/mtu') || 0);
+		if (mtu > 0 && (link == null || mtu < link.mtu))
+			link = { iface: iface, mtu: mtu };
+	}
+	return link;
+}
+
+function validate_core_profile(built) {
+	let missing = [];
+	for (let rs in (built.config.route.rule_set || [])) {
+		if (rs.tag == TUN_AUTO_RS_TAG) continue;
+		if (!fs.access(rs.path, 'r') || (index(rs.path, RS_DIR + '/') == 0 && fs.access(RS_DIR + '/' + rs.tag + '.stub', 'r')))
+			push(missing, rs.tag);
+	}
+	if (length(missing))
+		return { ok: false, errors: ['Обновите отсутствующие списки правил: ' + join(', ', slice(missing, 0, 8))] };
+	let dir = trim(run_cmd('mktemp -d /tmp/truba-core-profile.XXXXXX') || '');
+	if (dir == '')
+		return { ok: false, errors: ['Не удалось создать временный каталог для проверки'] };
+	let files = {
+		'config.json': '',
+		'net.json': sprintf('%J\n', { mode: built.net.mode, tun_auto_nfqueue: built.net.tun_auto_nfqueue }),
+		'truba_proxy.nft': built.nft,
+		'truba_proxy_dns.conf': built.dns_conf
+	};
+	let result;
+	try {
+		if (built.tun_auto_include) {
+			files['include.json'] = built.tun_auto_include.content;
+			for (let rule_set in built.config.route.rule_set)
+				if (rule_set.tag == TUN_AUTO_RS_TAG)
+					rule_set.path = dir + '/include.json';
+		}
+		// Even if a fork initializes the cache during check, use a private file.
+		if (built.config.experimental.cache_file)
+			built.config.experimental.cache_file.path = dir + '/cache.db';
+		files['config.json'] = sprintf('%J\n', built.config);
+		for (let name in keys(files)) {
+			if (fs.writefile(dir + '/' + name, files[name]) == null)
+				die('Не удалось записать временный конфиг');
+		}
+		result = do_validate(dir, null, 'core-profile');
+	} catch (e) {
+		result = { ok: false, errors: ['Ошибка проверки временного конфига: ' + e] };
+	}
+	for (let name in fs.lsdir(dir) || [])
+		fs.unlink(dir + '/' + name);
+	fs.rmdir(dir);
+	return result;
+}
+
+function recommend_core_profile(dns_preference, report) {
+	if (dns_preference != 'auto' && dns_preference != 'fakeip' && dns_preference != 'realip')
+		return { ok: false, error: 'invalid_dns_preference' };
+	let cfg = get_raw_config();
+	let g = cfg.global;
+	if (g.mode != 'managed')
+		return { ok: false, error: 'unmanaged_mode', detail: 'Автонастройка доступна в режиме управления truba-proxy.' };
+	let eng = detect_engine();
+	let net = read_json_file(RUN_DIR + '/net.json');
+	let owned = read_tun_auto_owned();
+	let caps = detect_tun_auto_capabilities(eng, cfg, owned ? net : null);
+	let low = caps.low_ram_effective;
+	let mem = read_memtotal_kb();
+	let uplink = core_profile_uplink(g);
+	let ctx = gather_ctx(cfg, eng, low);
+	ctx.core_profile = true;
+	ctx.current_net = owned ? net : null;
+	populate_local_rs_map(cfg, ctx);
+	let conflicts = filter(detect_conflicts(), function(c) { return c.running; });
+	let facts = {
+		mem_total_kb: mem, linux: caps.kernel.raw, singbox: eng.version || '', variant: eng.engine_variant || '',
+		low_ram: low, gomemlimit: resolve_effective_gomemlimit(g), uplink: uplink,
+		nfqueue: caps.has_nfqueue, dnsmasq_nftset: ctx.has_dnsmasq_nftset
+	};
+	if (length(conflicts))
+		return { ok: false, error: 'proxy_conflict', facts: facts, detail: 'Работает сторонний прокси: ' + join(', ', map(conflicts, function(c) { return c.service; })) };
+
+	let current_mode = g.intercept_mode || 'tproxy';
+	let current_dns = g.dns_mode || 'fakeip';
+	let scope = g.intercept_scope == 'all' ? 'all' : 'selective';
+	let dns_choices = [dns_preference == 'auto' ? current_dns : dns_preference];
+	if (dns_preference == 'auto' && scope == 'selective' && current_dns == 'realip')
+		push(dns_choices, 'fakeip');
+	let modes = current_mode == 'tun' ? ['tun_auto', 'tun', 'tproxy'] : ['tun_auto', 'tproxy', 'tun'];
+	let native_policy = length(as_list(g.tun_auto_exclude_ifaces)) || length(as_list(g.tun_auto_exclude_address)) ||
+		g.tun_auto_strict_route == '1' || g.tun_auto_exclude_mptcp == '1';
+	if (current_mode == 'tun_auto' && native_policy)
+		modes = ['tun_auto'];
+	let native_block = '';
+	if (!caps.available)
+		native_block = join(' · ', map(caps.reasons, function(r) { return r.title; }));
+	else if (current_mode != 'tun_auto' && (!caps.sb_dns_mode || !caps.has_fw4 || mem == 0))
+		native_block = 'Для автоматического перехода нужны sing-box 1.14+, работающий firewall4 и данные об ОЗУ.';
+	else if (!owned && (singbox_nft_table_exists() || fs.access(FW4_AUTO_REDIRECT_FILE, 'r')))
+		native_block = 'Таблица или файл firewall4 для Auto Redirect уже заняты другим экземпляром.';
+	else if (current_mode != 'tun_auto' && (g.router_traffic_mode == 'direct' || length(as_list(g.router_bypass_ports)) || native_policy))
+		native_block = 'Текущие правила трафика роутера или расширенные параметры TUN Auto требуют ручной проверки.';
+
+	let rejected = [];
+	for (let dns in dns_choices) {
+		for (let mode in modes) {
+			let issue = mode == 'tun_auto' ? native_block : '';
+			if (mode == 'tun_auto' && scope == 'selective' && dns == 'realip')
+				issue = 'Selective RealIP использует dnsmasq nftset. TUN Auto его не читает.';
+			if (mode != 'tproxy' && low)
+				issue = 'Low-RAM использует TPROXY.';
+			if (mode == 'tun' && !caps.mode_availability.tun.available)
+				issue = join(' · ', map(caps.mode_availability.tun.reasons, function(r) { return r.title; }));
+			if (mode == 'tproxy' && (!caps.has_nft || !eng.found))
+				issue = 'Для TPROXY требуются nftables и sing-box.';
+			if (issue != '') {
+				push(rejected, { mode: mode, dns: dns, detail: issue });
+				continue;
+			}
+
+			let values = { intercept_mode: mode, dns_mode: dns };
+			let stack_key = mode == 'tun_auto' ? 'tun_auto_stack' : 'tun_stack';
+			if (mode != 'tproxy') {
+				let stack = g[stack_key] || (mode == 'tun_auto' ? 'system' : 'mixed');
+				if (stack == 'native' && caps.sb_native_tun)
+					values[stack_key] = 'native';
+				else
+					values[stack_key] = (mode == current_mode && caps.sb_with_gvisor) ? stack : 'system';
+				if (uplink && uplink.mtu >= 1280 && uplink.mtu < 1500 && int(g.tun_mtu || 1500) == 1500)
+					values.tun_mtu = '' + uplink.mtu;
+			}
+			let candidate = { ...cfg, global: { ...g, ...values } };
+			if (report) report('Проверка правил ' + mode + ' / ' + dns + '…', 30, 'profile-compile');
+			let built = compile_build(candidate, ctx);
+			if (!built.ok)
+				issue = join(' · ', slice(built.errors, 0, 3));
+			else if (scope == 'selective' && built.net.scope_diag && built.net.scope_diag.cidr_capped)
+				issue = 'Списки CIDR превышают лимит выборочного перехвата (' + built.net.scope_diag.cidr_cap + ').';
+			else if (scope == 'selective' && built.net.effective_scope != 'selective_' + (dns == 'fakeip' ? 'fakeip' : 'realip_nftset'))
+				issue = built.net.effective_scope_reason || 'Конфигурация не сохраняет выборочный перехват.';
+			if (issue == '') {
+				if (report) report('Проверка sing-box, nftables и dnsmasq…', 65, 'profile-validate');
+				let validation = validate_core_profile(built);
+				if (!validation.ok)
+					issue = join(' · ', slice(validation.errors, 0, 3));
+			}
+			if (issue != '') {
+				push(rejected, { mode: mode, dns: dns, detail: substr(issue, 0, 1500) });
+				continue;
+			}
+
+			let changes = {};
+			for (let key in keys(values))
+				if ('' + g[key] != values[key])
+					changes[key] = values[key];
+			let warnings = slice(built.warnings, 0, 8);
+			if (dns != current_dns)
+				push(warnings, 'После смены режима DNS старые DNS-ответы могут оставаться в кэше клиентов до истечения TTL.');
+			return {
+				ok: true, changes: changes, facts: facts, rejected: rejected, warnings: warnings,
+				profile: { mode: mode, dns: dns, scope: built.net.effective_scope, stack: built.net.tun_stack_effective,
+					mtu: mode == 'tproxy' ? 0 : built.net.tun_mtu }
+			};
+		}
+	}
+	return { ok: false, error: 'no_compatible_profile', facts: facts, rejected: rejected,
+		detail: 'Совместимый профиль для текущего охвата и правил не найден.' };
 }
 
 function cmd_diagnostics(args) {
@@ -7749,7 +8006,8 @@ function cmd_run_job(job_id, op, args_path) {
 		let msg = step || '';
 		let stg = stage || op;
 		let pr = (pct != null) ? int(pct) : 0;
-		write_active_op(op, stg, msg, pr, pid, started);
+		if (op != 'core-profile')
+			write_active_op(op, stg, msg, pr, pid, started);
 		write_job_status(job_id, {
 			ok: true,
 			job_id: job_id,
@@ -7788,6 +8046,9 @@ function cmd_run_job(job_id, op, args_path) {
 			res = do_update_all(params, set_step);
 		} else if (op == 'preview') {
 			res = do_preview_impl(set_step);
+		} else if (op == 'core-profile') {
+			set_step('Проверка возможностей роутера…', 10, 'profile-hardware');
+			res = recommend_core_profile(params.dns || 'auto', set_step);
 		} else if (op == 'diagnostics') {
 			set_step('Анализ режима и проверка подсистем...', 15, 'diagnostics');
 			let live = !(params.live_probes === false || params.live_probes == '0' || params.live_probes == 0 || params.live_probes == 'false');
@@ -7803,7 +8064,8 @@ function cmd_run_job(job_id, op, args_path) {
 		res = { ok: false, error: 'job_exception: ' + e };
 		panel_log(op, 'error', 'error', 'Необработанная ошибка фоновой задачи', '' + e);
 	}
-	clear_active_op();
+	if (op != 'core-profile')
+		clear_active_op();
 	let ok_res = (type(res) == 'object' && res.ok == true);
 	let res_err = (!ok_res && type(res) == 'object' && res.error) ? ('' + res.error) : (!ok_res ? 'error' : '');
 	let res_detail = (!ok_res && type(res) == 'object' && res.detail) ? ('' + res.detail) : '';
@@ -7896,6 +8158,8 @@ else if (sub == 'diagnostics')
 	cmd_diagnostics(rest);
 else if (sub == 'tun-auto-compat')
 	cmd_tun_auto_compat();
+else if (sub == 'core-profile')
+	emit(recommend_core_profile(rest[0] || 'auto'));
 else if (sub == 'update-all')
 	cmd_update_all(rest);
 else if (sub == 'gen-warp')

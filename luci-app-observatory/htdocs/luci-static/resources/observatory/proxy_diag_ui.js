@@ -680,10 +680,23 @@ function buildProxyDiagnosticsPanel(ctx, h) {
 		var taKver = (taCaps.kernel && typeof taCaps.kernel === 'object') ? (taCaps.kernel.raw || '?') : (taCaps.kernel || '?');
 		var taSt = diag.tun_auto_state || null;
 		var taCmp = diag.tun_auto_compat || null;
+		var prematch = taSt && taSt.prematch;
+		var prematchLabel = 'Нет данных';
+		if (prematch && prematch.readable) {
+			prematchLabel = (prematch.queues || []).map(function(q) {
+				var label = 'NFQUEUE ' + q.number;
+				if (!q.readable) return label + ' · состояние слушателя неизвестно';
+				if (!q.bound) return label + ' · правило установлено, слушатель отсутствует';
+				if (!q.owned) label += ' · слушатель вне процесса Observatory';
+				else label += ' · активен';
+				return label + ' · в очереди ' + q.pending + ' · отброшено ядром ' + q.kernel_dropped + ' · потеряно при доставке ' + q.userspace_dropped;
+			}).join(' / ') || 'Правила NFQUEUE отсутствуют';
+		}
 		var taRows = [
 			{ k: 'Доступность Auto Redirect', v: taCaps.available ? 'Поддерживается системой' : ('Недоступен: ' + ((taCaps.reasons || []).map(fmtTaIssue).filter(Boolean).join('; ') || '—')) },
 			{ k: 'Ядро / модули', v: 'Linux ' + taKver + ' · /dev/net/tun ' + (taCaps.has_tun_dev ? '✓' : '✕') + ' · inet nat ' + (taCaps.has_nft_nat ? '✓' : '✕') + ' · nfqueue ' + (taCaps.has_nfqueue ? '✓' : 'нет') },
 			{ k: 'Таблица inet sing-box', v: taSt ? (taSt.singbox_table_exists ? ('Активна (' + (taSt.chains || []).length + ' цепочек, ' + Object.keys(taSt.sets || {}).length + ' сетов)') : 'Отсутствует') : 'Не запущено' },
+			{ k: 'Pre-match', v: prematchLabel },
 			{ k: 'Хук fw4 Auto Redirect', v: taSt ? (taSt.fw4_file_exists ? (taSt.fw4_file_path + ' ✓') : 'Отсутствует') : '—' },
 			{ k: 'Интерфейс TUN', v: taSt ? (taSt.tun_iface + ' · ' + (taSt.tun_exists ? (taSt.tun_operstate + ', MTU ' + taSt.tun_mtu + ', RX ' + fmtBytesSafe(taSt.rx_bytes) + ' / TX ' + fmtBytesSafe(taSt.tx_bytes)) : 'отсутствует')) : '—' },
 			{ k: 'iproute2 table / rule', v: taSt ? ('table ' + taSt.table_index + ' · rule ' + taSt.rule_index + ' (' + (taSt.matched_rules || []).length + ' активн.) · pref 1: ' + (taSt.pref1_rules || []).length) : '—' }

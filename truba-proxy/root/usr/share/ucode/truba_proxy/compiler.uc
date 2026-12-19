@@ -2,7 +2,7 @@
 
 import * as fs from 'fs';
 import * as uci from 'uci';
-import { find_bin, run_cmd, run_cmd_status, run_cmd_capture, sh_quote, read_trimmed, write_if_changed, ensure_dir, free_kb_for_dir, stage_file_to_ram, persist_file_from_ram, is_valid_ip, is_valid_ipv4, is_valid_ipv6, is_valid_cidr, is_valid_mac, is_valid_ifname, normalize_ports_spec, normalize_domain_token, normalize_domains_list, expand_mirror_urls, http_fetch_detailed, get_router_clock, eval_schedule_rule } from 'truba_proxy.common';
+import { find_bin, run_cmd, run_cmd_status, run_cmd_capture, sh_quote, read_trimmed, write_if_changed, ensure_dir, free_kb_for_dir, stage_file_to_ram, persist_file_from_ram, is_low_ram_effective, is_valid_ip, is_valid_ipv4, is_valid_ipv6, is_valid_cidr, is_valid_mac, is_valid_ifname, normalize_ports_spec, normalize_domain_token, normalize_domains_list, expand_mirror_urls, http_fetch_detailed, get_router_clock, eval_schedule_rule } from 'truba_proxy.common';
 import { parse_proxy_uri } from 'truba_proxy.uri_parser';
 import { as_list, merge_geo_assets, resolve_geo_dir, resolve_persist_geo_dir, resolve_persist_rs_dir, resolve_persist_subs_dir, RAM_GEO_DIR, SUBS_DIR } from 'truba_proxy.config';
 
@@ -729,7 +729,8 @@ function ruleset_has_ip(tag, ctx) {
 		return false;
 	let rc = run_cmd_status(sh_quote(sb) + ' rule-set decompile --output /dev/stdout ' + sh_quote(info.path) + ' 2>/dev/null | grep -E \'"(ip_cidr|source_ip_cidr)"\' >/dev/null 2>&1');
 	let has_ip = (rc == 0);
-	try { fs.writefile(meta_path, stamp + '=' + (has_ip ? '1' : '0') + '\n'); } catch (e) {}
+	if (!ctx.core_profile)
+		try { fs.writefile(meta_path, stamp + '=' + (has_ip ? '1' : '0') + '\n'); } catch (e) {}
 	return has_ip;
 }
 
@@ -1000,8 +1001,10 @@ function rs_extract_from_path(tag, path, fmt, ctx, mode, cap) {
 	}
 	let is_src = (fmt == 'source' || match(path, /\.json$/i) != null);
 	if (!is_src && mode == 'cidrs' && !ruleset_has_ip(tag, ctx)) {
-		ensure_dir(RS_DIR);
-		write_if_changed(cache_path, sprintf('%J\n', { stamp: stamp, v4: [], v6: [], capped: false }));
+		if (!ctx.core_profile) {
+			ensure_dir(RS_DIR);
+			write_if_changed(cache_path, sprintf('%J\n', { stamp: stamp, v4: [], v6: [], capped: false }));
+		}
 		return { v4: [], v6: [], capped: false, missing: false, failed: false };
 	}
 	let make_state = function() {
@@ -1053,8 +1056,8 @@ function rs_extract_from_path(tag, path, fmt, ctx, mode, cap) {
 			extract_failed = true;
 			fail_detail = 'бинарник sing-box не найден';
 		} else {
-			let free_kb = free_kb_for_dir(RS_DIR);
-			if (free_kb < 0 || free_kb >= 4096) {
+			let free_kb = ctx.core_profile ? 0 : free_kb_for_dir(RS_DIR);
+			if (!ctx.core_profile && (free_kb < 0 || free_kb >= 4096)) {
 				ensure_dir(RS_DIR);
 				let tmp_dec = RS_DIR + '/.dec_' + sanitize_tag_part(tag) + '_' + time() + '_' + djb2_hex('' + path) + '.json';
 				let dr = run_cmd_capture(sh_quote(sb) + ' rule-set decompile --output ' + sh_quote(tmp_dec) + ' ' + sh_quote(path) + ' 2>&1');
@@ -1078,7 +1081,9 @@ function rs_extract_from_path(tag, path, fmt, ctx, mode, cap) {
 				}
 				if (!pipe || (rc != 0 && !state.stopped)) {
 					extract_failed = true;
-					fail_detail = 'decompile через /dev/stdout завершился с кодом ' + rc + ' (в /tmp мало места: ' + free_kb + ' КБ)';
+					fail_detail = 'decompile через /dev/stdout завершился с кодом ' + rc;
+					if (!ctx.core_profile)
+						fail_detail += ' (в /tmp мало места: ' + free_kb + ' КБ)';
 				}
 			}
 		}
@@ -1088,10 +1093,12 @@ function rs_extract_from_path(tag, path, fmt, ctx, mode, cap) {
 			return { v4: [], v6: [], capped: false, missing: false, failed: true, error: fail_detail };
 		return { domains: [], count: 0, has_unsupported: false, unsupported_field: '', unsupported_sample: '', over_cap: false, missing: false, failed: true, error: fail_detail };
 	}
-	ensure_dir(RS_DIR);
+	if (!ctx.core_profile)
+		ensure_dir(RS_DIR);
 	if (mode == 'cidrs') {
 		let res = { stamp: stamp, v4: state.v4, v6: state.v6, capped: state.capped };
-		write_if_changed(cache_path, sprintf('%J\n', res));
+		if (!ctx.core_profile)
+			write_if_changed(cache_path, sprintf('%J\n', res));
 		return { v4: state.v4, v6: state.v6, capped: state.capped, missing: false, failed: false };
 	}
 	let keep_doms = (state.over_cap || state.has_unsupported) ? [] : state.domains;
@@ -1104,7 +1111,8 @@ function rs_extract_from_path(tag, path, fmt, ctx, mode, cap) {
 		unsupported_sample: state.unsupported_sample,
 		over_cap: state.over_cap
 	};
-	write_if_changed(cache_path, sprintf('%J\n', res));
+	if (!ctx.core_profile)
+		write_if_changed(cache_path, sprintf('%J\n', res));
 	return {
 		domains: keep_doms,
 		count: state.total,
@@ -1687,6 +1695,13 @@ function is_v14(ctx) {
 	return !!(ctx && ctx.engine && semver_at_least(ctx.engine.version, 1, 14));
 }
 
+function supports_native_tun(ver) {
+	if (!semver_at_least(ver, 1, 15))
+		return false;
+	let alpha = match(ver, /^v?1\.15\.0-alpha\.([0-9]+)/);
+	return !alpha || int(alpha[1]) >= 3;
+}
+
 function parse_fwmark_val(raw, def_val) {
 	if (raw == null || trim('' + raw) == '')
 		return def_val;
@@ -1773,15 +1788,7 @@ function detect_tun_auto_capabilities(eng, cfg, net) {
 	let sb_114 = sb_found && semver_at_least(sb_ver, 1, 14);
 	let sb_gvisor = sb_found && !(e.features && e.features.with_gvisor == false);
 
-	let low_mode = (g.low_ram_mode != null) ? '' + g.low_ram_mode : 'auto';
-	let mem_kb = 0;
-	let mem_s = null;
-	try { mem_s = fs.readfile('/proc/meminfo'); } catch (ex) { mem_s = null; }
-	if (mem_s) {
-		let mm = match(mem_s, /MemTotal:[ \t]+([0-9]+)/);
-		if (mm) mem_kb = int(mm[1]);
-	}
-	let low_eff = (low_mode == '1') || (low_mode == 'auto' && mem_kb > 0 && mem_kb <= 131072);
+	let low_eff = is_low_ram_effective(g);
 
 	let in_mark = parse_fwmark_val(g.tun_auto_input_mark, AUTO_REDIRECT_INPUT_MARK);
 	let out_mark = parse_fwmark_val(g.tun_auto_output_mark, AUTO_REDIRECT_OUTPUT_MARK);
@@ -1799,34 +1806,29 @@ function detect_tun_auto_capabilities(eng, cfg, net) {
 
 	// Check for foreign ip rules / routing table collisions (ignoring our own running tun_auto state).
 	let rule_collisions = [];
-	let ip_rules_out = run_cmd('ip -4 rule show 2>/dev/null') || '';
-	let rlines = split(ip_rules_out, '\n');
 	let own_rstart = cur_auto ? int(cur_net.tun_auto_rule_index || rule_idx) : -1;
 	let own_fb = cur_auto ? int(cur_net.tun_auto_fallback_rule_index || fb_rule_idx) : -1;
-	for (let i = 0; i < length(rlines); i++) {
-		let m = match(rlines[i], /^([0-9]+):[ \t]+(.*)$/);
-		if (!m) continue;
-		let pref = int(m[1]);
-		if (cur_auto && ((pref >= own_rstart && pref <= own_rstart + 2) || pref == own_fb))
-			continue;
-		if ((pref >= rule_idx && pref <= rule_idx + 2) || (sb_113 && pref == fb_rule_idx))
-			push(rule_collisions, pref + ': ' + trim(m[2]));
-	}
 	let tbl_collision = false;
-	let tbl_routes = trim(run_cmd('ip route show table ' + tbl_idx + ' 2>/dev/null') || '');
-	if (tbl_routes != '') {
-		let own_tbl = cur_auto ? int(cur_net.tun_auto_table_index || tbl_idx) : -1;
-		let own_if = cur_auto ? (cur_net.tun_iface || 'singtun0') : '';
-		if (!cur_auto || tbl_idx != own_tbl) {
-			tbl_collision = true;
-		} else {
-			let tlines = split(tbl_routes, '\n');
-			for (let i = 0; i < length(tlines); i++) {
-				if (own_if == '' || index(tlines[i], 'dev ' + own_if) < 0) {
-					tbl_collision = true;
-					break;
-				}
-			}
+	let own_tbl = cur_auto ? int(cur_net.tun_auto_table_index || tbl_idx) : -1;
+	let own_if = cur_auto ? (cur_net.tun_iface || 'singtun0') : '';
+	for (let family in ['4', '6']) {
+		let ip = 'ip -' + family;
+		let rules = split(run_cmd(ip + ' rule show 2>/dev/null') || '', '\n');
+		for (let line in rules) {
+			let m = match(line, /^([0-9]+):[ \t]+(.*)$/);
+			if (!m) continue;
+			let pref = int(m[1]);
+			if (cur_auto && ((pref >= own_rstart && pref <= own_rstart + 2) || pref == own_fb))
+				continue;
+			if ((pref >= rule_idx && pref <= rule_idx + 2) || (sb_113 && pref == fb_rule_idx))
+				push(rule_collisions, 'IPv' + family + ' ' + pref + ': ' + trim(m[2]));
+		}
+		let routes = trim(run_cmd(ip + ' route show table ' + tbl_idx + ' 2>/dev/null') || '');
+		if (routes == '') continue;
+		for (let line in split(routes, '\n')) {
+			let dev = match(line, /[ \t]dev[ \t]+([^ \t]+)/);
+			if (tbl_idx != own_tbl || !dev || dev[1] != own_if)
+				tbl_collision = true;
 		}
 	}
 
@@ -1902,6 +1904,9 @@ function detect_tun_auto_capabilities(eng, cfg, net) {
 		sb_fallback_rule: sb_113,
 		sb_exclude_mptcp: sb_113,
 		sb_dns_mode: sb_114,
+		sb_udp_nat_max: sb_114,
+		sb_native_tun: sb_found && supports_native_tun(sb_ver),
+		tun_multi_queue_kernel: has_tun_dev && kver_at_least(kv, 3, 8),
 		sb_mac_filter: sb_114,
 		sb_with_gvisor: sb_gvisor,
 		marks: {
@@ -2316,7 +2321,7 @@ function check_tun_auto_compatibility(cfg, ctx, ob, sel, caps, sched_plan) {
 	let exclude_filtered = [];
 	for (let i = 0; i < length(exclude_raw); i++) {
 		let c = exclude_raw[i];
-		if (fakeip && ((index(c, ':') < 0 && cidr_contains_cidr(c, fakeip_v4)) || (v6 && index(c, ':') >= 0 && cidr_contains_cidr(c, fakeip_v6)))) {
+		if (fakeip && (index(c, ':') < 0 ? cidr_overlaps_any(c, [fakeip_v4]) : (v6 && cidr_overlaps_any(c, [fakeip_v6])))) {
 			push(blocking, {
 				code: 'route_exclude_hides_fakeip',
 				title: 'Исключаемая подсеть перекрывает FakeIP',
@@ -3356,7 +3361,7 @@ function analyze_selective_scope(cfg, ctx, ob, fakeip, v6, W) {
 	if (raw_scope == 'all') {
 		effective_scope = 'all';
 		reason_code = 'explicit_all';
-		reason_title = 'Выбран полный перехват (Full TPROXY)';
+		reason_title = 'Выбран полный перехват';
 		reason_detail = 'В настройках указан режим intercept_scope=all: весь трафик проходит через sing-box с полным TLS SNI sniff.';
 	} else if (fakeip) {
 		if (has_unscoped_catchall) {
@@ -3640,7 +3645,7 @@ function analyze_selective_scope(cfg, ctx, ob, fakeip, v6, W) {
 			} else if (low) {
 				ru_bypass_diag.skip_reason = 'low_ram_mode';
 				ru_bypass_diag.skip_detail = 'Включён режим Low-RAM: загрузка крупного RU GeoIP-сета в nftables отключена для экономии ОЗУ.';
-			} else {
+			} else if (!ctx.core_profile) {
 				ru_bypass_diag.attempted = true;
 				bypass_ru = extract_ru_geoip_cidrs(cfg, ctx);
 				if (bypass_ru && length(bypass_ru.v4) > 0) {
@@ -3744,23 +3749,9 @@ function populate_local_rs_map(cfg, ctx) {
 			}
 		}
 	};
-	let secs = (cfg && cfg.sections) ? cfg.sections : [];
-	for (let i = 0; i < length(secs); i++) {
-		let s = secs[i];
-		if (!s) continue;
-		for (let k = 0; k < length(s.rulesets || []); k++)
-			probe_tag(rs_tag_catalog(s.rulesets[k]), null);
-		for (let k = 0; k < length(s.custom_rulesets || []); k++)
-			probe_tag(rs_tag_custom(s.custom_rulesets[k]), s.custom_rulesets[k]);
-		for (let k = 0; k < length(s.geo_domains || []); k++) {
-			let gt = parse_geo_token(s.geo_domains[k], 'geosite');
-			if (gt) probe_tag(gt.rs_tag, null);
-		}
-		for (let k = 0; k < length(s.geo_ips || []); k++) {
-			let gt = parse_geo_token(s.geo_ips[k], 'geoip');
-			if (gt) probe_tag(gt.rs_tag, null);
-		}
-	}
+	let used = used_ruleset_tags(cfg, ctx);
+	for (let tag in keys(used))
+		probe_tag(tag, used[tag].kind == 'custom' ? used[tag].id : null);
 	ctx.rs = map;
 	return map;
 }
@@ -5381,6 +5372,34 @@ function build(cfg, ctx) {
 			push(W, 'geo_update_outbound "' + update_ref + '" not found/disabled; updates will use direct connection fallback');
 	}
 	let tun_auto_include = null;
+	let tun_stack_effective = '';
+	let multi_queue = false;
+	let udp_nat_max = int(g.udp_nat_max || 0);
+	let nfqueue = mode == 'tun_auto' ? int(g.tun_auto_nfqueue || 0) : 0;
+	if (udp_nat_max > 0 && !v14)
+		push(E, 'Лимит UDP NAT требует sing-box 1.14 или новее');
+	if (nfqueue > 0 && !v13)
+		push(E, 'Выбор номера NFQUEUE требует sing-box 1.13 или новее');
+	let tun_stack = mode == 'tun_auto' ? (g.tun_auto_stack || 'system') : (g.tun_stack || 'mixed');
+	let tun_stack_fields = function(inbound) {
+		tun_stack_effective = tun_stack;
+		if (tun_stack == 'native') {
+			if (!tun_auto_caps.sb_native_tun)
+				push(E, 'Нативный стек TUN требует sing-box 1.15.0-alpha.3 или новее');
+			multi_queue = is_on(g.tun_multi_queue, false);
+			if (multi_queue && !tun_auto_caps.tun_multi_queue_kernel)
+				push(E, 'Для multi_queue нужен TUN на Linux 3.8 или новее');
+			if (multi_queue)
+				inbound.multi_queue = true;
+		} else {
+			let has_gvisor = !(ctx.engine && ctx.engine.found && ctx.engine.features && !ctx.engine.features.with_gvisor);
+			if ((tun_stack == 'mixed' || tun_stack == 'gvisor') && !has_gvisor) {
+				push(W, 'tun_stack ' + tun_stack + ' requires with_gvisor (not available in this sing-box build), falling back to system');
+				tun_stack_effective = 'system';
+			}
+			inbound.stack = tun_stack_effective;
+		}
+	};
 	if (mode == 'tproxy') {
 		let tfo = is_on(g.tcp_fast_open, false);
 		let mptcp = is_on(g.tcp_multi_path, false);
@@ -5392,14 +5411,10 @@ function build(cfg, ctx) {
 			tp_in.tcp_multi_path = true;
 		if (ufrag)
 			tp_in.udp_fragment = true;
+		if (v14 && udp_nat_max > 0)
+			tp_in.udp_nat_max = udp_nat_max;
 		push(inbounds, tp_in);
 	} else if (mode == 'tun_auto') {
-		let stack = (g.tun_auto_stack && g.tun_auto_stack != '') ? g.tun_auto_stack : 'system';
-		let has_gvisor = !(ctx.engine && ctx.engine.found && ctx.engine.features && !ctx.engine.features.with_gvisor);
-		if ((stack == 'gvisor' || stack == 'mixed') && !has_gvisor) {
-			push(W, 'tun_stack ' + stack + ' requires with_gvisor (not available in this sing-box build), falling back to system');
-			stack = 'system';
-		}
 		let tun_mtu = int(g.tun_mtu || 1500);
 		if (tun_mtu < 1280)
 			tun_mtu = 1280;
@@ -5420,21 +5435,25 @@ function build(cfg, ctx) {
 			iproute2_rule_index: tun_auto_caps.iproute2.rule_index,
 			auto_redirect_input_mark: tun_auto_caps.marks.input_mark,
 			auto_redirect_output_mark: tun_auto_caps.marks.output_mark,
-			stack: stack,
 			mtu: tun_mtu
 		};
+		tun_stack_fields(tun_in);
 		if (v13) {
 			tun_in.auto_redirect_reset_mark = tun_auto_caps.marks.reset_mark;
 			tun_in.auto_redirect_iproute2_fallback_rule_index = tun_auto_caps.iproute2.fallback_rule_index;
 			if (is_on(g.tun_auto_exclude_mptcp, false))
 				tun_in.exclude_mptcp = true;
+			if (nfqueue > 0)
+				tun_in.auto_redirect_nfqueue = nfqueue;
 		}
 		if (v14) {
 			// Keep dnsmasq + Observatory dns_hijack as the single owner of port 53.
 			tun_in.dns_mode = 'disabled';
 			if (tun_auto_compat && length(tun_auto_compat.exclude_macs) > 0)
 				tun_in.exclude_mac_address = tun_auto_compat.exclude_macs;
-		} else if (stack == 'gvisor') {
+			if (udp_nat_max > 0)
+				tun_in.udp_nat_max = udp_nat_max;
+		} else if (tun_stack_effective == 'gvisor') {
 			tun_in.endpoint_independent_nat = true;
 		}
 		if (tun_auto_compat && length(tun_auto_compat.exclude_ifaces) > 0) {
@@ -5460,14 +5479,6 @@ function build(cfg, ctx) {
 			tun_in.route_exclude_address = tun_auto_compat.route_exclude_address;
 		push(inbounds, tun_in);
 	} else {
-		let stack = g.tun_stack || 'mixed';
-		let has_gvisor = !(ctx.engine && ctx.engine.found && ctx.engine.features && !ctx.engine.features.with_gvisor);
-		if ((stack == 'gvisor' || stack == 'mixed') && !has_gvisor) {
-			push(W, 'tun_stack ' + stack + ' requires with_gvisor (not available in this sing-box build), falling back to system');
-			stack = 'system';
-		}
-		if (low && (stack == 'gvisor' || stack == 'mixed'))
-			stack = 'system';
 		let tun_mtu = int(g.tun_mtu || 1500);
 		if (tun_mtu < 1280)
 			tun_mtu = 1280;
@@ -5483,11 +5494,13 @@ function build(cfg, ctx) {
 			address: addr,
 			auto_route: false,
 			strict_route: false,
-			stack: stack,
 			mtu: tun_mtu
 		};
+		tun_stack_fields(tun_in);
 		if (!v14)
 			tun_in.endpoint_independent_nat = true;
+		else if (udp_nat_max > 0)
+			tun_in.udp_nat_max = udp_nat_max;
 		push(inbounds, tun_in);
 	}
 
@@ -5628,6 +5641,10 @@ function build(cfg, ctx) {
 			fakeip_v6: (fakeip && v6_effective) ? fakeip_v6 : '',
 			tun_mtu: int(g.tun_mtu || 1500),
 			tun_stack: (mode == 'tun_auto') ? ((g.tun_auto_stack && g.tun_auto_stack != '') ? g.tun_auto_stack : 'system') : (g.tun_stack || 'mixed'),
+			tun_stack_effective: tun_stack_effective,
+			tun_multi_queue: multi_queue,
+			udp_nat_max: v14 ? udp_nat_max : 0,
+			tun_auto_nfqueue: v13 ? nfqueue : 0,
 			tcp_fast_open: is_on(g.tcp_fast_open, false),
 			tcp_multi_path: is_on(g.tcp_multi_path, false),
 			udp_fragment: is_on(g.udp_fragment, false),
@@ -5657,4 +5674,4 @@ function build(cfg, ctx) {
 	};
 }
 
-export { collect_lan, collect_neighbors, collect_resolv, collect_router_ips, detect_ipv6_available, inspect_dnsmasq, detect_dnsmasq_nftset, expand_clients, compute_schedule_plan, diagnose_scope, detect_tun_auto_capabilities, check_tun_auto_compatibility, summarize_tun_auto_compat, build_outbounds, analyze_selective_scope, compile_source_json, load_catalog, load_sub_nodes, gather_ctx, list_to_ruleset, parse_geo_token, stage_persistent_assets, resolve_geo_file_path, http_get, is_srs, is_real_srs, write_ruleset_meta, mark_real_ruleset, resolve_ru_direct_ruleset, prepare_rulesets, validate_detour_graph, build };
+export { collect_lan, collect_neighbors, collect_resolv, collect_router_ips, detect_ipv6_available, inspect_dnsmasq, detect_dnsmasq_nftset, expand_clients, compute_schedule_plan, diagnose_scope, detect_tun_auto_capabilities, check_tun_auto_compatibility, summarize_tun_auto_compat, build_outbounds, analyze_selective_scope, populate_local_rs_map, compile_source_json, load_catalog, load_sub_nodes, gather_ctx, list_to_ruleset, parse_geo_token, stage_persistent_assets, resolve_geo_file_path, http_get, is_srs, is_real_srs, write_ruleset_meta, mark_real_ruleset, resolve_ru_direct_ruleset, prepare_rulesets, validate_detour_graph, build };

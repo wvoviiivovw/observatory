@@ -336,6 +336,60 @@ test('Proxy engine controls preserve saved Low-RAM, TUN MTU and TPROXY port', as
 		(await (await loadLuciModule('observatory.truba_api')).getConfig()).global), before);
 });
 
+test('Core profile previews the DNS alternative and changes the draft only on confirmation', async t => {
+	const page = await simulator(t, 'dashboard');
+	await page.evaluate(async () => {
+		const api = await loadLuciModule('observatory.truba_api');
+		await api.saveGlobal({ intercept_mode: 'tproxy', dns_mode: 'fakeip', tun_mtu: '1500' });
+	});
+	await page.getByRole('tab', { name: 'Proxy', exact: true }).click();
+	await page.getByRole('tab', { name: 'Параметры ядра', exact: true }).click();
+	const button = page.getByRole('button', { name: 'Автонастройка', exact: true });
+	await button.click();
+	const dialog = page.getByRole('dialog', { name: 'Автонастройка ядра' });
+	await dialog.getByText(/TUN Auto Redirect · FakeIP/).waitFor();
+	const dns = dialog.getByRole('combobox', { name: 'Предпочтение DNS' });
+	const use = dialog.getByRole('button', { name: 'Перенести в настройки' });
+	await dns.selectOption('realip');
+	assert.equal(await use.isEnabled(), false);
+	await dialog.getByRole('button', { name: 'Рассчитать' }).click();
+	await dialog.getByText(/TPROXY · RealIP/).waitFor();
+	await dialog.getByText('Почему другие варианты не подошли').click();
+	await dialog.getByText(/не читает dnsmasq nftset/).waitFor();
+	await dialog.getByRole('button', { name: 'Закрыть', exact: true }).click();
+	const mode = page.locator('[data-setting-key="intercept_mode"] select');
+	assert.equal(await mode.inputValue(), 'tproxy');
+	await button.click();
+	await use.click();
+	await dialog.waitFor({ state: 'hidden' });
+	assert.equal(await mode.inputValue(), 'tun_auto');
+	assert.equal(await page.locator('[data-setting-key="tun_mtu"] input').inputValue(), '1492');
+	const saved = await page.evaluate(async () => (await (await loadLuciModule('observatory.truba_api')).getConfig()).global);
+	assert.equal(saved.intercept_mode, 'tproxy');
+	assert.equal(String(saved.tun_mtu), '1500');
+});
+
+test('Transport tuning persists and shows multi-queue only for the native TUN stack', async t => {
+	const page = await simulator(t, 'dashboard');
+	await page.getByRole('tab', { name: 'Proxy', exact: true }).click();
+	await page.getByRole('tab', { name: 'Параметры ядра', exact: true }).click();
+	const mode = page.locator('[data-setting-key="intercept_mode"] select');
+	await mode.selectOption('tun_auto');
+	await page.locator('[data-setting-key="tun_auto_stack"] select').selectOption('native');
+	const queues = page.locator('[data-setting-key="tun_multi_queue"] [role="switch"]');
+	await queues.click();
+	assert.equal(await queues.getAttribute('aria-checked'), 'true');
+	await page.getByText('Расширенные параметры TUN Auto Redirect', { exact: true }).click();
+	await page.locator('[data-setting-key="tun_auto_nfqueue"] input').fill('133');
+	await page.locator('[data-setting-key="udp_nat_max"] input').fill('8192');
+	await page.locator('.xui-settings-actions').getByRole('button', { name: 'Сохранить', exact: true }).click();
+	await page.getByText('Настройки сохранены в UCI', { exact: true }).waitFor();
+	const saved = await page.evaluate(async () => (await (await loadLuciModule('observatory.truba_api')).getConfig()).global);
+	assert.deepEqual([saved.tun_auto_stack, saved.tun_multi_queue, saved.tun_auto_nfqueue, saved.udp_nat_max], ['native', '1', '133', '8192']);
+	await mode.selectOption('tproxy');
+	assert.equal(await queues.isVisible(), false);
+});
+
 test('Client and connection rows keep keyboard focus on a narrow screen', async t => {
 	const page = await simulator(t, 'clients');
 	const client = page.locator('#sm-clients-tbody tr[tabindex="0"]').last();

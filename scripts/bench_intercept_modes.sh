@@ -11,7 +11,8 @@
 #   --ping-target HOST     ICMP target for latency/jitter/loss (default: 1.1.1.1)
 #   --duration SEC         iperf3 duration per test (default: 15)
 #   --modes LIST           Comma/space separated modes (default: "tproxy tun tun_auto")
-#   --udp-bw RATE          iperf3 UDP target bitrate (default: 100M)
+#   --parallel N           iperf3 streams per test (default: 1)
+#   --udp-bw RATE          iperf3 UDP target bitrate per stream (default: 100M)
 #   --pmtu-target HOST     Optional target for DF ping PMTU probe
 #   --with-chaos           Run mode-switch, fw4 restart, WAN bounce, SIGKILL recovery checks
 #   --wan-iface IFACE      OpenWrt network interface for WAN bounce (default: wan)
@@ -32,6 +33,7 @@ PING_TARGET="1.1.1.1"
 DURATION=15
 MODES="tproxy tun tun_auto"
 UDP_BW="100M"
+PARALLEL=1
 PMTU_TARGET=""
 WITH_CHAOS=0
 WAN_IFACE="wan"
@@ -51,6 +53,17 @@ while [ $# -gt 0 ]; do
 		--duration) DURATION="${2:-15}"; shift 2 ;;
 		--modes) MODES="$(printf '%s' "${2:-}" | tr ',' ' ')"; shift 2 ;;
 		--udp-bw) UDP_BW="${2:-100M}"; shift 2 ;;
+		--parallel)
+			case "${2:-}" in
+				''|*[!0-9]*) echo 'Expected a stream count from 1 to 128' >&2; exit 1 ;;
+			esac
+			if ! { [ "$2" -ge 1 ] && [ "$2" -le 128 ]; }; then
+				echo 'Expected a stream count from 1 to 128' >&2
+				exit 1
+			fi
+			PARALLEL="$2"
+			shift 2
+			;;
 		--pmtu-target) PMTU_TARGET="${2:-}"; shift 2 ;;
 		--with-chaos) WITH_CHAOS=1; shift ;;
 		--wan-iface) WAN_IFACE="${2:-wan}"; shift 2 ;;
@@ -170,7 +183,7 @@ parse_ping_stats() {
 		found = 1;
 	}
 	END {
-		if (!found) print "N/A N/A " (loss != "" ? sprintf("%.1f", loss) : "100.0");
+		if (!found) print "N/A N/A " (loss != "" ? sprintf("%.1f", loss) : "N/A");
 		else printf "%.2f %s %.1f", avg, (jit >= 0 ? sprintf("%.2f", jit) : "N/A"), loss + 0;
 	}' "$1"
 }
@@ -183,7 +196,10 @@ echo "mode,status,tcp_mbps,udp_mbps,direct_mbps,cpu_usr_pct,cpu_softirq_pct,ram_
 	echo "- Kernel: $(uname -a)"
 	echo "- Sing-box: $(sing-box version 2>/dev/null | head -n 1 || sing-box-extended version 2>/dev/null | head -n 1 || echo 'N/A')"
 	echo "- nft: $(nft --version 2>/dev/null || echo 'N/A')"
-	echo "- iperf3 proxy: ${IPERF_PROXY:-N/A} | direct: ${IPERF_DIRECT:-N/A} | duration: ${DURATION}s | udp_bw: ${UDP_BW}"
+	echo "- iperf3 proxy: ${IPERF_PROXY:-N/A} | direct: ${IPERF_DIRECT:-N/A} | duration: ${DURATION}s | streams: ${PARALLEL} | UDP rate per stream: ${UDP_BW}"
+	for setting in tun_stack tun_auto_stack tun_multi_queue udp_nat_max tun_auto_nfqueue; do
+		echo "- ${setting}: $(uci -q get "truba_proxy.settings.${setting}" || echo 'default')"
+	done
 	echo "- ping target: ${PING_TARGET} | pmtu target: ${PMTU_TARGET:-N/A}"
 	echo ""
 	echo "| Mode | Status | TCP (Mbps) | UDP (Mbps) | Direct (Mbps) | CPU usr (%) | CPU softirq (%) | RAM RSS (MB) | Latency (ms) | Jitter (ms) | Loss (%) | Flow Offloading | PMTU DF |"
@@ -212,6 +228,9 @@ for mode in $MODES; do
 	ucode /usr/libexec/truba_proxy.uc diagnostics --no-live > "${MODE_DIR}/diag.json" 2>&1 || true
 	nft list tables > "${MODE_DIR}/nft_tables.txt" 2>&1 || true
 	ip rule show > "${MODE_DIR}/ip_rule.txt" 2>&1 || true
+	if [ "$mode" = "tun_auto" ] && [ -r /proc/net/netfilter/nfnetlink_queue ]; then
+		cat /proc/net/netfilter/nfnetlink_queue > "${MODE_DIR}/nfqueue_before.txt"
+	fi
 
 	TCP_MBPS="N/A"
 	UDP_MBPS="N/A"
@@ -228,7 +247,7 @@ for mode in $MODES; do
 	# TCP proxied throughput + CPU sampling
 	if [ "$HAS_IPERF3" -eq 1 ] && [ -n "$IPERF_PROXY" ]; then
 		S0="$(read_cpu_snapshot)"
-		iperf3 -c "$IPERF_PROXY" -t "$DURATION" -J > "${MODE_DIR}/iperf_tcp.json" 2>&1 || true
+		iperf3 -c "$IPERF_PROXY" -t "$DURATION" -P "$PARALLEL" -J > "${MODE_DIR}/iperf_tcp.json" 2>&1 || true
 		S1="$(read_cpu_snapshot)"
 		TCP_MBPS="$(parse_iperf_mbps "${MODE_DIR}/iperf_tcp.json")"
 		CPU_PAIR="$(calc_cpu_pct "$S0" "$S1")"
@@ -238,7 +257,7 @@ for mode in $MODES; do
 
 	# UDP proxied throughput + jitter + loss
 	if [ "$HAS_IPERF3" -eq 1 ] && [ -n "$IPERF_PROXY" ]; then
-		iperf3 -c "$IPERF_PROXY" -u -b "$UDP_BW" -t "$DURATION" -J > "${MODE_DIR}/iperf_udp.json" 2>&1 || true
+		iperf3 -c "$IPERF_PROXY" -u -b "$UDP_BW" -t "$DURATION" -P "$PARALLEL" -J > "${MODE_DIR}/iperf_udp.json" 2>&1 || true
 		UDP_TRIPLE="$(parse_iperf_udp "${MODE_DIR}/iperf_udp.json")"
 		UDP_MBPS="$(printf '%s' "$UDP_TRIPLE" | awk '{print $1}')"
 		UDP_JIT="$(printf '%s' "$UDP_TRIPLE" | awk '{print $2}')"
@@ -247,7 +266,7 @@ for mode in $MODES; do
 
 	# Direct throughput + Flow Offloading counter
 	if [ "$HAS_IPERF3" -eq 1 ] && [ -n "$IPERF_DIRECT" ]; then
-		iperf3 -c "$IPERF_DIRECT" -t "$DURATION" -J > "${MODE_DIR}/iperf_direct.json" 2>&1 || true
+		iperf3 -c "$IPERF_DIRECT" -t "$DURATION" -P "$PARALLEL" -J > "${MODE_DIR}/iperf_direct.json" 2>&1 || true
 		DIRECT_MBPS="$(parse_iperf_mbps "${MODE_DIR}/iperf_direct.json")"
 	fi
 	OFFLOAD="$(count_offload_conns)"
@@ -266,6 +285,9 @@ for mode in $MODES; do
 	# Prefer UDP jitter/loss if ping mdev is unavailable on BusyBox ping
 	[ "$JIT_MS" = "N/A" ] && [ "$UDP_JIT" != "N/A" ] && JIT_MS="$UDP_JIT"
 	[ "$LOSS_PCT" = "N/A" ] && [ "$UDP_LOSS" != "N/A" ] && LOSS_PCT="$UDP_LOSS"
+	if [ "$mode" = "tun_auto" ] && [ -r /proc/net/netfilter/nfnetlink_queue ]; then
+		cat /proc/net/netfilter/nfnetlink_queue > "${MODE_DIR}/nfqueue_after.txt"
+	fi
 
 	# Optional PMTU DF probe (1472 payload + 28 IP/ICMP = 1500)
 	if [ "$HAS_PING" -eq 1 ] && [ -n "$PMTU_TARGET" ]; then

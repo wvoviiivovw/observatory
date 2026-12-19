@@ -702,6 +702,9 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 			tun_iface: g.tun_iface || 'singtun0',
 			tun_stack: g.tun_stack || 'mixed',
 			tun_auto_stack: g.tun_auto_stack || 'system',
+			tun_multi_queue: (g.tun_multi_queue === true || String(g.tun_multi_queue) === '1') ? '1' : '0',
+			udp_nat_max: String(g.udp_nat_max || '0'),
+			tun_auto_nfqueue: String(g.tun_auto_nfqueue || '0'),
 			tun_auto_strict_route: (g.tun_auto_strict_route === '1' || g.tun_auto_strict_route === true || g.tun_auto_strict_route === 1) ? '1' : '0',
 			tun_auto_table_index: (g.tun_auto_table_index != null && String(g.tun_auto_table_index).trim() !== '') ? String(g.tun_auto_table_index).trim() : '107',
 			tun_auto_rule_index: (g.tun_auto_rule_index != null && String(g.tun_auto_rule_index).trim() !== '') ? String(g.tun_auto_rule_index).trim() : '9000',
@@ -796,6 +799,137 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 		Object.keys(baseline).forEach(function(k) { keys[k] = true; });
 		Object.keys(draft).forEach(function(k) { keys[k] = true; });
 		return Object.keys(keys).filter(function(k) { return isFieldDirty(k); });
+	}
+
+	function openCoreProfile() {
+		if (getDirtyKeys().length) {
+			ui.addNotification(null, E('p', 'Сохраните или сбросьте правки перед автонастройкой. Подбор проверяет сохранённую конфигурацию.'), 'warning');
+			return;
+		}
+		var configSeq = state.trubaConfigSeq;
+		var modeLabels = { tproxy: 'TPROXY', tun: 'TUN Manual', tun_auto: 'TUN Auto Redirect' };
+		var dnsLabels = { fakeip: 'FakeIP', realip: 'RealIP' };
+		var fields = {
+			intercept_mode: 'Способ перехвата', dns_mode: 'Ответы DNS', tun_mtu: 'MTU TUN',
+			tun_stack: 'Стек TUN Manual', tun_auto_stack: 'Стек TUN Auto'
+		};
+		var proposed = {};
+		var dns = E('select', { 'class': 'xui-select obs-inp obs-set-select', 'aria-label': 'Предпочтение DNS' }, [
+			E('option', { 'value': 'auto' }, 'Авто'),
+			E('option', { 'value': 'fakeip' }, 'FakeIP'),
+			E('option', { 'value': 'realip' }, 'RealIP')
+		]);
+		var output = E('div', { 'aria-live': 'polite' });
+		var calculate = E('button', { 'type': 'button', 'class': 'xui-btn' }, 'Рассчитать');
+		var use = E('button', { 'type': 'button', 'class': 'xui-btn primary', 'disabled': 'disabled' }, 'Перенести в настройки');
+		var modal = ui_kit.openDialog({
+			title: 'Автонастройка ядра',
+			content: [
+				E('p', {}, 'Подбор учитывает возможности роутера, сохранённый охват перехвата и правила. В режиме «Авто» сохраняется текущий тип DNS, если он совместим.'),
+				ui_kit.formRow('Предпочтение DNS', dns),
+				output
+			],
+			footer: [calculate, use]
+		});
+
+		function displayValue(key, value) {
+			if (key === 'intercept_mode') return modeLabels[value] || value;
+			if (key === 'dns_mode') return dnsLabels[value] || value;
+			return value;
+		}
+
+		function calculateProfile() {
+			proposed = {};
+			use.disabled = true;
+			calculate.disabled = true;
+			dns.disabled = true;
+			dom.content(output, E('p', {}, 'Проверка возможностей роутера…'));
+			truba_api.runTrackedAction('core-profile', {
+				params: { dns: dns.value },
+				initialMessage: 'Проверка возможностей роутера…',
+				onProgress: function(progress) {
+					if (progress.message) output.textContent = progress.message;
+				}
+			}).then(function(res) {
+				if (!res || (!res.facts && res.ok !== true)) {
+					throw new Error((res && (res.detail || res.error)) || 'Пустой ответ от роутера');
+				}
+				var facts = res.facts || {};
+				var profile = res.profile || {};
+				var hardware = [
+					facts.singbox ? 'sing-box ' + facts.singbox : '',
+					facts.linux ? 'Linux ' + facts.linux : '',
+					facts.mem_total_kb ? Math.round(facts.mem_total_kb / 1024) + ' МиБ ОЗУ' : '',
+					facts.low_ram ? 'Low-RAM' : '',
+					facts.gomemlimit ? 'GOMEMLIMIT=' + facts.gomemlimit : '',
+					facts.uplink ? facts.uplink.iface + ' MTU ' + facts.uplink.mtu : ''
+				].filter(Boolean).join(' · ');
+				var nodes = hardware ? [E('p', { 'class': 'obs-px-field-hint' }, hardware)] : [];
+				var changes = Object.keys(fields).filter(function(key) {
+					return res.changes && typeof res.changes[key] === 'string' && draft[key] !== res.changes[key];
+				});
+				if (res.ok === true && profile.mode) {
+					nodes.push(E('p', {}, [
+						modeLabels[profile.mode] || profile.mode, ' · ', dnsLabels[profile.dns] || profile.dns,
+						profile.scope === 'all' ? ' · полный перехват' : ' · выборочный перехват',
+						profile.stack ? ' · ' + profile.stack + ' · MTU ' + profile.mtu : ''
+					]));
+					if (changes.length) {
+						nodes.push(E('ul', {}, changes.map(function(key) {
+							proposed[key] = res.changes[key];
+							return E('li', {}, fields[key] + ' · ' + displayValue(key, draft[key]) + ' → ' + displayValue(key, proposed[key]));
+						})));
+						nodes.push(E('p', { 'class': 'obs-px-field-hint' }, 'После переноса можно проверить значения и нажать «Сохранить и применить».'));
+					} else {
+						nodes.push(E('p', {}, 'Текущие значения уже соответствуют профилю.'));
+					}
+					use.disabled = changes.length === 0;
+				} else {
+					nodes.push(E('p', { 'class': 'xui-alert err' }, res.detail || res.error || 'Не удалось подобрать профиль.'));
+				}
+				if (Array.isArray(res.rejected) && res.rejected.length) {
+					nodes.push(E('details', { 'open': res.ok ? null : '' }, [
+						E('summary', {}, 'Почему другие варианты не подошли'),
+						E('ul', {}, res.rejected.map(function(item) {
+							return E('li', {}, (modeLabels[item.mode] || item.mode) + ' / ' + (dnsLabels[item.dns] || item.dns) + ' · ' + item.detail);
+						}))
+					]));
+				}
+				if (Array.isArray(res.warnings) && res.warnings.length) {
+					nodes.push(E('details', { 'open': changes.indexOf('dns_mode') >= 0 ? '' : null }, [
+						E('summary', {}, 'Замечания к профилю'),
+						E('ul', {}, res.warnings.map(function(message) { return E('li', {}, message); }))
+					]));
+				}
+				dom.content(output, nodes);
+			}).catch(function(err) {
+				var message = err && err.message;
+				if (message === 'invalid_job_op') message = 'Обновите пакет truba-proxy, чтобы включить автонастройку.';
+				dom.content(output, E('p', { 'class': 'xui-alert err' }, message || 'Расчёт не выполнен.'));
+			}).finally(function() {
+				calculate.disabled = false;
+				dns.disabled = false;
+			});
+		}
+
+		dns.addEventListener('change', function() {
+			proposed = {};
+			use.disabled = true;
+			output.textContent = 'Нажмите «Рассчитать», чтобы проверить выбранный режим DNS.';
+		});
+		calculate.addEventListener('click', calculateProfile);
+		use.addEventListener('click', function() {
+			if (configSeq !== state.trubaConfigSeq || draft !== state.trubaGlobalDraft || getDirtyKeys().length) {
+				dom.content(output, E('p', { 'class': 'xui-alert warn' }, 'Конфигурация изменилась во время подбора. Откройте автонастройку заново.'));
+				use.disabled = true;
+				calculate.disabled = true;
+				return;
+			}
+			Object.assign(draft, proposed);
+			modal.close();
+			if (typeof h.renderSubTabPanel === 'function') h.renderSubTabPanel();
+		});
+		calculateProfile();
 	}
 
 	var footerStatusHost = E('div', { 'class': 'xui-toolbar-left' });
@@ -1056,6 +1190,7 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 	var tunIfaceRow = null;
 	var tunStackRow = null;
 	var tunAutoStackRow = null;
+	var multiQueueRow = null;
 	var tunMtuInterceptRow = null;
 	var tproxyPortRow = null;
 	var tunAutoAdvCollapse = null;
@@ -1073,7 +1208,9 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 		var m = draft.intercept_mode || 'tproxy';
 		var ma = (st.mode_availability && typeof st.mode_availability === 'object') ? st.mode_availability : {};
 		var taCaps = (st.tun_auto_capabilities && typeof st.tun_auto_capabilities === 'object') ? st.tun_auto_capabilities : null;
-		var taCompat = (st.tun_auto_compat && typeof st.tun_auto_compat === 'object') ? st.tun_auto_compat : null;
+		var savedPolicy = g.intercept_mode === 'tun_auto' &&
+			!['intercept_scope', 'dns_mode', 'router_traffic_mode'].some(isFieldDirty);
+		var taCompat = savedPolicy && st.tun_auto_compat;
 		var activeMode = String(st.active_intercept_mode || (st.running ? (st.intercept_mode || '') : '')).trim();
 		var modeDescMap = {
 			tproxy: 'Прозрачный перехват TCP/UDP через nftables (TPROXY). Не создаёт виртуальный интерфейс, экономит RAM и поддерживает Low-RAM и полный набор Fast Path счётчиков.',
@@ -1144,7 +1281,8 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 				var verInfo = (engInfo && engInfo.version ? ('sing-box v' + engInfo.version) : 'sing-box') +
 					(kverStr ? (' · Linux ' + kverStr) : '') +
 					(taCaps.has_nfqueue ? ' · nfqueue ✓' : ' · nfqueue нет (pre-match отключён)');
-				blocks.push(E('div', { 'class': 'obs-px-field-hint' }, 'Готово к применению: ' + verInfo));
+				blocks.push(E('div', { 'class': 'obs-px-field-hint' }, verInfo +
+					(activeMode === 'tun_auto' && st.active_tun_stack ? ' · активный стек ' + st.active_tun_stack : '')));
 			}
 		}
 		dom.content(interceptModeInfoHost, blocks);
@@ -1157,6 +1295,7 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 		if (tunIfaceRow) tunIfaceRow.hidden = !isTunLike;
 		if (tunStackRow) tunStackRow.hidden = !isTun;
 		if (tunAutoStackRow) tunAutoStackRow.hidden = !isTunAuto;
+		if (multiQueueRow) multiQueueRow.hidden = !isTunLike || (isTunAuto ? draft.tun_auto_stack : draft.tun_stack) !== 'native';
 		if (tunMtuInterceptRow) tunMtuInterceptRow.hidden = !isTunLike;
 		if (tproxyPortRow) tproxyPortRow.hidden = isTunLike;
 		if (tunAutoAdvCollapse) tunAutoAdvCollapse.hidden = !isTunAuto;
@@ -1175,13 +1314,39 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 		syncDirtyUi();
 	});
 
+	var tuningCaps = st.tun_auto_capabilities;
+
+	function nativeStackOption(key) {
+		return E('option', {
+			'value': 'native',
+			'selected': draft[key] === 'native' ? 'selected' : null,
+			'disabled': tuningCaps && tuningCaps.sb_native_tun === false && draft[key] !== 'native' ? 'disabled' : null
+		}, 'Нативный sing-tun (1.15+)');
+	}
+
+	function tuningNumber(key, maximum) {
+		var input = E('input', {
+			'type': 'number', 'class': 'xui-inp obs-inp obs-mono',
+			'min': '0', 'max': String(maximum), 'value': draft[key]
+		});
+		input.addEventListener('input', function() {
+			draft[key] = input.value;
+			syncDirtyUi();
+		});
+		return input;
+	}
+
+	var udpNatMaxIn = tuningNumber('udp_nat_max', 2147483647);
+	var nfqueueIn = tuningNumber('tun_auto_nfqueue', 65535);
 	var tunAutoStackSel = E('select', { 'class': 'xui-select obs-inp obs-set-select' }, [
 		E('option', { 'value': 'system', 'selected': draft.tun_auto_stack === 'system' ? 'selected' : null }, 'system (рекомендуется для Auto Redirect)'),
 		E('option', { 'value': 'mixed', 'selected': draft.tun_auto_stack === 'mixed' ? 'selected' : null }, 'mixed (system TCP + gVisor UDP)'),
-		E('option', { 'value': 'gvisor', 'selected': draft.tun_auto_stack === 'gvisor' ? 'selected' : null }, 'gvisor (userspace стек)')
+		E('option', { 'value': 'gvisor', 'selected': draft.tun_auto_stack === 'gvisor' ? 'selected' : null }, 'gvisor (userspace стек)'),
+		nativeStackOption('tun_auto_stack')
 	]);
 	tunAutoStackSel.addEventListener('change', function() {
 		draft.tun_auto_stack = tunAutoStackSel.value;
+		syncInterceptModeRows();
 		renderSummaryStrip();
 		syncDirtyUi();
 	});
@@ -1246,10 +1411,12 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 	var tunStackSel = E('select', { 'class': 'xui-select obs-inp obs-set-select' }, [
 		E('option', { 'value': 'mixed', 'selected': draft.tun_stack === 'mixed' ? 'selected' : null }, 'mixed (system TCP + gVisor UDP)'),
 		E('option', { 'value': 'system', 'selected': draft.tun_stack === 'system' ? 'selected' : null }, 'system (ядро Linux — меньше RAM)'),
-		E('option', { 'value': 'gvisor', 'selected': draft.tun_stack === 'gvisor' ? 'selected' : null }, 'gvisor (userspace стек)')
+		E('option', { 'value': 'gvisor', 'selected': draft.tun_stack === 'gvisor' ? 'selected' : null }, 'gvisor (userspace стек)'),
+		nativeStackOption('tun_stack')
 	]);
 	tunStackSel.addEventListener('change', function() {
 		draft.tun_stack = tunStackSel.value;
+		syncInterceptModeRows();
 		renderSummaryStrip();
 		syncDirtyUi();
 	});
@@ -1984,6 +2151,7 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 				'Разрешить фрагментацию UDP (udp_fragment)',
 				'Позволяет фрагментировать крупные UDP-дейтаграммы (QUIC, Hysteria2, WireGuard) при прохождении через каналы с пониженным MTU.'
 			),
+			makeSettingRow('Лимит сессий UDP NAT', 'Для sing-box 1.14+. Значение 0 оставляет автоматический лимит sing-box. При ручном лимите вытесняются давно не использованные сессии.', udpNatMaxIn, 'udp_nat_max'),
 			makeFlagRow(
 				'tcp_multi_path',
 				'Multipath TCP (MPTCP)',
@@ -1998,7 +2166,7 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 		offloadPanel,
 		true,
 		offloadVerdictMeta.label,
-		['offload_mode', 'tcp_fast_open', 'udp_fragment', 'tcp_multi_path'],
+		['offload_mode', 'tcp_fast_open', 'udp_fragment', 'tcp_multi_path', 'udp_nat_max'],
 		'zap'
 	);
 
@@ -2367,7 +2535,8 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 
 	tunIfaceRow = makeSettingRow('Интерфейс TUN (tun_iface)', 'Имя виртуального интерфейса для режимов TUN / TUN Auto (по умолчанию singtun0).', tunIfaceIn, 'tun_iface');
 	tunStackRow = makeSettingRow('Стек TUN', 'Сетевой стек sing-box для ручного TUN-режима (mixed, system или gvisor).', tunStackSel, 'tun_stack');
-	tunAutoStackRow = makeSettingRow('Стек TUN Auto', 'Сетевой стек sing-box для Auto Redirect (по умолчанию system — минимум переходов в userspace).', tunAutoStackSel, 'tun_auto_stack');
+	tunAutoStackRow = makeSettingRow('Стек TUN Auto', 'Сетевой стек sing-box для Auto Redirect. По умолчанию system. Для mixed и gvisor нужна сборка с with_gvisor.', tunAutoStackSel, 'tun_auto_stack');
+	multiQueueRow = makeFlagRow('tun_multi_queue', 'Несколько очередей TUN', 'Использует multi_queue нативного стека sing-tun. Включайте для сравнительного теста на установленном sing-box 1.15+.');
 	tunMtuInterceptRow = makeSettingRow('MTU интерфейса TUN (tun_mtu)', 'Размер MTU виртуального интерфейса TUN (1280–9000, по умолчанию 1500). При переключении на TPROXY значение сохраняется.', wrapCoreControl(tunMtuInterceptIn, tunMtuInterceptError, tunMtuInterceptChipsHost), 'tun_mtu');
 	tproxyPortRow = makeSettingRow('Локальный порт TPROXY', 'TCP/UDP порт прозрачного перехвата nftables при режиме TPROXY.', wrapCoreControl(tproxyPortIn, tproxyPortError), 'tproxy_port');
 	var tunAutoAdvContent = E('div', { 'class': 'xui-form' }, [
@@ -2375,6 +2544,7 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 		makeSettingRow('Таблица маршрутизации (iproute2_table_index)', 'Изолированный индекс таблицы маршрутизации (по умолчанию 107; не конфликтует с 105/106).', wrapCoreControl(tunAutoTableIn, tunAutoTableErr), 'tun_auto_table_index'),
 		makeSettingRow('Приоритет ip rule (iproute2_rule_index)', 'Начальный индекс ip rule для sing-box (по умолчанию 9000, занимает 3 слота).', wrapCoreControl(tunAutoRuleIn, tunAutoRuleErr), 'tun_auto_rule_index'),
 		makeSettingRow('Fallback ip rule (sing-box 1.13+)', 'Приоритет резервного правила iproute2 (32768–65000, по умолчанию 32768).', wrapCoreControl(tunAutoFbRuleIn, tunAutoFbRuleErr), 'tun_auto_fallback_rule_index'),
+		makeSettingRow('Номер очереди NFQUEUE', 'Для pre-match в sing-box 1.13+. Значение 0 оставляет очередь по умолчанию (100). Занятый другим слушателем номер будет отклонён.', nfqueueIn, 'tun_auto_nfqueue'),
 		makeSettingRow('auto_redirect_input_mark', 'fwmark входящего перехвата (внутри битов 0..7, не пересекается с QoS 0x0fff0000). По умолчанию 0x10.', wrapCoreControl(tunAutoInMarkIn, tunAutoInMarkErr), 'tun_auto_input_mark'),
 		makeSettingRow('auto_redirect_output_mark', 'fwmark исходящего/прямого трафика (внутри битов 0..7). По умолчанию 0x40.', wrapCoreControl(tunAutoOutMarkIn, tunAutoOutMarkErr), 'tun_auto_output_mark'),
 		makeSettingRow('auto_redirect_reset_mark (sing-box 1.13+)', 'fwmark для сброса соединений (внутри битов 0..7). По умолчанию 0x80.', wrapCoreControl(tunAutoResetMarkIn, tunAutoResetMarkErr), 'tun_auto_reset_mark'),
@@ -2389,12 +2559,18 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 		tunAutoAdvContent,
 		false,
 		'iproute2 / fwmark',
-		['tun_auto_strict_route', 'tun_auto_table_index', 'tun_auto_rule_index', 'tun_auto_fallback_rule_index', 'tun_auto_input_mark', 'tun_auto_output_mark', 'tun_auto_reset_mark', 'tun_auto_exclude_ifaces', 'tun_auto_exclude_address', 'tun_auto_exclude_mptcp'],
+		['tun_auto_strict_route', 'tun_auto_table_index', 'tun_auto_rule_index', 'tun_auto_fallback_rule_index', 'tun_auto_input_mark', 'tun_auto_output_mark', 'tun_auto_reset_mark', 'tun_auto_exclude_ifaces', 'tun_auto_exclude_address', 'tun_auto_exclude_mptcp', 'tun_auto_nfqueue'],
 		'sliders'
 	);
 	syncInterceptModeRows();
 
 	var interceptDnsContent = E('div', { 'class': 'xui-form' }, [
+		makeSettingRow('Быстрая настройка ядра', 'Подобрать способ перехвата, DNS и параметры TUN под этот роутер.', E('button', {
+			'type': 'button',
+			'class': 'xui-btn',
+			'disabled': !cfg.global || g.mode === 'external' ? 'disabled' : null,
+			'click': openCoreProfile
+		}, 'Автонастройка')),
 		scopeRow,
 		scopeWarningsHost,
 		makeSettingRow(
@@ -2407,6 +2583,7 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 		tunIfaceRow,
 		tunStackRow,
 		tunAutoStackRow,
+		multiQueueRow,
 		tunMtuInterceptRow,
 		tproxyPortRow,
 		tunAutoAdvCollapse,
@@ -2414,7 +2591,7 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 		makeFlagRow('block_quic_on_proxy', 'Отключать QUIC/HTTP3 на проксируемых доменах', 'Принудительно переводит браузеры с UDP/443 QUIC на TCP/TLS для стабильной маршрутизации.'),
 		networkPanel
 	]);
-	container.appendChild(buildSettingsCollapse(ctx, 'intercept-dns', 'Перехват трафика', interceptDnsContent, true, effScopeMeta.label, ['intercept_scope', 'intercept_mode', 'tun_iface', 'tun_stack', 'tun_auto_stack', 'tun_mtu', 'tproxy_port', 'tun_auto_strict_route', 'tun_auto_table_index', 'tun_auto_rule_index', 'tun_auto_fallback_rule_index', 'tun_auto_input_mark', 'tun_auto_output_mark', 'tun_auto_reset_mark', 'tun_auto_exclude_ifaces', 'tun_auto_exclude_address', 'tun_auto_exclude_mptcp', 'ipv6_mode', 'block_quic_on_proxy', 'source_ifaces', 'wan_iface', 'restart_on_wan_up', 'skip_dnsmasq'], 'layers'));
+	container.appendChild(buildSettingsCollapse(ctx, 'intercept-dns', 'Перехват трафика', interceptDnsContent, true, effScopeMeta.label, ['intercept_scope', 'intercept_mode', 'tun_iface', 'tun_stack', 'tun_auto_stack', 'tun_mtu', 'tun_multi_queue', 'tproxy_port', 'tun_auto_strict_route', 'tun_auto_table_index', 'tun_auto_rule_index', 'tun_auto_fallback_rule_index', 'tun_auto_input_mark', 'tun_auto_output_mark', 'tun_auto_reset_mark', 'tun_auto_exclude_ifaces', 'tun_auto_exclude_address', 'tun_auto_exclude_mptcp', 'tun_auto_nfqueue', 'ipv6_mode', 'block_quic_on_proxy', 'source_ifaces', 'wan_iface', 'restart_on_wan_up', 'skip_dnsmasq'], 'layers'));
 
 	// Router Self-Traffic (OUTPUT) settings
 	var routerModeSel = E('select', { 'class': 'xui-select obs-inp obs-set-select' }, [
@@ -2570,6 +2747,14 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 	container.appendChild(geoAutoCard);
 
 	function validateCoreSettings(focusFirst) {
+		var tuningInputs = [udpNatMaxIn];
+		if (draft.intercept_mode === 'tun_auto') tuningInputs.push(nfqueueIn);
+		for (var input of tuningInputs) {
+			if (!isValidIntInRange(input.value, 0, Number(input.max))) {
+				ui.addNotification(null, E('p', 'Укажите целое значение от 0 до ' + input.max + ' для ' + (input === nfqueueIn ? 'NFQUEUE.' : 'UDP NAT.')), 'warning');
+				return false;
+			}
+		}
 		var firstInvalid = null;
 		var isTunLike = (draft.intercept_mode === 'tun' || draft.intercept_mode === 'tun_auto');
 		if (!isTunLike) {

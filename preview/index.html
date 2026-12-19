@@ -5412,13 +5412,26 @@
 				startJob: function(args) {
 					var op = String(args[0] || 'apply');
 					var id = 'job_' + Date.now().toString(36);
-					mockJobs[id] = { op: op };
+					mockJobs[id] = { op: op, params: args[1] || {} };
 					return { ok: true, job_id: id, state: 'running', stage: op, message: 'Выполнение операции (preview)', progress: 20 };
 				},
 				getJobStatus: function(args) {
 					var job = mockJobs[String(args[0] || '')];
 					if (!job) return { ok: false, state: 'error', error: 'Unknown preview job' };
 					var result = job.op === 'apply' ? methods.applyConfig() : { ok: true, message: 'Операция выполнена (preview)' };
+					if (job.op === 'core-profile') {
+						var low = globalCfg.low_ram_mode === '1';
+						var dns = job.params.dns === 'realip' ? 'realip' : 'fakeip';
+						var mode = low || dns === 'realip' ? 'tproxy' : 'tun_auto';
+						result = {
+							ok: true,
+							facts: { linux: '6.12', singbox: '1.14.10', mem_total_kb: 524288, low_ram: low, uplink: { iface: 'wan', mtu: 1492 } },
+							profile: { mode: mode, dns: dns, scope: 'selective_' + dns, mtu: mode === 'tun_auto' ? 1492 : 0, stack: mode === 'tun_auto' ? 'system' : '' },
+							changes: { intercept_mode: mode, dns_mode: dns }
+						};
+						if (mode === 'tun_auto') result.changes.tun_mtu = '1492';
+						if (dns === 'realip') result.rejected = [{ mode: 'tun_auto', dns: dns, detail: 'TUN Auto не читает dnsmasq nftset.' }];
+					}
 					panelLogs.push({ ts: Math.floor(Date.now() / 1000), level: result.ok === false ? 'err' : 'ok', op: job.op, msg: result.message || 'Операция завершена (preview)', detail: '' });
 					return { ok: true, state: 'done', stage: job.op, message: 'Готово (preview)', progress: 100, result: result };
 				},
