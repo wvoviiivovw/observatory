@@ -358,6 +358,7 @@ const SCHEMAS = {
 		tun_mtu: F_int(1280, 9000),
 		dns_zone_forwards: F_list({ k: 's', v: v_plain_ws }),
 		exclude_ru_default: F_bool(),
+		exclude_ru_priority: F_int(0, 100000),
 		geo_storage: F_enum(['tmp', 'flash', 'custom']),
 		geo_storage_v2: F_bool(),
 		geo_custom_dir: { k: 's', v: v_path },
@@ -1589,16 +1590,29 @@ function reorder_sections(order_arr) {
 		return { ok: false, error: 'order must be a non-empty array' };
 	let c = uci.cursor();
 	let all = load_all(c);
+	let seen = {};
+	for (let id in order_arr) {
+		if (type(id) != 'string' || seen[id])
+			return { ok: false, error: 'invalid route order' };
+		if (id != '@geo-ru' && (v_id(id) || !all[id] || all[id]['.type'] != 'section'))
+			return { ok: false, error: 'unknown route' };
+		seen[id] = true;
+	}
+	if (seen['@geo-ru']) {
+		for (let id in all)
+			if (all[id]['.type'] == 'section' && !seen[id])
+				return { ok: false, error: 'Обновите список маршрутов и повторите попытку' };
+		if (!all[MAIN_SECTION])
+			c.set(PKG, MAIN_SECTION, 'main');
+	}
 	let updated = 0;
 	for (let i = 0; i < length(order_arr); i++) {
-		let id = '' + order_arr[i];
-		if (v_id(id))
-			continue;
-		let cur = all[id];
-		if (!cur || cur['.type'] != 'section')
-			continue;
-		c.set(PKG, id, 'priority', '' + ((i + 1) * 10));
-		updated++;
+		let id = order_arr[i];
+		let priority = '' + ((i + 1) * 10);
+		let builtin = id == '@geo-ru';
+		if (!c.set(PKG, builtin ? MAIN_SECTION : id, builtin ? 'exclude_ru_priority' : 'priority', priority))
+			return { ok: false, error: 'Не удалось сохранить приоритет маршрута' };
+		if (!builtin) updated++;
 	}
 	if (!commit(c))
 		return { ok: false, error: 'uci commit failed' };

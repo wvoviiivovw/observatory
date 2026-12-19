@@ -3447,11 +3447,29 @@ function build_route_rules(cfg, ctx, ob, W, E, rs_used, sched_plan) {
 		for (let i = 0; i < length(dd); i++)
 			push(dns_direct_domains, dd[i]);
 	}
-	// 4. sections
+	// 4. sections (and ordered default RU direct)
 	let secs = sort(filter(cfg.sections, function(s) { return is_on(s.enabled, true); }), by_priority);
 	let block_quic = is_on(g.block_quic_on_proxy, false);
+	let ru_id = resolve_ru_direct_ruleset(g, ctx.catalog);
+	let ru_enabled = is_on(g.exclude_ru_default, true) && ctx.catalog[ru_id];
+	let ru_pri_raw = g.exclude_ru_priority;
+	let ru_pri = (ru_pri_raw != null && trim('' + ru_pri_raw) != '' && match(trim('' + ru_pri_raw), /^[0-9]+$/))
+		? int(trim('' + ru_pri_raw))
+		: null;
+	let ru_emitted = false;
+	let emit_ru_direct = function() {
+		if (!ru_enabled || ru_emitted)
+			return;
+		ru_emitted = true;
+		let tag = rs_tag_catalog(ru_id);
+		rs_used[tag] = true;
+		push(rules, with_action({ rule_set: [tag] }, direct_act));
+		push(dns_direct_sets, tag);
+	};
 	for (let i = 0; i < length(secs); i++) {
 		let s = secs[i];
+		if (ru_pri != null && !ru_emitted && int(s.priority || 100) >= ru_pri)
+			emit_ru_direct();
 		let target_ref = (s.balancer_ref && s.balancer_ref != '') ? s.balancer_ref : s.outbound_ref;
 		let act = resolve_ref(target_ref, 'section ' + s.id);
 		let proxied = (act.kind == 'route' && act.tag != 'direct');
@@ -3608,14 +3626,8 @@ function build_route_rules(cfg, ctx, ob, W, E, rs_used, sched_plan) {
 		for (let k = 0; k < length(sets_proxy); k++)
 			push(dns_proxy_sets, sets_proxy[k]);
 	}
-	// 5. default RU direct
-	let ru_id = resolve_ru_direct_ruleset(g, ctx.catalog);
-	if (is_on(g.exclude_ru_default, true) && ctx.catalog[ru_id]) {
-		let tag = rs_tag_catalog(ru_id);
-		rs_used[tag] = true;
-		push(rules, with_action({ rule_set: [tag] }, direct_act));
-		push(dns_direct_sets, tag);
-	}
+	// 5. default RU direct (legacy default: after all sections if exclude_ru_priority is unset)
+	emit_ru_direct();
 	return {
 		rules: rules,
 		dns_proxy_domains: uniq(dns_proxy_domains),
@@ -4722,6 +4734,7 @@ function build(cfg, ctx) {
 			dns_mode: fakeip ? 'fakeip' : 'realip',
 			intercept_scope: sel.raw_scope,
 			effective_scope: sel.effective_scope,
+			exclude_ru_priority: g.exclude_ru_priority,
 			effective_scope_reason_code: sel.scope_diag ? sel.scope_diag.reason_code : '',
 			effective_scope_reason: sel.scope_diag ? (sel.scope_diag.reason_detail || sel.scope_diag.reason_title || '') : '',
 			scope_diag: sel.scope_diag || null,

@@ -595,7 +595,7 @@ function openRouteModal(ctx, helpers, editItem) {
 		}
 		draft.rulesets.forEach(function(id) {
 			rulesetChips.appendChild(E('button', {
-				'type': 'button', 'class': 'xui-tag proto', 'title': 'Отключить ' + id,
+				'type': 'button', 'class': 'xui-tag geo-site', 'title': 'Отключить ' + id,
 				'click': function() {
 					draft.rulesets = draft.rulesets.filter(function(x) { return x !== id; });
 					renderRulesets();
@@ -796,56 +796,22 @@ function sortSectionsByPriority(list) {
 	});
 }
 
+// This token cannot collide with a UCI section name.
+var RU_ROUTE = '@geo-ru';
+
 function applySectionOrder(ctx, helpers, newIds) {
-	var state = (ctx && ctx.state) || {};
-	var cfg = state.trubaConfig || {};
-	var prevSections = sortSectionsByPriority(cfg.sections);
-	if (state.proxyRouteReordering) return Promise.resolve();
-	var byId = {};
-	prevSections.forEach(function(s) { byId[idOf(s)] = s; });
-	var nextSections = [];
-	newIds.forEach(function(id) {
-		if (byId[id]) {
-			nextSections.push(byId[id]);
-			delete byId[id];
-		}
-	});
-	prevSections.forEach(function(s) {
-		if (byId[idOf(s)]) nextSections.push(s);
-	});
-	var prevPriorities = prevSections.map(function(s) { return s.priority; });
-	nextSections.forEach(function(s, idx) {
-		s.priority = String((idx + 1) * 10);
-	});
-	cfg.sections = nextSections;
+	var state = ctx.state;
+	if (state.proxyRouteReordering || state.ruDirectSaving || state.trubaActionBusy || state.trubaApplying) return;
 	state.proxyRouteReordering = true;
-	renderPanel(helpers);
 	return truba_api.reorderSections(newIds).then(function(res) {
 		if (!res || res.ok !== true) throw new Error(errorText(res, 'Не удалось изменить порядок'));
-		ui.addNotification(null, E('p', {}, 'Порядок маршрутов обновлён'), 'info');
+		ui.addNotification(null, E('p', {}, 'Порядок сохранён. Нажмите «Применить», чтобы обновить маршруты.'), 'info');
 		return refreshConfig(helpers);
 	}).catch(function(err) {
-		prevSections.forEach(function(s, idx) { s.priority = prevPriorities[idx]; });
-		cfg.sections = prevSections;
-		notifyError('Ошибка изменения порядка маршрутов', err);
-		renderPanel(helpers);
-	}).then(function() {
+		notifyError('Ошибка изменения порядка маршрутов', err, helpers);
+	}).finally(function() {
 		state.proxyRouteReordering = false;
-		renderPanel(helpers);
 	});
-}
-
-function moveSection(ctx, helpers, secId, delta) {
-	var state = (ctx && ctx.state) || {};
-	var cfg = state.trubaConfig || {};
-	var sections = sortSectionsByPriority(cfg.sections);
-	var ids = sections.map(idOf);
-	var index = ids.indexOf(secId);
-	var next = index + delta;
-	if (index < 0 || next < 0 || next >= ids.length) return;
-	var moved = ids.splice(index, 1)[0];
-	ids.splice(next, 0, moved);
-	return applySectionOrder(ctx, helpers, ids);
 }
 
 function deleteRoute(section, helpers) {
@@ -872,7 +838,7 @@ function destinationPills(section, cfg) {
 	toArray(section.geo_ips).forEach(function(x) { pills.push({ cls: 'geo-ip', label: 'IP ' + x }); });
 	toArray(section.subnets).forEach(function(x) { pills.push({ cls: 'addr', label: 'IP ' + x }); });
 	toArray(section.ports).forEach(function(x) { pills.push({ cls: 'net', label: 'PORT ' + x }); });
-	toArray(section.rulesets).forEach(function(x) { pills.push({ cls: 'proto', label: 'SET ' + x }); });
+	toArray(section.rulesets).forEach(function(x) { pills.push({ cls: 'geo-site', label: 'SET ' + x }); });
 	toArray(section.custom_rulesets).forEach(function(x) {
 		var name = customRulesetName(cfg, x);
 		pills.push({ cls: 'geo-site', label: 'LIST ' + name, title: 'LIST ' + name + ' (' + x + ')' });
@@ -911,9 +877,27 @@ function sourcePills(ctx, section) {
 	});
 }
 
-// This is a global compiler option, not a section. Never include it in
-// drag/drop priorities, section counts or bulk deletion.
-function buildRuDirectRow(ctx, h, global, index) {
+// An unset priority keeps the historical fallback after all custom routes.
+function parseRuDirectPriority(global) {
+	if (!global || global.exclude_ru_priority == null) return null;
+	var raw = String(global.exclude_ru_priority).trim();
+	if (!/^\d+$/.test(raw)) return null;
+	return Number(raw);
+}
+
+function resolveRuDirectSlot(sections, global) {
+	var pri = parseRuDirectPriority(global);
+	if (pri == null) return sections.length;
+	for (var i = 0; i < sections.length; i++) {
+		var sp = Number(sections[i].priority || 100);
+		if (!isFinite(sp)) sp = 100;
+		if (sp >= pri) return i;
+	}
+	return sections.length;
+}
+
+function buildRuDirectRow(ctx, h, cfg, row, moves) {
+	var global = cfg.global || {};
 	var state = ctx.state;
 	var flag = global.exclude_ru_default;
 	var enabled = flag !== '0' && flag !== 0 && flag !== false;
@@ -952,32 +936,33 @@ function buildRuDirectRow(ctx, h, global, index) {
 	var status = ui_kit.makeStatus('dim', '', { 'aria-live': 'polite' });
 	function syncStatus(st) {
 		var active = st.running && st.effective_scope === 'selective_realip_ru_bypass';
-		var text = active ? 'GeoIP RU активен в nftables' :
-			(st.running && st.effective_scope === 'all_fallback' ? 'Full · без обхода GeoIP RU' : '');
+		var text = active ? 'nftables RU bypass' :
+			(st.running && st.effective_scope === 'all_fallback' ? 'Full · без bypass' : '');
 		status.hidden = !text;
 		ui_kit.setStatus(status, active ? 'ok' : 'warn', text);
 	}
 	syncStatus(state.trubaStatus || {});
+	function openInfo() {
+		mountModal('Geo RU → Direct', [
+			E('p', {}, 'Включённые маршруты sing-box проверяются сверху вниз. Срабатывает первый подходящий маршрут. Перетащите строку или используйте меню ⋮, затем нажмите «Применить».'),
+			E('p', {}, 'Если активен обход GeoIP RU в nftables, пакеты на эти IP уходят напрямую ещё до sing-box. Порядок в таблице действует на трафик, который дошёл до sing-box.')
+		]);
+	}
+	var actions = buildDropdown('⋮', moves, { className: 'xui-icon-btn', right: true });
 	var details = E('button', { 'type': 'button', 'class': 'xui-icon-btn', 'title': 'О встроенном маршруте',
-		'aria-label': 'О маршруте Geo RU → Direct', 'aria-haspopup': 'dialog', 'click': function() {
-			mountModal('Geo RU → Direct', [
-				E('p', {}, 'Это встроенный маршрут. Его можно включить или выключить. В sing-box он срабатывает после пользовательских маршрутов.'),
-				E('p', {}, 'В Real-IP при недоступности выборочного перехвата ядро может направлять IP-подсети RU напрямую до обработки в sing-box. Для этого нужна локальная база GeoIP RU и выключенный Low-RAM.')
-			]);
-		}
+		'aria-label': 'О маршруте Geo RU → Direct', 'aria-haspopup': 'dialog', 'click': openInfo
 	}, icons.svg('help', { size: 14 }));
-	var row = E('tr', { 'class': 'obs-ru-direct' }, [
-		E('td', { 'class': 'xui-col-tight' }, E('span', { 'class': 'xui-route-idx obs-mono' }, String(index))),
-		E('td', { 'class': 'xui-col-tight' }, details),
+	row.classList.add('obs-ru-direct');
+	[
+		E('td', { 'class': 'xui-col-tight' }, E('div', { 'class': 'xui-cell-inline' }, [details, actions])),
 		E('td', { 'class': 'xui-col-tight' }, toggle),
-		E('td', { 'class': 'h' }, [E('div', { 'class': 'xui-route-name' }, 'Geo RU → Direct'),
-			E('span', { 'class': 'xui-tag muted' }, 'Встроенное правило')]),
+		E('td', { 'class': 'h' }, E('div', { 'class': 'xui-route-name', 'title': 'Встроенное правило · нельзя удалить' }, 'Geo RU → Direct')),
 		E('td', {}, pillList([], 'Любая')),
-		E('td', {}, [E('span', { 'class': 'xui-tag proto' }, 'Список RU'), status]),
+		E('td', {}, E('div', { 'class': 'xui-cell-inline' }, [E('span', { 'class': 'xui-tag geo-site' }, 'Список RU'), status])),
 		E('td', {}, pillList([], 'Все LAN')),
 		E('td', { 'class': 'xui-col-tight' }, E('span', { 'class': 'xui-tag direct' }, '↗ direct')),
 		E('td', { 'class': 'xui-col-tight' }, E('span', { 'class': 'xui-tag muted' }, '—'))
-	]);
+	].forEach(function(cell) { row.appendChild(cell); });
 	row.syncStatus = syncStatus;
 	return row;
 }
@@ -1112,9 +1097,23 @@ function buildRoutesTable(ctx, helpers, cfg) {
 		body.appendChild(E('tr', {}, E('td', { 'colspan': '9' }, E('div', { 'class': 'xui-tag muted', 'style': 'display:block;padding:16px;text-align:center;' },
 			sections.length ? 'Пользовательские маршруты по фильтру не найдены' : 'Пользовательские маршруты ещё не созданы'))));
 	}
+	var ruSlot = resolveRuDirectSlot(sections, cfg.global);
+	var order = sections.map(idOf);
+	if (cfg.global) order.splice(ruSlot, 0, RU_ROUTE);
+	if (showRuDirect) filtered.splice(resolveRuDirectSlot(filtered, cfg.global), 0, null);
 	filtered.forEach(function(section) {
-		var sid = idOf(section);
-		var index = sections.indexOf(section);
+		var sid = section ? idOf(section) : RU_ROUTE;
+		var index = order.indexOf(sid);
+		function move(delta) {
+			var ids = order.slice();
+			ids.splice(index, 1);
+			ids.splice(index + delta, 0, sid);
+			return applySectionOrder(ctx, h, ids);
+		}
+		var moves = [
+			{ label: 'Поднять выше ↑', disabled: !!query || index === 0, onClick: function() { move(-1); } },
+			{ label: 'Опустить ниже ↓', disabled: !!query || index === order.length - 1, onClick: function() { move(1); } }
+		];
 		var row = E('tr', {
 			'data-route-id': sid,
 			'draggable': query ? 'false' : 'true',
@@ -1171,7 +1170,7 @@ function buildRoutesTable(ctx, helpers, cfg) {
 			draggedId = '';
 			clearDragClasses();
 			if (query || !sourceId || sourceId === sid) return;
-			var oldIds = sections.map(idOf);
+			var oldIds = order;
 			var fromIdx = oldIds.indexOf(sourceId);
 			var targetIdx = oldIds.indexOf(sid);
 			if (fromIdx < 0 || targetIdx < 0) return;
@@ -1185,6 +1184,10 @@ function buildRoutesTable(ctx, helpers, cfg) {
 			applySectionOrder(ctx, h, newIds);
 		});
 		row.appendChild(E('td', { 'class': 'xui-col-tight' }, E('div', { 'class': 'xui-cell-inline' }, [handle, E('span', { 'class': 'xui-route-idx obs-mono' }, String(index + 1))])));
+		if (!section) {
+			body.appendChild(buildRuDirectRow(ctx, h, cfg, row, moves));
+			return;
+		}
 		var actions = buildDropdown('⋮', [
 			{ label: 'Редактировать', onClick: function() { openRouteModal(ctx, h, section); } },
 			{ label: 'Дублировать', onClick: function() {
@@ -1194,8 +1197,7 @@ function buildRoutesTable(ctx, helpers, cfg) {
 					return refreshConfig(h);
 				}).catch(function(err) { notifyError('Ошибка дублирования маршрута', err); });
 			} },
-			{ label: 'Поднять выше ↑', disabled: index === 0, onClick: function() { moveSection(ctx, h, sid, -1); } },
-			{ label: 'Опустить ниже ↓', disabled: index === sections.length - 1, onClick: function() { moveSection(ctx, h, sid, 1); } },
+			moves[0], moves[1],
 			{ sep: true },
 			{ label: 'Удалить', danger: true, onClick: function() { deleteRoute(section, h); } }
 		], { className: 'xui-icon-btn', right: true });
@@ -1236,7 +1238,6 @@ function buildRoutesTable(ctx, helpers, cfg) {
 			: E('span', { 'class': 'xui-tag muted' }, '—')));
 		body.appendChild(row);
 	});
-	if (showRuDirect) body.appendChild(buildRuDirectRow(ctx, h, cfg.global, sections.length + 1));
 	var routeHeaders = [
 		{ label: '#', tight: true },
 		{ label: 'Действия', tight: true },

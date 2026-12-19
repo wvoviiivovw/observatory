@@ -146,6 +146,7 @@ var VALID_TOPO_FLOW_REFRESH_MS = [3000, 5000, 10000];
 var savedTopoFlowRefreshMs = 3000;
 
 var savedUiTheme = 'openwrt';
+var savedUiScale = 'normal';
 var savedUiAccent = 'auto';
 var savedDnsShowRouterUpstream = false;
 var savedObsAnim = true;
@@ -162,6 +163,9 @@ try {
 			var rawTheme = window.localStorage ? window.localStorage.getItem('sm_theme_v2') : null;
 			if (rawTheme)
 				savedUiTheme = 'openwrt';
+			var rawScale = window.localStorage ? window.localStorage.getItem('sm_ui_scale_v1') : null;
+			if (rawScale)
+				savedUiScale = styles.normalizeUiScale ? styles.normalizeUiScale(rawScale) : rawScale;
 			var rawAccent = window.localStorage ? window.localStorage.getItem('sm_ui_accent_v1') : null;
 			if (rawAccent)
 				savedUiAccent = styles.normalizeAccent ? styles.normalizeAccent(rawAccent) : rawAccent;
@@ -294,7 +298,6 @@ var smStore = store.createStore({
 			},
 			expandedChartId: null,
 			chartHover: {}, // { chartId: hoverIdx }
-			ifaceFilter: 'all', // all | up
 			showDsaConduit: false,
 			ifaceVisibleCols: savedIfaceCols,
 			ifaceSortBy: savedIfaceSortBy,
@@ -383,6 +386,7 @@ var smStore = store.createStore({
 			obsRange: savedObsRange,
 			searchBarOpen: false,
 			trafficMetric: 'bytes',
+			uiScale: savedUiScale,
 			uiAccent: savedUiAccent,
 			dnsShowRouterUpstream: savedDnsShowRouterUpstream,
 			dnsUpstreamOnlyFilter: false,
@@ -717,6 +721,7 @@ function redrawActiveCanvasesAfterLayout() {
 
 var root = E('div', { 'class': 'cbi-map sm-wrap obs-native-shell' });
 
+if (styles.applyUiScale) styles.applyUiScale(savedUiScale, root);
 if (styles.applyAccent) styles.applyAccent(savedUiAccent, root);
 else styles.applyTheme('openwrt', root);
 if (styles.applyAnim) styles.applyAnim(savedObsAnim);
@@ -774,6 +779,17 @@ function setUiTheme(themeId, opts) {
 				// Refresh chart legend swatches & primary legend colors
 				ctx.updateDashboardInPlace(true);
 			}
+			return norm;
+		}
+
+function setUiScale(scaleVal, opts) {
+			opts = opts || {};
+			var norm = styles.applyUiScale ? styles.applyUiScale(scaleVal, root) : (scaleVal || 'normal');
+			state.uiScale = norm;
+			if (!opts.skipPersist) {
+				smStore.persist('uiScale', norm);
+			}
+			redrawActiveCanvasesAfterLayout();
 			return norm;
 		}
 
@@ -959,6 +975,7 @@ function resetLocalPrefs() {
 			state.obsFullscreen = false;
 			smStore.persist('topoLayout', 'hier');
 			setDnsShowRouterUpstream(false);
+			setUiScale('normal');
 			setUiAccent('auto');
 			setUiTheme('openwrt');
 			setObsAnim(true);
@@ -1506,6 +1523,7 @@ root.appendChild(drawerHostEl);
 		ctx.drawProxyLiveChartFrame = modProxy.drawProxyLiveChartFrame;
 		ctx.getProxyAnimPhase = getProxyAnimPhase;
 		ctx.setUiTheme = setUiTheme;
+		ctx.setUiScale = setUiScale;
 		ctx.setUiAccent = setUiAccent;
 		ctx.setDnsShowRouterUpstream = setDnsShowRouterUpstream;
 		ctx.setNotifyAutoDismiss = setNotifyAutoDismiss;
@@ -3750,6 +3768,9 @@ function onStorageThemeChange(ev) {
 			if (!ev || !ev.key) return;
 			if (ev.key === 'sm_theme_v2') {
 				setUiTheme('openwrt', { skipPersist: true });
+			} else if (ev.key === 'sm_ui_scale_v1') {
+				var normS = styles.normalizeUiScale ? styles.normalizeUiScale(ev.newValue || 'normal') : (ev.newValue || 'normal');
+				if (normS !== state.uiScale) setUiScale(normS, { skipPersist: true });
 			} else if (ev.key === 'sm_ui_accent_v1') {
 				var normA = styles.normalizeAccent ? styles.normalizeAccent(ev.newValue || 'auto') : (ev.newValue || 'auto');
 				if (normA !== state.uiAccent) setUiAccent(normA, { skipPersist: true });

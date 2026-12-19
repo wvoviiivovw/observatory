@@ -1776,37 +1776,52 @@ return baseclass.extend({
 				? ('ICMP до ' + pingTarget + ' — вспомогательная метрика задержки до сервера, не является временем DNS-ответа.')
 				: (ds.upstream_ping_note || 'Не подмешивается в DNS RTT.');
 
-			var latCard = E('div', { 'class': 'obs-panel' }, [
-				E('div', { 'class': 'obs-panel-head' }, [
-					E('span', { 'class': 'obs-label' }, 'Раздельные метрики задержки DNS'),
-					E('div', { 'class': 'right' }, [E('span', { 'class': 'obs-pill ok' }, 'DNS ≠ Ping')])
-				]),
-				E('div', { 'class': 'obs-panel-body', 'style': 'display:flex;flex-direction:column;gap:8px;' }, [
-					E('div', { 'class': 'obs-kv', 'style': 'flex-direction:column;align-items:stretch;' }, [
-						E('div', { 'class': 'obs-dns-metric-head' }, [
-							E('strong', { 'style': 'font-size:var(--obs-text-sm);' }, '1. Ответ dnsmasq (из DNS-логов)'),
-							E('span', { 'class': 'obs-pill ' + (dnsmasqPrec === 'ms' ? 'ok' : 'dim') }, dnsmasqPrec === 'ms' ? 'Лог · мс' : (dnsmasqPrec === '1s' ? 'Лог · 1с' : 'нет данных'))
-						]),
-						E('div', { 'class': 'obs-mono', 'style': 'font-size:var(--obs-text-sm);font-weight:700;margin-top:3px;' }, dnsmasqValStr),
-						E('div', { 'style': 'font-size:var(--obs-text-xs);color:var(--obs-text3);margin-top:2px;' }, dnsmasqNote)
+			function metric(label, target, value, note, action) {
+				return E('div', { 'class': 'obs-dns-metric' }, [
+					E('div', { 'class': 'obs-dns-metric-label' }, utils.notNull([
+						E('strong', {}, label),
+						target ? E('span', { 'class': 'obs-mono' }, target) : null
+					])),
+					E('div', { 'class': 'obs-dns-metric-value' }, utils.notNull([value, action])),
+					E('button', {
+						'type': 'button', 'class': 'xui-icon-btn', 'aria-haspopup': 'dialog',
+						'title': 'Подробнее', 'aria-label': 'Подробнее о метрике «' + label + '»',
+						'click': function() {
+							ui_kit.openDialog({ title: label, content: E('p', {}, note) });
+						}
+					}, icons.svg('help', { size: 15 }))
+				]);
+			}
+
+			function metricsPanel(title, badge, rows) {
+				return E('div', { 'class': 'obs-panel' }, [
+					E('div', { 'class': 'obs-panel-head' }, [
+						E('span', { 'class': 'obs-label' }, title),
+						E('div', { 'class': 'right' }, [badge])
 					]),
-					E('div', { 'class': 'obs-kv', 'style': 'flex-direction:column;align-items:stretch;' }, [
-						E('div', { 'class': 'obs-dns-metric-head' }, [
-							E('strong', { 'style': 'font-size:var(--obs-text-sm);' }, '2. Проверочный DNS-запрос (nslookup)'),
-							E('span', { 'class': 'obs-pill ' + (probeMs != null ? 'ok' : 'warn') }, probeTarget)
-						]),
-						E('div', { 'style': 'margin-top:3px;' }, ui_kit.makeStatus(probeStatus.tone, probeValStr)),
-						E('div', { 'style': 'font-size:var(--obs-text-xs);color:var(--obs-text3);margin-top:2px;' }, probeSubParts.join(' · '))
-					]),
-					E('div', { 'class': 'obs-kv', 'style': 'flex-direction:column;align-items:stretch;' }, [
-						E('div', { 'class': 'obs-dns-metric-head' }, [
-							E('strong', { 'style': 'font-size:var(--obs-text-sm);' }, '3. Ping до upstream (ICMP, отдельно)'),
-							E('span', { 'class': 'obs-pill dim' }, pingTarget || 'скрыт / нет')
-						]),
-						E('div', { 'class': 'obs-mono', 'style': 'font-size:var(--obs-text-sm);font-weight:700;margin-top:3px;color:' + (pingMs != null ? 'var(--obs-amber)' : 'var(--obs-text3)') + ';' }, pingValStr),
-						E('div', { 'style': 'font-size:var(--obs-text-xs);color:var(--obs-text3);margin-top:2px;' }, pingSub)
-					])
-				])
+					E('div', { 'class': 'obs-panel-body obs-dns-metrics' }, rows)
+				]);
+			}
+
+			function flowsButton(doh) {
+				return E('button', {
+					'type': 'button', 'class': 'obs-chip',
+					'click': function() {
+						ctx.state.connOnlyDns53 = !doh;
+						ctx.state.connOnlyDoh = doh;
+						ctx.state.ssMode = 'conntrack';
+						if (ctx.updateContextBar) ctx.updateContextBar();
+						ctx.switchTab('connections');
+					}
+				}, doh ? 'Потоки DoH/DoT' : 'Потоки :53');
+			}
+
+			var latCard = metricsPanel('Задержка DNS', E('span', { 'class': 'obs-pill dim' }, 'DNS ≠ Ping'), [
+				metric('Ответ dnsmasq', dnsmasqPrec === 'ms' ? 'Лог · мс' : (dnsmasqPrec === '1s' ? 'Лог · 1 с' : ''),
+					dnsmasqPrec === '1s' ? 'Низкая точность' : dnsmasqValStr, dnsmasqNote),
+				metric('Проба DNS', probeTarget, ui_kit.makeStatus(probeStatus.tone, probeValStr),
+					'Время выполнения запроса nslookup. ' + probeSubParts.join(' · ')),
+				metric('Ping (ICMP)', pingTarget, pingValStr, pingSub)
 			]);
 
 			var dnsmasqConns = byp.dnsmasq_matched_conns != null ? byp.dnsmasq_matched_conns : (sum.dns_only_matched_conns || 0);
@@ -1831,72 +1846,23 @@ return baseclass.extend({
 			var dohPreview = dohClients.slice(0, 3).map(function(c) { return (c.hostname || c.ip) + (c.dot_doh_conns > 0 ? (' (' + c.dot_doh_conns + ')') : ' (эвр.)'); }).join(', ');
 			if (!dohPreview && dohServers.length) dohPreview = 'серверы: ' + dohServers.slice(0, 3).map(function(s) { return s.ip; }).join(', ');
 
-			var covCard = E('div', { 'class': 'obs-panel' }, [
-				E('div', { 'class': 'obs-panel-head' }, [
-					E('span', { 'class': 'obs-label' }, 'Покрытие и обход DNS'),
-					E('div', { 'class': 'right' }, [
-						E('span', { 'class': 'obs-pill ' + ((ext53Conns > 0 || dotDohConns > 0 || dohSuspectCnt > 0) ? 'warn' : 'ok') },
-							(ext53Conns > 0 || dotDohConns > 0 || dohSuspectCnt > 0) ? 'Обнаружен обход' : 'Через dnsmasq')
-					])
-				]),
-				E('div', { 'class': 'obs-panel-body', 'style': 'display:flex;flex-direction:column;gap:8px;' }, [
-					E('div', { 'class': 'obs-kv', 'style': 'flex-direction:column;align-items:stretch;' }, [
-						E('div', { 'class': 'obs-dns-metric-head' }, [
-							E('strong', { 'style': 'font-size:var(--obs-text-sm);' }, '1. DNS через dnsmasq'),
-							E('span', { 'class': 'obs-pill ok' }, 'имена доменов доступны')
-						]),
-						E('div', { 'class': 'obs-mono', 'style': 'font-size:var(--obs-text-sm);margin-top:3px;' },
-							'Запросов в логе: ' + dnsmasqQueriesCnt + ' · Клиентов: ' + dnsmasqCli + ' · Потоков с DNS-атрибуцией: ' + dnsmasqConns)
-					]),
-					E('div', { 'class': 'obs-kv', 'style': 'flex-direction:column;align-items:stretch;' }, [
-						E('div', { 'class': 'obs-dns-metric-head' }, [
-							E('strong', { 'style': 'font-size:var(--obs-text-sm);' }, '2. Внешний DNS :53 (в обход dnsmasq)'),
-							E('div', { 'class': 'obs-dns-metric-actions' }, utils.notNull([
-								E('span', { 'class': 'obs-pill ' + (ext53Conns > 0 ? 'warn' : 'dim') }, ext53Conns + ' поток(ов)'),
-								ext53Conns > 0 ? E('button', {
-									'type': 'button',
-									'class': 'obs-chip',
-									'click': function() {
-										ctx.state.connOnlyDoh = false;
-										ctx.state.connOnlyDns53 = true;
-										ctx.state.ssMode = 'conntrack';
-										if (ctx.updateContextBar) ctx.updateContextBar();
-										ctx.switchTab('connections');
-									}
-								}, 'Потоки :53') : null
-							]))
-						]),
-						E('div', { 'style': 'font-size:var(--obs-text-xs);color:var(--obs-text3);margin-top:3px;' },
-							ext53Conns > 0
-								? ('Клиенты/серверы: ' + (ext53Preview || 'активные потоки на внешний :53'))
-								: 'Прямых потоков клиентов на внешний UDP/TCP :53 не обнаружено.')
-					]),
-					E('div', { 'class': 'obs-kv', 'style': 'flex-direction:column;align-items:stretch;' }, [
-						E('div', { 'class': 'obs-dns-metric-head' }, [
-							E('strong', { 'style': 'font-size:var(--obs-text-sm);' }, '3. Вероятный DoH / DoT'),
-							E('div', { 'class': 'obs-dns-metric-actions' }, utils.notNull([
-								E('span', { 'class': 'obs-pill ' + ((dotDohConns > 0 || dohSuspectCnt > 0) ? 'crit' : 'dim') },
-									dotDohConns + ' поток(ов) · ' + dohSuspectCnt + ' кл.'),
-								(dotDohConns > 0 || dohSuspectCnt > 0) ? E('button', {
-									'type': 'button',
-									'class': 'obs-chip',
-									'click': function() {
-										ctx.state.connOnlyDns53 = false;
-										ctx.state.connOnlyDoh = true;
-										ctx.state.ssMode = 'conntrack';
-										if (ctx.updateContextBar) ctx.updateContextBar();
-										ctx.switchTab('connections');
-									}
-								}, 'Потоки DoH/DoT') : null
-							]))
-						]),
-						E('div', { 'style': 'font-size:var(--obs-text-xs);color:var(--obs-text3);margin-top:3px;' },
-							(dotDohConns > 0 || dohSuspectCnt > 0)
-								? ('DoT :853: ' + dot853 + ' · DoH :443: ' + doh443 + (dohPreview ? (' · ' + dohPreview) : ''))
-								: 'Признаков DoT (:853), известных DoH IP/доменов и клиентов без DNS-совпадений не выявлено.')
-					])
-				])
-			]);
+			var hasDoh = dotDohConns > 0 || dohSuspectCnt > 0;
+			var bypass = ext53Conns > 0 || hasDoh;
+			var covCard = metricsPanel('Покрытие и обход DNS',
+				E('span', { 'class': 'obs-pill ' + (bypass ? 'warn' : (dnsmasqQueriesCnt ? 'ok' : 'dim')) },
+					bypass ? 'Возможен обход' : (dnsmasqQueriesCnt ? 'Через dnsmasq' : 'Нет данных')), [
+					metric('Через dnsmasq', '', dnsmasqQueriesCnt + ' запр. · ' + dnsmasqCli + ' кл. · ' + dnsmasqConns + ' пот.',
+						'Запросов в логе ' + dnsmasqQueriesCnt + ', клиентов ' + dnsmasqCli + '. Потоков с установленным доменным именем ' + dnsmasqConns + '.'),
+					metric('Внешний DNS', 'TCP/UDP :53',
+						E('span', { 'class': 'obs-pill ' + (ext53Conns > 0 ? 'warn' : 'dim') }, 'Потоки · ' + ext53Conns),
+						ext53Conns > 0 ? 'Запросы в обход dnsmasq. ' + ext53Preview : 'Прямых потоков на внешний порт 53 нет.',
+						ext53Conns > 0 ? flowsButton(false) : null),
+					metric('Вероятный DoH / DoT', '',
+						E('span', { 'class': 'obs-pill ' + (hasDoh ? 'crit' : 'dim') }, dotDohConns + ' пот. · ' + dohSuspectCnt + ' кл.'),
+						hasDoh ? ('DoT :853 · ' + dot853 + ', DoH :443 · ' + doh443 + (dohPreview ? (' · ' + dohPreview) : ''))
+							: 'Признаков DoT, известных адресов DoH и клиентов без DNS-совпадений не выявлено.',
+						hasDoh ? flowsButton(true) : null)
+				]);
 
 			return E('div', {
 				'style': 'display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:14px;margin-bottom:14px;align-items:stretch;'

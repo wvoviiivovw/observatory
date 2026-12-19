@@ -444,11 +444,11 @@ return baseclass.extend({
 								var remAddr = (remIp || '—') + ':' + (s.remote_port != null ? s.remote_port : '—');
 								var serviceSuffix = s.service ? (' · ' + s.service) : '';
 								return E('tr', {}, [
-									E('td', { 'style': 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' }, [
+									E('td', { 'style': 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' }, utils.notNull([
 										E('span', { 'class': 'obs-pill dim' }, String(s.proto || 'ip').toUpperCase()),
-										' ',
-										ui_kit.makeStatus(connectionTone(s.state), s.state || '—')
-									]),
+										s.state ? ' ' : null,
+										s.state ? ui_kit.makeStatus(connectionTone(s.state), s.state) : null
+									])),
 									E('td', { 'class': 'h', 'style': 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', 'title': procText }, procText),
 									E('td', { 'class': 'obs-mono', 'title': locAddr }, locAddr),
 									E('td', { 'style': 'overflow:hidden;' }, utils.notNull([
@@ -734,7 +734,7 @@ return baseclass.extend({
 						]),
 						E('td', { 'style': 'overflow:hidden;' }, [
 							E('div', { 'style': 'display:flex;gap:4px;flex-wrap:wrap;align-items:center;min-width:0;overflow:hidden;' }, utils.notNull([
-								ui_kit.makeStatus(connectionTone(c.state), c.state || '—'),
+								c.state ? ui_kit.makeStatus(connectionTone(c.state), c.state) : null,
 								offloadTag,
 								natTag
 							])),

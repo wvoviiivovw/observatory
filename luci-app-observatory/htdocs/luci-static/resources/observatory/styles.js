@@ -39,10 +39,18 @@ function normalizeAccent(val) {
 	return 'auto';
 }
 
+var VALID_UI_SCALES = ['compact', 'normal', 'large'];
+
+function normalizeUiScale(val) {
+	var s = String(val || '').trim().toLowerCase();
+	return VALID_UI_SCALES.indexOf(s) >= 0 ? s : 'normal';
+}
+
 var _uiState = {
 	theme: DEFAULT_THEME_ID,
 	mode: 'light',
 	accent: 'auto',
+	scale: 'normal',
 	anim: true,
 	notifyAutoDismiss: true
 };
@@ -486,10 +494,17 @@ function computeThemeTokenVars(t) {
 	vars['--obs-meta-bg'] = 'var(--obs-bg2)';
 	vars['--obs-meta-fg'] = ensureContrastHex(t.text2, t.bg2, 4.5, '#ffffff', '#000000');
 	// Use the same opaque tint for rendering and contrast measurement on every surface.
-	['mint', 'amber', 'red'].forEach(function(key) {
-		var bg = mixColors(t.bg1, t[key], 0.12);
+	var tagColors = {
+		mint: t.mint, amber: t.amber, red: t.red,
+		blue: isLight ? '#1261ce' : '#7ebaff',
+		teal: isLight ? '#00796e' : '#5adcca',
+		violet: isLight ? '#7342c9' : '#bc9aff',
+		indigo: isLight ? '#484ec4' : '#a3adff'
+	};
+	Object.keys(tagColors).forEach(function(key) {
+		var bg = mixColors(t.bg1, tagColors[key], 0.12);
 		vars['--obs-tag-' + key + '-bg'] = bg;
-		vars['--obs-tag-' + key + '-fg'] = ensureContrastHex(t[key], bg, 4.5, '#ffffff', '#000000');
+		vars['--obs-tag-' + key + '-fg'] = ensureContrastHex(tagColors[key], bg, 4.5, '#ffffff', '#000000');
 	});
 	vars['--obs-meta-border'] = 'var(--obs-line)';
 	vars['--obs-ink'] = 'var(--obs-text)';
@@ -1048,6 +1063,7 @@ function applyTheme(themeId, wrapEl) {
 			if (_openwrtThemeState.signature)
 				el.setAttribute('data-obs-probe-rev', _openwrtThemeState.signature);
 			el.setAttribute('data-obs-accent-custom', normalizeAccent(_uiState.accent) !== 'auto' ? 'true' : 'false');
+			el.setAttribute('data-obs-scale', normalizeUiScale(_uiState.scale));
 		}
 		if (el.classList) {
 			el.classList.toggle('obs-anim-off', !_uiState.anim);
@@ -1067,6 +1083,17 @@ function applyAccent(accentVal, wrapEl) {
 	_uiState.accent = norm;
 	applyTheme(_uiState.theme, wrapEl);
 	notifyThemeListeners();
+	return norm;
+}
+
+function applyUiScale(scaleVal, wrapEl) {
+	var norm = normalizeUiScale(scaleVal);
+	_uiState.scale = norm;
+	var targets = getScopedTargets(wrapEl);
+	for (var i = 0; i < targets.length; i++) {
+		if (targets[i] && typeof targets[i].setAttribute === 'function')
+			targets[i].setAttribute('data-obs-scale', norm);
+	}
 	return norm;
 }
 
@@ -1092,7 +1119,8 @@ function copyUiAttrs(el) {
 		'data-sm-theme': _uiState.theme,
 		'data-sm-mode': _uiState.mode,
 		'data-obs-mode': _uiState.mode,
-		'data-obs-accent-custom': normalizeAccent(_uiState.accent) !== 'auto' ? 'true' : 'false'
+		'data-obs-accent-custom': normalizeAccent(_uiState.accent) !== 'auto' ? 'true' : 'false',
+		'data-obs-scale': normalizeUiScale(_uiState.scale)
 	};
 	var keys = Object.keys(attrs);
 	for (var i = 0; i < keys.length; i++) {
@@ -1377,7 +1405,7 @@ function injectStyles() {
 		href = '/luci-static/resources/observatory/observatory.css';
 	}
 	// Advance the revision with stylesheet changes so LuCI reloads CSS after an upgrade.
-	href += (href.indexOf('?') >= 0 ? '&' : '?') + 'obs=16';
+	href += (href.indexOf('?') >= 0 ? '&' : '?') + 'obs=17';
 
 	var link = document.createElement('link');
 	link.id = 'sm-native-styles';
@@ -1395,6 +1423,8 @@ return baseclass.extend({
 	ACCENT_PRESETS: ACCENT_PRESETS,
 	normalizeAccent: normalizeAccent,
 	applyAccent: applyAccent,
+	normalizeUiScale: normalizeUiScale,
+	applyUiScale: applyUiScale,
 	getThemeMeta: getThemeMeta,
 	normalizeThemeId: normalizeThemeId,
 	resolveOpenWrtThemeVars: resolveOpenWrtThemeVars,

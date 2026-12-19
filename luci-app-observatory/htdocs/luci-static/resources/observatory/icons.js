@@ -177,6 +177,23 @@ var ICON_NODES = {
 		['line', { x1: 16, y1: 13, x2: 8, y2: 13 }],
 		['line', { x1: 16, y1: 17, x2: 8, y2: 17 }],
 		['polyline', { points: '10 9 9 9 8 9' }]
+	],
+	wifi: [
+		['path', { d: 'M1.42 9a16 16 0 0 1 21.16 0' }],
+		['path', { d: 'M5 12.55a11 11 0 0 1 14.08 0' }],
+		['path', { d: 'M8.53 16.11a6 6 0 0 1 6.95 0' }],
+		['line', { x1: 12, y1: 20, x2: 12.01, y2: 20 }]
+	],
+	ethernet: [
+		['rect', { x: 4, y: 5, width: 16, height: 13, rx: 2 }],
+		['line', { x1: 8, y1: 9, x2: 8, y2: 12 }],
+		['line', { x1: 12, y1: 9, x2: 12, y2: 12 }],
+		['line', { x1: 16, y1: 9, x2: 16, y2: 12 }],
+		['path', { d: 'M9 18v2h6v-2' }]
+	],
+	chartLine: [
+		['polyline', { points: '3 17 9 11 13 15 21 7' }],
+		['polyline', { points: '15 7 21 7 21 13' }]
 	]
 };
 

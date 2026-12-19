@@ -525,6 +525,7 @@ function bindPopover(trigger, panel, opts) {
 		sibling = panel.nextSibling;
 		panel.hidden = false;
 		panel.classList.add('obs-floating-panel');
+		if (panel.classList.contains('obs-popover')) styles.copyUiAttrs(panel);
 		if (native) {
 			panel.setAttribute('popover', 'manual');
 			try { panel.showPopover(); }
@@ -897,13 +898,15 @@ function attachScrollFadeFallback(scrollerEl) {
 
 function setStatus(el, tone, text) {
 	if (el.getAttribute('data-status') !== tone) el.setAttribute('data-status', tone);
-	if (el.textContent !== text) el.textContent = text;
+	var first = el.firstElementChild;
+	var label = first && first.classList.contains('obs-status-label') ? first : el;
+	if (label.textContent !== text) label.textContent = text;
 }
 
 function makeStatus(tone, text, attrs) {
 	var options = Object.assign({}, attrs);
 	options['class'] = 'obs-status' + (options['class'] ? ' ' + options['class'] : '');
-	var el = E('span', options);
+	var el = E('span', options, E('span', { 'class': 'obs-status-label' }));
 	setStatus(el, tone, text);
 	return el;
 }

@@ -487,22 +487,46 @@ return baseclass.extend({
 		}
 
 		var IFACE_COL_WEIGHTS = {
-			iface: 28,
-			state: 15,
-			ip: 14,
-			speed: 17,
-			speed_dl: 11,
-			speed_ul: 11,
-			bytes: 16,
-			bytes_dl: 10,
-			bytes_ul: 10,
-			pkts_err: 14,
-			err_drop: 12,
+			iface: 26,
+			state: 13,
+			ip: 12,
+			speed: 23,
+			speed_dl: 12,
+			speed_ul: 12,
+			bytes: 21,
+			bytes_dl: 11,
+			bytes_ul: 11,
+			pkts_err: 17,
+			err_drop: 13,
 			link: 12,
 			zone: 13,
 			mtu: 7,
 			mac: 15
 		};
+
+		function fmtCompactPkts(n) {
+			var v = Number(n) || 0;
+			if (v >= 1e9) return (v / 1e9).toFixed(1).replace(/\.0$/, '') + 'G';
+			if (v >= 1e6) return (v / 1e6).toFixed(1).replace(/\.0$/, '') + 'M';
+			if (v >= 1e3) return (v / 1e3).toFixed(v >= 1e4 ? 0 : 1).replace(/\.0$/, '') + 'K';
+			return String(v);
+		}
+
+		function getIfaceRoleIconMeta(role, isDsa) {
+			if (isDsa || role === 'dsa_conduit')
+				return { icon: 'server', tone: 'dim', title: 'DSA CPU порт свитча' };
+			if (role === 'wan')
+				return { icon: 'globe', tone: 'info', title: 'WAN интерфейс' };
+			if (role === 'vpn_uplink')
+				return { icon: 'vpn', tone: 'violet', title: 'VPN туннель' };
+			if (role === 'vpn_server')
+				return { icon: 'vpn', tone: 'violet', title: 'VPN сервер' };
+			if (role === 'wifi_ap')
+				return { icon: 'wifi', tone: 'ok', title: 'Wi-Fi точка доступа' };
+			if (role === 'bridge')
+				return { icon: 'layers', tone: 'dim', title: 'Сетевой мост (Bridge)' };
+			return { icon: 'ethernet', tone: 'dim', title: 'Сетевой порт' };
+		}
 
 		function buildDashboardIfaceColgroup() {
 			var cols = getVisibleIfaceCols();
@@ -514,7 +538,7 @@ return baseclass.extend({
 		}
 
 		function getIfaceTableMinWidth() {
-			return Math.max(820, getVisibleIfaceCols().length * 115);
+			return Math.max(900, getVisibleIfaceCols().length * 124);
 		}
 
 		function buildDashboardIfaceThead(onSortChanged) {
@@ -632,6 +656,8 @@ return baseclass.extend({
 				return {
 					i: i,
 					role: role,
+					isDsa: isDsa,
+					roleIcon: getIfaceRoleIconMeta(role, isDsa),
 					lanNorm: lanNorm,
 					state: state,
 					operstate: operstate,
@@ -728,32 +754,37 @@ return baseclass.extend({
 				var colLbl = col.label;
 				var i = r.i;
 				if (colId === 'iface') {
-					return E('td', { 'data-label': colLbl, 'class': 'h', 'style': 'overflow:hidden;' }, [
-						E('div', { 'style': 'display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:nowrap;min-width:0;overflow:hidden;' }, [
-							E('div', { 'style': 'display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:0;flex:1 1 auto;overflow:hidden;' }, utils.notNull([
-								E('span', buttonA11yAttrs({
-									'class': 'obs-mono',
-									'style': 'cursor:pointer;font-weight:600;color:var(--obs-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%;',
-									'title': 'Показать на основном графике'
-								}, function() {
-									if (typeof onSelectIface === 'function') onSelectIface(i.name);
-								}), i.name),
-								i.logical ? E('span', { 'style': 'font-size:var(--obs-text-xs);color:var(--obs-text3);white-space:nowrap;' }, '(' + i.logical + ')') : null,
-								r.wifiSuffix ? E('span', { 'class': 'obs-mono', 'style': 'font-size:var(--obs-text-2xs);color:var(--obs-text3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%;', 'title': r.wifiSuffix }, r.wifiSuffix) : null,
-								r.kindBadge,
-								r.spText ? pillEl('dim', r.spText + (i.duplex === 'half' ? ' HD' : '')) : null
-							])),
-							E('button', {
-								'type': 'button',
-								'class': 'obs-chip',
-								'style': 'flex-shrink:0;',
-								'title': 'Добавить отдельный график для ' + i.name,
-								'click': function(ev) {
-									ev.stopPropagation();
-									if (typeof onAddChart === 'function') onAddChart(i.name);
-								}
-							}, [icons.svg('plus', { class: 'obs-inline-icon' }), 'График'])
-						])
+					var roleIconEl = E('span', {
+						'class': 'obs-iface-type-icon tone-' + r.roleIcon.tone,
+						'title': r.roleIcon.title
+					}, icons.svg(r.roleIcon.icon));
+					var primaryLine = E('div', { 'class': 'obs-iface-primary' }, utils.notNull([
+						E('span', buttonA11yAttrs({
+							'class': 'obs-mono obs-iface-name',
+							'title': 'Показать на основном графике'
+						}, function() {
+							if (typeof onSelectIface === 'function') onSelectIface(i.name);
+						}), i.name),
+						i.logical ? E('span', { 'class': 'obs-iface-logical', 'title': i.logical }, '(' + i.logical + ')') : null,
+						r.kindBadge,
+						r.spText ? pillEl('dim', r.spText + (i.duplex === 'half' ? ' HD' : '')) : null
+					]));
+					var identBox = E('div', { 'class': 'obs-iface-ident' }, utils.notNull([
+						primaryLine,
+						r.wifiSuffix ? E('div', { 'class': 'obs-mono obs-iface-sub', 'title': r.wifiSuffix }, r.wifiSuffix) : null
+					]));
+					var chartBtn = E('button', {
+						'type': 'button',
+						'class': 'obs-chip obs-iface-chart-btn',
+						'title': 'Добавить отдельный график для ' + i.name,
+						'aria-label': 'Добавить отдельный график для ' + i.name,
+						'click': function(ev) {
+							ev.stopPropagation();
+							if (typeof onAddChart === 'function') onAddChart(i.name);
+						}
+					}, icons.svg('chartLine'));
+					return E('td', { 'data-label': colLbl, 'class': 'h obs-iface-cell', 'style': 'overflow:hidden;' }, [
+						E('div', { 'class': 'obs-iface-cell-wrap' }, [roleIconEl, identBox, chartBtn])
 					]);
 				}
 				if (colId === 'state') {
@@ -810,7 +841,8 @@ return baseclass.extend({
 					return tdBytesUl;
 				}
 				if (colId === 'pkts_err') {
-					var pktEl = E('span', {}, (i.rx_packets || 0) + '/' + (i.tx_packets || 0) + ' · ');
+					var pktTitle = 'Пакеты RX/TX: ' + (i.rx_packets || 0) + ' / ' + (i.tx_packets || 0);
+					var pktEl = E('span', { 'title': pktTitle }, fmtCompactPkts(i.rx_packets) + '/' + fmtCompactPkts(i.tx_packets) + ' · ');
 					var errEl = E('span', {
 						'style': (r.errSum > 0 || r.errDelta > 0) ? 'color:var(--obs-red);font-weight:700;' : 'color:var(--obs-text3);',
 						'title': 'Аппаратные/линейные ошибки (RX/TX errors)'
@@ -870,7 +902,7 @@ return baseclass.extend({
 				return E('td', { 'data-label': colLbl }, '—');
 			}
 
-			var tr = E('tr', { 'style': r.rowBg }, visCols.map(renderIfaceCell));
+			var tr = E('tr', { 'class': r.state.rank === 0 ? 'obs-iface-row-down' : '', 'style': r.rowBg }, visCols.map(renderIfaceCell));
 			refs.name = r.i.name;
 			refs.staticSig = r.staticSig;
 			refs.rowBg = r.rowBg;
@@ -883,6 +915,10 @@ return baseclass.extend({
 			if (!refs) return false;
 			var i = r.i;
 			var c = refs.cells;
+			if (tr.classList) {
+				if (r.state.rank === 0) tr.classList.add('obs-iface-row-down');
+				else tr.classList.remove('obs-iface-row-down');
+			}
 			if (refs.rowBg !== r.rowBg) {
 				tr.style.background = (ctx.state.selectedIface === i.name) ? 'var(--sm-accent-subtle)' : (r.errDelta > 0 ? 'var(--sm-danger-bg)' : '');
 				refs.rowBg = r.rowBg;
@@ -921,7 +957,8 @@ return baseclass.extend({
 				c.bytes_ul.title = r.dirTooltip;
 			}
 			if (c.pkts_err) {
-				c.pkts_err.pktEl.textContent = (i.rx_packets || 0) + '/' + (i.tx_packets || 0) + ' · ';
+				c.pkts_err.pktEl.textContent = fmtCompactPkts(i.rx_packets) + '/' + fmtCompactPkts(i.tx_packets) + ' · ';
+				c.pkts_err.pktEl.title = 'Пакеты RX/TX: ' + (i.rx_packets || 0) + ' / ' + (i.tx_packets || 0);
 				c.pkts_err.errEl.textContent = 'e:' + r.errSum;
 				c.pkts_err.errEl.style.color = (r.errSum > 0 || r.errDelta > 0) ? 'var(--obs-red)' : 'var(--obs-text3)';
 				c.pkts_err.errEl.style.fontWeight = (r.errSum > 0 || r.errDelta > 0) ? '700' : '';
@@ -1139,21 +1176,23 @@ return baseclass.extend({
 					var srvBadgeCls = meta.isDown ? 'dim' : 'ok';
 					var srvStatusLbl = meta.isDown ? String(u.state || 'down').toUpperCase() : 'Сервер UP';
 					return E('div', { 'class': 'obs-zone', 'style': borderStyle, 'data-uplink-dev': u.dev }, utils.notNull([
-						E('div', { 'style': 'display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0;' }, [
-							E('div', { 'style': 'display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:0;' }, utils.notNull([
-								E('span', { 'class': 'zn' }, u.dev || '—'),
-								pillEl('violet', 'VPN Сервер'),
-								u.tool ? pillEl('dim', String(u.tool).toUpperCase()) : null
-							])),
-							E('span', { 'class': 'obs-pill ' + srvBadgeCls }, srvStatusLbl)
+						E('div', { 'class': 'obs-zone-head' }, [
+							E('div', { 'class': 'obs-zone-title' }, [
+								E('span', { 'class': 'zn' }, u.dev || '—')
+							]),
+							E('span', { 'class': 'obs-pill ' + srvBadgeCls, 'style': 'flex:none;' }, srvStatusLbl)
 						]),
-						E('div', { 'class': 'obs-mono', 'style': 'font-size:var(--obs-text-xs);display:flex;flex-wrap:wrap;gap:8px;color:var(--obs-text2);' }, utils.notNull([
+						E('div', { 'class': 'obs-zone-tags' }, utils.notNull([
+							pillEl('violet', 'VPN Сервер'),
+							u.tool ? pillEl('dim', String(u.tool).toUpperCase()) : null
+						])),
+						E('div', { 'class': 'obs-mono', 'style': 'font-size:var(--obs-text-xs);display:flex;flex-wrap:wrap;gap:4px 8px;color:var(--obs-text2);font-variant-numeric:tabular-nums;' }, utils.notNull([
 							u.listen_port ? E('span', {}, 'Listen :' + u.listen_port) : null,
 							E('span', {}, 'Пиры: ' + (u.active_peers || 0) + '/' + (u.peer_count || 0)),
 							E('span', {}, 'Handshake: ' + utils.fmtHandshakeAge(u.latest_handshake_sec))
 						])),
 						((u.transfer_rx || 0) > 0 || (u.transfer_tx || 0) > 0)
-							? E('div', { 'class': 'obs-mono', 'style': 'font-size:var(--obs-text-2xs);color:var(--obs-text3);' },
+							? E('div', { 'class': 'obs-mono obs-zone-foot', 'style': 'font-size:var(--obs-text-2xs);color:var(--obs-text3);font-variant-numeric:tabular-nums;' },
 								'↓' + utils.fmtBytes(u.transfer_rx || 0) + ' ↑' + utils.fmtBytes(u.transfer_tx || 0))
 							: null
 					]));
@@ -1175,16 +1214,18 @@ return baseclass.extend({
 					: null;
 
 				return E('div', { 'class': 'obs-zone', 'style': borderStyle, 'data-uplink-dev': u.dev }, utils.notNull([
-					E('div', { 'style': 'display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0;' }, [
-						E('div', { 'style': 'display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:0;' }, utils.notNull([
-							E('span', { 'class': 'zn' }, u.dev || '—'),
-							pillEl(meta.isVpn ? 'violet' : 'info', meta.isVpn ? 'VPN' : 'WAN'),
-							u.tool ? pillEl('dim', String(u.tool).toUpperCase()) : null,
-							u.underlay_dev ? pillEl('info', 'via ' + u.underlay_dev, null, 'Базовый интерфейс (underlay)') : null
-						])),
-						E('span', { 'class': 'obs-pill ' + stPillCls, 'title': gwArpTitle || meta.statusLabel }, meta.statusLabel)
+					E('div', { 'class': 'obs-zone-head' }, [
+						E('div', { 'class': 'obs-zone-title' }, [
+							E('span', { 'class': 'zn' }, u.dev || '—')
+						]),
+						E('span', { 'class': 'obs-pill ' + stPillCls, 'style': 'flex:none;', 'title': gwArpTitle || meta.statusLabel }, meta.statusLabel)
 					]),
-					E('div', { 'class': 'obs-mono', 'style': 'font-size:var(--obs-text-xs);display:flex;flex-wrap:wrap;gap:8px;color:var(--obs-text2);' }, utils.notNull([
+					E('div', { 'class': 'obs-zone-tags' }, utils.notNull([
+						pillEl(meta.isVpn ? 'violet' : 'info', meta.isVpn ? 'VPN' : 'WAN'),
+						u.tool ? pillEl('dim', String(u.tool).toUpperCase()) : null,
+						u.underlay_dev ? pillEl('info', 'via ' + u.underlay_dev, null, 'Базовый интерфейс (underlay)') : null
+					])),
+					E('div', { 'class': 'obs-mono', 'style': 'font-size:var(--obs-text-xs);display:flex;flex-wrap:wrap;gap:4px 8px;color:var(--obs-text2);font-variant-numeric:tabular-nums;' }, utils.notNull([
 						E('span', {}, rttText),
 						lossEl,
 						u.gw_neigh_state ? E('span', { 'style': 'font-size:var(--obs-text-2xs);color:var(--obs-text3);', 'title': gwArpTitle }, 'GW ARP: ' + u.gw_neigh_state) : null,
@@ -2347,13 +2388,12 @@ return baseclass.extend({
 						else if (kind === 'client' && it.ip) { ctx.state.filterClientIp = it.ip; ctx.switchTab('connections'); }
 					}) : {
 						'class': 'bl',
-						'style': 'flex:0 0 42%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;',
 						'title': label
 					};
 					return E('div', { 'class': 'obs-bar-row' }, [
 						E('span', lblAttrs, label),
 						E('span', { 'class': 'bt' }, E('span', { 'class': 'bf', 'style': 'width:' + pct + '%;background:' + (kind === 'uplink' ? 'var(--obs-mint)' : 'var(--obs-cyan)') + ';' })),
-						E('span', { 'class': 'bv', 'style': 'flex:0 0 68px;' }, rightTxt)
+						E('span', { 'class': 'bv' }, rightTxt)
 					]);
 				});
 			}

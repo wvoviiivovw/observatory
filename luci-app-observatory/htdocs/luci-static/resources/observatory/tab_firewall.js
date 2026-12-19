@@ -400,38 +400,44 @@ function createFirewallTab(ctx) {
 				}
 			}, 'Изменить');
 
-			var headRow = E('div', {
-				'style': 'display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;'
-			}, [
-				E('div', { 'style': 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0;' }, [
+			var headRow = E('div', { 'class': 'obs-zone-head' }, [
+				E('div', { 'class': 'obs-zone-title' }, [
 					E('span', { 'class': 'zn' }, z.name || z.id || 'zone')
-				].concat(featureChips)),
+				]),
 				editBtn
 			]);
 
-			var netsRow = nets.length ? E('div', {
-				'style': 'display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:8px;font-size:var(--obs-text-xs);color:var(--obs-text3);'
-			}, [E('span', {}, 'Сети:')].concat(nets.map(function(n) {
-				return E('span', {
-					'class': 'obs-mono',
-					'style': 'padding:1px 6px;border-radius:4px;background:var(--obs-bg2);border:1px solid var(--obs-line);color:var(--obs-text2);font-size:var(--obs-text-xs);'
-				}, n);
-			}))) : null;
+			var tagsRow = featureChips.length ? E('div', { 'class': 'obs-zone-tags' }, featureChips) : null;
 
-			var fwdRow = E('div', {
-				'style': 'display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:7px;font-size:var(--obs-text-xs);color:var(--obs-text3);'
-			}, fwdTo.length
-				? [E('span', {}, 'Пересылка:')].concat(fwdTo.map(function(dst) {
-					return E('span', { 'class': 'obs-zt accept', 'style': 'font-size:var(--obs-text-xs);padding:1px 6px;' }, '→ ' + dst);
+			var netsRow = nets.length ? E('div', { 'class': 'obs-zone-kv' }, [
+				E('span', {}, 'Сети:'),
+				E('div', { 'class': 'obs-zone-kv-v' }, nets.map(function(n) {
+					return E('span', {
+						'class': 'obs-mono',
+						'style': 'padding:1px 6px;border-radius:4px;background:var(--obs-bg2);border:1px solid var(--obs-line);color:var(--obs-text2);font-size:var(--obs-text-xs);'
+					}, n);
 				}))
-				: [E('span', {}, 'Пересылка: нет')]
-			);
+			]) : null;
 
-			return E('div', { 'class': 'obs-zone', 'style': 'display:flex;flex-direction:column;' }, utils.notNull([
-				headRow,
-				E('div', { 'class': 'zf', 'style': 'margin-top:0;gap:5px;' }, policyChips),
+			var fwdRow = E('div', { 'class': 'obs-zone-kv' }, [
+				E('span', {}, 'Пересылка:'),
+				E('div', { 'class': 'obs-zone-kv-v' }, fwdTo.length
+					? fwdTo.map(function(dst) {
+						return E('span', { 'class': 'obs-zt accept', 'style': 'font-size:var(--obs-text-xs);padding:1px 6px;' }, '→ ' + dst);
+					})
+					: [E('span', { 'style': 'color:var(--obs-text3);' }, 'нет')])
+			]);
+
+			var metaBlock = E('div', { 'style': 'margin-top:auto;padding-top:4px;' }, utils.notNull([
 				netsRow,
 				fwdRow
+			]));
+
+			return E('div', { 'class': 'obs-zone' }, utils.notNull([
+				headRow,
+				tagsRow,
+				E('div', { 'class': 'zf', 'style': 'margin-top:0;gap:5px;' }, policyChips),
+				metaBlock
 			]));
 		}));
 	}

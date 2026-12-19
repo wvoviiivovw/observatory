@@ -2800,6 +2800,13 @@ return baseclass.extend({
 			]);
 		}
 
+		function setKpiSpeed(el, direction, bps) {
+			var parts = utils.fmtBitsSpeed(bps).split(' ');
+			el.replaceChildren(document.createTextNode(direction + ' ' + parts[0] + ' '),
+				E('span', { 'class': 'xui-speed-unit' }, parts[1]));
+			return el;
+		}
+
 		function buildProxyKpiEl(data) {
 			var sum = (data && data.summary) || {};
 			var cs = (data && data.status) || {};
@@ -2821,9 +2828,9 @@ return baseclass.extend({
 						E('span', { 'class': 'xui-dash-kpi-label' }, 'Скорость Proxy'),
 						E('span', { 'class': 'xui-tag net' }, 'Live')
 					]),
-					E('div', { 'class': 'xui-dash-kpi-val' }, [
-						E('span', { 'id': 'sm-proxy-kpi-dl-bps', 'class': 'sm-text-rx' }, '↓ ' + utils.fmtBitsSpeed(sum.dl_bps)),
-						E('span', { 'id': 'sm-proxy-kpi-ul-bps', 'class': 'sm-text-tx' }, '↑ ' + utils.fmtBitsSpeed(sum.ul_bps))
+					E('div', { 'class': 'xui-dash-kpi-val xui-kpi-pair' }, [
+						setKpiSpeed(E('span', { 'id': 'sm-proxy-kpi-dl-bps', 'class': 'sm-text-rx' }), '↓', sum.dl_bps),
+						setKpiSpeed(E('span', { 'id': 'sm-proxy-kpi-ul-bps', 'class': 'sm-text-tx' }), '↑', sum.ul_bps)
 					]),
 					E('div', { 'class': 'xui-dash-kpi-sub' }, 'Суммарная текущая скорость')
 				]),
@@ -2841,7 +2848,7 @@ return baseclass.extend({
 						E('span', { 'class': 'xui-dash-kpi-label' }, 'Суммарный трафик'),
 						E('span', { 'id': 'sm-proxy-kpi-total-badge', 'class': 'xui-tag count' }, utils.fmtBytes(totDl + totUl))
 					]),
-					E('div', { 'class': 'xui-dash-kpi-val' }, [
+					E('div', { 'class': 'xui-dash-kpi-val xui-kpi-pair' }, [
 						E('span', { 'id': 'sm-proxy-kpi-total-dl', 'class': 'sm-text-rx' }, '↓ ' + utils.fmtBytes(totDl)),
 						E('span', { 'id': 'sm-proxy-kpi-total-ul', 'class': 'sm-text-tx' }, '↑ ' + utils.fmtBytes(totUl))
 					]),
@@ -3891,7 +3898,7 @@ return baseclass.extend({
 					}
 
 					var ruleBadge = ruleStr ? E('span', {
-						'class': 'xui-tag addr sm-clickable',
+						'class': 'xui-tag rule-source sm-clickable',
 						'title': ruleShort + (ruleShort !== ruleStr ? (' · ' + ruleStr) : ''),
 						'click': function(ev) {
 							if (ev && ev.stopPropagation) ev.stopPropagation();
@@ -3901,7 +3908,7 @@ return baseclass.extend({
 					}, ruleShort) : null;
 
 					var nodeBadge = E('span', {
-						'class': 'xui-tag ' + (finalMeta.isDirect ? 'direct' : (finalMeta.isBlock ? 'block' : 'net')) + ' sm-clickable',
+						'class': 'xui-tag ' + (finalMeta.isDirect ? 'direct' : (finalMeta.isBlock ? 'block' : 'node')) + ' sm-clickable',
 						'title': chainHuman + (chainHuman !== chainRaw ? (' (' + chainRaw + ')') : ''),
 						'click': function(ev) {
 							if (ev && ev.stopPropagation) ev.stopPropagation();
@@ -4273,9 +4280,9 @@ return baseclass.extend({
 			var totUl = Number(sum.total_ul_bytes) || 0;
 
 			var elDl = proxyRoot.querySelector('#sm-proxy-kpi-dl-bps');
-			if (elDl) elDl.textContent = '↓ ' + utils.fmtBitsSpeed(dlBps);
+			if (elDl) setKpiSpeed(elDl, '↓', dlBps);
 			var elUl = proxyRoot.querySelector('#sm-proxy-kpi-ul-bps');
-			if (elUl) elUl.textContent = '↑ ' + utils.fmtBitsSpeed(ulBps);
+			if (elUl) setKpiSpeed(elUl, '↑', ulBps);
 			var elConns = proxyRoot.querySelector('#sm-proxy-kpi-conns');
 			if (elConns) elConns.textContent = String(actConns);
 			var elTotBadge = proxyRoot.querySelector('#sm-proxy-kpi-total-badge');

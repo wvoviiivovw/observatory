@@ -4,6 +4,8 @@
 var VALID_OBS_RANGES = ['live', '1h', '24h', '7d'];
 var VALID_TOPO_LAYOUTS = ['hier', 'radial'];
 var VALID_UI_THEMES = ['openwrt'];
+var VALID_UI_SCALES = ['compact', 'normal', 'large'];
+var VALID_IFACE_FILTERS = ['all', 'up'];
 
 var DEFAULT_STATE = {
 	obsRange: 'live',
@@ -14,9 +16,25 @@ var DEFAULT_STATE = {
 	showAlerts: true,
 	notifyAutoDismiss: true,
 	dnsShowRouterUpstream: false,
+	ifaceFilter: 'up',
+	uiScale: 'normal',
 	uiAccent: 'auto',
 	uiTheme: 'openwrt'
 };
+
+function normalizeIfaceFilter(val, fallback) {
+	var s = String(val || '').trim().toLowerCase();
+	if (VALID_IFACE_FILTERS.indexOf(s) >= 0) return s;
+	var fb = String(fallback || DEFAULT_STATE.ifaceFilter).trim().toLowerCase();
+	return VALID_IFACE_FILTERS.indexOf(fb) >= 0 ? fb : DEFAULT_STATE.ifaceFilter;
+}
+
+function normalizeUiScale(val, fallback) {
+	var s = String(val || '').trim().toLowerCase();
+	if (VALID_UI_SCALES.indexOf(s) >= 0) return s;
+	var fb = String(fallback || DEFAULT_STATE.uiScale).trim().toLowerCase();
+	return VALID_UI_SCALES.indexOf(fb) >= 0 ? fb : DEFAULT_STATE.uiScale;
+}
 
 function normalizeUiTheme() {
 	return 'openwrt';
@@ -100,6 +118,11 @@ var defaultPersistRegistry = {
 			return (parsed && typeof parsed === 'object') ? parsed : fallback;
 		}
 	},
+	ifaceFilter: {
+		storageKey: 'sm_iface_filter_v1',
+		serialize: function(v) { return normalizeIfaceFilter(v, DEFAULT_STATE.ifaceFilter); },
+		deserialize: function(raw, fallback) { return normalizeIfaceFilter(raw, fallback); }
+	},
 	chartSmoothAnim: {
 		storageKey: 'sm_dash_smooth_v1',
 		serialize: function(v) { return v ? '1' : '0'; },
@@ -180,6 +203,11 @@ var defaultPersistRegistry = {
 		storageKey: 'sm_theme_v2',
 		serialize: function(v) { return normalizeUiTheme(v, DEFAULT_STATE.uiTheme); },
 		deserialize: function(raw, fallback) { return normalizeUiTheme(raw, fallback); }
+	},
+	uiScale: {
+		storageKey: 'sm_ui_scale_v1',
+		serialize: function(v) { return normalizeUiScale(v, DEFAULT_STATE.uiScale); },
+		deserialize: function(raw, fallback) { return normalizeUiScale(raw, fallback); }
 	},
 	uiAccent: {
 		storageKey: 'sm_ui_accent_v1',
@@ -450,6 +478,11 @@ function createStore(initialState, customRegistry) {
 	} else {
 		raw.notifyAutoDismiss = raw.notifyAutoDismiss !== false;
 	}
+	if (raw.uiScale === undefined) {
+		raw.uiScale = loadPersisted('uiScale', DEFAULT_STATE.uiScale);
+	} else {
+		raw.uiScale = normalizeUiScale(raw.uiScale, DEFAULT_STATE.uiScale);
+	}
 	if (raw.uiAccent === undefined) {
 		raw.uiAccent = loadPersisted('uiAccent', DEFAULT_STATE.uiAccent);
 	} else {
@@ -459,6 +492,11 @@ function createStore(initialState, customRegistry) {
 		raw.dnsShowRouterUpstream = loadPersisted('dnsShowRouterUpstream', DEFAULT_STATE.dnsShowRouterUpstream);
 	} else {
 		raw.dnsShowRouterUpstream = !!raw.dnsShowRouterUpstream;
+	}
+	if (raw.ifaceFilter === undefined) {
+		raw.ifaceFilter = loadPersisted('ifaceFilter', DEFAULT_STATE.ifaceFilter);
+	} else {
+		raw.ifaceFilter = normalizeIfaceFilter(raw.ifaceFilter, DEFAULT_STATE.ifaceFilter);
 	}
 	if (raw.uiTheme === undefined) {
 		raw.uiTheme = loadPersisted('uiTheme', DEFAULT_STATE.uiTheme);
@@ -485,6 +523,10 @@ return baseclass.extend({
 	VALID_OBS_RANGES: VALID_OBS_RANGES,
 	VALID_TOPO_LAYOUTS: VALID_TOPO_LAYOUTS,
 	VALID_UI_THEMES: VALID_UI_THEMES,
+	VALID_UI_SCALES: VALID_UI_SCALES,
+	VALID_IFACE_FILTERS: VALID_IFACE_FILTERS,
+	normalizeIfaceFilter: normalizeIfaceFilter,
+	normalizeUiScale: normalizeUiScale,
 	normalizeUiAccent: normalizeUiAccent,
 	createStore: createStore,
 	persistRegistry: defaultPersistRegistry

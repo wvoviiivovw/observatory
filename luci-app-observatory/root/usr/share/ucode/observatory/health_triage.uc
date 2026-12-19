@@ -956,15 +956,19 @@ function record_state_incidents(uplink_health, cstatus, kernel_net, data_plane) 
 			if (prev_u.status != u.health_status) {
 				let sev = (u.health_status == 'err') ? 'err' : ((u.health_status == 'warn' || u.health_status == 'idle') ? 'warn' : 'ok');
 				let vpn = null;
-				if (u.wg_role == 'uplink' || u.kind == 'vpn') {
+				let ldev = lc(u.dev);
+				let is_proxy_tun = (substr(ldev, 0, 4) == 'sing' || substr(ldev, 0, 5) == 'clash' ||
+					substr(ldev, 0, 4) == 'meta' || substr(ldev, 0, 4) == 'utun');
+				if (u.wg_role == 'uplink' || (u.kind == 'vpn' && !is_proxy_tun)) {
 					let underlay = u.underlay_dev ? uplink_by_dev[u.underlay_dev] : null;
 					vpn = {
 						from: prev_u.label || prev_u.status,
 						to: u.status_label || u.health_status,
-						handshake_age_sec: u.latest_handshake_sec,
 						underlay_dev: u.underlay_dev,
 						underlay_status: underlay ? (underlay.status_label || underlay.health_status) : null
 					};
+					if (u.wg_role == 'uplink' && u.latest_handshake_sec != null)
+						vpn.handshake_age_sec = u.latest_handshake_sec;
 					let dns = S.dns_probe_cache;
 					let dns_age = now_s - dns.ts;
 					if (dns.ts > 0 && dns_age >= 0 && dns_age <= DNS_PROBE_CACHE_TTL_SEC && dns.probe_dns_ms != null)

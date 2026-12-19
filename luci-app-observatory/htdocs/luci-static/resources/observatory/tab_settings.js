@@ -288,6 +288,16 @@ return baseclass.extend({
 
 		function syncBrowserPrefControls() {
 			updateThemeStatusInPlace();
+			var scaleCtrlEl = document.getElementById('sm-set-scale-ctrl');
+			if (scaleCtrlEl) {
+				var curScale = styles.normalizeUiScale ? styles.normalizeUiScale(ctx.state.uiScale) : (ctx.state.uiScale || 'normal');
+				var sBtns = scaleCtrlEl.querySelectorAll('[data-scale-id]');
+				for (var si = 0; si < sBtns.length; si++) {
+					var sid = sBtns[si].getAttribute('data-scale-id');
+					sBtns[si].setAttribute('aria-pressed', sid === curScale ? 'true' : 'false');
+					sBtns[si].classList.toggle('active', sid === curScale);
+				}
+			}
 			var accentCtrlEl = document.getElementById('sm-set-accent-ctrl');
 			if (accentCtrlEl) {
 				var curAccent = styles.normalizeAccent ? styles.normalizeAccent(ctx.state.uiAccent) : (ctx.state.uiAccent || 'auto');
@@ -372,12 +382,13 @@ return baseclass.extend({
 			var text = 'Proxy: не обнаружен';
 			if (csTop && (csTop.detected || csTop.reachable)) {
 				tone = csTop.reachable ? (csTop.auth_ok === false ? 'crit' : 'ok') : 'warn';
-				text = 'Proxy: ' + (csTop.engine || csTop.pkg || 'Clash') +
-					(csTop.reachable ? (csTop.auth_ok === false ? ' (401)' : (csTop.mode ? ' · ' + csTop.mode : ' · OK')) : ' (offline)');
+				var stateLabel = csTop.reachable ? (csTop.auth_ok === false ? 'ошибка 401' : 'работает') : 'офлайн';
+				text = 'Proxy: ' + stateLabel + ' · ' + (csTop.engine || csTop.pkg || 'Clash');
+				if (tone === 'ok' && csTop.mode) text += ' · ' + csTop.mode;
 			}
 			var status = el.firstElementChild;
 			ui_kit.setStatus(status, tone, text);
-			el.title = 'Открыть вкладку Proxy / Туннелирование';
+			el.title = text + ' · Открыть вкладку Proxy';
 		}
 
 		function syncPerfBtnEl(btn) {
@@ -820,6 +831,36 @@ return baseclass.extend({
 				])
 			]);
 
+			var curScaleInit = styles.normalizeUiScale ? styles.normalizeUiScale(ctx.state.uiScale) : (ctx.state.uiScale || 'normal');
+			var scalePresets = [
+				{ id: 'compact', label: 'Компактный' },
+				{ id: 'normal', label: 'Обычный' },
+				{ id: 'large', label: 'Крупный' }
+			];
+			function applyUserScale(val) {
+				var normS = styles.normalizeUiScale ? styles.normalizeUiScale(val) : (val || 'normal');
+				if (ctx.setUiScale) ctx.setUiScale(normS);
+				else {
+					ctx.state.uiScale = normS;
+					if (styles.applyUiScale) styles.applyUiScale(normS, ctx.root);
+				}
+				syncBrowserPrefControls();
+			}
+			var scaleControlEl = E('div', {
+				'id': 'sm-set-scale-ctrl',
+				'class': 'xui-seg',
+				'role': 'group',
+				'aria-label': 'Масштаб интерфейса'
+			}, scalePresets.map(function(p) {
+				return E('button', {
+					'type': 'button',
+					'class': 'xui-seg-btn' + (curScaleInit === p.id ? ' active' : ''),
+					'data-scale-id': p.id,
+					'aria-pressed': curScaleInit === p.id ? 'true' : 'false',
+					'click': function() { applyUserScale(p.id); }
+				}, p.label);
+			}));
+
 			var secUi = E('section', { 'class': 'obs-panel obs-set-section', 'data-set-cat': 'ui', 'id': 'obs-set-sec-ui' }, [
 				E('div', { 'class': 'obs-panel-head' }, [
 					ui_kit.makeHeading(3, 'Оформление и интерфейс', { 'class': 'obs-label' })
@@ -829,6 +870,11 @@ return baseclass.extend({
 					'Observatory автоматически наследует палитру, режим (светлый/тёмный) и скругление активной темы LuCI.',
 					themeStatusEl,
 					{ stacked: true }
+				),
+				makeSettingRow(
+					'Масштаб интерфейса',
+					'Меняет размер текста, кнопок, таблиц и отступов пропорционально во всём Observatory.',
+					scaleControlEl
 				),
 				makeSettingRow(
 					'Цвет акцента',
@@ -879,7 +925,7 @@ return baseclass.extend({
 				'click': function() {
 					ctx.switchTab('proxy');
 				}
-			}, ui_kit.makeStatus('dim', ''));
+			}, ui_kit.makeStatus('dim', '', { 'class': 'obs-status-ellipsis' }));
 			syncProxyBadgeEl(proxyBadgeEl);
 
 			var perfBtn = E('button', {
@@ -970,12 +1016,14 @@ return baseclass.extend({
 						'sm_dash_svc_mode_v1', 'sm_dns_summary_v1', 'sm_dns_router_upstream_v1', 'sm_sankey_scale_v1',
 						'sm_poll_ms_v1', 'sm_theme_v1', 'sm_theme_v2', 'sm_ui_theme_v1', 'sm_ui_density_v1', 'sm_ui_font_v1', 'sm_ui_font_v2', 'sm_ui_font_size_v1', 'sm_ui_accent_v1',
 						'sm_dash_layout_v1', 'sm_dash_layout_v2', 'sm_dash_preset_v1',
-						'obs_fullscreen_v1', 'obs_anim_v1',
+						'obs_fullscreen_v1', 'obs_anim_v1', 'sm_ui_scale_v1',
 						'sm_show_ticker_v1', 'sm_show_ticker_v2', 'sm_show_alerts_v1', 'sm_notify_auto_v1'
 					].forEach(function(k) {
 						try { if (window.localStorage) window.localStorage.removeItem(k); } catch (e) {}
 					});
 					var defaultTheme = styles.DEFAULT_THEME_ID || 'openwrt';
+					if (ctx.setUiScale) ctx.setUiScale('normal');
+					else if (styles.applyUiScale) styles.applyUiScale('normal', ctx.root);
 					if (ctx.setUiAccent) ctx.setUiAccent('auto');
 					else if (styles.applyAccent) styles.applyAccent('auto', ctx.root);
 					if (ctx.setDnsShowRouterUpstream) ctx.setDnsShowRouterUpstream(false);
@@ -998,8 +1046,8 @@ return baseclass.extend({
 				]),
 				makeSettingRow(
 					'Транспорт и статус подсистем',
-					'Активный канал доставки телеметрии (WS / HTTP / CGI / RPCD) и состояние прокси-движка (клик открывает вкладку Proxy).',
-					[transportBadgeEl, proxyBadgeEl]
+					'Канал телеметрии и состояние прокси. Нажмите на статус прокси, чтобы открыть его вкладку.',
+					E('div', { 'class': 'obs-set-transport' }, [transportBadgeEl, proxyBadgeEl])
 				),
 				makeSettingRow(
 					'Период опроса телеметрии',
@@ -1231,9 +1279,7 @@ return baseclass.extend({
 
 			var PKG_GROUP_LABELS = {
 				topo_l2: 'Топология и диагностика',
-				dns_full: 'Расширенный DNS',
-				proxy_core: 'Прокси-оркестратор (truba-proxy / sing-box)',
-				vpn_core: 'VPN-туннели (WireGuard / AmneziaWG / OpenVPN)'
+				dns_full: 'Расширенный DNS'
 			};
 
 			function renderPackagesPanelInner() {
@@ -1284,6 +1330,7 @@ return baseclass.extend({
 					var grouped = {};
 					comps.forEach(function(c) {
 						var g = c.group || 'other';
+						if (g === 'proxy_core' || g === 'vpn_core') return;
 						if (!grouped[g]) {
 							grouped[g] = [];
 							if (groupOrder.indexOf(g) < 0) groupOrder.push(g);
@@ -1401,6 +1448,10 @@ return baseclass.extend({
 							E('tbody', {}, rows)
 						])
 					]));
+					bodyChildren.push(E('div', {
+						'class': 'obs-panel-body',
+						'style': 'font-size:var(--obs-text-xs);color:var(--obs-text3);border-top:1px solid var(--obs-line);padding-top:8px;padding-bottom:8px;'
+					}, 'Управление ядром sing-box находится во вкладке «Proxy → Настройки». Пакеты VPN (WireGuard, AmneziaWG, OpenVPN) устанавливаются через штатный менеджер пакетов OpenWrt («Система → Пакеты»).'));
 				}
 
 				if (ctx.state.sysPackagesLog) {

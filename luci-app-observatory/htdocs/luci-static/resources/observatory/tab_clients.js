@@ -398,7 +398,7 @@ function createClientsTab(ctx) {
 			}
 		});
 
-		var headRight = E('div', { 'class': 'right' }, filterBtns.concat([searchIn]));
+		var headRight = E('div', { 'class': 'right obs-clients-head-right' }, filterBtns.concat([searchIn]));
 
 		var headEl = E('div', { 'class': 'obs-panel-head' }, [
 			E('div', { 'style': 'display:flex;align-items:center;gap:8px;' }, [
@@ -415,15 +415,15 @@ function createClientsTab(ctx) {
 			'style': 'table-layout:fixed;width:100%;min-width:920px;'
 		}, [
 			E('colgroup', {}, [
-				E('col', { 'style': 'width:18%;' }),
+				E('col', { 'style': 'width:16%;' }),
+				E('col', { 'style': 'width:10%;' }),
+				E('col', { 'style': 'width:15%;' }),
 				E('col', { 'style': 'width:11%;' }),
-				E('col', { 'style': 'width:17%;' }),
-				E('col', { 'style': 'width:12%;' }),
 				E('col', { 'style': 'width:9%;' }),
 				E('col', { 'style': 'width:9%;' }),
 				E('col', { 'style': 'width:8%;' }),
 				E('col', { 'style': 'width:5%;' }),
-				E('col', { 'style': 'width:11%;' })
+				E('col', { 'style': 'width:17%;' })
 			]),
 			E('thead', {}, [
 				E('tr', {}, [

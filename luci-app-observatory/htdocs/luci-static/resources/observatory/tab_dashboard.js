@@ -39,6 +39,33 @@ return baseclass.extend({
 		if (!ctx.state.obsHistoryCache) ctx.state.obsHistoryCache = {};
 		if (!ctx.state.obsHistoryLoading) ctx.state.obsHistoryLoading = {};
 
+		function getIfacesTitleText(ifaces, topoObj) {
+			var visIfaces = (ifaces || []).filter(function(x) {
+				return ctx.state.showDsaConduit || !utils.isDsaConduitIface(x, topoObj);
+			});
+			var upCnt = visIfaces.filter(function(x) { return x.state === 'up'; }).length;
+			var shownCnt = visIfaces.filter(function(x) {
+				if (ctx.state.ifaceFilter === 'up')
+					return x.state === 'up' || ((x.rx_bps || 0) + (x.tx_bps || 0)) > 0;
+				return true;
+			}).length;
+			if (ctx.state.ifaceFilter === 'up' && shownCnt !== visIfaces.length)
+				return 'Интерфейсы и Wi-Fi радиомодули (' + upCnt + ' активных · ' + shownCnt + ' из ' + visIfaces.length + ')';
+			return 'Интерфейсы и Wi-Fi радиомодули (' + upCnt + ' активных / ' + visIfaces.length + ' показано)';
+		}
+
+		function setIfaceFilter(mode) {
+			var next = (mode === 'all') ? 'all' : 'up';
+			ctx.state.ifaceFilter = next;
+			if (ctx.store && typeof ctx.store.persist === 'function')
+				ctx.store.persist('ifaceFilter', next);
+			var btnAll = document.getElementById('sm-dash-ifaces-filter-all');
+			var btnUp = document.getElementById('sm-dash-ifaces-filter-up');
+			if (btnAll) btnAll.setAttribute('aria-pressed', next === 'all' ? 'true' : 'false');
+			if (btnUp) btnUp.setAttribute('aria-pressed', next === 'up' ? 'true' : 'false');
+			if (ctx.state.snapshot) updateDashboardIfacesSummaryAndBody(ctx.state.snapshot);
+		}
+
 		function getObsRange() {
 			var r = ctx.state.obsRange || 'live';
 			return OBS_RANGES[r] ? r : 'live';
@@ -888,7 +915,6 @@ return baseclass.extend({
 				'hidden': 'hidden',
 				'style': 'display:none;'
 			});
-			var eventsView = vpnEvents.attach(canvas);
 
 			bindCanvasScrubEvents(canvas, hoverTip, cfg, true);
 			if (charts.observeCanvasResize) {
@@ -918,9 +944,8 @@ return baseclass.extend({
 				networkOverview ? E('div', { 'id': 'obs-traffic-legend', 'class': 'obs-legend obs-network-legend' }, formatPrimaryLegendItems(cfg, true)) : '',
 				cfgControls.cfgPanel,
 				E('div', { 'class': 'obs-panel-body obs-chart-wrap' }, [
-					E('div', { 'class': 'obs-vpn-plot' }, [canvas, eventsView.plot]), hoverTip
-				]),
-				eventsView.panel
+					canvas, hoverTip
+				])
 			]);
 		}
 
@@ -1288,9 +1313,7 @@ return baseclass.extend({
 			var ifTitle = document.getElementById('sm-dash-ifaces-title');
 			if (ifTitle) {
 				var topoObj = snap.topology || {};
-				var visIfaces = ifaces.filter(function(x) { return ctx.state.showDsaConduit || !utils.isDsaConduitIface(x, topoObj); });
-				var upCnt = visIfaces.filter(function(x) { return x.state === 'up'; }).length;
-				ifTitle.textContent = 'Интерфейсы и Wi-Fi радиомодули (' + upCnt + ' активных / ' + visIfaces.length + ' показано)';
+				ifTitle.textContent = getIfacesTitleText(ifaces, topoObj);
 			}
 
 			var ifErrBadge = document.getElementById('sm-dash-ifaces-err-badge');
@@ -1725,7 +1748,8 @@ return baseclass.extend({
 						}, 'Проверить L1 → L7')
 					])
 				]),
-				E('div', { 'id': 'sm-dash-triage-body' }, widgets.buildDashboardTriageBody(snap, triggerOutageTriage))
+				E('div', { 'id': 'sm-dash-triage-body' }, widgets.buildDashboardTriageBody(snap, triggerOutageTriage)),
+				vpnEvents.panel().panel
 			]);
 
 			var incidentsPanel = E('div', { 'id': 'sm-dash-incidents-panel', 'class': 'obs-panel' }, [
@@ -1755,8 +1779,6 @@ return baseclass.extend({
 			]);
 
 			var topoObj = snap.topology || {};
-			var visIfaces = ifaces.filter(function(x) { return ctx.state.showDsaConduit || !utils.isDsaConduitIface(x, topoObj); });
-			var upCnt = visIfaces.filter(function(x) { return x.state === 'up'; }).length;
 			var hwETot = sumObj.hw_err_delta_total != null
 				? Number(sumObj.hw_err_delta_total)
 				: ifaces.reduce(function(acc, x) { return acc + utils.ifaceHwErrDelta(x); }, 0);
@@ -1827,25 +1849,29 @@ return baseclass.extend({
 			});
 			var ifaceTable = E('div', { 'id': 'sm-dash-ifaces-panel', 'class': 'obs-panel', 'style': 'overflow:visible;position:relative;z-index:10;' }, [
 				E('div', { 'class': 'obs-panel-head', 'style': 'overflow:visible;' }, [
-					E('span', { 'style': 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;' }, utils.notNull([
+					E('span', { 'class': 'obs-iface-head-title' }, utils.notNull([
 						E('span', { 'id': 'sm-dash-ifaces-title', 'class': 'label obs-label' },
-							'Интерфейсы и Wi-Fi радиомодули (' + upCnt + ' активных / ' + visIfaces.length + ' показано)'),
+							getIfacesTitleText(ifaces, topoObj)),
 						ctx.state.dashWifiFocus ? E('span', { 'class': 'obs-pill ok' }, 'Wi-Fi приоритет') : null,
 						ifaceErrBadge
 					])),
-					E('div', { 'class': 'right' }, [
-						E('button', {
-							'type': 'button',
-							'class': 'obs-chip',
-							'aria-pressed': ctx.state.ifaceFilter === 'all' ? 'true' : 'false',
-							'click': function() { ctx.state.ifaceFilter = 'all'; ctx.renderTab(); }
-						}, 'Все'),
-						E('button', {
-							'type': 'button',
-							'class': 'obs-chip',
-							'aria-pressed': ctx.state.ifaceFilter === 'up' ? 'true' : 'false',
-							'click': function() { ctx.state.ifaceFilter = 'up'; ctx.renderTab(); }
-						}, 'Только UP'),
+					E('div', { 'class': 'right obs-iface-head-actions' }, [
+						E('div', { 'class': 'obs-iface-filter-seg', 'role': 'group', 'aria-label': 'Фильтр интерфейсов' }, [
+							E('button', {
+								'id': 'sm-dash-ifaces-filter-all',
+								'type': 'button',
+								'class': 'obs-chip',
+								'aria-pressed': ctx.state.ifaceFilter === 'all' ? 'true' : 'false',
+								'click': function() { setIfaceFilter('all'); }
+							}, 'Все'),
+							E('button', {
+								'id': 'sm-dash-ifaces-filter-up',
+								'type': 'button',
+								'class': 'obs-chip',
+								'aria-pressed': ctx.state.ifaceFilter === 'up' ? 'true' : 'false',
+								'click': function() { setIfaceFilter('up'); }
+							}, 'Только UP')
+						]),
 						E('button', {
 							'id': 'sm-dash-dsa-btn',
 							'type': 'button',

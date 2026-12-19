@@ -4969,6 +4969,8 @@
 				},
 				reorderSections: function(args) {
 					var order = Array.isArray(args[0]) ? args[0].map(String) : [];
+					var ruIndex = order.indexOf('@geo-ru');
+					if (ruIndex >= 0) globalCfg.exclude_ru_priority = String((ruIndex + 1) * 10);
 					sections.sort(function(a, b) {
 						var ai = order.indexOf(a.id);
 						var bi = order.indexOf(b.id);
@@ -4976,7 +4978,7 @@
 						if (bi < 0) bi = order.length;
 						return ai - bi;
 					});
-					sections.forEach(function(section, idx) { section.priority = String((idx + 1) * 10); });
+					sections.forEach(function(section) { section.priority = String((order.indexOf(section.id) + 1) * 10); });
 					return { ok: true, order: sections.map(function(s) { return s.id; }) };
 				},
 				testOutbound: function(args) {

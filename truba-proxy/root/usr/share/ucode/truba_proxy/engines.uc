@@ -373,7 +373,7 @@ function normalize_engine_version(raw) {
 	let core = m[0];
 	let tail = substr(low, length(m[0]));
 	let rev = 0;
-	let rm = match(tail, /^[-._](lx[.-]|extended[-.]|r)?([0-9]+)/);
+	let rm = match(tail, /^[-._](lx[.-]|extended[-.]|pdk-r|r)?([0-9]+)/);
 	if (rm)
 		rev = int(rm[2]);
 	return {
