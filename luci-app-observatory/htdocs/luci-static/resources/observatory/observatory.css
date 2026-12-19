@@ -3574,7 +3574,8 @@ dialog.obs-dialog td {
 .sm-wrap .obs-dns-metric-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sm-space-1); }
 .sm-wrap .obs-dns-metric-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sm-space-2); flex-wrap: wrap; }
 .sm-wrap .obs-dns-summary-grid > .obs-panel { display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
-.sm-wrap .obs-dns-summary-grid .obs-panel-body { min-height: 0; max-height: 292px; overflow-y: auto; }
+.sm-wrap .obs-dns-summary-grid .obs-panel-body { min-width: 0; }
+.sm-wrap .obs-dns-blocked-row { display: grid; grid-template-columns: minmax(0, 1fr) 8em minmax(24px, 0.85fr) minmax(4ch, max-content); column-gap: var(--obs-gap-sm); }
 .sm-wrap .obs-dns-stream-scroll { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
 .sm-wrap .obs-dns-stream-grid, .sm-wrap .obs-stream .obs-dns-row.obs-dns-stream-grid { display: grid; grid-template-columns: var(--obs-dns-stream-columns); column-gap: 8px; align-items: center; width: 100%; min-width: var(--obs-dns-stream-min); }
 .sm-wrap .obs-dns-stream-head { position: sticky; top: 0; z-index: 4; flex: 0 0 auto; padding: var(--obs-pad-cell-y) var(--obs-pad-cell-x); border-bottom: 1px solid var(--obs-line2); background: var(--obs-bg2); color: var(--obs-text3); font-family: var(--obs-sans); font-size: var(--obs-text-xs); font-weight: 700; letter-spacing: .03em; white-space: nowrap; }

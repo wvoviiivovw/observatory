@@ -9,7 +9,7 @@ import { ENGINE_ALLOWLIST, ENGINE_REPO_VARIANTS, ENGINE_RAW_VARIANTS, ENGINE_CAT
 import { get_raw_config, save_outbound, merge_geo_assets, reset_default_geofiles, resolve_persist_geo_dir, resolve_persist_rs_dir, resolve_persist_subs_dir, as_list, sub_meta_path, sub_nodes_path, SUBS_DIR, RAM_GEO_DIR, GEO_PATH_PREFIXES } from 'truba_proxy.config';
 import { gather_ctx, prepare_rulesets, stage_persistent_assets, load_catalog, list_to_ruleset, http_get, is_srs, is_real_srs, write_ruleset_meta, mark_real_ruleset, resolve_ru_direct_ruleset, parse_geo_token, resolve_geo_file_path, detect_ipv6_available, inspect_dnsmasq, detect_dnsmasq_nftset, collect_neighbors, expand_clients, compute_schedule_plan, diagnose_scope, build as compile_build, RUN_DIR, RS_DIR, OBSERVATORY_D, TPROXY_MARK, TUN_MARK, SINGBOX_MARK, TPROXY_TABLE, TUN_TABLE } from 'truba_proxy.compiler';
 
-const LOCK_PATH = '/tmp/truba_proxy.lock';
+const LOCK_PATH = '/tmp/truba_proxy.runtime.lock';
 const STAGE_DIR = '/tmp/truba_proxy/stage';
 const LAST_GOOD_DIR = '/tmp/truba_proxy/last_good';
 const JOBS_DIR = '/tmp/truba_proxy/jobs';
@@ -34,6 +34,8 @@ const ENGINE_UPDATES_CACHE_PATH = RUN_DIR + '/engine_updates.json';
 const ENGINE_UPDATES_TTL = 600;
 const ENGINE_BACKUP_PATH = RUN_DIR + '/engine_backup.gz';
 const STAGE_FILES = ['config.json', 'truba_proxy.nft', 'truba_proxy_dns.conf', 'net.json'];
+const TUN_WAIT_MS = 30000;
+let lock_handle = null;
 
 function self_pid() {
 	let s = read_trimmed('/proc/self/stat');
@@ -57,29 +59,26 @@ function sleep_ms(ms) {
 }
 
 function acquire_lock(max_wait_ms) {
-	let loops = int((max_wait_ms || 5000) / 100);
-	if (loops < 1) loops = 1;
-	for (let i = 0; i < loops; i++) {
-		let made = false;
-		try { made = (fs.mkdir(LOCK_PATH) == true); } catch (e) { made = false; }
-		if (made)
+	let handle = fs.open(LOCK_PATH, 'ae');
+	if (!handle)
+		return false;
+	let deadline = now_ms() + (max_wait_ms || 5000);
+	while (now_ms() < deadline) {
+		if (handle.lock('xn')) {
+			lock_handle = handle;
 			return true;
-		let st = null;
-		try { st = fs.stat(LOCK_PATH); } catch (e) { st = null; }
-		if (st && (time() - int(st.mtime || 0)) >= 30) {
-			try { fs.rmdir(LOCK_PATH); } catch (e) {}
-			try { made = (fs.mkdir(LOCK_PATH) == true); } catch (e) { made = false; }
-			if (made)
-				return true;
 		}
-		if (i + 1 < loops)
-			sleep_ms(100);
+		sleep_ms(100);
 	}
+	handle.close();
 	return false;
 }
 
 function release_lock() {
-	try { fs.rmdir(LOCK_PATH); } catch (e) {}
+	if (lock_handle) {
+		lock_handle.close();
+		lock_handle = null;
+	}
 }
 
 function run_init_unlocked(action) {
@@ -819,46 +818,49 @@ function apply_dnsmasq_dropin(dns_conf_path, actions) {
 	let data = null;
 	try { data = fs.readfile(dns_conf_path); } catch (e) { data = null; }
 	if (data == null)
-		return;
+		return { ok: false, error: 'dnsmasq_config_missing', detail: dns_conf_path };
 	let dirs = active_dnsmasq_dirs();
 	let changed = false;
 	for (let i = 0; i < length(dirs); i++) {
 		let p = dirs[i] + '/' + DNS_DROPIN;
 		let r = write_if_changed(p, data);
+		if (r == null)
+			return { ok: false, error: 'dnsmasq_config_write_failed', detail: p };
 		if (r == true) {
 			changed = true;
 			push(actions, 'dnsmasq: updated ' + p);
 		}
 	}
 	if (fs.access('/etc/init.d/dnsmasq', 'x')) {
-		system(['/etc/init.d/dnsmasq', changed ? 'restart' : 'reload']);
+		let action = changed ? 'restart' : 'reload';
+		let rc = system(['/etc/init.d/dnsmasq', action]);
+		if (rc != 0)
+			return { ok: false, error: 'dnsmasq_' + action + '_failed', detail: 'rc=' + rc };
 		push(actions, changed ? 'dnsmasq: restarted' : 'dnsmasq: reloaded to flush cache');
 	}
+	return { ok: true };
 }
 
 function stop_service_and_wait(prev_tun_iface, actions, op) {
-	if (!fs.access(INIT_SCRIPT, 'x'))
-		return;
 	let had_pid = managed_pid();
-	let had_tun = (prev_tun_iface && prev_tun_iface != '' && fs.access('/sys/class/net/' + prev_tun_iface, 'r'));
-	if (had_pid <= 0 && !had_tun)
-		return;
-	panel_log(op || 'apply', 'service-stop', 'info', 'Остановка текущего процесса sing-box перед запуском...', had_pid > 0 ? ('pid=' + had_pid) : '');
+	let tun_exists = function() { return prev_tun_iface && fs.access('/sys/class/net/' + prev_tun_iface, 'r'); };
+	if (had_pid > 0 || tun_exists())
+		panel_log(op, 'service-stop', 'info', 'Остановка текущего процесса sing-box перед запуском...', had_pid > 0 ? ('pid=' + had_pid) : '');
 	run_init_unlocked('stop');
-	for (let i = 0; i < 18; i++) {
-		let p = managed_pid();
-		let t = (prev_tun_iface && prev_tun_iface != '' && fs.access('/sys/class/net/' + prev_tun_iface, 'r'));
-		if (p <= 0 && !t)
-			break;
-		sleep_ms(150);
+	let deadline = now_ms() + 5500;
+	while (now_ms() < deadline) {
+		if (managed_pid() <= 0 && !tun_exists())
+			return true;
+		sleep_ms(200);
 	}
 	let p_rem = managed_pid();
 	if (p_rem > 0) {
 		system(['kill', '-9', '' + p_rem]);
 		sleep_ms(200);
 		push(actions, 'service: forced kill stale pid ' + p_rem);
-		panel_log(op || 'apply', 'service-stop', 'warn', 'Принудительное завершение процесса sing-box (SIGKILL)', 'pid=' + p_rem);
+		panel_log(op, 'service-stop', 'warn', 'Принудительное завершение процесса sing-box (SIGKILL)', 'pid=' + p_rem);
 	}
+	return managed_pid() <= 0 && !tun_exists();
 }
 
 function apply_ip_routing(net, actions, op) {
@@ -902,17 +904,18 @@ function apply_ip_routing(net, actions, op) {
 	}
 	let iface = net.tun_iface || 'singtun0';
 	panel_log(op_name, 'tun-wait', 'info', 'Ожидание поднятия TUN-интерфейса ' + iface + '...', '');
+	let started = now_ms();
 	let seen_pid = false;
 	let tun_ready = false;
-	for (let i = 0; i < 25; i++) {
+	while (now_ms() - started < TUN_WAIT_MS) {
 		let pid = managed_pid();
 		if (pid > 0)
 			seen_pid = true;
-		if ((seen_pid && pid <= 0) || (i >= 5 && !seen_pid && pid <= 0)) {
+		if (pid <= 0 && (seen_pid || now_ms() - started >= 10000)) {
 			let logs = capture_singbox_crash_logs();
-			push(actions, 'ip: sing-box exited while waiting for TUN ' + iface);
-			panel_log(op_name, 'tun-wait', 'error', 'Процесс sing-box аварийно завершился при создании TUN ' + iface, logs);
-			return { ok: false, error: 'sing_box_crashed', detail: logs };
+			let msg = seen_pid ? 'Процесс sing-box завершился при создании TUN ' : 'Процесс sing-box не запустился при ожидании TUN ';
+			panel_log(op_name, 'tun-wait', 'error', msg + iface, logs);
+			return { ok: false, error: seen_pid ? 'sing_box_crashed' : 'process_not_started', detail: logs };
 		}
 		if (fs.access('/sys/class/net/' + iface, 'r') && pid > 0) {
 			tun_ready = true;
@@ -922,8 +925,9 @@ function apply_ip_routing(net, actions, op) {
 	}
 	if (!tun_ready) {
 		let logs = capture_singbox_crash_logs();
-		push(actions, 'ip: tun device ' + iface + ' did not appear within 5s');
-		panel_log(op_name, 'tun-wait', 'error', 'TUN-интерфейс ' + iface + ' не появился за 5 секунд', logs);
+		let seconds = int(TUN_WAIT_MS / 1000);
+		push(actions, 'ip: tun device ' + iface + ' did not appear within ' + seconds + 's');
+		panel_log(op_name, 'tun-wait', 'error', 'TUN-интерфейс ' + iface + ' не появился за ' + seconds + ' секунд', logs);
 		return { ok: false, error: 'tun_interface_timeout', detail: logs };
 	}
 	// Ensure interface is UP and rp_filter does not drop asymmetric TUN return packets
@@ -1007,10 +1011,14 @@ function do_compile(prepare_rs, force_rs, write_stage, on_progress, offline_boot
 		push(built.warnings, rs_warnings[i]);
 	if (write_stage && built.ok) {
 		ensure_dir(STAGE_DIR);
-		write_if_changed(STAGE_DIR + '/config.json', built.config_json);
-		write_if_changed(STAGE_DIR + '/truba_proxy.nft', built.nft);
-		write_if_changed(STAGE_DIR + '/truba_proxy_dns.conf', built.dns_conf);
-		write_if_changed(STAGE_DIR + '/net.json', sprintf('%.2J\n', built.net));
+		let files = [built.config_json, built.nft, built.dns_conf, sprintf('%.2J\n', built.net)];
+		for (let i = 0; i < length(STAGE_FILES); i++) {
+			let path = STAGE_DIR + '/' + STAGE_FILES[i];
+			if (write_if_changed(path, files[i]) == null) {
+				built.ok = false;
+				push(built.errors, 'Не удалось записать ' + path);
+			}
+		}
 	}
 	if (built.ok) {
 		panel_log(op_name, 'compile', length(built.warnings) > 0 ? 'warn' : 'ok',
@@ -1110,45 +1118,68 @@ function do_validate(dir, on_progress, op) {
 	return { ok: length(errors) == 0, checks: checks, errors: errors };
 }
 
-function backup_to_last_good(actions) {
-	if (!fs.access(RUN_DIR + '/config.json', 'r'))
-		return false;
-	ensure_dir(LAST_GOOD_DIR);
+function swap_dir(src_dir, dst_dir) {
+	ensure_dir(dst_dir);
 	for (let i = 0; i < length(STAGE_FILES); i++) {
 		let f = STAGE_FILES[i];
-		if (fs.access(RUN_DIR + '/' + f, 'r'))
-			copy_file_atomic(RUN_DIR + '/' + f, LAST_GOOD_DIR + '/' + f);
+		if (!copy_file_atomic(src_dir + '/' + f, dst_dir + '/' + f))
+			return false;
+	}
+	return true;
+}
+
+function backup_to_last_good(actions) {
+	if (!swap_dir(RUN_DIR, LAST_GOOD_DIR)) {
+		try { fs.unlink(LAST_GOOD_DIR + '/config.json'); } catch (e) {}
+		return false;
 	}
 	push(actions, 'backup: saved current config to last_good');
 	return true;
 }
 
-function swap_dir(src_dir, dst_dir) {
-	ensure_dir(dst_dir);
-	for (let i = 0; i < length(STAGE_FILES); i++) {
-		let f = STAGE_FILES[i];
-		if (fs.access(src_dir + '/' + f, 'r'))
-			copy_file_atomic(src_dir + '/' + f, dst_dir + '/' + f);
+function normalize_clash_listen_base(raw_listen) {
+	let listen = trim('' + (raw_listen || '127.0.0.1:9090'));
+	if (listen == '')
+		return '';
+	let scheme = 'http://';
+	let sm = match(listen, /^(https?:\/\/)(.*)$/i);
+	if (sm) {
+		scheme = lc(sm[1]);
+		listen = sm[2];
 	}
+	// Strip trailing path/slash if provided
+	let sl = index(listen, '/');
+	if (sl >= 0)
+		listen = substr(listen, 0, sl);
+	if (substr(listen, 0, 1) == ':')
+		listen = '127.0.0.1' + listen;
+	else if (substr(listen, 0, 8) == '0.0.0.0:')
+		listen = '127.0.0.1:' + substr(listen, 8);
+	else if (substr(listen, 0, 5) == '[::]:')
+		listen = '127.0.0.1:' + substr(listen, 5);
+	else if (substr(listen, 0, 3) == ':::' || substr(listen, 0, 2) == '*:')
+		listen = '127.0.0.1:' + substr(listen, substr(listen, 0, 3) == ':::' ? 3 : 2);
+	return scheme + listen;
 }
 
-function probe_clash_api(cfg) {
-	let listen = (cfg.global && cfg.global.clash_api_listen) ? cfg.global.clash_api_listen : '';
+function probe_clash_api(config) {
+	let api = (config.experimental || {}).clash_api || {};
+	let listen = api.external_controller || '';
 	if (listen == '')
 		return true;
 	let curl = find_bin(['/usr/bin/curl']);
 	if (!curl)
 		return true;
 	let hdr = '';
-	if (cfg.global && cfg.global.clash_api_secret && cfg.global.clash_api_secret != '')
-		hdr = ' -H ' + sh_quote('Authorization: Bearer ' + cfg.global.clash_api_secret);
-	let url = 'http://' + listen + '/version';
+	if (api.secret)
+		hdr = ' -H ' + sh_quote('Authorization: Bearer ' + api.secret);
+	let url = normalize_clash_listen_base(listen) + '/version';
 	return run_cmd_status(sh_quote(curl) + ' -fsS --max-time 2' + hdr + ' ' + sh_quote(url) + ' >/dev/null 2>&1') == 0;
 }
 
-function health_check(cfg, net, op) {
+function health_check(config, net, op) {
 	let op_name = op || 'apply';
-	let seen_alive = false;
+	let last_pid = 0;
 	let stable = 0;
 	let last_tun_ok = true;
 	let last_api_ok = false;
@@ -1156,55 +1187,96 @@ function health_check(cfg, net, op) {
 		sleep_ms(1000);
 		let pid = managed_pid();
 		if (pid > 0) {
-			seen_alive = true;
-			stable++;
+			stable = (pid == last_pid) ? stable + 1 : 1;
+			last_pid = pid;
 			last_tun_ok = (net.mode != 'tun') || fs.access('/sys/class/net/' + (net.tun_iface || 'singtun0'), 'r');
-			last_api_ok = probe_clash_api(cfg);
+			last_api_ok = probe_clash_api(config);
 			if (stable >= 3 && last_tun_ok && last_api_ok) {
 				panel_log(op_name, 'health-check', 'ok', 'Проверка работоспособности пройдена (PID ' + pid + ', ' + (i + 1) + 'с)', '');
 				return { ok: true, pid: pid, elapsed_s: i + 1 };
 			}
-		} else if (seen_alive) {
+		} else if (last_pid > 0) {
 			let logs = capture_singbox_crash_logs();
 			panel_log(op_name, 'health-check', 'error', 'Процесс sing-box упал во время проверки запуска', logs);
 			return { ok: false, error: 'process_crashed', detail: logs, elapsed_s: i + 1 };
 		}
 	}
 	let logs = capture_singbox_crash_logs();
-	let err = seen_alive ? 'health_check_timeout' : 'process_not_started';
-	let why = seen_alive ? (' (tun_ok=' + last_tun_ok + ', api_ok=' + last_api_ok + ')') : '';
-	panel_log(op_name, 'health-check', 'error', (seen_alive ? 'Таймаут проверки готовности sing-box (30с)' : 'Процесс sing-box не запустился') + why, logs);
+	let err = last_pid > 0 ? 'health_check_timeout' : 'process_not_started';
+	let why = last_pid > 0 ? (' (tun_ok=' + last_tun_ok + ', api_ok=' + last_api_ok + ')') : '';
+	panel_log(op_name, 'health-check', 'error', (last_pid > 0 ? 'Таймаут проверки готовности sing-box (30с)' : 'Процесс sing-box не запустился') + why, logs);
 	return { ok: false, error: err, detail: logs, elapsed_s: 30 };
 }
 
-function rollback_last_good(actions, op) {
-	let op_name = op || 'apply';
-	if (!fs.access(LAST_GOOD_DIR + '/config.json', 'r')) {
-		push(actions, 'rollback: no last_good snapshot, restoring native internet');
-		panel_log(op_name, 'rollback', 'warn', 'Нет резервного снимка last_good — восстановление прямого интернета', '');
-		run_init_unlocked('stop');
-		teardown_net(actions);
-		return false;
+function apply_runtime_net(net, actions, op) {
+	let routing = apply_ip_routing(net, actions, op);
+	if (!routing.ok)
+		return routing;
+	let firewall = apply_nft(RUN_DIR + '/truba_proxy.nft', actions, net, op);
+	if (!firewall.ok)
+		return firewall;
+	if (net.skip_dnsmasq == true) {
+		remove_dnsmasq_dropins(actions);
+		push(actions, 'dnsmasq: skipped (skip_dnsmasq=1)');
+		panel_log(op, 'dnsmasq', 'info', 'Конфигурация dnsmasq пропущена (skip_dnsmasq=1)', '');
+		return { ok: true };
 	}
-	push(actions, 'rollback: restoring last_good snapshot');
-	panel_log(op_name, 'rollback', 'warn', 'Откат к последней рабочей конфигурации (last_good)...', '');
-	let prev_net = read_json_file(RUN_DIR + '/net.json');
-	stop_service_and_wait(prev_net ? prev_net.tun_iface : '', actions, op_name);
-	swap_dir(LAST_GOOD_DIR, RUN_DIR);
-	run_init_unlocked('start');
-	let net = read_json_file(RUN_DIR + '/net.json');
-	if (net) {
-		apply_ip_routing(net, actions, op_name);
-		apply_nft(RUN_DIR + '/truba_proxy.nft', actions, net, op_name);
-		if (net.skip_dnsmasq == true) {
-			remove_dnsmasq_dropins(actions);
-			push(actions, 'dnsmasq: skipped (skip_dnsmasq=1)');
-		} else {
-			apply_dnsmasq_dropin(RUN_DIR + '/truba_proxy_dns.conf', actions);
+	let dns = apply_dnsmasq_dropin(RUN_DIR + '/truba_proxy_dns.conf', actions);
+	panel_log(op, 'dnsmasq', dns.ok ? 'ok' : 'error',
+		dns.ok ? 'Конфигурация dnsmasq обновлена' : 'Ошибка применения конфигурации dnsmasq',
+		dns.ok ? '' : (dns.error + ': ' + (dns.detail || '')));
+	return dns;
+}
+
+function start_runtime(config, net, actions, op, report) {
+	let rc = run_init_unlocked('start');
+	if (rc != 0) {
+		let detail = 'rc=' + rc;
+		panel_log(op, 'service-start', 'error', 'Не удалось запустить сервис truba_proxy', detail);
+		return { ok: false, error: 'service_start_failed', detail: detail };
+	}
+	push(actions, 'service: requested truba_proxy start');
+	panel_log(op, 'service-start', 'info', 'Запрошен запуск сервиса truba_proxy (sing-box)', '');
+	if (report)
+		report('Применение маршрутов, nftables и DNS...', 90, 'ip-routing');
+	let result = apply_runtime_net(net, actions, op);
+	if (!result.ok)
+		return result;
+	if (report)
+		report('Проверка работоспособности прокси...', 95, 'health-check');
+	return health_check(config, net, op);
+}
+
+function rollback_last_good(actions, op, current_net) {
+	let config = read_json_file(LAST_GOOD_DIR + '/config.json');
+	let net = read_json_file(LAST_GOOD_DIR + '/net.json');
+	let current_iface = (current_net && current_net.mode == 'tun') ? (current_net.tun_iface || 'singtun0') : '';
+	let result = { ok: false, error: 'last_good_missing' };
+	try {
+		if (type(config) == 'object' && type(net) == 'object') {
+			panel_log(op, 'rollback', 'warn', 'Откат к последней рабочей конфигурации (last_good)...', '');
+			if (!stop_service_and_wait(current_iface, actions, op)) {
+				result.error = 'service_stop_failed';
+			} else if (!swap_dir(LAST_GOOD_DIR, RUN_DIR)) {
+				result.error = 'last_good_copy_failed';
+			} else {
+				current_iface = net.mode == 'tun' ? (net.tun_iface || 'singtun0') : '';
+				result = start_runtime(config, net, actions, op, null);
+			}
 		}
+	} catch (e) {
+		result = { ok: false, error: 'rollback_exception', detail: '' + e };
 	}
-	panel_log(op_name, 'rollback', 'ok', 'Откат к last_good выполнен', '');
-	return true;
+	if (result.ok) {
+		push(actions, 'rollback: restored last_good snapshot');
+		panel_log(op, 'rollback', 'ok', 'Откат к last_good выполнен', '');
+		return true;
+	}
+	panel_log(op, 'rollback', 'error', 'Откат не удался. Очистка сетевых правил прокси для прямого доступа', result.error + '\n' + (result.detail || ''));
+	stop_service_and_wait(current_iface, actions, op);
+	teardown_net(actions);
+	try { fs.unlink(SCHED_SIG_FILE); } catch (e) {}
+	return false;
 }
 
 function has_enabled_schedules(cfg) {
@@ -1347,9 +1419,11 @@ function do_apply_impl(on_progress, op_name, opts) {
 		return { ok: false, error: 'lock busy', actions: actions };
 	}
 	let built = null;
-	let val = null;
-	let rolled_back = false;
-	try {
+	let activation_started = false;
+	let failed = function(error, detail) {
+		return { ok: false, error: error, detail: detail || '', actions: actions, warnings: built ? built.warnings : [] };
+	};
+	let apply = function() {
 		built = do_compile(true, false, true, report, skip_remote ? 'skip_remote' : false, op);
 		let cfg = built.cfg;
 		let g = cfg.global || {};
@@ -1364,85 +1438,41 @@ function do_apply_impl(on_progress, op_name, opts) {
 			}
 			do_sync_cron(cfg, actions);
 			panel_log(op, 'done', 'ok', 'Прокси остановлен, сетевые правила очищены', '');
-			clear_active_op();
-			release_lock();
 			return { ok: true, active: false, actions: actions, warnings: built.warnings };
 		}
-		if (!built.ok) {
-			clear_active_op();
-			release_lock();
+		if (!built.ok)
 			return { ok: false, error: 'compile_failed', errors: built.errors, warnings: built.warnings, actions: actions };
-		}
-		val = do_validate(STAGE_DIR, report, op);
-		if (!val.ok) {
-			clear_active_op();
-			release_lock();
+		let val = do_validate(STAGE_DIR, report, op);
+		if (!val.ok)
 			return { ok: false, error: 'validation_failed', errors: val.errors, checks: val.checks, warnings: built.warnings, actions: actions };
-		}
 		report('Активация конфига и перезапуск sing-box...', 84, 'service-start');
 		let prev_net = read_json_file(RUN_DIR + '/net.json');
-		backup_to_last_good(actions);
-		swap_dir(STAGE_DIR, RUN_DIR);
+		if (prev_net && !backup_to_last_good(actions)) {
+			panel_log(op, 'backup', 'error', 'Не удалось сохранить рабочую конфигурацию в last_good', '');
+			return failed('last_good_backup_failed');
+		}
+		let prev_iface = (prev_net && prev_net.mode == 'tun') ? (prev_net.tun_iface || 'singtun0') : '';
+		if (!stop_service_and_wait(prev_iface, actions, op)) {
+			panel_log(op, 'service-stop', 'error', 'Не удалось остановить предыдущий экземпляр sing-box', prev_iface);
+			return failed('service_stop_failed', prev_iface);
+		}
+		activation_started = true;
+		if (!swap_dir(STAGE_DIR, RUN_DIR)) {
+			panel_log(op, 'swap', 'error', 'Не удалось активировать конфигурацию в ' + RUN_DIR, '');
+			return failed('runtime_copy_failed');
+		}
 		push(actions, 'swap: activated staged config');
 		panel_log(op, 'swap', 'info', 'Конфигурация активирована в ' + RUN_DIR, '');
 
-		if (fs.access(INIT_SCRIPT, 'x')) {
-			// Stop old instance cleanly first so TUN device teardown never races with new TUN creation
-			stop_service_and_wait(prev_net ? prev_net.tun_iface : '', actions, op);
-			run_init_unlocked('start');
-			push(actions, 'service: started truba_proxy');
-			panel_log(op, 'service-start', 'info', 'Запущен сервис truba_proxy (sing-box)', '');
-		}
-		report('Применение маршрутов, nftables и DNS...', 90, 'ip-routing');
-		let rt_res = apply_ip_routing(built.net, actions, op);
-		if (!rt_res.ok) {
-			report('Откат к последней рабочей конфигурации...', 98, 'rollback');
-			rolled_back = rollback_last_good(actions, op);
-			clear_active_op();
-			release_lock();
-			return {
-				ok: false,
-				error: rt_res.error,
-				detail: rt_res.detail || '',
-				rolled_back: rolled_back,
-				actions: actions,
-				warnings: built.warnings
-			};
-		}
-		let nft_res = apply_nft(RUN_DIR + '/truba_proxy.nft', actions, built.net, op);
-		if (g.skip_dnsmasq == '1' || (built.net && built.net.skip_dnsmasq == true)) {
-			remove_dnsmasq_dropins(actions);
-			push(actions, 'dnsmasq: skipped (skip_dnsmasq=1)');
-			panel_log(op, 'dnsmasq', 'info', 'Конфигурация dnsmasq пропущена (skip_dnsmasq=1)', '');
-		} else {
-			apply_dnsmasq_dropin(RUN_DIR + '/truba_proxy_dns.conf', actions);
-			panel_log(op, 'dnsmasq', 'ok', 'Конфигурация dnsmasq обновлена', '');
-		}
-
-		report('Проверка работоспособности прокси...', 95, 'health-check');
-		let hc = nft_res.ok ? health_check(cfg, built.net, op) : { ok: false, error: nft_res.error || 'nft_apply_failed', detail: nft_res.detail || '' };
-		if (!hc.ok) {
-			report('Откат к последней рабочей конфигурации...', 98, 'rollback');
-			rolled_back = rollback_last_good(actions, op);
-			clear_active_op();
-			release_lock();
-			return {
-				ok: false,
-				error: hc.error,
-				detail: hc.detail || '',
-				rolled_back: rolled_back,
-				actions: actions,
-				warnings: built.warnings
-			};
-		}
+		let hc = start_runtime(built.config, built.net, actions, op, report);
+		if (!hc.ok)
+			return failed(hc.error, hc.detail);
 		do_sync_cron(cfg, actions);
 		if (has_enabled_schedules(cfg))
 			write_if_changed(SCHED_SIG_FILE, (built.schedule_sig != null ? built.schedule_sig : '||') + '\n');
 		else
 			try { fs.unlink(SCHED_SIG_FILE); } catch (e) {}
 		panel_log(op, 'done', 'ok', 'Прокси успешно запущен и проверен (режим: ' + built.net.mode + ', scope: ' + (built.net.effective_scope || 'all') + ', PID ' + hc.pid + ')', '');
-		clear_active_op();
-		release_lock();
 		return {
 			ok: true,
 			active: true,
@@ -1453,13 +1483,22 @@ function do_apply_impl(on_progress, op_name, opts) {
 			actions: actions,
 			warnings: built.warnings
 		};
+	};
+	let result;
+	try {
+		result = apply();
 	} catch (e) {
 		push(actions, 'error: ' + e);
 		panel_log(op, 'error', 'error', 'Исключение при выполнении ' + op, '' + e);
+		result = failed('apply_exception', '' + e);
+	}
+	if (!result.ok && activation_started) {
+		report('Откат к последней рабочей конфигурации...', 98, 'rollback');
+		result.rolled_back = rollback_last_good(actions, op, built.net);
 	}
 	clear_active_op();
 	release_lock();
-	return { ok: false, error: 'apply_exception', actions: actions };
+	return result;
 }
 
 function cmd_apply(op_name) {
@@ -4106,6 +4145,10 @@ function do_update_all(args, on_progress) {
 		let apply_res = do_apply_impl(on_progress, 'apply');
 		result.apply = apply_res;
 		result.ok = result.ok && apply_res.ok == true;
+		if (!apply_res.ok) {
+			result.error = apply_res.error;
+			result.detail = apply_res.detail || join('\n', apply_res.errors || []);
+		}
 	} else {
 		result.skipped_apply = true;
 	}
@@ -4195,31 +4238,6 @@ function cmd_stop_proxy() {
 // ---------- Clash API helper & proxy access schedules ----------
 
 let clash_req_seq = 0;
-
-function normalize_clash_listen_base(raw_listen) {
-	let listen = trim('' + (raw_listen || '127.0.0.1:9090'));
-	if (listen == '')
-		return '';
-	let scheme = 'http://';
-	let sm = match(listen, /^(https?:\/\/)(.*)$/i);
-	if (sm) {
-		scheme = lc(sm[1]);
-		listen = sm[2];
-	}
-	// Strip trailing path/slash if provided
-	let sl = index(listen, '/');
-	if (sl >= 0)
-		listen = substr(listen, 0, sl);
-	if (substr(listen, 0, 1) == ':')
-		listen = '127.0.0.1' + listen;
-	else if (substr(listen, 0, 8) == '0.0.0.0:')
-		listen = '127.0.0.1:' + substr(listen, 8);
-	else if (substr(listen, 0, 5) == '[::]:')
-		listen = '127.0.0.1:' + substr(listen, 5);
-	else if (substr(listen, 0, 3) == ':::' || substr(listen, 0, 2) == '*:')
-		listen = '127.0.0.1:' + substr(listen, substr(listen, 0, 3) == ':::' ? 3 : 2);
-	return scheme + listen;
-}
 
 function clash_api_request(cfg, method, path, timeout_s) {
 	let g = (cfg && cfg.global) ? cfg.global : {};

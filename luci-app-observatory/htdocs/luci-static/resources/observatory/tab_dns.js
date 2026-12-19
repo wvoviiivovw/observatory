@@ -1521,7 +1521,7 @@ return baseclass.extend({
 				var active = (ctx.state.filterDomain === item.domain && ctx.state.dnsStatusFilter === item.status);
 				var col = item.status === 'BLOCKED' ? 'var(--obs-red)' : 'var(--obs-amber)';
 				return E('div', {
-					'class': 'obs-bar-row',
+					'class': 'obs-bar-row obs-dns-blocked-row',
 					'style': 'cursor:pointer;border-radius:4px;padding:6px 4px;' + (active ? 'background:var(--sm-accent-subtle);' : ''),
 					'title': 'Фильтровать по ' + item.domain + ' (' + item.status + ')',
 					'click': function() {
@@ -1536,10 +1536,10 @@ return baseclass.extend({
 						ctx.renderTab();
 					}
 				}, [
-					E('span', { 'class': 'bl', 'style': 'flex:0 0 130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' }, item.domain),
+					E('span', { 'class': 'bl' }, item.domain),
 					ui_kit.makeStatus(utils.dnsRcodeTone(item.status), item.status),
 					E('span', { 'class': 'bt' }, E('span', { 'class': 'bf', 'style': 'width:' + Math.max(3, Math.round((item.count / maxBe) * 100)) + '%;background:' + col + ';' })),
-					E('span', { 'class': 'bv', 'style': 'flex:0 0 42px;' }, fmtInt(item.count))
+					E('span', { 'class': 'bv' }, fmtInt(item.count))
 				]);
 			});
 

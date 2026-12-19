@@ -1376,7 +1376,8 @@ function injectStyles() {
 	} else {
 		href = '/luci-static/resources/observatory/observatory.css';
 	}
-	href += (href.indexOf('?') >= 0 ? '&' : '?') + 'obs=14';
+	// Advance the revision with stylesheet changes so LuCI reloads CSS after an upgrade.
+	href += (href.indexOf('?') >= 0 ? '&' : '?') + 'obs=16';
 
 	var link = document.createElement('link');
 	link.id = 'sm-native-styles';

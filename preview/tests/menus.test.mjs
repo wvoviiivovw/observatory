@@ -339,6 +339,26 @@ for (const fallback of [false, true]) {
 	});
 }
 
+test('DNS blocking summary keeps the domain, status, bar and count on one line', async t => {
+	const page = await simulator(t, 'dns', false, { viewport: { width: 1280, height: 850 } });
+	const card = page.locator('#obs-dns-blocked');
+	const rows = card.locator('.obs-bar-row').filter({ has: page.locator('.obs-status') });
+	await rows.first().waitFor();
+	for (const width of [1280, 390, 320]) {
+		await page.setViewportSize({ width, height: 850 });
+		assert.ok(await rows.evaluateAll(items => items.every(row => {
+			const boxes = Array.from(row.children, child => child.getBoundingClientRect());
+			const rowBox = row.getBoundingClientRect();
+			const center = (rowBox.top + rowBox.bottom) / 2;
+			return boxes.length === 4 && boxes[2].width >= 24 &&
+				boxes.every((box, i) => Math.abs((box.top + box.bottom) / 2 - center) <= 1 &&
+					(i === 0 || box.left >= boxes[i - 1].right)) &&
+				boxes[3].right <= rowBox.right;
+		})), 'blocking rows fit at ' + width + 'px');
+		assert.ok(await card.evaluate(el => el.scrollHeight <= el.clientHeight + 1), 'query types fit in the card');
+	}
+});
+
 test('Proxy route actions render clean labels with LuCI child-array semantics', async t => {
 	const page = await simulator(t, 'proxy', false, { luciArrayChildren: true });
 	await page.getByRole('tab', { name: 'Маршруты', exact: true }).click();
