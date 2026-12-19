@@ -7,14 +7,25 @@ import { parse_proxy_uri } from 'truba_proxy.uri_parser';
 import { as_list, merge_geo_assets, resolve_geo_dir, resolve_persist_geo_dir, resolve_persist_rs_dir, resolve_persist_subs_dir, RAM_GEO_DIR, SUBS_DIR } from 'truba_proxy.config';
 
 // truba-proxy owns fwmark/ct mark bits 0..7 ONLY (mask 0x000000ff) and routing tables 100..119.
-// Upper bits (8..31) belong to external services (e.g. zapret) and must always be preserved via bitmasks.
+// Upper bits (8..31) belong to external services (e.g. observatory_qos owns 0x0fff0000) and must always be preserved via bitmasks.
 export const MARK_MASK = '0x000000ff';
 export const MARK_KEEP = '0xffffff00';
+export const QOS_MARK_MASK = 0x0fff0000;
 export const TPROXY_MARK = 1;
 export const TUN_MARK = 2;
 export const SINGBOX_MARK = 4;
+// Disjoint single-bit marks for sing-box auto_redirect (also disjoint from legacy default reset mark 0x2025).
+export const AUTO_REDIRECT_INPUT_MARK = 0x10;
+export const AUTO_REDIRECT_OUTPUT_MARK = 0x40;
+export const AUTO_REDIRECT_RESET_MARK = 0x80;
 export const TPROXY_TABLE = 105;
 export const TUN_TABLE = 106;
+export const AUTO_REDIRECT_TABLE = 107;
+export const AUTO_REDIRECT_RULE_INDEX = 9000;
+export const AUTO_REDIRECT_FALLBACK_RULE_INDEX = 32768;
+export const SINGBOX_NFT_TABLE = 'sing-box';
+export const FW4_AUTO_REDIRECT_FILE = '/etc/nftables.d/0-sing-box-auto-redirect.nft';
+export const TUN_AUTO_RS_TAG = 'rs_tun_auto_include';
 export const DNS_PORT = 5300;
 export const RUN_DIR = '/tmp/truba_proxy';
 export const RS_DIR = '/tmp/truba_proxy/rulesets';
@@ -1652,15 +1663,696 @@ function is_v12(ctx) {
 	return ctx.engine && ctx.engine.version_family != '1.11';
 }
 
-function is_v14(ctx) {
-	if (!ctx || !ctx.engine || !ctx.engine.version)
-		return false;
-	let m = match('' + ctx.engine.version, /^(\d+)\.(\d+)/);
+function parse_semver(ver) {
+	if (!ver || type(ver) != 'string')
+		return null;
+	let m = match(trim(ver), /^v?([0-9]+)\.([0-9]+)(\.([0-9]+))?/);
 	if (!m)
+		return null;
+	return { major: int(m[1]), minor: int(m[2]), patch: (m[4] != null ? int(m[4]) : 0) };
+}
+
+function semver_at_least(ver, req_maj, req_min) {
+	let sv = parse_semver(ver);
+	if (!sv)
 		return false;
-	let maj = int(m[1]);
-	let min = int(m[2]);
-	return (maj > 1 || (maj == 1 && min >= 14));
+	return (sv.major > req_maj || (sv.major == req_maj && sv.minor >= req_min));
+}
+
+function is_v13(ctx) {
+	return !!(ctx && ctx.engine && semver_at_least(ctx.engine.version, 1, 13));
+}
+
+function is_v14(ctx) {
+	return !!(ctx && ctx.engine && semver_at_least(ctx.engine.version, 1, 14));
+}
+
+function parse_fwmark_val(raw, def_val) {
+	if (raw == null || trim('' + raw) == '')
+		return def_val;
+	let s = trim('' + raw);
+	if (match(s, /^0[xX][0-9a-fA-F]{1,8}$/))
+	if (match(s, /^0[xX][0-9a-fA-F]{1,8}$/)) {
+		let digits = '0123456789abcdef';
+		let hx = lc(substr(s, 2));
+		let acc = 0;
+		for (let i = 0; i < length(hx); i++) {
+			let d = index(digits, substr(hx, i, 1));
+			if (d < 0) return def_val;
+			acc = acc * 16 + d;
+		}
+		return acc;
+	}
+	if (match(s, /^[0-9]{1,10}$/))
+		return int(s, 10);
+	return def_val;
+}
+
+function fmt_fwmark_hex(val) {
+	return sprintf('0x%x', int(val));
+}
+
+function kernel_module_loaded(name) {
+	if (fs.access('/sys/module/' + name, 'r'))
+		return true;
+	let mods = null;
+	try { mods = fs.readfile('/proc/modules'); } catch (e) { mods = null; }
+	if (!mods)
+		return false;
+	return match(mods, regexp('(^|\\n)' + name + '[ \\t]')) != null;
+}
+
+function parse_kernel_version() {
+	let raw = read_trimmed('/proc/sys/kernel/osrelease') || '';
+	let m = match(raw, /^([0-9]+)\.([0-9]+)(\.([0-9]+))?/);
+	if (!m)
+		return { raw: raw, major: 0, minor: 0, patch: 0, parsed: false };
+	return { raw: raw, major: int(m[1]), minor: int(m[2]), patch: (m[4] != null ? int(m[4]) : 0), parsed: true };
+}
+
+function kver_at_least(kv, req_maj, req_min) {
+	if (!kv || !kv.parsed)
+		return false;
+	return (kv.major > req_maj || (kv.major == req_maj && kv.minor >= req_min));
+}
+
+function detect_tun_auto_capabilities(eng, cfg, net) {
+	let g = (cfg && cfg.global) ? cfg.global : {};
+	let e = (type(eng) == 'object') ? eng : {};
+	let cur_net = (type(net) == 'object') ? net : null;
+	let cur_auto = (cur_net && cur_net.mode == 'tun_auto');
+	let kv = parse_kernel_version();
+	let has_tun_dev = fs.access('/dev/net/tun', 'r') == true;
+	let nft_bin = find_bin(['/usr/sbin/nft', '/sbin/nft', '/usr/bin/nft']);
+	let has_nft = nft_bin != null;
+	let fw4_bin = find_bin(['/sbin/fw4', '/usr/sbin/fw4']);
+	let has_fw4 = fw4_bin != null && has_nft && (run_cmd_status(sh_quote(nft_bin) + ' -t list table inet fw4 >/dev/null 2>&1') == 0);
+	let has_nf_tables = has_nft && (kernel_module_loaded('nf_tables') || has_fw4);
+	let has_nft_nat = has_nft && (
+		kernel_module_loaded('nft_nat') ||
+		kernel_module_loaded('nft_chain_nat') ||
+		kernel_module_loaded('nf_nat') ||
+		(has_fw4 && index(run_cmd(sh_quote(nft_bin) + ' -t list table inet fw4 2>/dev/null') || '', 'type nat ') >= 0) ||
+		!fs.access('/proc/modules', 'r')
+	);
+	let has_nft_redir = has_nft && (
+		kernel_module_loaded('nft_redir') ||
+		(has_fw4 && index(run_cmd(sh_quote(nft_bin) + ' -t list table inet fw4 2>/dev/null') || '', 'redirect') >= 0) ||
+		has_nft_nat
+	);
+	let has_nfqueue = kernel_module_loaded('nft_queue') && kernel_module_loaded('nfnetlink_queue');
+	let has_fib_inet = kernel_module_loaded('nft_fib_inet');
+	let has_nft_tproxy = kernel_module_loaded('nft_tproxy') || !fs.access('/proc/modules', 'r');
+	let has_nft_socket = kernel_module_loaded('nft_socket') || !fs.access('/proc/modules', 'r');
+
+	let sb_found = e.found == true;
+	let sb_ver = e.version || '';
+	let sb_110 = sb_found && semver_at_least(sb_ver, 1, 10);
+	let sb_112 = sb_found && semver_at_least(sb_ver, 1, 12);
+	let sb_113 = sb_found && semver_at_least(sb_ver, 1, 13);
+	let sb_114 = sb_found && semver_at_least(sb_ver, 1, 14);
+	let sb_gvisor = sb_found && !(e.features && e.features.with_gvisor == false);
+
+	let low_mode = (g.low_ram_mode != null) ? '' + g.low_ram_mode : 'auto';
+	let mem_kb = 0;
+	let mem_s = null;
+	try { mem_s = fs.readfile('/proc/meminfo'); } catch (ex) { mem_s = null; }
+	if (mem_s) {
+		let mm = match(mem_s, /MemTotal:[ \t]+([0-9]+)/);
+		if (mm) mem_kb = int(mm[1]);
+	}
+	let low_eff = (low_mode == '1') || (low_mode == 'auto' && mem_kb > 0 && mem_kb <= 131072);
+
+	let in_mark = parse_fwmark_val(g.tun_auto_input_mark, AUTO_REDIRECT_INPUT_MARK);
+	let out_mark = parse_fwmark_val(g.tun_auto_output_mark, AUTO_REDIRECT_OUTPUT_MARK);
+	let rst_mark = parse_fwmark_val(g.tun_auto_reset_mark, AUTO_REDIRECT_RESET_MARK);
+	let tbl_idx = (g.tun_auto_table_index != null && trim('' + g.tun_auto_table_index) != '') ? int(g.tun_auto_table_index) : AUTO_REDIRECT_TABLE;
+	let rule_idx = (g.tun_auto_rule_index != null && trim('' + g.tun_auto_rule_index) != '') ? int(g.tun_auto_rule_index) : AUTO_REDIRECT_RULE_INDEX;
+	let fb_rule_idx = (g.tun_auto_fallback_rule_index != null && trim('' + g.tun_auto_fallback_rule_index) != '') ? int(g.tun_auto_fallback_rule_index) : AUTO_REDIRECT_FALLBACK_RULE_INDEX;
+	if (tbl_idx < 100 || tbl_idx > 65000) tbl_idx = AUTO_REDIRECT_TABLE;
+	if (rule_idx < 100 || rule_idx > 32000) rule_idx = AUTO_REDIRECT_RULE_INDEX;
+	if (fb_rule_idx < 32768 || fb_rule_idx > 65000) fb_rule_idx = AUTO_REDIRECT_FALLBACK_RULE_INDEX;
+
+	let marks_distinct = (in_mark > 0 && out_mark > 0 && in_mark != out_mark && (!sb_113 || (rst_mark > 0 && rst_mark != in_mark && rst_mark != out_mark)));
+	let qos_conflict = ((in_mark | out_mark | (sb_113 ? rst_mark : 0)) & QOS_MARK_MASK) != 0;
+	let tproxy_conflict = (tbl_idx == TPROXY_TABLE || tbl_idx == TUN_TABLE);
+
+	// Check for foreign ip rules / routing table collisions (ignoring our own running tun_auto state).
+	let rule_collisions = [];
+	let ip_rules_out = run_cmd('ip -4 rule show 2>/dev/null') || '';
+	let rlines = split(ip_rules_out, '\n');
+	let own_rstart = cur_auto ? int(cur_net.tun_auto_rule_index || rule_idx) : -1;
+	let own_fb = cur_auto ? int(cur_net.tun_auto_fallback_rule_index || fb_rule_idx) : -1;
+	for (let i = 0; i < length(rlines); i++) {
+		let m = match(rlines[i], /^([0-9]+):[ \t]+(.*)$/);
+		if (!m) continue;
+		let pref = int(m[1]);
+		if (cur_auto && ((pref >= own_rstart && pref <= own_rstart + 2) || pref == own_fb))
+			continue;
+		if ((pref >= rule_idx && pref <= rule_idx + 2) || (sb_113 && pref == fb_rule_idx))
+			push(rule_collisions, pref + ': ' + trim(m[2]));
+	}
+	let tbl_collision = false;
+	let tbl_routes = trim(run_cmd('ip route show table ' + tbl_idx + ' 2>/dev/null') || '');
+	if (tbl_routes != '') {
+		let own_tbl = cur_auto ? int(cur_net.tun_auto_table_index || tbl_idx) : -1;
+		let own_if = cur_auto ? (cur_net.tun_iface || 'singtun0') : '';
+		if (!cur_auto || tbl_idx != own_tbl) {
+			tbl_collision = true;
+		} else {
+			let tlines = split(tbl_routes, '\n');
+			for (let i = 0; i < length(tlines); i++) {
+				if (own_if == '' || index(tlines[i], 'dev ' + own_if) < 0) {
+					tbl_collision = true;
+					break;
+				}
+			}
+		}
+	}
+
+	let reasons = [];
+	let warnings = [];
+	if (low_eff)
+		push(reasons, { code: 'low_ram_forced_tproxy', title: 'Активен профиль Low-RAM (≤128 МБ)', detail: 'В режиме Low-RAM принудительно используется TPROXY для экономии ОЗУ.' });
+	if (!sb_found)
+		push(reasons, { code: 'singbox_missing', title: 'Не найден бинарник sing-box', detail: 'Установите sing-box 1.10+ (рекомендуется 1.14+ для dns_mode и exclude_mac_address).' });
+	else if (!sb_110)
+		push(reasons, { code: 'singbox_too_old', title: 'Требуется sing-box 1.10+', detail: 'Установлена версия ' + (sb_ver || '?') + '; auto_redirect поддерживается начиная с sing-box 1.10.0.' });
+	if (!has_tun_dev)
+		push(reasons, { code: 'tun_device_missing', title: 'Отсутствует /dev/net/tun', detail: 'Установите пакет kmod-tun для создания TUN-интерфейса.' });
+	if (!has_nft)
+		push(reasons, { code: 'nft_missing', title: 'Не найдена утилита nft (nftables)', detail: 'auto_redirect на роутерах OpenWrt требует nftables (firewall4).' });
+	else if (!has_nft_nat)
+		push(reasons, { code: 'nft_nat_missing', title: 'Нет поддержки inet nat в nftables', detail: 'Установите kmod-nft-nat и убедитесь, что ядро поддерживает inet nat chains (Linux 5.2+).' });
+	if (kv.parsed && !kver_at_least(kv, 5, 2))
+		push(reasons, { code: 'kernel_too_old', title: 'Требуется ядро Linux 5.2+', detail: 'Текущее ядро ' + kv.raw + ' не поддерживает inet nat chains в nftables.' });
+	if (!marks_distinct)
+		push(reasons, { code: 'auto_redirect_marks_invalid', title: 'Некорректные fwmark для Auto Redirect', detail: 'auto_redirect_input_mark, output_mark и reset_mark должны быть ненулевыми и попарно различными.' });
+	if (qos_conflict)
+		push(reasons, { code: 'auto_redirect_marks_qos_conflict', title: 'Конфликт fwmark с Observatory QoS', detail: 'Метки пересекаются с диапазоном 0x0fff0000 (биты 16..27), занятым observatory_qos.' });
+	if (tproxy_conflict)
+		push(reasons, { code: 'iproute2_table_reserved', title: 'Таблица занята TPROXY/TUN Manual', detail: 'Таблицы 105 и 106 зарезервированы за TPROXY и TUN Manual. Выберите другую (например 107).' });
+	if (tbl_collision)
+		push(reasons, { code: 'iproute2_table_collision', title: 'Конфликт таблицы маршрутизации ' + tbl_idx, detail: 'В таблице iproute2 #' + tbl_idx + ' уже есть сторонние маршруты.' });
+	if (length(rule_collisions) > 0)
+		push(reasons, { code: 'iproute2_rule_collision', title: 'Конфликт приоритета ip rule', detail: 'Заняты приоритеты: ' + join('; ', rule_collisions) });
+
+	if (kv.parsed && kver_at_least(kv, 5, 2) && !kver_at_least(kv, 5, 9))
+		push(warnings, { code: 'kernel_pre_5_9_reject', title: 'Ядро < 5.9', detail: 'Reject в prerouting недоступен (sing-box автоматически использует fallback в input/forward).' });
+	if (!has_nfqueue)
+		push(warnings, { code: 'nfqueue_unavailable', title: 'nfqueue недоступен (опционально)', detail: 'Модули nft_queue / nfnetlink_queue не загружены; sing-box автоматически отключает pre-match.' });
+	if (!has_fib_inet)
+		push(warnings, { code: 'fib_inet_unavailable', title: 'nft_fib_inet не загружен (опционально)', detail: 'sing-box будет определять локальные адреса по адресным наборам вместо fib daddr type.' });
+	if (sb_found && sb_110 && !sb_114)
+		push(warnings, { code: 'singbox_pre_1_14_dns_hijack', title: 'sing-box ' + (sb_ver || '<1.14') + ' без dns_mode', detail: 'До 1.14 sing-box автоматически перехватывает запросы на порт 53 к роутеру через свой NAT (FakeIP работает, но .lan и dns_log dnsmasq могут обходиться).' });
+	if (has_nft && !has_nft_redir)
+		push(warnings, { code: 'nft_redir_check', title: 'Не подтверждён модуль nft_redir', detail: 'Убедитесь, что пакет kmod-nft-nat / nft_redir доступен в ядре.' });
+
+	let tproxy_reasons = [];
+	if (!has_nft) push(tproxy_reasons, { code: 'nft_missing', title: 'Нет nftables' });
+	if (!has_nft_tproxy || !has_nft_socket)
+		push(tproxy_reasons, { code: 'tproxy_kmods_missing', title: 'Нет kmod-nft-tproxy / kmod-nft-socket' });
+	if (!sb_found) push(tproxy_reasons, { code: 'singbox_missing', title: 'Не найден sing-box' });
+
+	let tun_reasons = [];
+	if (low_eff) push(tun_reasons, { code: 'low_ram_forced_tproxy', title: 'Активен профиль Low-RAM (≤128 МБ)' });
+	if (!has_tun_dev) push(tun_reasons, { code: 'tun_device_missing', title: 'Отсутствует /dev/net/tun (kmod-tun)' });
+	if (!sb_found) push(tun_reasons, { code: 'singbox_missing', title: 'Не найден sing-box' });
+
+	return {
+		available: length(reasons) == 0,
+		reasons: reasons,
+		warnings: warnings,
+		kernel: kv,
+		has_tun_dev: has_tun_dev,
+		has_nft: has_nft,
+		has_nf_tables: has_nf_tables,
+		has_nft_nat: has_nft_nat,
+		has_nft_redir: has_nft_redir,
+		has_nfqueue: has_nfqueue,
+		has_fib_inet: has_fib_inet,
+		has_fw4: has_fw4,
+		low_ram_effective: low_eff,
+		sb_found: sb_found,
+		sb_version: sb_ver,
+		sb_auto_redirect: sb_110,
+		sb_loopback: sb_112,
+		sb_reset_mark: sb_113,
+		sb_nfqueue: sb_113,
+		sb_fallback_rule: sb_113,
+		sb_exclude_mptcp: sb_113,
+		sb_dns_mode: sb_114,
+		sb_mac_filter: sb_114,
+		sb_with_gvisor: sb_gvisor,
+		marks: {
+			input_mark: fmt_fwmark_hex(in_mark),
+			output_mark: fmt_fwmark_hex(out_mark),
+			reset_mark: sb_113 ? fmt_fwmark_hex(rst_mark) : '',
+			input_mark_int: in_mark,
+			output_mark_int: out_mark,
+			reset_mark_int: rst_mark,
+			qos_conflict: qos_conflict,
+			distinct: marks_distinct
+		},
+		iproute2: {
+			table_index: tbl_idx,
+			rule_index: rule_idx,
+			fallback_rule_index: fb_rule_idx,
+			table_collision: tbl_collision,
+			rule_collisions: rule_collisions
+		},
+		mode_availability: {
+			tproxy: { available: length(tproxy_reasons) == 0, reasons: tproxy_reasons },
+			tun: { available: length(tun_reasons) == 0, reasons: tun_reasons },
+			tun_auto: { available: length(reasons) == 0, reasons: reasons, warnings: warnings }
+		}
+	};
+}
+
+function ip4_parse_cidr_range(cidr) {
+	if (!cidr || index(cidr, ':') >= 0)
+		return null;
+	let s = index(cidr, '/');
+	let ip = (s >= 0) ? substr(cidr, 0, s) : cidr;
+	let p = (s >= 0) ? int(substr(cidr, s + 1)) : 32;
+	if (p < 0 || p > 32)
+		return null;
+	let parts = split(ip, '.');
+	if (length(parts) != 4)
+		return null;
+	let v = 0;
+	for (let i = 0; i < 4; i++) {
+		let n = int(parts[i]);
+		if (n < 0 || n > 255)
+			return null;
+		v = v * 256 + n;
+	}
+	if (p == 0)
+		return { start: 0, end: 4294967295 };
+	let sz = (p == 32) ? 1 : (1 << (32 - p));
+	let start = int(v / sz) * sz;
+	return { start: start, end: start + sz - 1 };
+}
+
+function summarize_tun_auto_compat(c) {
+	if (type(c) != 'object')
+		return null;
+	return {
+		compatible: c.compatible == true,
+		blocking: (type(c.blocking) == 'array') ? c.blocking : [],
+		warnings: (type(c.warnings) == 'array') ? c.warnings : [],
+		effective_scope: c.effective_scope || '',
+		use_rs_include: c.use_rs_include == true,
+		include_count_v4: (type(c.include_cidrs_v4) == 'array') ? length(c.include_cidrs_v4) : int(c.include_count_v4 || 0),
+		include_count_v6: (type(c.include_cidrs_v6) == 'array') ? length(c.include_cidrs_v6) : int(c.include_count_v6 || 0),
+		route_exclude_address: (type(c.route_exclude_address) == 'array') ? c.route_exclude_address : [],
+		include_ifaces: (type(c.include_ifaces) == 'array') ? c.include_ifaces : [],
+		exclude_ifaces: (type(c.exclude_ifaces) == 'array') ? c.exclude_ifaces : [],
+		exclude_macs: (type(c.exclude_macs) == 'array') ? c.exclude_macs : []
+	};
+}
+
+function cidr_overlaps_ipv4(a, b) {
+	let ra = ip4_parse_cidr_range(a);
+	let rb = ip4_parse_cidr_range(b);
+	if (!ra || !rb)
+		return false;
+	return (ra.start <= rb.end && rb.start <= ra.end);
+}
+
+function cidr_overlaps_any(a, list) {
+	if (!a || type(list) != 'array')
+		return false;
+	let is_v6 = (index(a, ':') >= 0);
+	if (!is_v6) {
+		let ra = ip4_parse_cidr_range(a);
+		if (!ra)
+			return false;
+		for (let i = 0; i < length(list); i++) {
+			let rb = ip4_parse_cidr_range(list[i]);
+			if (rb && ra.start <= rb.end && rb.start <= ra.end)
+				return true;
+		}
+		return false;
+	}
+	for (let i = 0; i < length(list); i++) {
+		let b = list[i];
+		if (!b || index(b, ':') < 0)
+			continue;
+		if (cidr_contains_cidr(a, b) || cidr_contains_cidr(b, a))
+			return true;
+	}
+	return false;
+}
+
+function check_tun_auto_compatibility(cfg, ctx, ob, sel, caps, sched_plan) {
+	let g = (cfg && cfg.global) ? cfg.global : {};
+	let fakeip = (g.dns_mode || 'fakeip') == 'fakeip';
+	let fakeip_v4 = (g.fakeip_range && is_valid_cidr(g.fakeip_range)) ? g.fakeip_range : '198.18.0.0/15';
+	let fakeip_v6 = (g.dns_fakeip_v6 && is_valid_cidr(g.dns_fakeip_v6) && index(g.dns_fakeip_v6, ':') >= 0) ? g.dns_fakeip_v6 : 'fc00::/18';
+	let v6 = ((g.ipv6_mode || 'prefer_v4') != 'disable') && (ctx && ctx.ipv6_available != false);
+	let raw_scope = (g.intercept_scope == 'all') ? 'all' : 'selective';
+	let rtm = g.router_traffic_mode || 'sections';
+	let router_bypass_lan = is_on(g.router_bypass_lan, true);
+	let no_direct = (sched_plan && type(sched_plan.no_direct_clients) == 'object') ? sched_plan.no_direct_clients : {};
+
+	let blocking = [];
+	let warnings = [];
+	if (caps && type(caps.reasons) == 'array') {
+		for (let i = 0; i < length(caps.reasons); i++)
+			push(blocking, caps.reasons[i]);
+	}
+	if (caps && type(caps.warnings) == 'array') {
+		for (let i = 0; i < length(caps.warnings); i++)
+			push(warnings, caps.warnings[i]);
+	}
+
+	// 1. Selective RealIP + dnsmasq nftset cannot drive sing-tun's internal nftables sets
+	if (raw_scope == 'selective' && !fakeip) {
+		push(blocking, {
+			code: 'realip_selective_nftset_unsupported',
+			title: 'Real-IP Selective (dnsmasq nftset) несовместим с TUN Auto Redirect',
+			detail: 'Нативный auto_redirect в sing-box использует собственные адресные наборы (route_address_set) и не читает динамические наборы @proxy_dyn4/6 от dnsmasq. Скрытый откат на полный перехват не выполняется.',
+			recommendation: 'Переключите DNS на FakeIP или используйте режим TPROXY / TUN Manual.'
+		});
+	}
+
+	// 2. Unscoped catch-all section in selective mode (do NOT silently turn into all_fallback)
+	if (raw_scope == 'selective' && fakeip && sel && sel.scope_diag && sel.scope_diag.reason_code == 'unscoped_catchall') {
+		let snames = map(sel.scope_diag.offending_sections || [], function(x) { return x.name; });
+		push(blocking, {
+			code: 'unscoped_catchall_section',
+			title: 'Глобальная catch-all секция в режиме Selective',
+			detail: 'Секции без фильтров назначения/клиентов (' + join(', ', snames) + ') несовместимы с выборочным перехватом через route_address / route_address_set.',
+			recommendation: 'Добавьте домены/подсети/IP-списки в секцию, отключите её или явно выберите intercept_scope=all.'
+		});
+	}
+
+	// 3. Full-proxy clients in selective mode
+	let fp_cnt = sel ? (length(sel.full_proxy_clients.v4) + length(sel.full_proxy_clients.v6)) : 0;
+	if (raw_scope == 'selective' && fp_cnt > 0) {
+		push(blocking, {
+			code: 'full_proxy_clients_in_selective',
+			title: 'Политики полного проксирования клиентов несовместимы с Selective Auto Redirect',
+			detail: 'Обнаружено клиентов с полным проксированием/блокировкой: ' + fp_cnt + '. В sing-box auto_redirect нет per-source-IP include-правила поверх route_address/route_address_set — трафик на неперечисленные IP обошёл бы прокси.',
+			recommendation: 'Используйте TPROXY / TUN Manual или явно переключите охват на intercept_scope=all.'
+		});
+	}
+
+	// 4. Proxied/reject port rules in selective mode
+	let port_cnt = sel ? length(sel.proxy_port_triggers || []) : 0;
+	if (raw_scope == 'selective' && port_cnt > 0) {
+		push(blocking, {
+			code: 'port_rules_in_selective',
+			title: 'Проксируемые правила по портам несовместимы с Selective Auto Redirect',
+			detail: 'Активных портовых триггеров (port_rule / section.ports): ' + port_cnt + '. Нативный sing-box auto_redirect фильтрует перехват только по IP-адресам, а не по L4-портам.',
+			recommendation: 'Используйте TPROXY / TUN Manual или переключитесь на intercept_scope=all.'
+		});
+	}
+
+	// 5. Router traffic mode = proxy in selective mode
+	if (raw_scope == 'selective' && rtm == 'proxy') {
+		push(blocking, {
+			code: 'router_proxy_in_selective',
+			title: 'Принудительный прокси для трафика роутера конфликтует с Selective Auto Redirect',
+			detail: 'route_address/route_address_set в sing-box применяются одинаково к LAN (prerouting) и роутеру (output). В режиме Selective трафик роутера на обычные IP обойдёт прокси.',
+			recommendation: 'Выберите router_traffic_mode=sections (рекомендуется) или явно переключите intercept_scope=all.'
+		});
+	}
+
+	// 6. bypass_kernel=1 on direct port_rules / sections
+	let bypass_port_items = [];
+	let prs = (cfg && cfg.port_rules) ? cfg.port_rules : [];
+	for (let i = 0; i < length(prs); i++) {
+		let r = prs[i];
+		if (r && is_on(r.enabled, true) && r.action == 'direct' && is_on(r.bypass_kernel, false))
+			push(bypass_port_items, r.name || r.id);
+	}
+	let secs = (cfg && cfg.sections) ? cfg.sections : [];
+	for (let i = 0; i < length(secs); i++) {
+		let s = secs[i];
+		if (!s || !is_on(s.enabled, true) || !is_on(s.bypass_kernel, false))
+			continue;
+		let tref = (s.balancer_ref && s.balancer_ref != '') ? s.balancer_ref : s.outbound_ref;
+		if ((tref == '' || tref == null || tref == 'direct') && length(nft_ports(s.ports)) > 0)
+			push(bypass_port_items, s.name || s.id);
+	}
+	if (length(bypass_port_items) > 0) {
+		push(blocking, {
+			code: 'bypass_kernel_ports_unsupported',
+			title: 'Портовый bypass_kernel не поддерживается в TUN Auto Redirect',
+			detail: 'Правила с bypass_kernel=1: ' + join(', ', bypass_port_items) + '. В sing-box auto_redirect нет L4-исключений по портам в nftables.',
+			recommendation: 'Отключите bypass_kernel на этих правилах (в Selective FakeIP прямой трафик и так обходит sing-box) или используйте TPROXY / TUN Manual.'
+		});
+	}
+
+	// 7. client_policies mode=direct (IP/CIDR vs MAC)
+	let exclude_macs = [];
+	let bad_direct_ips = [];
+	let bad_direct_macs = [];
+	let sched_mac_overlaps = [];
+	let cps = (cfg && cfg.client_policies) ? cfg.client_policies : [];
+	for (let i = 0; i < length(cps); i++) {
+		let p = cps[i];
+		if (!p || p.mode != 'direct')
+			continue;
+		let tgt = trim('' + (p.target || ''));
+		if (is_valid_mac(tgt)) {
+			if (caps && caps.sb_mac_filter) {
+				let mac_ips = (ctx && ctx.neigh && ctx.neigh[lc(tgt)]) ? ctx.neigh[lc(tgt)] : [];
+				let overridden = false;
+				for (let k = 0; k < length(mac_ips); k++) {
+					if (no_direct[host_cidr(mac_ips[k])]) {
+						overridden = true;
+						break;
+					}
+				}
+				if (overridden)
+					push(sched_mac_overlaps, tgt);
+				else
+					push(exclude_macs, lc(tgt));
+			} else {
+				push(bad_direct_macs, tgt);
+			}
+		} else if (tgt != '') {
+			push(bad_direct_ips, tgt);
+		}
+	}
+	if (length(bad_direct_ips) > 0) {
+		push(blocking, {
+			code: 'direct_client_ip_unsupported',
+			title: 'Исключения устройств по IP/CIDR несовместимы с TUN Auto Redirect',
+			detail: 'Прямые исключения по IP/подсети: ' + join(', ', bad_direct_ips) + '. В sing-box auto_redirect нет exclude_source_ip — поддерживаются только MAC-адреса в sing-box 1.14+.',
+			recommendation: 'Замените IP на MAC (при sing-box 1.14+) или используйте режим TPROXY / TUN Manual.'
+		});
+	}
+	if (length(bad_direct_macs) > 0) {
+		push(blocking, {
+			code: 'direct_client_mac_requires_1_14',
+			title: 'Исключения устройств по MAC требуют sing-box 1.14+',
+			detail: 'Указаны MAC-исключения (' + join(', ', bad_direct_macs) + '), но установленный sing-box не поддерживает exclude_mac_address.',
+			recommendation: 'Обновите sing-box до 1.14+ или используйте TPROXY / TUN Manual.'
+		});
+	}
+	if (length(sched_mac_overlaps) > 0) {
+		push(warnings, {
+			code: 'schedule_client_direct_overlap',
+			title: 'Активное расписание временно перекрывает MAC-исключение',
+			detail: 'MAC ' + join(', ', sched_mac_overlaps) + ' временно убраны из exclude_mac_address на время действия расписания.'
+		});
+	}
+
+	// 8. Check outbound.routing_mark in compiled outbounds / raw_json
+	let mark_obs = [];
+	let check_ob_list = function(list) {
+		for (let i = 0; list && i < length(list); i++) {
+			let o = list[i];
+			if (type(o) == 'object' && o.routing_mark != null && int(o.routing_mark || 0) != 0)
+				push(mark_obs, o.tag || o.type || 'outbound');
+		}
+	};
+	if (ob) {
+		check_ob_list(ob.outbounds);
+		check_ob_list(ob.endpoints);
+	} else {
+		for (let i = 0; i < length(cfg.outbounds || []); i++) {
+			let o = cfg.outbounds[i];
+			if (!o || !is_on(o.enabled, true) || !o.raw_json) continue;
+			let pj = null;
+			try { pj = json(o.raw_json); } catch (e) { pj = null; }
+			if (type(pj) == 'object' && pj.routing_mark != null && int(pj.routing_mark || 0) != 0)
+				push(mark_obs, o.name || o.id);
+		}
+	}
+	if (length(mark_obs) > 0) {
+		push(blocking, {
+			code: 'outbound_routing_mark_conflict',
+			title: 'Конфликт outbound.routing_mark с auto_redirect',
+			detail: 'Узлы содержат routing_mark (' + join(', ', uniq(mark_obs)) + '), что запрещено sing-box при включённом auto_redirect.',
+			recommendation: 'Удалите routing_mark из raw_json этих узлов или используйте TPROXY / TUN Manual.'
+		});
+	}
+
+	// 9. Interface include/exclude handling
+	let src_ifaces = as_list(g.source_ifaces);
+	let valid_src = [];
+	for (let i = 0; i < length(src_ifaces); i++) {
+		if (is_valid_ifname(src_ifaces[i]))
+			push(valid_src, src_ifaces[i]);
+	}
+	if (!length(valid_src) && ctx && ctx.lan && ctx.lan.ifnames)
+		valid_src = ctx.lan.ifnames;
+	valid_src = uniq(valid_src);
+	let tun_iface = (g.tun_iface && is_valid_ifname(g.tun_iface)) ? g.tun_iface : 'singtun0';
+	let user_excl_ifaces = uniq(filter(as_list(g.tun_auto_exclude_ifaces), is_valid_ifname));
+	let include_ifaces = [];
+	let exclude_ifaces = [];
+	if (length(user_excl_ifaces) > 0) {
+		exclude_ifaces = user_excl_ifaces;
+		if (g.wan_iface && g.wan_iface != '' && g.wan_iface != 'auto' && is_valid_ifname(g.wan_iface))
+			exclude_ifaces = uniq(concat(exclude_ifaces, [g.wan_iface]));
+		// Check explicit overlap with source_ifaces
+		let overlap = [];
+		for (let i = 0; i < length(valid_src); i++) {
+			for (let k = 0; k < length(exclude_ifaces); k++) {
+				if (valid_src[i] == exclude_ifaces[k])
+					push(overlap, valid_src[i]);
+			}
+		}
+		if (length(overlap) > 0) {
+			push(blocking, {
+				code: 'interface_filter_conflict',
+				title: 'Интерфейс одновременно в source_ifaces и exclude_interface',
+				detail: 'Конфликтующие интерфейсы: ' + join(', ', overlap),
+				recommendation: 'Уберите интерфейс из tun_auto_exclude_ifaces или из source_ifaces.'
+			});
+		}
+	} else {
+		include_ifaces = slice(valid_src);
+		// Include "lo" so sing-tun installs the output chain when router self-traffic uses sections/proxy OR FakeIP
+		if (rtm != 'direct' || fakeip)
+			include_ifaces = uniq(concat(include_ifaces, ['lo']));
+		if (rtm == 'direct' && fakeip) {
+			push(warnings, {
+				code: 'router_fakeip_output_chain',
+				title: 'Цепочка output оставлена для FakeIP роутера',
+				detail: 'При router_traffic_mode=direct и FakeIP цепочка output включена, но в Selective ограничена только FakeIP/route_address — прямой трафик роутера обходит sing-box.'
+			});
+		}
+	}
+	for (let i = 0; i < length(include_ifaces); i++) {
+		if (include_ifaces[i] == tun_iface) {
+			push(blocking, {
+				code: 'interface_filter_conflict',
+				title: 'tun_iface включён в source_ifaces',
+				detail: 'Интерфейс ' + tun_iface + ' не должен присутствовать в списке входных интерфейсов (риск петли).',
+				recommendation: 'Уберите ' + tun_iface + ' из source_ifaces.'
+			});
+		}
+	}
+
+	// 10. Compute route_address / route_address_set (union via single synthetic rule-set if > 64 entries!) & route_exclude_address
+	let include_v4 = [];
+	let include_v6 = [];
+	let use_rs_include = false;
+	if (raw_scope == 'selective' && fakeip) {
+		push(include_v4, fakeip_v4);
+		if (v6)
+			push(include_v6, fakeip_v6);
+		if (sel && sel.proxy_cidrs) {
+			for (let i = 0; i < length(sel.proxy_cidrs.v4 || []); i++)
+				push(include_v4, sel.proxy_cidrs.v4[i]);
+			if (v6) {
+				for (let i = 0; i < length(sel.proxy_cidrs.v6 || []); i++)
+					push(include_v6, sel.proxy_cidrs.v6[i]);
+			}
+		}
+		include_v4 = uniq(include_v4);
+		include_v6 = uniq(include_v6);
+		if (length(include_v4) + length(include_v6) > 64)
+			use_rs_include = true;
+	}
+
+	let exclude_raw = [];
+	if (router_bypass_lan) {
+		let rfc_v4 = ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'];
+		let rfc_ranges = [
+			ip4_parse_cidr_range('10.0.0.0/8'),
+			ip4_parse_cidr_range('172.16.0.0/12'),
+			ip4_parse_cidr_range('192.168.0.0/16')
+		];
+		let rfc_hit = [false, false, false];
+		let rfc_hits = 0;
+		for (let i = 0; i < length(include_v4) && rfc_hits < 3; i++) {
+			let rg = ip4_parse_cidr_range(include_v4[i]);
+			if (!rg) continue;
+			for (let k = 0; k < 3; k++) {
+				if (!rfc_hit[k] && rfc_ranges[k].start <= rg.end && rg.start <= rfc_ranges[k].end) {
+					rfc_hit[k] = true;
+					rfc_hits++;
+				}
+			}
+		}
+		for (let k = 0; k < 3; k++) {
+			if (!rfc_hit[k])
+				push(exclude_raw, rfc_v4[k]);
+		}
+		if (v6 && (!fakeip || !cidr_overlaps_any('fc00::/7', [fakeip_v6]))) {
+			if (!cidr_overlaps_any('fc00::/7', include_v6))
+				push(exclude_raw, 'fc00::/7');
+		}
+	}
+	if (sel && sel.exclude_subnets) {
+		let es = concat(sel.exclude_subnets.v4 || [], v6 ? (sel.exclude_subnets.v6 || []) : []);
+		for (let i = 0; i < length(es); i++)
+			push(exclude_raw, es[i]);
+	}
+	let user_excl_addr = as_list(g.tun_auto_exclude_address);
+	for (let i = 0; i < length(user_excl_addr); i++) {
+		if (is_valid_cidr(user_excl_addr[i]))
+			push(exclude_raw, user_excl_addr[i]);
+	}
+	exclude_raw = uniq(exclude_raw);
+	let exclude_filtered = [];
+	for (let i = 0; i < length(exclude_raw); i++) {
+		let c = exclude_raw[i];
+		if (fakeip && ((index(c, ':') < 0 && cidr_contains_cidr(c, fakeip_v4)) || (v6 && index(c, ':') >= 0 && cidr_contains_cidr(c, fakeip_v6)))) {
+			push(blocking, {
+				code: 'route_exclude_hides_fakeip',
+				title: 'Исключаемая подсеть перекрывает FakeIP',
+				detail: 'Подсеть ' + c + ' перекрывает диапазон FakeIP (' + (index(c, ':') >= 0 ? fakeip_v6 : fakeip_v4) + '), что сломает перехват FakeIP-доменов.',
+				recommendation: 'Уберите ' + c + ' из исключаемых подсетей или измените диапазон FakeIP.'
+			});
+			continue;
+		}
+		// Avoid 240.0.0.0/4 & ff00::/8 EEXIST overflow bug on older sing-tun (already excluded natively).
+		if (c == '240.0.0.0/4' || lc(c) == 'ff00::/8')
+			continue;
+		push(exclude_filtered, c);
+	}
+
+	if (length(as_list(g.router_bypass_ports || '')) > 0 && rtm != 'direct') {
+		push(warnings, {
+			code: 'router_bypass_ports_not_applied',
+			title: 'router_bypass_ports не применяются в TUN Auto Redirect',
+			detail: 'Исключение исходящих портов роутера (' + g.router_bypass_ports + ') поддерживается только в TPROXY / TUN Manual.'
+		});
+	}
+
+	return {
+		compatible: length(blocking) == 0,
+		blocking: blocking,
+		warnings: warnings,
+		effective_scope: (raw_scope == 'selective' && fakeip) ? 'selective_fakeip' : raw_scope,
+		use_rs_include: use_rs_include,
+		include_cidrs_v4: include_v4,
+		include_cidrs_v6: include_v6,
+		route_address: (!use_rs_include && raw_scope == 'selective' && fakeip) ? concat(include_v4, include_v6) : [],
+		route_exclude_address: exclude_filtered,
+		include_ifaces: include_ifaces,
+		exclude_ifaces: exclude_ifaces,
+		exclude_macs: uniq(exclude_macs)
+	};
 }
 
 function feat(ctx, name) {
@@ -4112,6 +4804,96 @@ function build_nft(cfg, ctx, mode, W, v6_effective, fakeip, fakeip_v4, fakeip_v6
 	return { text: s, mark: mark, table: (mode == 'tproxy') ? TPROXY_TABLE : TUN_TABLE, ipv6: v6 };
 }
 
+// Minimal companion table for TUN Auto Redirect mode:
+// sing-box natively owns table inet sing-box (TCP redirect, UDP/ICMP TUN marking, route_address/exclude sets, fw4 accept rules).
+// Observatory keeps ONLY what sing-box does not provide: DNS hijack to dnsmasq, DoH blocking, and fast schedule blocking.
+function build_nft_tun_auto(cfg, ctx, v6_effective, fakeip, fakeip_v4, fakeip_v6, sel, sched_plan, caps) {
+	let g = cfg.global || {};
+	let v6 = (v6_effective == true);
+	let src_ifaces = as_list(g.source_ifaces);
+	let valid_src = [];
+	for (let i = 0; i < length(src_ifaces); i++) {
+		if (is_valid_ifname(src_ifaces[i]))
+			push(valid_src, src_ifaces[i]);
+	}
+	if (!length(valid_src) && ctx && ctx.lan && ctx.lan.ifnames)
+		valid_src = ctx.lan.ifnames;
+	valid_src = uniq(valid_src);
+	let ifs = [];
+	for (let i = 0; i < length(valid_src); i++)
+		push(ifs, '"' + valid_src[i] + '"');
+
+	let want_dns_hijack = is_on(g.dns_hijack, true);
+	let want_doh_block = is_on(g.block_doh, true);
+	let has_sched_rules = (type(cfg.schedule_rules) == 'array' && length(cfg.schedule_rules) > 0);
+	let is_true_selective = (sel && sel.effective_scope == 'selective_fakeip');
+	let want_sched = is_true_selective && has_sched_rules;
+	let sched_block = (sched_plan && type(sched_plan.sched_block) == 'object') ? sched_plan.sched_block : { v4: [], v6: [] };
+	let proxy_cidrs = (sel && type(sel.proxy_cidrs) == 'object') ? sel.proxy_cidrs : { v4: [], v6: [] };
+
+	let s = '';
+	s += 'table inet truba_proxy {}\n';
+	s += 'delete table inet truba_proxy\n';
+	s += 'table inet truba_proxy {\n';
+
+	if (want_dns_hijack || want_doh_block || want_sched)
+		s += '\tset source_ifaces {\n\t\ttype ifname\n\t\telements = { ' + join(', ', ifs) + ' }\n\t}\n';
+
+	if (want_doh_block) {
+		s += nft_set('doh4', 'ipv4_addr', DOH_V4);
+		if (v6)
+			s += nft_set('doh6', 'ipv6_addr', DOH_V6);
+	}
+
+	if (want_sched) {
+		s += '\tcounter cnt_sched_block {}\n';
+		s += nft_set('sched_block_clients4', 'ipv4_addr', sched_block.v4);
+		if (v6)
+			s += nft_set('sched_block_clients6', 'ipv6_addr', sched_block.v6);
+		if (length(proxy_cidrs.v4) > 0)
+			s += nft_set('proxy_cidrs4', 'ipv4_addr', proxy_cidrs.v4);
+		if (v6 && length(proxy_cidrs.v6) > 0)
+			s += nft_set('proxy_cidrs6', 'ipv6_addr', proxy_cidrs.v6);
+
+		// Run before sing-tun prerouting_prematch (dstnat-1) and prerouting NAT (dstnat+1),
+		// dropping ONLY traffic to proxied destinations so direct traffic stays untouched.
+		s += '\tchain sched_block {\n';
+		s += '\t\ttype filter hook prerouting priority mangle; policy accept;\n';
+		s += '\t\tiifname != @source_ifaces return\n';
+		if (fakeip && fakeip_v4 && is_valid_cidr(fakeip_v4))
+			s += '\t\tip saddr @sched_block_clients4 ip daddr ' + fakeip_v4 + ' counter name "cnt_sched_block" drop\n';
+		if (length(proxy_cidrs.v4) > 0)
+			s += '\t\tip saddr @sched_block_clients4 ip daddr @proxy_cidrs4 counter name "cnt_sched_block" drop\n';
+		if (v6) {
+			if (fakeip && fakeip_v6 && is_valid_cidr(fakeip_v6))
+				s += '\t\tip6 saddr @sched_block_clients6 ip6 daddr ' + fakeip_v6 + ' counter name "cnt_sched_block" drop\n';
+			if (length(proxy_cidrs.v6) > 0)
+				s += '\t\tip6 saddr @sched_block_clients6 ip6 daddr @proxy_cidrs6 counter name "cnt_sched_block" drop\n';
+		}
+		s += '\t}\n';
+	}
+
+	if (want_dns_hijack) {
+		s += '\tchain dns_hijack {\n';
+		s += '\t\ttype nat hook prerouting priority dstnat; policy accept;\n';
+		s += '\t\tiifname @source_ifaces fib daddr type != local udp dport 53 redirect to :53\n';
+		s += '\t\tiifname @source_ifaces fib daddr type != local tcp dport 53 redirect to :53\n';
+		s += '\t}\n';
+	}
+	if (want_doh_block) {
+		s += '\tchain doh_block {\n';
+		s += '\t\ttype filter hook forward priority -10; policy accept;\n';
+		s += '\t\tiifname @source_ifaces ip daddr @doh4 meta l4proto { tcp, udp } th dport { 443, 853 } drop\n';
+		if (v6)
+			s += '\t\tiifname @source_ifaces ip6 daddr @doh6 meta l4proto { tcp, udp } th dport { 443, 853 } drop\n';
+		s += '\t}\n';
+	}
+	s += '}\n';
+	let tbl_idx = (caps && caps.iproute2) ? caps.iproute2.table_index : AUTO_REDIRECT_TABLE;
+	let in_mark = (caps && caps.marks) ? caps.marks.input_mark_int : AUTO_REDIRECT_INPUT_MARK;
+	return { text: s, mark: in_mark, table: tbl_idx, ipv6: v6, has_sched_sets: want_sched };
+}
+
 // ---------- main entry ----------
 
 function build(cfg, ctx) {
@@ -4119,14 +4901,22 @@ function build(cfg, ctx) {
 	let W = [];
 	let g = cfg.global || {};
 	let v12 = is_v12(ctx);
+	let v13 = is_v13(ctx);
 	let v14 = is_v14(ctx);
 	let low = ctx.low_ram;
 	let mode = g.intercept_mode || 'tproxy';
-	if (low && mode != 'tproxy') {
+	if (mode != 'tproxy' && mode != 'tun' && mode != 'tun_auto')
 		mode = 'tproxy';
-		push(W, 'Low-RAM profile: forcing TPROXY interception (no TUN/gVisor)');
+	let tun_auto_caps = detect_tun_auto_capabilities(ctx.engine, cfg, ctx.current_net || null);
+	if (low && mode != 'tproxy') {
+		if (mode == 'tun_auto') {
+			push(E, 'Low-RAM profile is active (<=128 MiB): TUN Auto Redirect is unavailable; switch low_ram_mode or use TPROXY');
+		} else {
+			mode = 'tproxy';
+			push(W, 'Low-RAM profile: forcing TPROXY interception (no TUN/gVisor)');
+		}
 	}
-	if (mode == 'tun' && !fs.access('/dev/net/tun', 'r')) {
+	if ((mode == 'tun' || mode == 'tun_auto') && !fs.access('/dev/net/tun', 'r')) {
 		push(W, 'TUN device /dev/net/tun not found (install kmod-tun before applying TUN mode)');
 	}
 	let ob = build_outbounds(cfg, ctx, W, E);
@@ -4150,6 +4940,19 @@ function build(cfg, ctx) {
 	let fakeip = (g.dns_mode || 'fakeip') == 'fakeip';
 	let sel = analyze_selective_scope(cfg, ctx, ob, fakeip, v6_effective, W);
 	let sched_plan = compute_schedule_plan(cfg, ctx, sel.effective_scope, W);
+
+	let tun_auto_compat = null;
+	if (mode == 'tun_auto') {
+		tun_auto_compat = check_tun_auto_compatibility(cfg, ctx, ob, sel, tun_auto_caps, sched_plan);
+		for (let i = 0; i < length(tun_auto_compat.blocking); i++) {
+			let b = tun_auto_compat.blocking[i];
+			push(E, '[TUN Auto Redirect] ' + b.title + ': ' + b.detail + (b.recommendation ? (' ' + b.recommendation) : ''));
+		}
+		for (let i = 0; i < length(tun_auto_compat.warnings); i++) {
+			let wi = tun_auto_compat.warnings[i];
+			push(W, '[TUN Auto Redirect] ' + wi.title + ': ' + wi.detail);
+		}
+	}
 
 	let rs_used = {};
 	let rr = build_route_rules(cfg, ctx, ob, W, E, rs_used, sched_plan);
@@ -4577,6 +5380,7 @@ function build(cfg, ctx) {
 		else
 			push(W, 'geo_update_outbound "' + update_ref + '" not found/disabled; updates will use direct connection fallback');
 	}
+	let tun_auto_include = null;
 	if (mode == 'tproxy') {
 		let tfo = is_on(g.tcp_fast_open, false);
 		let mptcp = is_on(g.tcp_multi_path, false);
@@ -4589,6 +5393,72 @@ function build(cfg, ctx) {
 		if (ufrag)
 			tp_in.udp_fragment = true;
 		push(inbounds, tp_in);
+	} else if (mode == 'tun_auto') {
+		let stack = (g.tun_auto_stack && g.tun_auto_stack != '') ? g.tun_auto_stack : 'system';
+		let has_gvisor = !(ctx.engine && ctx.engine.found && ctx.engine.features && !ctx.engine.features.with_gvisor);
+		if ((stack == 'gvisor' || stack == 'mixed') && !has_gvisor) {
+			push(W, 'tun_stack ' + stack + ' requires with_gvisor (not available in this sing-box build), falling back to system');
+			stack = 'system';
+		}
+		let tun_mtu = int(g.tun_mtu || 1500);
+		if (tun_mtu < 1280)
+			tun_mtu = 1280;
+		else if (tun_mtu > 9000)
+			tun_mtu = 9000;
+		let addr = ['172.19.0.1/30'];
+		if (v6_effective)
+			push(addr, 'fdfe:dcba:9876::1/126');
+		let tun_in = {
+			type: 'tun',
+			tag: 'tun-in',
+			interface_name: g.tun_iface || 'singtun0',
+			address: addr,
+			auto_route: true,
+			auto_redirect: true,
+			strict_route: is_on(g.tun_auto_strict_route, false),
+			iproute2_table_index: tun_auto_caps.iproute2.table_index,
+			iproute2_rule_index: tun_auto_caps.iproute2.rule_index,
+			auto_redirect_input_mark: tun_auto_caps.marks.input_mark,
+			auto_redirect_output_mark: tun_auto_caps.marks.output_mark,
+			stack: stack,
+			mtu: tun_mtu
+		};
+		if (v13) {
+			tun_in.auto_redirect_reset_mark = tun_auto_caps.marks.reset_mark;
+			tun_in.auto_redirect_iproute2_fallback_rule_index = tun_auto_caps.iproute2.fallback_rule_index;
+			if (is_on(g.tun_auto_exclude_mptcp, false))
+				tun_in.exclude_mptcp = true;
+		}
+		if (v14) {
+			// Keep dnsmasq + Observatory dns_hijack as the single owner of port 53.
+			tun_in.dns_mode = 'disabled';
+			if (tun_auto_compat && length(tun_auto_compat.exclude_macs) > 0)
+				tun_in.exclude_mac_address = tun_auto_compat.exclude_macs;
+		} else if (stack == 'gvisor') {
+			tun_in.endpoint_independent_nat = true;
+		}
+		if (tun_auto_compat && length(tun_auto_compat.exclude_ifaces) > 0) {
+			tun_in.exclude_interface = tun_auto_compat.exclude_ifaces;
+		} else if (tun_auto_compat && length(tun_auto_compat.include_ifaces) > 0) {
+			tun_in.include_interface = tun_auto_compat.include_ifaces;
+		}
+		if (tun_auto_compat && tun_auto_compat.use_rs_include) {
+			// IMPORTANT: sing-tun intersects route_address and route_address_set, so emit ONLY route_address_set.
+			let all_cidrs = uniq(concat(tun_auto_compat.include_cidrs_v4 || [], tun_auto_compat.include_cidrs_v6 || []));
+			tun_auto_include = {
+				tag: TUN_AUTO_RS_TAG,
+				json_path: RS_DIR + '/' + TUN_AUTO_RS_TAG + '.json',
+				srs_path: RS_DIR + '/' + TUN_AUTO_RS_TAG + '.srs',
+				content: sprintf('%J\n', { version: 3, rules: [{ ip_cidr: all_cidrs }] }),
+				cidr_count: length(all_cidrs)
+			};
+			tun_in.route_address_set = [TUN_AUTO_RS_TAG];
+		} else if (tun_auto_compat && length(tun_auto_compat.route_address) > 0) {
+			tun_in.route_address = tun_auto_compat.route_address;
+		}
+		if (tun_auto_compat && length(tun_auto_compat.route_exclude_address) > 0)
+			tun_in.route_exclude_address = tun_auto_compat.route_exclude_address;
+		push(inbounds, tun_in);
 	} else {
 		let stack = g.tun_stack || 'mixed';
 		let has_gvisor = !(ctx.engine && ctx.engine.found && ctx.engine.features && !ctx.engine.features.with_gvisor);
@@ -4606,17 +5476,19 @@ function build(cfg, ctx) {
 		let addr = ['172.19.0.1/30'];
 		if (v6_effective)
 			push(addr, 'fdfe:dcba:9876::1/126');
-		push(inbounds, {
+		let tun_in = {
 			type: 'tun',
 			tag: 'tun-in',
 			interface_name: g.tun_iface || 'singtun0',
 			address: addr,
 			auto_route: false,
 			strict_route: false,
-			endpoint_independent_nat: true,
 			stack: stack,
 			mtu: tun_mtu
-		});
+		};
+		if (!v14)
+			tun_in.endpoint_independent_nat = true;
+		push(inbounds, tun_in);
 	}
 
 	// rules: DNS inbound must reach hijack-dns before everything else
@@ -4641,14 +5513,21 @@ function build(cfg, ctx) {
 		let info = rs_info(ctx, rs_tags[i]);
 		push(rs_defs, { type: 'local', tag: rs_tags[i], format: info.format, path: info.path });
 	}
+	if (tun_auto_include)
+		push(rs_defs, { type: 'local', tag: tun_auto_include.tag, format: 'source', path: tun_auto_include.json_path });
 
-	let route = { rules: rules, final: 'direct', default_mark: SINGBOX_MARK };
+	// IMPORTANT: route.default_mark conflicts with tun.auto_redirect in sing-box!
+	let route = (mode == 'tun_auto')
+		? { rules: rules, final: 'direct' }
+		: { rules: rules, final: 'direct', default_mark: SINGBOX_MARK };
 	if (length(rs_defs))
 		route.rule_set = rs_defs;
 	if (v12)
 		route.default_domain_resolver = 'dns_bootstrap';
 	if (g.wan_iface && g.wan_iface != '' && g.wan_iface != 'auto' && is_valid_ifname(g.wan_iface))
 		route.default_interface = g.wan_iface;
+	else if (mode == 'tun_auto')
+		route.auto_detect_interface = true;
 
 	let experimental = { clash_api: { external_controller: g.clash_api_listen || '127.0.0.1:9090', secret: g.clash_api_secret || '' } };
 	if (!low || fakeip)
@@ -4675,11 +5554,13 @@ function build(cfg, ctx) {
 	if (length(ob.endpoints))
 		conf.endpoints = ob.endpoints;
 
-	let nft = build_nft(cfg, ctx, mode, W, v6_effective, fakeip, fakeip_v4, fakeip_v6, ob, sel, sched_plan);
+	let nft = (mode == 'tun_auto')
+		? build_nft_tun_auto(cfg, ctx, v6_effective, fakeip, fakeip_v4, fakeip_v6, sel, sched_plan, tun_auto_caps)
+		: build_nft(cfg, ctx, mode, W, v6_effective, fakeip, fakeip_v4, fakeip_v6, ob, sel, sched_plan);
 
 	// RealIP selective nftset rules for dnsmasq
 	let dns_nftset_conf = '';
-	if (sel.effective_scope == 'selective_realip_nftset') {
+	if (mode != 'tun_auto' && sel.effective_scope == 'selective_realip_nftset') {
 		let target_sets = v6_effective
 			? '4#inet#truba_proxy#proxy_dyn4,6#inet#truba_proxy#proxy_dyn6'
 			: '4#inet#truba_proxy#proxy_dyn4';
@@ -4724,7 +5605,7 @@ function build(cfg, ctx) {
 		net: {
 			mode: mode,
 			mark: nft.mark,
-			singbox_mark: SINGBOX_MARK,
+			singbox_mark: (mode == 'tun_auto') ? tun_auto_caps.marks.output_mark_int : SINGBOX_MARK,
 			table: nft.table,
 			ipv6: nft.ipv6,
 			tun_iface: g.tun_iface || 'singtun0',
@@ -4733,23 +5614,42 @@ function build(cfg, ctx) {
 			fakeip: fakeip,
 			dns_mode: fakeip ? 'fakeip' : 'realip',
 			intercept_scope: sel.raw_scope,
-			effective_scope: sel.effective_scope,
+			effective_scope: (mode == 'tun_auto' && tun_auto_compat) ? tun_auto_compat.effective_scope : sel.effective_scope,
 			exclude_ru_priority: g.exclude_ru_priority,
 			effective_scope_reason_code: sel.scope_diag ? sel.scope_diag.reason_code : '',
 			effective_scope_reason: sel.scope_diag ? (sel.scope_diag.reason_detail || sel.scope_diag.reason_title || '') : '',
 			scope_diag: sel.scope_diag || null,
 			proxy_cidrs_count: length(sel.proxy_cidrs.v4) + length(sel.proxy_cidrs.v6),
-			nftset_domains_count: length(sel.nftset_domains || []),
+			nftset_domains_count: (mode == 'tun_auto') ? 0 : length(sel.nftset_domains || []),
 			router_traffic_mode: g.router_traffic_mode || 'sections',
 			skip_dnsmasq: is_on(g.skip_dnsmasq, false),
 			offload_mode: g.offload_mode || 'auto',
 			fakeip_v4: fakeip ? fakeip_v4 : '',
 			fakeip_v6: (fakeip && v6_effective) ? fakeip_v6 : '',
 			tun_mtu: int(g.tun_mtu || 1500),
+			tun_stack: (mode == 'tun_auto') ? ((g.tun_auto_stack && g.tun_auto_stack != '') ? g.tun_auto_stack : 'system') : (g.tun_stack || 'mixed'),
 			tcp_fast_open: is_on(g.tcp_fast_open, false),
 			tcp_multi_path: is_on(g.tcp_multi_path, false),
-			udp_fragment: is_on(g.udp_fragment, false)
+			udp_fragment: is_on(g.udp_fragment, false),
+			auto_redirect_owned: (mode == 'tun_auto'),
+			singbox_nft_table: (mode == 'tun_auto') ? SINGBOX_NFT_TABLE : '',
+			fw4_auto_redirect_file: (mode == 'tun_auto') ? FW4_AUTO_REDIRECT_FILE : '',
+			tun_auto_table_index: (mode == 'tun_auto') ? tun_auto_caps.iproute2.table_index : 0,
+			tun_auto_rule_index: (mode == 'tun_auto') ? tun_auto_caps.iproute2.rule_index : 0,
+			tun_auto_fallback_rule_index: (mode == 'tun_auto' && v13) ? tun_auto_caps.iproute2.fallback_rule_index : 0,
+			tun_auto_input_mark: (mode == 'tun_auto') ? tun_auto_caps.marks.input_mark : '',
+			tun_auto_output_mark: (mode == 'tun_auto') ? tun_auto_caps.marks.output_mark : '',
+			tun_auto_reset_mark: (mode == 'tun_auto' && v13) ? tun_auto_caps.marks.reset_mark : '',
+			tun_auto_input_mark_int: (mode == 'tun_auto') ? tun_auto_caps.marks.input_mark_int : 0,
+			tun_auto_output_mark_int: (mode == 'tun_auto') ? tun_auto_caps.marks.output_mark_int : 0,
+			tun_auto_strict_route: (mode == 'tun_auto') ? is_on(g.tun_auto_strict_route, false) : false,
+			tun_auto_has_sched_sets: (mode == 'tun_auto' && nft.has_sched_sets == true),
+			tun_auto_rs_include: (mode == 'tun_auto' && tun_auto_include != null),
+			tun_auto_compat_summary: (mode == 'tun_auto' && tun_auto_compat != null) ? summarize_tun_auto_compat(tun_auto_compat) : null
 		},
+		tun_auto_include: tun_auto_include,
+		tun_auto_caps: tun_auto_caps,
+		tun_auto_compat: tun_auto_compat,
 		schedule_sig: sched_plan.active_sig,
 		schedule_status: sched_plan.status_by_id,
 		profile: { engine_variant: ctx.engine ? ctx.engine.engine_variant : null, version_family: ctx.engine ? ctx.engine.version_family : null, low_ram: low },
@@ -4757,4 +5657,4 @@ function build(cfg, ctx) {
 	};
 }
 
-export { collect_lan, collect_neighbors, collect_resolv, collect_router_ips, detect_ipv6_available, inspect_dnsmasq, detect_dnsmasq_nftset, expand_clients, compute_schedule_plan, diagnose_scope, load_catalog, load_sub_nodes, gather_ctx, list_to_ruleset, parse_geo_token, stage_persistent_assets, resolve_geo_file_path, http_get, is_srs, is_real_srs, write_ruleset_meta, mark_real_ruleset, resolve_ru_direct_ruleset, prepare_rulesets, validate_detour_graph, build };
+export { collect_lan, collect_neighbors, collect_resolv, collect_router_ips, detect_ipv6_available, inspect_dnsmasq, detect_dnsmasq_nftset, expand_clients, compute_schedule_plan, diagnose_scope, detect_tun_auto_capabilities, check_tun_auto_compatibility, summarize_tun_auto_compat, build_outbounds, analyze_selective_scope, compile_source_json, load_catalog, load_sub_nodes, gather_ctx, list_to_ruleset, parse_geo_token, stage_persistent_assets, resolve_geo_file_path, http_get, is_srs, is_real_srs, write_ruleset_meta, mark_real_ruleset, resolve_ru_direct_ruleset, prepare_rulesets, validate_detour_graph, build };

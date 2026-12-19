@@ -240,6 +240,29 @@ function v_gomemlimit(x) {
 		return null;
 	return 'invalid gomemlimit (use e.g. 32MiB, 64MiB, 128MiB, auto, or off)';
 }
+function v_fwmark(x) {
+	if (x == '' || x == null)
+		return null;
+	let s = trim('' + x);
+	let val = -1;
+	if (match(s, /^0[xX][0-9a-fA-F]{1,8}$/)) {
+		let digits = '0123456789abcdef';
+		let hx = lc(substr(s, 2));
+		let acc = 0;
+		for (let i = 0; i < length(hx); i++) {
+			let d = index(digits, substr(hx, i, 1));
+			if (d < 0) return 'invalid fwmark (use hex 0x10 or decimal 1..4294967295)';
+			acc = acc * 16 + d;
+		}
+		val = acc;
+	} else if (match(s, /^[0-9]{1,10}$/))
+		val = int(s, 10);
+	else
+		return 'invalid fwmark (use hex 0x10 or decimal 1..4294967295)';
+	if (val < 1 || val > 4294967295)
+		return 'fwmark out of range (1..0xffffffff)';
+	return null;
+}
 function v_hhmm(x) {
 	return match(x, /^([01][0-9]|2[0-3]):[0-5][0-9]$/) ? null : 'invalid time (HH:MM)';
 }
@@ -291,10 +314,21 @@ const SCHEMAS = {
 		engine: F_enum(['auto', 'sing-box-extended', 'sing-box-extended-lite', 'sing-box-extended-lite-upx', 'sing-box-lx', 'sing-box-lx-upx', 'podkop-engine', 'podkop-engine-slim', 'podkop-engine-full', 'sing-box', 'sing-box-tiny']),
 		low_ram_mode: F_enum(['auto', '0', '1']),
 		gomemlimit: { k: 's', max: 16, v: v_gomemlimit },
-		intercept_mode: F_enum(['tun', 'tproxy']),
+		intercept_mode: F_enum(['tun', 'tun_auto', 'tproxy']),
 		intercept_scope: F_enum(['selective', 'all']),
 		tun_iface: { k: 's', v: function(x) { return is_valid_ifname(x) ? null : 'invalid interface'; } },
 		tun_stack: F_enum(['system', 'gvisor', 'mixed']),
+		tun_auto_stack: F_enum(['system', 'gvisor', 'mixed']),
+		tun_auto_strict_route: F_bool(),
+		tun_auto_table_index: F_int(100, 65000),
+		tun_auto_rule_index: F_int(100, 32000),
+		tun_auto_fallback_rule_index: F_int(32768, 65000),
+		tun_auto_input_mark: { k: 's', max: 16, v: v_fwmark },
+		tun_auto_output_mark: { k: 's', max: 16, v: v_fwmark },
+		tun_auto_reset_mark: { k: 's', max: 16, v: v_fwmark },
+		tun_auto_exclude_ifaces: F_list({ k: 's', v: function(x) { return is_valid_ifname(x) ? null : 'invalid interface'; } }),
+		tun_auto_exclude_address: F_list({ k: 's', v: v_cidr }),
+		tun_auto_exclude_mptcp: F_bool(),
 		tproxy_port: F_int(1, 65535),
 		source_ifaces: F_list({ k: 's', v: function(x) { return is_valid_ifname(x) ? null : 'invalid interface'; } }),
 		wan_iface: { k: 's', v: function(x) { return (x == '' || x == 'auto' || is_valid_ifname(x)) ? null : 'invalid interface'; } },
@@ -727,6 +761,24 @@ function get_raw_config() {
 		res.global.offload_mode = 'auto';
 	if (res.global.tun_mtu == null || res.global.tun_mtu == '')
 		res.global.tun_mtu = '1500';
+	if (res.global.tun_auto_stack == null || res.global.tun_auto_stack == '')
+		res.global.tun_auto_stack = 'system';
+	if (res.global.tun_auto_strict_route == null || res.global.tun_auto_strict_route == '')
+		res.global.tun_auto_strict_route = '0';
+	if (res.global.tun_auto_table_index == null || res.global.tun_auto_table_index == '')
+		res.global.tun_auto_table_index = '107';
+	if (res.global.tun_auto_rule_index == null || res.global.tun_auto_rule_index == '')
+		res.global.tun_auto_rule_index = '9000';
+	if (res.global.tun_auto_fallback_rule_index == null || res.global.tun_auto_fallback_rule_index == '')
+		res.global.tun_auto_fallback_rule_index = '32768';
+	if (res.global.tun_auto_input_mark == null || res.global.tun_auto_input_mark == '')
+		res.global.tun_auto_input_mark = '0x10';
+	if (res.global.tun_auto_output_mark == null || res.global.tun_auto_output_mark == '')
+		res.global.tun_auto_output_mark = '0x40';
+	if (res.global.tun_auto_reset_mark == null || res.global.tun_auto_reset_mark == '')
+		res.global.tun_auto_reset_mark = '0x80';
+	if (res.global.tun_auto_exclude_mptcp == null || res.global.tun_auto_exclude_mptcp == '')
+		res.global.tun_auto_exclude_mptcp = '0';
 	return res;
 }
 

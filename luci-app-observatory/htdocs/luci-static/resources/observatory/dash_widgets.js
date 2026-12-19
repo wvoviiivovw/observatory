@@ -1547,7 +1547,9 @@ return baseclass.extend({
 				}
 			} else if (!fp.available) {
 				fpBodyEls.push(E('div', { 'style': 'color:var(--obs-text3);font-size:var(--obs-text-xs);padding:6px 0;' },
-					'Счётчики nft table inet truba_proxy недоступны (режим ' + (fp.intercept_mode || 'tun') + ').'));
+					fp.intercept_mode === 'tun_auto'
+						? 'Перенаправление трафика выполняется sing-box (table inet sing-box). Прямой трафик обходит sing-box в ядре; диагностика доступна во вкладке Proxy → Диагностика.'
+						: ('Счётчики nft table inet truba_proxy недоступны (режим ' + (fp.intercept_mode || 'tun') + ').')));
 			} else {
 				var fpPctV = Math.min(100, Math.max(0, Number(fp.fastpath_pct || 0)));
 				var tpPctV = Math.min(100, Math.max(0, Number(fp.tproxy_pct || 0)));
@@ -1602,7 +1604,7 @@ return baseclass.extend({
 			}
 			var cardFastpath = E('div', { 'class': 'obs-dp-card' }, [
 				E('div', { 'class': 'obs-dp-card-head' }, [
-					ui_kit.makeHeading(4, 'Fast Path vs TPROXY', { 'class': 'obs-label' }),
+					ui_kit.makeHeading(4, fp.intercept_mode === 'tun_auto' ? 'TUN Auto · sing-box' : 'Fast Path vs TPROXY', { 'class': 'obs-label' }),
 					pillEl(scopeCls, fp.truba_active ? scopeText : 'неактивен', null, 'Режим перехвата: ' + (fp.intercept_mode || 'tun') + ' · scope: ' + (fp.intercept_scope || 'all') + (fp.effective_scope ? (' → ' + fp.effective_scope) : ''))
 				])
 			].concat(fpBodyEls));

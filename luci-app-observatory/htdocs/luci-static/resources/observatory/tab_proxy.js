@@ -2478,7 +2478,8 @@ return baseclass.extend({
 			var trubaApplyTopBtn = null;
 			var stopAction = null;
 			if (ctx.state.trubaAvailable) {
-				var iModeTxt = String(tStat.intercept_mode || (tStat.low_ram_effective ? 'tproxy' : (tCfgG.intercept_mode || 'tproxy'))).toUpperCase();
+				var rawIMode = String(tStat.active_intercept_mode || tStat.intercept_mode || (tStat.low_ram_effective ? 'tproxy' : (tCfgG.intercept_mode || 'tproxy')));
+				var iModeTxt = rawIMode === 'tun_auto' ? 'TUN AUTO' : rawIMode.toUpperCase();
 				var effScope = String(tStat.effective_scope || '');
 				var rawScope = String(tStat.intercept_scope || tCfgG.intercept_scope || 'selective');
 				var scopeLbl = (effScope === 'all' || effScope === 'all_fallback' || (!effScope && rawScope === 'all'))
@@ -4146,6 +4147,7 @@ return baseclass.extend({
 				String(cs.mode || ''),
 				String(tCfgG.intercept_mode || ''),
 				String(tStat.intercept_mode || ''),
+				String(tStat.active_intercept_mode || ''),
 				String(tCfgG.intercept_scope || ''),
 				String(tStat.intercept_scope || ''),
 				String(tStat.effective_scope || ''),

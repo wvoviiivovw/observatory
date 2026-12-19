@@ -4235,6 +4235,17 @@
 				intercept_mode: 'tun',
 				tun_iface: 'singtun0',
 				tun_stack: 'mixed',
+				tun_auto_stack: 'system',
+				tun_auto_strict_route: '0',
+				tun_auto_table_index: '107',
+				tun_auto_rule_index: '9000',
+				tun_auto_fallback_rule_index: '32768',
+				tun_auto_input_mark: '0x10',
+				tun_auto_output_mark: '0x40',
+				tun_auto_reset_mark: '0x80',
+				tun_auto_exclude_ifaces: '',
+				tun_auto_exclude_address: '',
+				tun_auto_exclude_mptcp: '0',
 				tproxy_port: '10805',
 				clash_api_listen: '127.0.0.1:9090',
 				clash_api_secret: '',
@@ -4655,6 +4666,39 @@
 						mem_total_kb: 524288,
 						gomemlimit: globalCfg.gomemlimit || '32MiB',
 						intercept_mode: globalCfg.intercept_mode || 'tun',
+						active_intercept_mode: isEnabled ? (globalCfg.intercept_mode || 'tun') : '',
+						singbox_nft_table: isEnabled && globalCfg.intercept_mode === 'tun_auto' ? 'sing-box' : '',
+						mode_availability: {
+							tproxy: { available: true, reasons: [] },
+							tun: { available: true, reasons: [] },
+							tun_auto: { available: true, reasons: [] }
+						},
+						tun_auto_capabilities: {
+							available: true,
+							reasons: [],
+							warnings: [],
+							kernel: { raw: '6.6.73', major: 6, minor: 6, patch: 73, parsed: true },
+							has_tun_dev: true,
+							has_nft: true,
+							has_nf_tables: true,
+							has_nft_nat: true,
+							has_nft_redir: true,
+							has_nfqueue: true,
+							has_fib_inet: true,
+							has_fw4: true,
+							sb_auto_redirect: true,
+							sb_loopback: true,
+							sb_reset_mark: true,
+							sb_dns_mode: true,
+							sb_mac_filter: true
+						},
+						tun_auto_compat: globalCfg.intercept_mode === 'tun_auto' ? {
+							compatible: !(globalCfg.intercept_scope === 'selective' && globalCfg.dns_mode === 'realip'),
+							blocking: (globalCfg.intercept_scope === 'selective' && globalCfg.dns_mode === 'realip')
+								? [{ code: 'realip_selective_nftset_unsupported', title: 'Несовместимо с RealIP', message: 'Selective + RealIP (dnsmasq nftset) несовместим с TUN Auto Redirect.', detail: 'Selective + RealIP (dnsmasq nftset) несовместим с TUN Auto Redirect.' }]
+								: [],
+							warnings: []
+						} : null,
 						tun_iface: globalCfg.tun_iface || 'singtun0',
 						tproxy_port: parseInt(globalCfg.tproxy_port, 10) || 10805,
 						clash_api_listen: globalCfg.clash_api_listen || '127.0.0.1:9090',
@@ -4703,14 +4747,30 @@
 						config_json: JSON.stringify({
 							log: { level: globalCfg.log_level || 'warn' },
 							inbounds: [
-								{
-									type: globalCfg.intercept_mode === 'tproxy' ? 'tproxy' : 'tun',
-									interface_name: globalCfg.tun_iface || 'singtun0',
-									inet4_address: '172.19.0.1/30',
-									listen_port: parseInt(globalCfg.tproxy_port, 10) || 10805,
-									sniff: true,
-									sniff_override_destination: true
-								}
+								globalCfg.intercept_mode === 'tun_auto'
+									? {
+										type: 'tun',
+										tag: 'tun-in',
+										interface_name: globalCfg.tun_iface || 'singtun0',
+										address: ['172.19.0.1/30', 'fdfe:dcba:9876::1/126'],
+										auto_route: true,
+										auto_redirect: true,
+										strict_route: globalCfg.tun_auto_strict_route === '1',
+										stack: globalCfg.tun_auto_stack || 'system',
+										mtu: parseInt(globalCfg.tun_mtu, 10) || 1500,
+										iproute2_table_index: parseInt(globalCfg.tun_auto_table_index, 10) || 107,
+										iproute2_rule_index: parseInt(globalCfg.tun_auto_rule_index, 10) || 9000,
+										auto_redirect_input_mark: globalCfg.tun_auto_input_mark || '0x10',
+										auto_redirect_output_mark: globalCfg.tun_auto_output_mark || '0x40'
+									}
+									: {
+										type: globalCfg.intercept_mode === 'tproxy' ? 'tproxy' : 'tun',
+										interface_name: globalCfg.tun_iface || 'singtun0',
+										inet4_address: '172.19.0.1/30',
+										listen_port: parseInt(globalCfg.tproxy_port, 10) || 10805,
+										sniff: true,
+										sniff_override_destination: true
+									}
 							],
 							outbounds: outbounds.map(function(o) {
 								if (o.raw_json) {

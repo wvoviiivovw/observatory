@@ -876,10 +876,14 @@ std::vector<DataPlaneHint> compute_data_plane_hints(const DataPlaneHealth& dp) {
         }
         if (singbox_cpu > 70.0) {
             const bool is_fallback = (dp.fastpath.effective_scope == "all_fallback");
+            const bool is_tun_auto = (dp.fastpath.intercept_mode == "tun_auto");
             std::string detail;
             if (is_fallback) {
                 detail = "sing-box is using " + fmt_f1(singbox_cpu) +
                          "% of 1 core while effective_scope is all_fallback. Enable FakeIP DNS mode and Selective (Fast Path) to bypass direct traffic in nftables.";
+            } else if (is_tun_auto) {
+                detail = "sing-box is using " + fmt_f1(singbox_cpu) +
+                         "% of 1 core under full TUN Auto Redirect interception (all). Switch to Selective with FakeIP so direct traffic bypasses sing-box in the kernel via route_address.";
             } else {
                 detail = "sing-box is using " + fmt_f1(singbox_cpu) +
                          "% of 1 core with full interception (all). Enable Selective (Fast Path) to keep direct traffic in the kernel fast path.";

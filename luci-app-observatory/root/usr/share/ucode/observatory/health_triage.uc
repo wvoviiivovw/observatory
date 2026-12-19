@@ -1535,7 +1535,9 @@ function build_data_plane_hints(dp) {
 	if (sb_cpu > 70.0 && fp.truba_active && is_all_scope) {
 		let det = (fp.effective_scope == 'all_fallback')
 			? 'Весь трафик идёт через userspace sing-box (активен all_fallback из-за DNS-режима). Включите FakeIP и Selective (Fast Path) в настройках Proxy.'
-			: 'Весь LAN-трафик перехватывается в userspace. Включите Selective (Fast Path) в настройках Proxy для обхода прямого трафика через ядро.';
+			: ((fp.intercept_mode == 'tun_auto')
+				? 'Весь LAN-трафик перехватывается через TUN Auto Redirect (all). Переключитесь на Selective с FakeIP, чтобы прямой трафик обходил sing-box на уровне ядра через route_address.'
+				: 'Весь LAN-трафик перехватывается в userspace. Включите Selective (Fast Path) в настройках Proxy для обхода прямого трафика через ядро.');
 		push(hints, {
 			id: 'singbox_high_cpu_all',
 			severity: 'warn',

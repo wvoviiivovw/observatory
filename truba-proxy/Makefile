@@ -132,6 +132,13 @@ if [ -x /etc/init.d/truba_proxy ]; then
 fi
 if command -v nft >/dev/null 2>&1; then
 	nft delete table inet truba_proxy >/dev/null 2>&1 || true
+	if [ -f /tmp/truba_proxy/tun_auto_owned.json ]; then
+		nft delete table inet sing-box >/dev/null 2>&1 || true
+		rm -f /etc/nftables.d/0-sing-box-auto-redirect.nft 2>/dev/null || true
+		if [ -x /etc/init.d/firewall ]; then
+			/etc/init.d/firewall reload >/dev/null 2>&1 || true
+		fi
+	fi
 fi
 if [ -f /etc/crontabs/root ] && grep -qs 'truba_proxy\.uc' /etc/crontabs/root; then
 	sed -i '/truba_proxy\.uc/d' /etc/crontabs/root

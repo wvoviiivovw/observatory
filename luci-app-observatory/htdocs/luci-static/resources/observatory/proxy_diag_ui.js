@@ -654,7 +654,7 @@ function buildProxyDiagnosticsPanel(ctx, h) {
 		]));
 	}
 
-	// 3. Fast-Path Counters Card (if nftables exists)
+	// 3. Fast-Path Counters Card (if nftables exists) or TUN Auto Redirect Status Card
 	var checks = Array.isArray(diag.checks) ? diag.checks : [];
 	var nftCheck = null;
 	for (var ci = 0; ci < checks.length; ci++) {
@@ -663,8 +663,66 @@ function buildProxyDiagnosticsPanel(ctx, h) {
 			break;
 		}
 	}
-	var fpCard = buildFastPathCard(nftCheck);
+	var isTunAutoDiag = (md.intercept_mode_active === 'tun_auto' || md.intercept_mode_cfg === 'tun_auto' || !!diag.tun_auto_state);
+	var fpCard = isTunAutoDiag ? null : buildFastPathCard(nftCheck);
 	if (fpCard) sections.push(fpCard);
+
+	if (isTunAutoDiag && (diag.tun_auto_capabilities || diag.tun_auto_state || diag.tun_auto_compat)) {
+		var fmtTaIssue = function(it) {
+			if (!it) return '';
+			if (typeof it === 'string') return it;
+			var t = it.title ? String(it.title).trim() : '';
+			var d = (it.detail || it.message) ? String(it.detail || it.message).trim() : '';
+			if (t && d) return t + ': ' + d;
+			return t || d || String(it.code || '');
+		};
+		var taCaps = diag.tun_auto_capabilities || {};
+		var taKver = (taCaps.kernel && typeof taCaps.kernel === 'object') ? (taCaps.kernel.raw || '?') : (taCaps.kernel || '?');
+		var taSt = diag.tun_auto_state || null;
+		var taCmp = diag.tun_auto_compat || null;
+		var taRows = [
+			{ k: 'Доступность Auto Redirect', v: taCaps.available ? 'Поддерживается системой' : ('Недоступен: ' + ((taCaps.reasons || []).map(fmtTaIssue).filter(Boolean).join('; ') || '—')) },
+			{ k: 'Ядро / модули', v: 'Linux ' + taKver + ' · /dev/net/tun ' + (taCaps.has_tun_dev ? '✓' : '✕') + ' · inet nat ' + (taCaps.has_nft_nat ? '✓' : '✕') + ' · nfqueue ' + (taCaps.has_nfqueue ? '✓' : 'нет') },
+			{ k: 'Таблица inet sing-box', v: taSt ? (taSt.singbox_table_exists ? ('Активна (' + (taSt.chains || []).length + ' цепочек, ' + Object.keys(taSt.sets || {}).length + ' сетов)') : 'Отсутствует') : 'Не запущено' },
+			{ k: 'Хук fw4 Auto Redirect', v: taSt ? (taSt.fw4_file_exists ? (taSt.fw4_file_path + ' ✓') : 'Отсутствует') : '—' },
+			{ k: 'Интерфейс TUN', v: taSt ? (taSt.tun_iface + ' · ' + (taSt.tun_exists ? (taSt.tun_operstate + ', MTU ' + taSt.tun_mtu + ', RX ' + fmtBytesSafe(taSt.rx_bytes) + ' / TX ' + fmtBytesSafe(taSt.tx_bytes)) : 'отсутствует')) : '—' },
+			{ k: 'iproute2 table / rule', v: taSt ? ('table ' + taSt.table_index + ' · rule ' + taSt.rule_index + ' (' + (taSt.matched_rules || []).length + ' активн.) · pref 1: ' + (taSt.pref1_rules || []).length) : '—' }
+		];
+		var taBlk = (taCmp && Array.isArray(taCmp.blocking)) ? taCmp.blocking : [];
+		var taWrn = (taCmp && Array.isArray(taCmp.warnings)) ? taCmp.warnings : [];
+		var taBody = [
+			E('div', { 'class': 'obs-diag-kv-list' }, taRows.map(function(row) {
+				return E('div', { 'class': 'obs-diag-kv-row' }, [
+					E('span', { 'class': 'obs-diag-kv-row-k' }, row.k),
+					E('span', { 'class': 'obs-diag-kv-row-v obs-mono' }, row.v)
+				]);
+			}))
+		];
+		if (taBlk.length) {
+			taBody.push(E('div', { 'class': 'xui-alert err', 'style': 'margin-top:4px;' }, [
+				icons.svg('alert', { size: 14, class: 'obs-inline-icon' }),
+				E('div', {}, taBlk.map(function(b) { return E('div', {}, '• ' + fmtTaIssue(b)); }))
+			]));
+		}
+		if (taWrn.length) {
+			taBody.push(E('div', { 'class': 'xui-alert warn', 'style': 'margin-top:4px;' }, [
+				icons.svg('alert', { size: 14, class: 'obs-inline-icon' }),
+				E('div', {}, taWrn.map(function(w) { return E('div', {}, '• ' + fmtTaIssue(w)); }))
+			]));
+		}
+		var taTagCls = (taBlk.length || taCaps.available === false) ? 'block' : (taWrn.length ? 'warn' : (taSt && taSt.singbox_table_exists ? 'direct' : 'muted'));
+		var taTagLbl = (taBlk.length || taCaps.available === false) ? 'Есть блокеры' : (taSt && taSt.singbox_table_exists ? 'Активен' : 'Готов');
+		sections.push(E('section', { 'class': 'xui-card' }, [
+			E('div', { 'class': 'xui-card-head' }, [
+				E('div', { 'style': 'display:flex;align-items:center;gap:8px;' }, [
+					icons.svg('layers', { size: 15, class: 'obs-inline-icon' }),
+					E('span', {}, 'TUN Auto Redirect (sing-box)')
+				]),
+				E('span', { 'class': 'xui-tag ' + taTagCls }, taTagLbl)
+			]),
+			E('div', { 'class': 'xui-card-body', 'style': 'display:flex;flex-direction:column;gap:8px;' }, taBody)
+		]));
+	}
 
 	// 4. Subsystem Checks Grid (Podkop-style cards)
 	if (checks.length) {
@@ -695,6 +753,8 @@ function buildProxyDiagnosticsPanel(ctx, h) {
 	// 6. Technical Inspection Dumps (collapsible, Podkop check_nft / check_dns style)
 	var raw = diag.raw_dump || {};
 	var dumpNodes = [];
+	if (raw.singbox_nft_ruleset)
+		dumpNodes.push(buildCollapsibleDump(ctx, 'singbox_nft', 'Таблица nftables (inet sing-box)', 'sing-box Auto Redirect', raw.singbox_nft_ruleset));
 	if (raw.nft_ruleset)
 		dumpNodes.push(buildCollapsibleDump(ctx, 'nft', 'Таблица nftables (inet truba_proxy)', 'nft -t list table', raw.nft_ruleset));
 	if (raw.dnsmasq_conf)

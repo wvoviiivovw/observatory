@@ -128,6 +128,27 @@ function isValidTunMtu(value) {
 	return /^\d+$/.test(s) && Number(s) >= 1280 && Number(s) <= 9000;
 }
 
+function parseFwmarkInput(value) {
+	var s = String(value == null ? '' : value).trim();
+	if (!s) return null;
+	if (/^0[xX][0-9a-fA-F]+$/.test(s)) {
+		var hx = parseInt(s, 16);
+		return (isFinite(hx) && hx >= 1 && hx <= 0xffffffff) ? hx : null;
+	}
+	if (/^\d+$/.test(s)) {
+		var dc = parseInt(s, 10);
+		return (isFinite(dc) && dc >= 1 && dc <= 0xffffffff) ? dc : null;
+	}
+	return null;
+}
+
+function isValidIntInRange(value, minVal, maxVal) {
+	var s = String(value == null ? '' : value).trim();
+	if (!/^\d+$/.test(s)) return false;
+	var n = parseInt(s, 10);
+	return isFinite(n) && n >= minVal && n <= maxVal;
+}
+
 var OFFLOAD_MODES = ['auto', 'sw_offload', 'hw_offload', 'off'];
 
 function normalizeOffloadMode(value) {
@@ -680,6 +701,17 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 			intercept_mode: g.intercept_mode || 'tproxy',
 			tun_iface: g.tun_iface || 'singtun0',
 			tun_stack: g.tun_stack || 'mixed',
+			tun_auto_stack: g.tun_auto_stack || 'system',
+			tun_auto_strict_route: (g.tun_auto_strict_route === '1' || g.tun_auto_strict_route === true || g.tun_auto_strict_route === 1) ? '1' : '0',
+			tun_auto_table_index: (g.tun_auto_table_index != null && String(g.tun_auto_table_index).trim() !== '') ? String(g.tun_auto_table_index).trim() : '107',
+			tun_auto_rule_index: (g.tun_auto_rule_index != null && String(g.tun_auto_rule_index).trim() !== '') ? String(g.tun_auto_rule_index).trim() : '9000',
+			tun_auto_fallback_rule_index: (g.tun_auto_fallback_rule_index != null && String(g.tun_auto_fallback_rule_index).trim() !== '') ? String(g.tun_auto_fallback_rule_index).trim() : '32768',
+			tun_auto_input_mark: (g.tun_auto_input_mark != null && String(g.tun_auto_input_mark).trim() !== '') ? String(g.tun_auto_input_mark).trim() : '0x10',
+			tun_auto_output_mark: (g.tun_auto_output_mark != null && String(g.tun_auto_output_mark).trim() !== '') ? String(g.tun_auto_output_mark).trim() : '0x40',
+			tun_auto_reset_mark: (g.tun_auto_reset_mark != null && String(g.tun_auto_reset_mark).trim() !== '') ? String(g.tun_auto_reset_mark).trim() : '0x80',
+			tun_auto_exclude_ifaces: Array.isArray(g.tun_auto_exclude_ifaces) ? g.tun_auto_exclude_ifaces.join(', ') : String(g.tun_auto_exclude_ifaces || ''),
+			tun_auto_exclude_address: Array.isArray(g.tun_auto_exclude_address) ? g.tun_auto_exclude_address.join(', ') : String(g.tun_auto_exclude_address || ''),
+			tun_auto_exclude_mptcp: (g.tun_auto_exclude_mptcp === '1' || g.tun_auto_exclude_mptcp === true || g.tun_auto_exclude_mptcp === 1) ? '1' : '0',
 			tproxy_port: g.tproxy_port || '10805',
 			clash_api_listen: g.clash_api_listen || '127.0.0.1:9090',
 			clash_api_secret: g.clash_api_secret || '',
@@ -949,13 +981,19 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 		var engSubText = (draft.engine === 'auto' ? 'Автовыбор' : ('Выбран: ' + draft.engine)) + (engPath ? (' · ' + engPath) : '');
 
 		var effMeta = getEffectiveScopeMeta();
+		var isTunAutoMode = draft.intercept_mode === 'tun_auto';
 		var isTunMode = draft.intercept_mode === 'tun';
-		var interceptValText = isTunMode
-			? ('TUN · ' + (draft.tun_iface || 'singtun0'))
-			: ('TPROXY :' + (draft.tproxy_port || '10805'));
-		var interceptSubText = isTunMode
-			? ('Стек: ' + (draft.tun_stack || 'mixed') + ' · MTU ' + (draft.tun_mtu || '1500'))
-			: ('fwmark ' + (st.mark_mask || '0x000000ff') + ' · IPv6: ' + (draft.ipv6_mode || 'prefer_v4'));
+		var activeModeStr = String(st.active_intercept_mode || (st.running ? st.intercept_mode : '') || '').trim();
+		var interceptValText = isTunAutoMode
+			? ('TUN Auto · ' + (draft.tun_iface || 'singtun0'))
+			: (isTunMode
+				? ('TUN · ' + (draft.tun_iface || 'singtun0'))
+				: ('TPROXY :' + (draft.tproxy_port || '10805')));
+		var interceptSubText = isTunAutoMode
+			? ('Стек: ' + (draft.tun_auto_stack || 'system') + ' · MTU ' + (draft.tun_mtu || '1500') + (activeModeStr && activeModeStr !== draft.intercept_mode ? (' · активно: ' + activeModeStr) : ''))
+			: (isTunMode
+				? ('Стек: ' + (draft.tun_stack || 'mixed') + ' · MTU ' + (draft.tun_mtu || '1500'))
+				: ('fwmark ' + (st.mark_mask || '0x000000ff') + ' · IPv6: ' + (draft.ipv6_mode || 'prefer_v4')));
 
 		var offVerdict = describeOffloadVerdict(offloadData);
 		var offValText = 'Стандарт (CPU)';
@@ -1017,20 +1055,118 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 
 	var tunIfaceRow = null;
 	var tunStackRow = null;
+	var tunAutoStackRow = null;
 	var tunMtuInterceptRow = null;
 	var tproxyPortRow = null;
+	var tunAutoAdvCollapse = null;
+	var interceptModeInfoHost = E('div', { 'style': 'display:flex;flex-direction:column;gap:6px;' });
+
+	function renderInterceptModeInfo() {
+		var fmtIssue = function(it) {
+			if (!it) return '';
+			if (typeof it === 'string') return it;
+			var t = it.title ? String(it.title).trim() : '';
+			var d = (it.detail || it.message) ? String(it.detail || it.message).trim() : '';
+			if (t && d) return t + ': ' + d;
+			return t || d || String(it.code || '');
+		};
+		var m = draft.intercept_mode || 'tproxy';
+		var ma = (st.mode_availability && typeof st.mode_availability === 'object') ? st.mode_availability : {};
+		var taCaps = (st.tun_auto_capabilities && typeof st.tun_auto_capabilities === 'object') ? st.tun_auto_capabilities : null;
+		var taCompat = (st.tun_auto_compat && typeof st.tun_auto_compat === 'object') ? st.tun_auto_compat : null;
+		var activeMode = String(st.active_intercept_mode || (st.running ? (st.intercept_mode || '') : '')).trim();
+		var modeDescMap = {
+			tproxy: 'Прозрачный перехват TCP/UDP через nftables (TPROXY). Не создаёт виртуальный интерфейс, экономит RAM и поддерживает Low-RAM и полный набор Fast Path счётчиков.',
+			tun: 'Ручной режим TUN: Observatory сам управляет таблицей inet truba_proxy, policy routing (table 106, fwmark 0x2) и правилами fw4.',
+			tun_auto: 'Нативный режим sing-box (auto_route + auto_redirect): sing-box сам создаёт inet sing-box и хук fw4. Минимизирует дублирование правил; прямой трафик остаётся в ядре при selective FakeIP.'
+		};
+		var modeLabelMap = { tproxy: 'TPROXY', tun: 'TUN Manual', tun_auto: 'TUN Auto' };
+		var availBadges = ['tproxy', 'tun', 'tun_auto'].map(function(k) {
+			var info = ma[k];
+			var avail = info ? (info.available !== false) : true;
+			var activeHere = st.running && activeMode === k;
+			var cls = activeHere ? 'direct' : (avail ? 'muted' : 'warn');
+			var suffix = activeHere ? ' · активно' : (avail ? '' : ' · недоступен');
+			var title = (info && Array.isArray(info.reasons) && info.reasons.length)
+				? info.reasons.map(fmtIssue).filter(Boolean).join('; ')
+				: (avail ? 'Режим поддерживается системой' : 'Недостаточно возможностей системы');
+			return E('span', { 'class': 'xui-tag ' + cls, 'title': title }, modeLabelMap[k] + suffix);
+		});
+
+		var blocks = [];
+		blocks.push(E('div', { 'style': 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;' }, availBadges.concat([
+			st.running && activeMode && activeMode !== m
+				? E('span', { 'class': 'xui-tag warn' }, 'Не применено (активно: ' + (modeLabelMap[activeMode] || activeMode) + ')')
+				: null
+		]).filter(Boolean)));
+		blocks.push(E('div', { 'class': 'obs-set-desc', 'style': 'margin:0;color:var(--obs-text2);line-height:1.4;' }, modeDescMap[m] || ''));
+
+		if (m === 'tun_auto') {
+			var blockingMsgs = [];
+			var warnMsgs = [];
+			if (taCaps && taCaps.available === false && Array.isArray(taCaps.reasons)) {
+				taCaps.reasons.forEach(function(r) { var s = fmtIssue(r); if (s) blockingMsgs.push('Система: ' + s); });
+			}
+			if (taCompat && Array.isArray(taCompat.blocking)) {
+				taCompat.blocking.forEach(function(b) { var s = fmtIssue(b); if (s && blockingMsgs.indexOf('Система: ' + s) < 0 && blockingMsgs.indexOf(s) < 0) blockingMsgs.push(s); });
+			}
+			if (taCompat && Array.isArray(taCompat.warnings)) {
+				taCompat.warnings.forEach(function(w) { var s = fmtIssue(w); if (s && warnMsgs.indexOf(s) < 0) warnMsgs.push(s); });
+			}
+			if (draft.intercept_scope === 'selective' && draft.dns_mode === 'realip') {
+				var realipMsg = 'Selective + RealIP (dnsmasq nftset) несовместим с TUN Auto Redirect: переключите DNS на FakeIP или выберите полный перехват (или режим TPROXY / TUN Manual).';
+				if (!blockingMsgs.some(function(x) { return x.indexOf('RealIP') >= 0 || x.indexOf('realip') >= 0; }))
+					blockingMsgs.unshift(realipMsg);
+			}
+			if (st.low_ram_effective && !blockingMsgs.some(function(x) { return x.indexOf('Low-RAM') >= 0; })) {
+				blockingMsgs.unshift('Профиль Low-RAM активен: для TUN Auto Redirect требуется отключить Low-RAM или использовать TPROXY.');
+			}
+			if (blockingMsgs.length) {
+				blocks.push(E('div', { 'class': 'xui-alert err', 'style': 'margin:2px 0 0;' }, [
+					icons.svg('alert', { size: 15, class: 'obs-inline-icon' }),
+					E('div', { 'style': 'display:flex;flex-direction:column;gap:3px;' }, [
+						E('strong', {}, 'Обнаружены несовместимости TUN Auto Redirect (применение будет заблокировано):')
+					].concat(blockingMsgs.map(function(msg) {
+						return E('div', { 'style': 'font-size:var(--xui-text-xs);' }, '• ' + msg);
+					})))
+				]));
+			}
+			if (warnMsgs.length) {
+				blocks.push(E('div', { 'class': 'xui-alert warn', 'style': 'margin:2px 0 0;' }, [
+					icons.svg('alert', { size: 15, class: 'obs-inline-icon' }),
+					E('div', { 'style': 'display:flex;flex-direction:column;gap:3px;' }, warnMsgs.map(function(msg) {
+						return E('div', { 'style': 'font-size:var(--xui-text-xs);' }, '• ' + msg);
+					}))
+				]));
+			}
+			if (!blockingMsgs.length && taCaps && taCaps.available !== false) {
+				var kverStr = (taCaps.kernel && typeof taCaps.kernel === 'object') ? (taCaps.kernel.raw || '') : String(taCaps.kernel || '');
+				var verInfo = (engInfo && engInfo.version ? ('sing-box v' + engInfo.version) : 'sing-box') +
+					(kverStr ? (' · Linux ' + kverStr) : '') +
+					(taCaps.has_nfqueue ? ' · nfqueue ✓' : ' · nfqueue нет (pre-match отключён)');
+				blocks.push(E('div', { 'class': 'obs-px-field-hint' }, 'Готово к применению: ' + verInfo));
+			}
+		}
+		dom.content(interceptModeInfoHost, blocks);
+	}
 
 	function syncInterceptModeRows() {
 		var isTun = draft.intercept_mode === 'tun';
-		if (tunIfaceRow) tunIfaceRow.hidden = !isTun;
+		var isTunAuto = draft.intercept_mode === 'tun_auto';
+		var isTunLike = isTun || isTunAuto;
+		if (tunIfaceRow) tunIfaceRow.hidden = !isTunLike;
 		if (tunStackRow) tunStackRow.hidden = !isTun;
-		if (tunMtuInterceptRow) tunMtuInterceptRow.hidden = !isTun;
-		if (tproxyPortRow) tproxyPortRow.hidden = isTun;
+		if (tunAutoStackRow) tunAutoStackRow.hidden = !isTunAuto;
+		if (tunMtuInterceptRow) tunMtuInterceptRow.hidden = !isTunLike;
+		if (tproxyPortRow) tproxyPortRow.hidden = isTunLike;
+		if (tunAutoAdvCollapse) tunAutoAdvCollapse.hidden = !isTunAuto;
+		renderInterceptModeInfo();
 	}
 
 	var interceptSel = E('select', { 'class': 'xui-select obs-inp obs-set-select' }, [
 		E('option', { 'value': 'tproxy', 'selected': draft.intercept_mode === 'tproxy' ? 'selected' : null }, 'TPROXY · nftables'),
-		E('option', { 'value': 'tun', 'selected': draft.intercept_mode === 'tun' ? 'selected' : null }, 'TUN · TCP/UDP')
+		E('option', { 'value': 'tun', 'selected': draft.intercept_mode === 'tun' ? 'selected' : null }, 'TUN · TCP/UDP'),
+		E('option', { 'value': 'tun_auto', 'selected': draft.intercept_mode === 'tun_auto' ? 'selected' : null }, 'TUN Auto · native')
 	]);
 	interceptSel.addEventListener('change', function() {
 		draft.intercept_mode = interceptSel.value;
@@ -1038,6 +1174,62 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 		renderSummaryStrip();
 		syncDirtyUi();
 	});
+
+	var tunAutoStackSel = E('select', { 'class': 'xui-select obs-inp obs-set-select' }, [
+		E('option', { 'value': 'system', 'selected': draft.tun_auto_stack === 'system' ? 'selected' : null }, 'system (рекомендуется для Auto Redirect)'),
+		E('option', { 'value': 'mixed', 'selected': draft.tun_auto_stack === 'mixed' ? 'selected' : null }, 'mixed (system TCP + gVisor UDP)'),
+		E('option', { 'value': 'gvisor', 'selected': draft.tun_auto_stack === 'gvisor' ? 'selected' : null }, 'gvisor (userspace стек)')
+	]);
+	tunAutoStackSel.addEventListener('change', function() {
+		draft.tun_auto_stack = tunAutoStackSel.value;
+		renderSummaryStrip();
+		syncDirtyUi();
+	});
+
+	var tunAutoTableIn = E('input', { 'type': 'number', 'class': 'xui-inp obs-inp obs-mono', 'min': '100', 'max': '65000', 'value': draft.tun_auto_table_index });
+	var tunAutoTableErr = E('div', { 'class': 'obs-px-field-error', 'role': 'alert', 'hidden': 'hidden' });
+	tunAutoTableIn.addEventListener('input', function() {
+		draft.tun_auto_table_index = tunAutoTableIn.value;
+		if (tunAutoTableIn.getAttribute('aria-invalid') === 'true')
+			setCoreFieldError(tunAutoTableIn, tunAutoTableErr, isValidIntInRange(draft.tun_auto_table_index, 100, 65000) ? '' : 'Индекс таблицы: 100–65000.');
+		syncDirtyUi();
+	});
+
+	var tunAutoRuleIn = E('input', { 'type': 'number', 'class': 'xui-inp obs-inp obs-mono', 'min': '100', 'max': '32000', 'value': draft.tun_auto_rule_index });
+	var tunAutoRuleErr = E('div', { 'class': 'obs-px-field-error', 'role': 'alert', 'hidden': 'hidden' });
+	tunAutoRuleIn.addEventListener('input', function() {
+		draft.tun_auto_rule_index = tunAutoRuleIn.value;
+		if (tunAutoRuleIn.getAttribute('aria-invalid') === 'true')
+			setCoreFieldError(tunAutoRuleIn, tunAutoRuleErr, isValidIntInRange(draft.tun_auto_rule_index, 100, 32000) ? '' : 'Приоритет ip rule: 100–32000.');
+		syncDirtyUi();
+	});
+
+	var tunAutoFbRuleIn = E('input', { 'type': 'number', 'class': 'xui-inp obs-inp obs-mono', 'min': '32768', 'max': '65000', 'value': draft.tun_auto_fallback_rule_index });
+	var tunAutoFbRuleErr = E('div', { 'class': 'obs-px-field-error', 'role': 'alert', 'hidden': 'hidden' });
+	tunAutoFbRuleIn.addEventListener('input', function() {
+		draft.tun_auto_fallback_rule_index = tunAutoFbRuleIn.value;
+		if (tunAutoFbRuleIn.getAttribute('aria-invalid') === 'true')
+			setCoreFieldError(tunAutoFbRuleIn, tunAutoFbRuleErr, isValidIntInRange(draft.tun_auto_fallback_rule_index, 32768, 65000) ? '' : 'Fallback rule: 32768–65000.');
+		syncDirtyUi();
+	});
+
+	var tunAutoInMarkIn = E('input', { 'type': 'text', 'class': 'xui-inp obs-inp obs-mono', 'placeholder': '0x10', 'value': draft.tun_auto_input_mark });
+	var tunAutoInMarkErr = E('div', { 'class': 'obs-px-field-error', 'role': 'alert', 'hidden': 'hidden' });
+	tunAutoInMarkIn.addEventListener('input', function() { draft.tun_auto_input_mark = tunAutoInMarkIn.value; syncDirtyUi(); });
+
+	var tunAutoOutMarkIn = E('input', { 'type': 'text', 'class': 'xui-inp obs-inp obs-mono', 'placeholder': '0x40', 'value': draft.tun_auto_output_mark });
+	var tunAutoOutMarkErr = E('div', { 'class': 'obs-px-field-error', 'role': 'alert', 'hidden': 'hidden' });
+	tunAutoOutMarkIn.addEventListener('input', function() { draft.tun_auto_output_mark = tunAutoOutMarkIn.value; syncDirtyUi(); });
+
+	var tunAutoResetMarkIn = E('input', { 'type': 'text', 'class': 'xui-inp obs-inp obs-mono', 'placeholder': '0x80', 'value': draft.tun_auto_reset_mark });
+	var tunAutoResetMarkErr = E('div', { 'class': 'obs-px-field-error', 'role': 'alert', 'hidden': 'hidden' });
+	tunAutoResetMarkIn.addEventListener('input', function() { draft.tun_auto_reset_mark = tunAutoResetMarkIn.value; syncDirtyUi(); });
+
+	var tunAutoExIfIn = E('input', { 'type': 'text', 'class': 'xui-inp obs-inp obs-mono', 'placeholder': 'wg0, tailscale0', 'value': draft.tun_auto_exclude_ifaces });
+	tunAutoExIfIn.addEventListener('input', function() { draft.tun_auto_exclude_ifaces = tunAutoExIfIn.value; syncDirtyUi(); });
+
+	var tunAutoExAddrIn = E('input', { 'type': 'text', 'class': 'xui-inp obs-inp obs-mono', 'placeholder': '10.10.0.0/16, 192.168.50.0/24', 'value': draft.tun_auto_exclude_address });
+	tunAutoExAddrIn.addEventListener('input', function() { draft.tun_auto_exclude_address = tunAutoExAddrIn.value; syncDirtyUi(); });
 
 	var tunIfaceIn = E('input', {
 		'type': 'text',
@@ -2067,6 +2259,7 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 			if (draft.intercept_scope === 'selective') return;
 			draft.intercept_scope = 'selective';
 			syncInterceptScopeUi();
+			renderInterceptModeInfo();
 			renderSummaryStrip();
 			syncDirtyUi();
 		}
@@ -2080,6 +2273,7 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 			if (draft.intercept_scope === 'all') return;
 			draft.intercept_scope = 'all';
 			syncInterceptScopeUi();
+			renderInterceptModeInfo();
 			renderSummaryStrip();
 			syncDirtyUi();
 		}
@@ -2171,10 +2365,33 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 		scopeDescEl
 	], null, { settingKey: 'intercept_scope' });
 
-	tunIfaceRow = makeSettingRow('Интерфейс TUN (tun_iface)', 'Имя виртуального интерфейса для режима TUN (по умолчанию singtun0).', tunIfaceIn, 'tun_iface');
-	tunStackRow = makeSettingRow('Стек TUN', 'Сетевой стек sing-box для TUN-режима (mixed, system или gvisor).', tunStackSel, 'tun_stack');
+	tunIfaceRow = makeSettingRow('Интерфейс TUN (tun_iface)', 'Имя виртуального интерфейса для режимов TUN / TUN Auto (по умолчанию singtun0).', tunIfaceIn, 'tun_iface');
+	tunStackRow = makeSettingRow('Стек TUN', 'Сетевой стек sing-box для ручного TUN-режима (mixed, system или gvisor).', tunStackSel, 'tun_stack');
+	tunAutoStackRow = makeSettingRow('Стек TUN Auto', 'Сетевой стек sing-box для Auto Redirect (по умолчанию system — минимум переходов в userspace).', tunAutoStackSel, 'tun_auto_stack');
 	tunMtuInterceptRow = makeSettingRow('MTU интерфейса TUN (tun_mtu)', 'Размер MTU виртуального интерфейса TUN (1280–9000, по умолчанию 1500). При переключении на TPROXY значение сохраняется.', wrapCoreControl(tunMtuInterceptIn, tunMtuInterceptError, tunMtuInterceptChipsHost), 'tun_mtu');
 	tproxyPortRow = makeSettingRow('Локальный порт TPROXY', 'TCP/UDP порт прозрачного перехвата nftables при режиме TPROXY.', wrapCoreControl(tproxyPortIn, tproxyPortError), 'tproxy_port');
+	var tunAutoAdvContent = E('div', { 'class': 'xui-form' }, [
+		makeFlagRow('tun_auto_strict_route', 'Строгая маршрутизация (strict_route)', 'Ограничивает утечки трафика мимо TUN; включайте осторожно при наличии VPN/LAN-маршрутов.'),
+		makeSettingRow('Таблица маршрутизации (iproute2_table_index)', 'Изолированный индекс таблицы маршрутизации (по умолчанию 107; не конфликтует с 105/106).', wrapCoreControl(tunAutoTableIn, tunAutoTableErr), 'tun_auto_table_index'),
+		makeSettingRow('Приоритет ip rule (iproute2_rule_index)', 'Начальный индекс ip rule для sing-box (по умолчанию 9000, занимает 3 слота).', wrapCoreControl(tunAutoRuleIn, tunAutoRuleErr), 'tun_auto_rule_index'),
+		makeSettingRow('Fallback ip rule (sing-box 1.13+)', 'Приоритет резервного правила iproute2 (32768–65000, по умолчанию 32768).', wrapCoreControl(tunAutoFbRuleIn, tunAutoFbRuleErr), 'tun_auto_fallback_rule_index'),
+		makeSettingRow('auto_redirect_input_mark', 'fwmark входящего перехвата (внутри битов 0..7, не пересекается с QoS 0x0fff0000). По умолчанию 0x10.', wrapCoreControl(tunAutoInMarkIn, tunAutoInMarkErr), 'tun_auto_input_mark'),
+		makeSettingRow('auto_redirect_output_mark', 'fwmark исходящего/прямого трафика (внутри битов 0..7). По умолчанию 0x40.', wrapCoreControl(tunAutoOutMarkIn, tunAutoOutMarkErr), 'tun_auto_output_mark'),
+		makeSettingRow('auto_redirect_reset_mark (sing-box 1.13+)', 'fwmark для сброса соединений (внутри битов 0..7). По умолчанию 0x80.', wrapCoreControl(tunAutoResetMarkIn, tunAutoResetMarkErr), 'tun_auto_reset_mark'),
+		makeSettingRow('Исключённые интерфейсы (exclude_interface)', 'Список сетевых интерфейсов через запятую (например wg0, tailscale0), исключаемых из перехвата.', tunAutoExIfIn, 'tun_auto_exclude_ifaces'),
+		makeSettingRow('Исключённые подсети (route_exclude_address)', 'Дополнительные CIDR через запятую, исключаемые на уровне ядра из перенаправления в sing-box.', tunAutoExAddrIn, 'tun_auto_exclude_address'),
+		makeFlagRow('tun_auto_exclude_mptcp', 'Исключить MPTCP (sing-box 1.13+)', 'Передаёт multipath TCP в обход Auto Redirect для совместимости с клиентами.')
+	]);
+	tunAutoAdvCollapse = buildSettingsCollapse(
+		ctx,
+		'tun-auto-advanced',
+		'Расширенные параметры TUN Auto Redirect',
+		tunAutoAdvContent,
+		false,
+		'iproute2 / fwmark',
+		['tun_auto_strict_route', 'tun_auto_table_index', 'tun_auto_rule_index', 'tun_auto_fallback_rule_index', 'tun_auto_input_mark', 'tun_auto_output_mark', 'tun_auto_reset_mark', 'tun_auto_exclude_ifaces', 'tun_auto_exclude_address', 'tun_auto_exclude_mptcp'],
+		'sliders'
+	);
 	syncInterceptModeRows();
 
 	var interceptDnsContent = E('div', { 'class': 'xui-form' }, [
@@ -2182,19 +2399,22 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 		scopeWarningsHost,
 		makeSettingRow(
 			'Способ перехвата',
-			'TUN перехватывает весь IP-трафик через виртуальный интерфейс; TPROXY использует прозрачный перехват nftables и экономит ОЗУ.',
+			'Выберите механизм перехвата трафика: TPROXY (nftables), ручной TUN или нативный TUN Auto Redirect (sing-box).',
 			interceptSel,
 			'intercept_mode'
 		),
+		interceptModeInfoHost,
 		tunIfaceRow,
 		tunStackRow,
+		tunAutoStackRow,
 		tunMtuInterceptRow,
 		tproxyPortRow,
+		tunAutoAdvCollapse,
 		makeSettingRow('Политика IPv6', 'Поведение маршрутизации для IPv6 соединений.', ipv6Sel, 'ipv6_mode'),
 		makeFlagRow('block_quic_on_proxy', 'Отключать QUIC/HTTP3 на проксируемых доменах', 'Принудительно переводит браузеры с UDP/443 QUIC на TCP/TLS для стабильной маршрутизации.'),
 		networkPanel
 	]);
-	container.appendChild(buildSettingsCollapse(ctx, 'intercept-dns', 'Перехват трафика', interceptDnsContent, true, effScopeMeta.label, ['intercept_scope', 'intercept_mode', 'tun_iface', 'tun_stack', 'tun_mtu', 'tproxy_port', 'ipv6_mode', 'block_quic_on_proxy', 'source_ifaces', 'wan_iface', 'restart_on_wan_up', 'skip_dnsmasq'], 'layers'));
+	container.appendChild(buildSettingsCollapse(ctx, 'intercept-dns', 'Перехват трафика', interceptDnsContent, true, effScopeMeta.label, ['intercept_scope', 'intercept_mode', 'tun_iface', 'tun_stack', 'tun_auto_stack', 'tun_mtu', 'tproxy_port', 'tun_auto_strict_route', 'tun_auto_table_index', 'tun_auto_rule_index', 'tun_auto_fallback_rule_index', 'tun_auto_input_mark', 'tun_auto_output_mark', 'tun_auto_reset_mark', 'tun_auto_exclude_ifaces', 'tun_auto_exclude_address', 'tun_auto_exclude_mptcp', 'ipv6_mode', 'block_quic_on_proxy', 'source_ifaces', 'wan_iface', 'restart_on_wan_up', 'skip_dnsmasq'], 'layers'));
 
 	// Router Self-Traffic (OUTPUT) settings
 	var routerModeSel = E('select', { 'class': 'xui-select obs-inp obs-set-select' }, [
@@ -2351,7 +2571,8 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 
 	function validateCoreSettings(focusFirst) {
 		var firstInvalid = null;
-		if (draft.intercept_mode !== 'tun') {
+		var isTunLike = (draft.intercept_mode === 'tun' || draft.intercept_mode === 'tun_auto');
+		if (!isTunLike) {
 			var portValid = isValidTcpPort(draft.tproxy_port);
 			setCoreFieldError(tproxyPortIn, tproxyPortError, portValid ? '' : 'Укажите целый порт от 1 до 65535.');
 			if (!portValid && !firstInvalid) firstInvalid = tproxyPortIn;
@@ -2361,12 +2582,52 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 		var gomemValid = isValidGoMemLimit(draft.gomemlimit);
 		setCoreFieldError(gomemIn, gomemError, gomemValid ? '' : 'Укажите значение вида 32MiB, 64MiB, 128MiB, auto или off.');
 		if (!gomemValid && !firstInvalid) firstInvalid = gomemIn;
-		if (draft.intercept_mode === 'tun') {
+		if (isTunLike) {
 			var mtuValid = isValidTunMtu(draft.tun_mtu);
 			setCoreFieldError(tunMtuInterceptIn, tunMtuInterceptError, mtuValid ? '' : 'Укажите целое значение MTU от 1280 до 9000.');
 			if (!mtuValid && !firstInvalid) firstInvalid = tunMtuInterceptIn;
 		} else {
 			setCoreFieldError(tunMtuInterceptIn, tunMtuInterceptError, '');
+		}
+		if (draft.intercept_mode === 'tun_auto') {
+			var tblOk = isValidIntInRange(draft.tun_auto_table_index, 100, 65000);
+			setCoreFieldError(tunAutoTableIn, tunAutoTableErr, tblOk ? '' : 'Индекс таблицы: 100–65000.');
+			if (!tblOk && !firstInvalid) firstInvalid = tunAutoTableIn;
+			var ruleOk = isValidIntInRange(draft.tun_auto_rule_index, 100, 32000);
+			setCoreFieldError(tunAutoRuleIn, tunAutoRuleErr, ruleOk ? '' : 'Приоритет ip rule: 100–32000.');
+			if (!ruleOk && !firstInvalid) firstInvalid = tunAutoRuleIn;
+			var fbOk = isValidIntInRange(draft.tun_auto_fallback_rule_index, 32768, 65000);
+			setCoreFieldError(tunAutoFbRuleIn, tunAutoFbRuleErr, fbOk ? '' : 'Fallback rule: 32768–65000.');
+			if (!fbOk && !firstInvalid) firstInvalid = tunAutoFbRuleIn;
+			var mIn = parseFwmarkInput(draft.tun_auto_input_mark);
+			var mOut = parseFwmarkInput(draft.tun_auto_output_mark);
+			var mRst = parseFwmarkInput(draft.tun_auto_reset_mark);
+			var qosMask = 0x0fff0000;
+			var checkMark = function(val, el, errEl) {
+				var msg = '';
+				if (val == null) msg = 'Укажите hex (напр. 0x10) или число 1..4294967295.';
+				else if ((val & qosMask) !== 0) msg = 'Конфликт с битами QoS (0x0fff0000). Используйте биты 0..7.';
+				setCoreFieldError(el, errEl, msg);
+				if (msg && !firstInvalid) firstInvalid = el;
+			};
+			checkMark(mIn, tunAutoInMarkIn, tunAutoInMarkErr);
+			checkMark(mOut, tunAutoOutMarkIn, tunAutoOutMarkErr);
+			checkMark(mRst, tunAutoResetMarkIn, tunAutoResetMarkErr);
+			if (mIn != null && mOut != null && mIn === mOut) {
+				setCoreFieldError(tunAutoOutMarkIn, tunAutoOutMarkErr, 'Метка output должна отличаться от input.');
+				if (!firstInvalid) firstInvalid = tunAutoOutMarkIn;
+			}
+			if (mRst != null && (mRst === mIn || mRst === mOut)) {
+				setCoreFieldError(tunAutoResetMarkIn, tunAutoResetMarkErr, 'Метка reset должна отличаться от input/output.');
+				if (!firstInvalid) firstInvalid = tunAutoResetMarkIn;
+			}
+		} else {
+			setCoreFieldError(tunAutoTableIn, tunAutoTableErr, '');
+			setCoreFieldError(tunAutoRuleIn, tunAutoRuleErr, '');
+			setCoreFieldError(tunAutoFbRuleIn, tunAutoFbRuleErr, '');
+			setCoreFieldError(tunAutoInMarkIn, tunAutoInMarkErr, '');
+			setCoreFieldError(tunAutoOutMarkIn, tunAutoOutMarkErr, '');
+			setCoreFieldError(tunAutoResetMarkIn, tunAutoResetMarkErr, '');
 		}
 		if (firstInvalid && focusFirst) {
 			var parentBody = firstInvalid.closest ? firstInvalid.closest('.xui-collapse-body') : null;

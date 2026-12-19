@@ -325,6 +325,11 @@ test('Proxy engine controls preserve saved Low-RAM, TUN MTU and TPROXY port', as
 	await mtu.waitFor();
 	assert.equal(await mtu.inputValue(), '1420');
 	assert.equal(await port.isVisible(), false);
+	await mode.selectOption('tun_auto');
+	assert.equal(await mtu.isVisible(), true);
+	assert.equal(await mtu.inputValue(), '1420');
+	assert.equal(await port.isVisible(), false);
+	assert.equal(await page.locator('#sm-settings-tun-auto-advanced').isVisible(), false);
 	await mode.selectOption('tproxy');
 	assert.equal(await port.inputValue(), '12005');
 	assert.deepEqual(await page.evaluate(async () =>

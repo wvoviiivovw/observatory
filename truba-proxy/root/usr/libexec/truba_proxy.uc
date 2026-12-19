@@ -7,13 +7,14 @@ import { find_bin, run_cmd, run_cmd_status, run_cmd_capture, sh_quote, read_trim
 import { parse_proxy_uri, parse_subscription_payload } from 'truba_proxy.uri_parser';
 import { ENGINE_ALLOWLIST, ENGINE_REPO_VARIANTS, ENGINE_RAW_VARIANTS, ENGINE_CATALOG, normalize_engine_version, compare_engine_versions, raw_arch_key, raw_asset_suffix, select_release_asset, select_openwrt_asset } from 'truba_proxy.engines';
 import { get_raw_config, save_outbound, merge_geo_assets, reset_default_geofiles, resolve_persist_geo_dir, resolve_persist_rs_dir, resolve_persist_subs_dir, as_list, sub_meta_path, sub_nodes_path, SUBS_DIR, RAM_GEO_DIR, GEO_PATH_PREFIXES } from 'truba_proxy.config';
-import { gather_ctx, prepare_rulesets, stage_persistent_assets, load_catalog, list_to_ruleset, http_get, is_srs, is_real_srs, write_ruleset_meta, mark_real_ruleset, resolve_ru_direct_ruleset, parse_geo_token, resolve_geo_file_path, detect_ipv6_available, inspect_dnsmasq, detect_dnsmasq_nftset, collect_neighbors, expand_clients, compute_schedule_plan, diagnose_scope, build as compile_build, RUN_DIR, RS_DIR, OBSERVATORY_D, TPROXY_MARK, TUN_MARK, SINGBOX_MARK, TPROXY_TABLE, TUN_TABLE } from 'truba_proxy.compiler';
+import { gather_ctx, prepare_rulesets, stage_persistent_assets, load_catalog, list_to_ruleset, http_get, is_srs, is_real_srs, write_ruleset_meta, mark_real_ruleset, resolve_ru_direct_ruleset, parse_geo_token, resolve_geo_file_path, detect_ipv6_available, inspect_dnsmasq, detect_dnsmasq_nftset, collect_neighbors, expand_clients, compute_schedule_plan, diagnose_scope, detect_tun_auto_capabilities, check_tun_auto_compatibility, summarize_tun_auto_compat, build_outbounds, analyze_selective_scope, compile_source_json, build as compile_build, RUN_DIR, RS_DIR, OBSERVATORY_D, TPROXY_MARK, TUN_MARK, SINGBOX_MARK, AUTO_REDIRECT_INPUT_MARK, AUTO_REDIRECT_OUTPUT_MARK, AUTO_REDIRECT_RESET_MARK, TPROXY_TABLE, TUN_TABLE, AUTO_REDIRECT_TABLE, AUTO_REDIRECT_RULE_INDEX, AUTO_REDIRECT_FALLBACK_RULE_INDEX, SINGBOX_NFT_TABLE, FW4_AUTO_REDIRECT_FILE, TUN_AUTO_RS_TAG } from 'truba_proxy.compiler';
 
 const LOCK_PATH = '/tmp/truba_proxy.runtime.lock';
 const STAGE_DIR = '/tmp/truba_proxy/stage';
 const LAST_GOOD_DIR = '/tmp/truba_proxy/last_good';
 const JOBS_DIR = '/tmp/truba_proxy/jobs';
 const SCHED_SIG_FILE = '/tmp/truba_proxy/schedule_sig';
+const TUN_AUTO_OWNED_PATH = '/tmp/truba_proxy/tun_auto_owned.json';
 const PID_PATHS = ['/var/run/truba_proxy.pid', '/tmp/truba_proxy/sing-box.pid'];
 const NFT_TABLE = 'truba_proxy';
 const INIT_SCRIPT = '/etc/init.d/truba_proxy';
@@ -368,11 +369,15 @@ function detect_conflicts() {
 }
 
 function nft_table_exists() {
-	return run_cmd_status('nft list table inet ' + NFT_TABLE + ' >/dev/null 2>&1') == 0;
+	return run_cmd_status('nft -t list table inet ' + NFT_TABLE + ' >/dev/null 2>&1') == 0;
+}
+
+function singbox_nft_table_exists() {
+	return run_cmd_status('nft -t list table inet ' + SINGBOX_NFT_TABLE + ' >/dev/null 2>&1') == 0;
 }
 
 function fw4_table_exists() {
-	return run_cmd_status('nft list table inet fw4 >/dev/null 2>&1') == 0;
+	return run_cmd_status('nft -t list table inet fw4 >/dev/null 2>&1') == 0;
 }
 
 function capture_singbox_crash_logs() {
@@ -403,6 +408,7 @@ function sync_fw4_tun_rules(net, actions, op) {
 	if (!fw4_table_exists())
 		return;
 	remove_fw4_tun_rules(actions);
+	// In tun_auto mode, sing-box natively installs /etc/nftables.d/0-sing-box-auto-redirect.nft in fw4.
 	if (!net || net.mode != 'tun' || !net.tun_iface)
 		return;
 	let qif = '"' + net.tun_iface + '"';
@@ -451,9 +457,14 @@ function sync_fw4_offload_rules(net, actions, op) {
 	} catch (e) {}
 	if (omode == 'auto' && !has_ft && !uci_sw)
 		return;
+	// In tun_auto mode, sing-tun stamps DIRECT UDP/ICMP flows with output_mark (0x40).
+	// Match input_mark (0x10) so proxied flows bypass offloading while direct UDP/TCP stay eligible!
+	let off_mask = (net && net.mode == 'tun_auto')
+		? sprintf('0x%x', int(net.tun_auto_input_mark_int || AUTO_REDIRECT_INPUT_MARK))
+		: MARK_MASK_HEX;
 	let rules = [
-		'ct mark & ' + MARK_MASK_HEX + ' != 0 ct state established,related accept',
-		'meta mark & ' + MARK_MASK_HEX + ' != 0 ct state established,related accept'
+		'ct mark & ' + off_mask + ' != 0 ct state established,related accept',
+		'meta mark & ' + off_mask + ' != 0 ct state established,related accept'
 	];
 	if (net && net.fakeip_v4 && is_valid_cidr(net.fakeip_v4)) {
 		push(rules, 'ip daddr ' + net.fakeip_v4 + ' ct state established,related accept');
@@ -565,15 +576,19 @@ function detect_offload_state(cfg, net) {
 			verdict = 'warn';
 			note = 'Flow Offloading активен, но защитные правила truba_proxy_offload в fw4 отсутствуют (нажмите «Применить»).';
 		} else if (fw_hw || fw4_hw_flag) {
-			compatible = (active_mode == 'tun');
+			compatible = (active_mode == 'tun' || active_mode == 'tun_auto');
 			verdict = (active_mode == 'tproxy') ? 'warn' : 'ok';
 			note = (active_mode == 'tproxy')
 				? ('Активирован HW Flow Offload + правила обхода (' + fw4_bypass_count + '), но аппаратный offload может конфликтовать с TPROXY — при проблемах используйте TUN или отключите HW Offload.')
-				: ('HW Flow Offload активен с правилами обхода truba_proxy_offload (' + fw4_bypass_count + ') в режиме TUN.');
+				: (active_mode == 'tun_auto'
+					? ('HW Flow Offload активен: проксируемые потоки защищены по input_mark (' + fw4_bypass_count + ' правил), прямой трафик (включая UDP) остаётся в offload.')
+					: ('HW Flow Offload активен с правилами обхода truba_proxy_offload (' + fw4_bypass_count + ') в режиме TUN.'));
 		} else {
 			compatible = true;
 			verdict = 'ok';
-			note = 'SW Flow Offload активен; правила обхода truba_proxy_offload (' + fw4_bypass_count + ') защищают прокси-потоки.';
+			note = (active_mode == 'tun_auto')
+				? ('SW Flow Offload активен: проксируемые потоки защищены по input_mark (' + fw4_bypass_count + ' правил), прямой трафик остаётся в offload.')
+				: ('SW Flow Offload активен; правила обхода truba_proxy_offload (' + fw4_bypass_count + ') защищают прокси-потоки.');
 		}
 	} else if (fw4_bypass_active) {
 		compatible = true;
@@ -645,6 +660,125 @@ function cached_engine_updates(eng) {
 	return cached;
 }
 
+function fast_tun_auto_status_compat(full, net, caps) {
+	// Lightweight polling check: NEVER decompresses .srs rule-sets or enumerates 25k+ CIDRs inside rpcd getStatus.
+	let g = (full && full.global) ? full.global : {};
+	let cached = (type(net) == 'object' && type(net.tun_auto_compat_summary) == 'object') ? net.tun_auto_compat_summary : null;
+	let fakeip = (g.dns_mode || 'fakeip') == 'fakeip';
+	let raw_scope = (g.intercept_scope == 'all') ? 'all' : 'selective';
+	let rtm = g.router_traffic_mode || 'sections';
+	let blocking = [];
+	let warnings = [];
+	if (caps && type(caps.reasons) == 'array') {
+		for (let i = 0; i < length(caps.reasons); i++)
+			push(blocking, caps.reasons[i]);
+	}
+	if (caps && type(caps.warnings) == 'array') {
+		for (let i = 0; i < length(caps.warnings); i++)
+			push(warnings, caps.warnings[i]);
+	}
+	if (raw_scope == 'selective' && !fakeip) {
+		push(blocking, {
+			code: 'realip_selective_nftset_unsupported',
+			title: 'Real-IP Selective (dnsmasq nftset) несовместим с TUN Auto Redirect',
+			detail: 'Нативный auto_redirect в sing-box использует собственные адресные наборы (route_address_set) и не читает динамические наборы @proxy_dyn4/6 от dnsmasq. Скрытый откат на полный перехват не выполняется.',
+			recommendation: 'Переключите DNS на FakeIP или используйте режим TPROXY / TUN Manual.'
+		});
+	}
+	if (raw_scope == 'selective' && rtm == 'proxy') {
+		push(blocking, {
+			code: 'router_proxy_in_selective',
+			title: 'Принудительный прокси для трафика роутера конфликтует с Selective Auto Redirect',
+			detail: 'route_address/route_address_set в sing-box применяются одинаково к LAN (prerouting) и роутеру (output). В режиме Selective трафик роутера на обычные IP обойдёт прокси.',
+			recommendation: 'Выберите router_traffic_mode=sections (рекомендуется) или явно переключите intercept_scope=all.'
+		});
+	}
+	if (raw_scope == 'selective') {
+		let fp_cnt = 0;
+		let cps = (full && full.client_policies) ? full.client_policies : [];
+		for (let i = 0; i < length(cps); i++) {
+			let p = cps[i];
+			if (p && (p.mode == 'outbound' || p.mode == 'proxy' || p.mode == 'section' || p.mode == 'block'))
+				fp_cnt++;
+		}
+		if (fp_cnt > 0) {
+			push(blocking, {
+				code: 'full_proxy_clients_in_selective',
+				title: 'Политики полного проксирования клиентов несовместимы с Selective Auto Redirect',
+				detail: 'Обнаружено клиентов с полным проксированием/блокировкой: ' + fp_cnt + '.',
+				recommendation: 'Используйте TPROXY / TUN Manual или явно переключите охват на intercept_scope=all.'
+			});
+		}
+		let port_cnt = 0;
+		let prs = (full && full.port_rules) ? full.port_rules : [];
+		for (let i = 0; i < length(prs); i++) {
+			let r = prs[i];
+			if (r && r.enabled != '0' && r.action != 'direct')
+				port_cnt++;
+		}
+		if (port_cnt > 0) {
+			push(blocking, {
+				code: 'port_rules_in_selective',
+				title: 'Проксируемые правила по портам несовместимы с Selective Auto Redirect',
+				detail: 'Активных портовых правил: ' + port_cnt + '.',
+				recommendation: 'Используйте TPROXY / TUN Manual или переключитесь на intercept_scope=all.'
+			});
+		}
+	}
+	if (cached && cached.use_rs_include != null) {
+		return {
+			compatible: length(blocking) == 0 && (cached.compatible != false || raw_scope != (net.intercept_scope || 'selective') || (g.dns_mode || 'fakeip') != (net.dns_mode || 'fakeip')),
+			blocking: blocking,
+			warnings: warnings,
+			effective_scope: (raw_scope == 'selective' && fakeip) ? 'selective_fakeip' : raw_scope,
+			use_rs_include: cached.use_rs_include == true,
+			include_count_v4: int(cached.include_count_v4 || 0),
+			include_count_v6: int(cached.include_count_v6 || 0),
+			route_exclude_address: cached.route_exclude_address || [],
+			include_ifaces: cached.include_ifaces || [],
+			exclude_ifaces: cached.exclude_ifaces || [],
+			exclude_macs: cached.exclude_macs || [],
+			cached_summary: true
+		};
+	}
+	return {
+		compatible: length(blocking) == 0,
+		blocking: blocking,
+		warnings: warnings,
+		effective_scope: (raw_scope == 'selective' && fakeip) ? 'selective_fakeip' : raw_scope,
+		use_rs_include: (type(net) == 'object' && net.tun_auto_rs_include == true),
+		include_count_v4: (type(net) == 'object' && net.proxy_cidrs_count != null) ? int(net.proxy_cidrs_count) : 0,
+		include_count_v6: 0,
+		route_exclude_address: [],
+		include_ifaces: [],
+		exclude_ifaces: [],
+		exclude_macs: [],
+		cached_summary: false
+	};
+}
+
+function quick_tun_auto_status_compat(full, eng, net, caps, precomputed_sel) {
+	let g = (full && full.global) ? full.global : {};
+	let ctx = {
+		engine: eng,
+		low_ram: caps.low_ram_effective == true,
+		ipv6_available: detect_ipv6_available(),
+		clock: get_router_clock(),
+		neigh: collect_neighbors(),
+		catalog: load_catalog(),
+		current_net: net,
+		rs: {}
+	};
+	let W = [];
+	let E = [];
+	let ob = build_outbounds(full, ctx, W, E);
+	let fakeip = (g.dns_mode || 'fakeip') == 'fakeip';
+	let v6_eff = ((g.ipv6_mode || 'prefer_v4') != 'disable') && ctx.ipv6_available;
+	let sel = precomputed_sel || analyze_selective_scope(full, ctx, ob, fakeip, v6_eff, W);
+	let sched_plan = compute_schedule_plan(full, ctx, sel.effective_scope, W);
+	return summarize_tun_auto_compat(check_tun_auto_compatibility(full, ctx, ob, sel, caps, sched_plan));
+}
+
 function cmd_status() {
 	let full = get_raw_config();
 	let g = full.global || read_cfg();
@@ -653,7 +787,15 @@ function cmd_status() {
 	let net = read_json_file(RUN_DIR + '/net.json');
 	let dm_info = inspect_dnsmasq();
 	let low_eff = is_low_ram_effective(g);
-	let cfg_mode = low_eff ? 'tproxy' : (g.intercept_mode || 'tproxy');
+	let raw_cfg_mode = g.intercept_mode || 'tproxy';
+	if (raw_cfg_mode != 'tproxy' && raw_cfg_mode != 'tun' && raw_cfg_mode != 'tun_auto')
+		raw_cfg_mode = 'tproxy';
+	let cfg_mode = (low_eff && raw_cfg_mode == 'tun') ? 'tproxy' : raw_cfg_mode;
+	let tun_auto_caps = detect_tun_auto_capabilities(eng, full, net);
+	let tun_auto_compat = null;
+	if (raw_cfg_mode == 'tun_auto' || (net && net.mode == 'tun_auto')) {
+		try { tun_auto_compat = fast_tun_auto_status_compat(full, net, tun_auto_caps); } catch (e) { tun_auto_compat = null; }
+	}
 	let cfg_scope = g.intercept_scope || 'selective';
 	let cfg_dns_mode = g.dns_mode || 'fakeip';
 	let eff_scope = (net && net.effective_scope)
@@ -673,6 +815,16 @@ function cmd_status() {
 		if ((net.skip_dnsmasq == true) != (g.skip_dnsmasq == '1')) applied_match = false;
 		if ((net.dns_hijack == true) != (g.dns_hijack != '0')) applied_match = false;
 		if (ru_direct_changed(net, g)) applied_match = false;
+		if (cfg_mode == 'tun_auto' || net.mode == 'tun_auto') {
+			if ((net.tun_iface || 'singtun0') != (g.tun_iface || 'singtun0')) applied_match = false;
+			if (int(net.tun_mtu || 1500) != int(g.tun_mtu || 1500)) applied_match = false;
+			if ((net.tun_stack || 'system') != (g.tun_auto_stack || 'system')) applied_match = false;
+			if ((net.tun_auto_strict_route == true) != (g.tun_auto_strict_route == '1')) applied_match = false;
+			if (int(net.tun_auto_table_index || AUTO_REDIRECT_TABLE) != tun_auto_caps.iproute2.table_index) applied_match = false;
+			if (int(net.tun_auto_rule_index || AUTO_REDIRECT_RULE_INDEX) != tun_auto_caps.iproute2.rule_index) applied_match = false;
+			if ((net.tun_auto_input_mark || '') != tun_auto_caps.marks.input_mark) applied_match = false;
+			if ((net.tun_auto_output_mark || '') != tun_auto_caps.marks.output_mark) applied_match = false;
+		}
 	}
 	let sched_rules = full.schedule_rules || [];
 	let sched_active_cnt = 0;
@@ -690,6 +842,7 @@ function cmd_status() {
 		mode: g.mode || 'external',
 		enabled: g.enabled == '1',
 		intercept_mode: (net && net.mode) ? net.mode : cfg_mode,
+		active_intercept_mode: (pid > 0 && net && net.mode) ? net.mode : '',
 		intercept_scope: (net && net.intercept_scope) ? net.intercept_scope : cfg_scope,
 		effective_scope: eff_scope,
 		effective_scope_reason_code: eff_reason_code,
@@ -718,6 +871,10 @@ function cmd_status() {
 		running: pid > 0,
 		pid: pid,
 		nft_table: nft_table_exists(),
+		singbox_nft_table: singbox_nft_table_exists(),
+		tun_auto_capabilities: tun_auto_caps,
+		tun_auto_compat: tun_auto_compat,
+		mode_availability: tun_auto_caps.mode_availability,
 		last_good: fs.access(LAST_GOOD_DIR + '/config.json', 'r') == true,
 		mark_mask: MARK_MASK_HEX,
 		conflicts: detect_conflicts()
@@ -737,6 +894,112 @@ function cmd_parse_uri(args) {
 }
 
 // ---------- network teardown & setup ----------
+
+function read_tun_auto_owned() {
+	let o = read_json_file(TUN_AUTO_OWNED_PATH);
+	return (type(o) == 'object' && o.owned == true) ? o : null;
+}
+
+function write_tun_auto_owned(net) {
+	if (!net || net.mode != 'tun_auto')
+		return;
+	ensure_dir(RUN_DIR);
+	write_if_changed(TUN_AUTO_OWNED_PATH, sprintf('%.2J\n', {
+		owned: true,
+		tun_iface: net.tun_iface || 'singtun0',
+		table_name: net.singbox_nft_table || SINGBOX_NFT_TABLE,
+		fw4_file: net.fw4_auto_redirect_file || FW4_AUTO_REDIRECT_FILE,
+		table_index: int(net.tun_auto_table_index || AUTO_REDIRECT_TABLE),
+		rule_index: int(net.tun_auto_rule_index || AUTO_REDIRECT_RULE_INDEX),
+		fallback_rule_index: int(net.tun_auto_fallback_rule_index || AUTO_REDIRECT_FALLBACK_RULE_INDEX),
+		input_mark: net.tun_auto_input_mark || '0x10',
+		output_mark: net.tun_auto_output_mark || '0x40',
+		reset_mark: net.tun_auto_reset_mark || '',
+		updated_at: time()
+	}));
+}
+
+// Removes ONLY sing-box auto_redirect artifacts owned by Observatory (never touches foreign rules/tables).
+function cleanup_singbox_redirect_pref1_rules(actions, family_flag, loopback_ip) {
+	let out = run_cmd('ip ' + family_flag + ' rule show 2>/dev/null') || '';
+	let lines = split(out, '\n');
+	for (let i = 0; i < length(lines); i++) {
+		let m = match(lines[i], /^1:[ \t]+from all lookup ([0-9]+)[ \t]*$/);
+		if (!m)
+			continue;
+		let tbl = int(m[1]);
+		if (tbl <= 255)
+			continue;
+		let rts = trim(run_cmd('ip ' + family_flag + ' route show table ' + tbl + ' 2>/dev/null') || '');
+		if (rts == '')
+			continue;
+		let rlines = split(rts, '\n');
+		let all_local_lb = true;
+		for (let k = 0; k < length(rlines); k++) {
+			let l = trim(rlines[k]);
+			if (l == '') continue;
+			if (substr(l, 0, length('local ' + loopback_ip)) != ('local ' + loopback_ip)) {
+				all_local_lb = false;
+				break;
+			}
+		}
+		if (!all_local_lb)
+			continue;
+		run_cmd_status('ip ' + family_flag + ' rule del pref 1 lookup ' + tbl + ' >/dev/null 2>&1');
+		run_cmd_status('ip ' + family_flag + ' route flush table ' + tbl + ' >/dev/null 2>&1');
+		push(actions, 'ip' + (family_flag == '-6' ? ' -6' : '') + ': removed sing-tun loopback pref 1 table ' + tbl);
+	}
+}
+
+function teardown_tun_auto(net_hint, actions) {
+	let owned = read_tun_auto_owned();
+	let is_owned = (owned != null) || (type(net_hint) == 'object' && net_hint.auto_redirect_owned == true);
+	if (!is_owned)
+		return;
+	let tbl_name = (owned && owned.table_name) ? owned.table_name : ((net_hint && net_hint.singbox_nft_table) ? net_hint.singbox_nft_table : SINGBOX_NFT_TABLE);
+	let fw4_file = (owned && owned.fw4_file) ? owned.fw4_file : ((net_hint && net_hint.fw4_auto_redirect_file) ? net_hint.fw4_auto_redirect_file : FW4_AUTO_REDIRECT_FILE);
+	let tbl_idx = int((owned && owned.table_index) ? owned.table_index : ((net_hint && net_hint.tun_auto_table_index) ? net_hint.tun_auto_table_index : AUTO_REDIRECT_TABLE));
+	let rule_idx = int((owned && owned.rule_index) ? owned.rule_index : ((net_hint && net_hint.tun_auto_rule_index) ? net_hint.tun_auto_rule_index : AUTO_REDIRECT_RULE_INDEX));
+	let fb_idx = int((owned && owned.fallback_rule_index) ? owned.fallback_rule_index : ((net_hint && net_hint.tun_auto_fallback_rule_index) ? net_hint.tun_auto_fallback_rule_index : 0));
+
+	if (run_cmd_status('nft -t list table inet ' + sh_quote(tbl_name) + ' >/dev/null 2>&1') == 0) {
+		if (run_cmd_status('nft delete table inet ' + sh_quote(tbl_name) + ' >/dev/null 2>&1') == 0)
+			push(actions, 'nft: deleted table inet ' + tbl_name);
+	}
+
+	let fams = ['-4', '-6'];
+	for (let fi = 0; fi < length(fams); fi++) {
+		let ff = fams[fi];
+		for (let p = rule_idx; p <= rule_idx + 2; p++) {
+			if (run_cmd_status('ip ' + ff + ' rule del pref ' + p + ' >/dev/null 2>&1') == 0)
+				push(actions, 'ip' + (ff == '-6' ? ' -6' : '') + ': removed auto_redirect rule pref ' + p);
+		}
+		if (fb_idx > 0) {
+			if (run_cmd_status('ip ' + ff + ' rule del pref ' + fb_idx + ' lookup ' + tbl_idx + ' >/dev/null 2>&1') == 0)
+				push(actions, 'ip' + (ff == '-6' ? ' -6' : '') + ': removed auto_redirect fallback rule pref ' + fb_idx);
+		}
+		cleanup_singbox_redirect_pref1_rules(actions, ff, ff == '-6' ? '::1' : '127.0.0.1');
+	}
+	if (tbl_idx >= 100 && tbl_idx <= 65000) {
+		let r4 = run_cmd_status('ip route flush table ' + tbl_idx + ' >/dev/null 2>&1');
+		run_cmd_status('ip -6 route flush table ' + tbl_idx + ' >/dev/null 2>&1');
+		if (r4 == 0)
+			push(actions, 'ip: flushed auto_redirect table ' + tbl_idx);
+	}
+
+	if (fw4_file != '' && fs.access(fw4_file, 'r')) {
+		let removed_fw4 = false;
+		try { removed_fw4 = (fs.unlink(fw4_file) == true); } catch (e) { removed_fw4 = false; }
+		if (removed_fw4) {
+			push(actions, 'fw4: removed ' + fw4_file);
+			let fw4_bin = find_bin(['/sbin/fw4', '/usr/sbin/fw4']);
+			if (fw4_bin)
+				run_cmd_status(sh_quote(fw4_bin) + ' reload >/dev/null 2>&1');
+		}
+	}
+
+	try { fs.unlink(TUN_AUTO_OWNED_PATH); } catch (e) {}
+}
 
 function remove_nft(actions) {
 	if (nft_table_exists()) {
@@ -835,6 +1098,8 @@ function remove_dnsmasq_dropins(actions) {
 }
 
 function teardown_net(actions) {
+	let prev_net = read_json_file(RUN_DIR + '/net.json');
+	teardown_tun_auto(prev_net, actions);
 	remove_nft(actions);
 	let tables = {};
 	remove_ip_rules(actions, '-4', tables);
@@ -925,7 +1190,59 @@ function apply_ip_routing(net, actions, op) {
 		return { ok: true };
 	}
 
-	// TUN mode
+	if (net.mode == 'tun_auto') {
+		// In TUN Auto Redirect mode, sing-box natively owns tun_iface, table inet sing-box,
+		// iproute2 rules/routes, and fw4 accept rules. Do NOT add Observatory pref 200 rules or touch global sysctl.
+		if (!fs.access('/dev/net/tun', 'r')) {
+			let msg = 'Отсутствует /dev/net/tun (установите пакет kmod-tun)';
+			push(actions, 'ip: ' + msg);
+			panel_log(op_name, 'tun-auto-wait', 'error', 'Режим TUN Auto Redirect невозможен: отсутствует /dev/net/tun', msg);
+			return { ok: false, error: 'tun_device_missing', detail: msg };
+		}
+		let iface = net.tun_iface || 'singtun0';
+		let tbl_idx = int(net.tun_auto_table_index || AUTO_REDIRECT_TABLE);
+		let rule_idx = int(net.tun_auto_rule_index || AUTO_REDIRECT_RULE_INDEX);
+		panel_log(op_name, 'tun-auto-wait', 'info', 'Ожидание инициализации нативного auto_redirect (TUN ' + iface + ', table inet ' + SINGBOX_NFT_TABLE + ')...', '');
+		let started = now_ms();
+		let seen_pid = false;
+		let ready = false;
+		let last_why = '';
+		while (now_ms() - started < TUN_WAIT_MS) {
+			let pid = managed_pid();
+			if (pid > 0)
+				seen_pid = true;
+			if (pid <= 0 && (seen_pid || now_ms() - started >= 10000)) {
+				let logs = capture_singbox_crash_logs();
+				let msg = seen_pid ? 'Процесс sing-box завершился при инициализации auto_redirect ' : 'Процесс sing-box не запустился при ожидании auto_redirect ';
+				panel_log(op_name, 'tun-auto-wait', 'error', msg + iface, logs);
+				return { ok: false, error: seen_pid ? 'sing_box_crashed' : 'process_not_started', detail: logs };
+			}
+			let has_if = fs.access('/sys/class/net/' + iface, 'r');
+			let has_tbl = singbox_nft_table_exists();
+			let rules_out = has_tbl ? (run_cmd('ip -4 rule show 2>/dev/null') || '') : '';
+			let has_rule = (match(rules_out, regexp('(^|\\n)' + rule_idx + ':')) != null);
+			let routes_out = has_tbl ? trim(run_cmd('ip -4 route show table ' + tbl_idx + ' 2>/dev/null') || '') : '';
+			let has_route = (routes_out != '');
+			if (pid > 0 && has_if && has_tbl && has_rule && has_route) {
+				ready = true;
+				break;
+			}
+			last_why = 'iface=' + has_if + ', table=' + has_tbl + ', rule=' + has_rule + ', route=' + has_route;
+			sleep_ms(250);
+		}
+		if (!ready) {
+			let logs = capture_singbox_crash_logs();
+			let seconds = int(TUN_WAIT_MS / 1000);
+			push(actions, 'ip: sing-box auto_redirect not ready within ' + seconds + 's (' + last_why + ')');
+			panel_log(op_name, 'tun-auto-wait', 'error', 'sing-box auto_redirect не готов за ' + seconds + 'с (' + last_why + ')', logs);
+			return { ok: false, error: 'tun_auto_timeout', detail: last_why + '\n' + logs };
+		}
+		push(actions, 'ip: verified native sing-box auto_redirect (' + iface + ', table ' + tbl_idx + ', rule pref ' + rule_idx + ')');
+		panel_log(op_name, 'ip-routing', 'ok', 'Нативный sing-box auto_redirect активен (' + iface + ', table ' + tbl_idx + ', rule ' + rule_idx + ')', '');
+		return { ok: true };
+	}
+
+	// TUN Manual mode
 	if (!fs.access('/dev/net/tun', 'r')) {
 		let msg = 'Отсутствует /dev/net/tun (установите пакет kmod-tun)';
 		push(actions, 'ip: ' + msg);
@@ -1000,7 +1317,7 @@ function apply_nft(nft_path, actions, net, op) {
 	panel_log(op_name, 'nft-apply', 'ok', 'Применена таблица nftables inet ' + NFT_TABLE, '');
 	sync_fw4_tun_rules(net, actions, op_name);
 	sync_fw4_offload_rules(net, actions, op_name);
-	if (net && net.tcp_fast_open == true) {
+	if (net && net.mode != 'tun_auto' && net.tcp_fast_open == true) {
 		if (run_cmd_status('sysctl -w net.ipv4.tcp_fastopen=3 >/dev/null 2>&1') == 0)
 			push(actions, 'sysctl: tcp_fastopen=3');
 	}
@@ -1022,6 +1339,7 @@ function do_compile(prepare_rs, force_rs, write_stage, on_progress, offline_boot
 	let eng = detect_engine();
 	let low = is_low_ram_effective(cfg.global);
 	let ctx = gather_ctx(cfg, eng, low);
+	ctx.current_net = read_json_file(RUN_DIR + '/net.json');
 	let rs_warnings = stage_res.warnings || [];
 	if (prepare_rs) {
 		panel_log(op_name, 'rulesets', 'info', 'Подготовка и проверка списков правил (rule-sets)...', '');
@@ -1040,6 +1358,24 @@ function do_compile(prepare_rs, force_rs, write_stage, on_progress, offline_boot
 	for (let i = 0; i < length(rs_warnings); i++)
 		push(built.warnings, rs_warnings[i]);
 	if (write_stage && built.ok) {
+		if (built.tun_auto_include && type(built.tun_auto_include) == 'object') {
+			ensure_dir(RS_DIR);
+			let inc = built.tun_auto_include;
+			if (write_if_changed(inc.json_path, inc.content) == null) {
+				built.ok = false;
+				push(built.errors, 'Не удалось записать ' + inc.json_path);
+			} else if (compile_source_json(ctx, inc.json_path, inc.srs_path)) {
+				let rdefs = (built.config && built.config.route && type(built.config.route.rule_set) == 'array') ? built.config.route.rule_set : [];
+				for (let i = 0; i < length(rdefs); i++) {
+					if (rdefs[i] && rdefs[i].tag == inc.tag) {
+						rdefs[i].format = 'binary';
+						rdefs[i].path = inc.srs_path;
+						break;
+					}
+				}
+				built.config_json = sprintf('%.2J\n', built.config);
+			}
+		}
 		ensure_dir(STAGE_DIR);
 		let files = [built.config_json, built.nft, built.dns_conf, sprintf('%.2J\n', built.net)];
 		for (let i = 0; i < length(STAGE_FILES); i++) {
@@ -1075,13 +1411,13 @@ function do_validate(dir, on_progress, op) {
 	let dns_p = dir + '/truba_proxy_dns.conf';
 	let net_meta = read_json_file(dir + '/net.json');
 
-	if (net_meta && net_meta.mode == 'tun') {
+	if (net_meta && (net_meta.mode == 'tun' || net_meta.mode == 'tun_auto')) {
 		report('Проверка доступности /dev/net/tun...', 66, 'validate-tun');
 		if (!fs.access('/dev/net/tun', 'r')) {
-			let tun_err = 'Режим TUN невозможен: отсутствует /dev/net/tun (установите пакет kmod-tun или переключитесь на TPROXY)';
+			let tun_err = 'Режим ' + (net_meta.mode == 'tun_auto' ? 'TUN Auto Redirect' : 'TUN') + ' невозможен: отсутствует /dev/net/tun (установите пакет kmod-tun или переключитесь на TPROXY)';
 			checks.tun = { ok: false, skipped: false, error: tun_err };
 			push(errors, tun_err);
-			panel_log(op_name, 'validate-tun', 'error', 'Не найден /dev/net/tun для режима TUN', tun_err);
+			panel_log(op_name, 'validate-tun', 'error', 'Не найден /dev/net/tun для режима ' + net_meta.mode, tun_err);
 		} else {
 			panel_log(op_name, 'validate-tun', 'ok', 'Устройство /dev/net/tun доступно', '');
 		}
@@ -1124,6 +1460,17 @@ function do_validate(dir, on_progress, op) {
 			checks.nft = { ok: false, skipped: false, error: err_msg };
 			push(errors, 'nft -c: ' + err_msg);
 			panel_log(op_name, 'validate-nft', 'error', 'Проверка правил nftables (nft -c -f) не пройдена', err_msg);
+		} else if (net_meta && net_meta.mode == 'tun_auto') {
+			let probe_nat = 'table inet _truba_nat_probe {\n\tchain pre { type nat hook prerouting priority dstnat; policy accept; }\n}\n';
+			let pr = run_cmd_capture('printf %s ' + sh_quote(probe_nat) + ' | ' + sh_quote(nft) + ' -c -f - 2>&1');
+			if (pr.rc != 0) {
+				let nat_err = 'Ядро/nftables не поддерживает inet nat prerouting для Auto Redirect: ' + trim(pr.out || 'nft nat probe failed');
+				checks.nft = { ok: false, skipped: false, error: nat_err };
+				push(errors, 'nft -c (inet nat): ' + nat_err);
+				panel_log(op_name, 'validate-nft', 'error', 'Проверка поддержки inet nat для TUN Auto Redirect не пройдена', nat_err);
+			} else {
+				panel_log(op_name, 'validate-nft', 'ok', 'Проверка правил nftables и inet nat пройдена', trim(res.out || ''));
+			}
 		} else {
 			panel_log(op_name, 'validate-nft', 'ok', 'Проверка правил nftables пройдена', trim(res.out || ''));
 		}
@@ -1212,6 +1559,7 @@ function health_check(config, net, op) {
 	let last_pid = 0;
 	let stable = 0;
 	let last_tun_ok = true;
+	let last_auto_ok = true;
 	let last_api_ok = false;
 	for (let i = 0; i < 30; i++) {
 		sleep_ms(1000);
@@ -1219,9 +1567,20 @@ function health_check(config, net, op) {
 		if (pid > 0) {
 			stable = (pid == last_pid) ? stable + 1 : 1;
 			last_pid = pid;
-			last_tun_ok = (net.mode != 'tun') || fs.access('/sys/class/net/' + (net.tun_iface || 'singtun0'), 'r');
+			last_tun_ok = (net.mode != 'tun' && net.mode != 'tun_auto') || fs.access('/sys/class/net/' + (net.tun_iface || 'singtun0'), 'r');
+			if (net.mode == 'tun_auto') {
+				let r_idx = int(net.tun_auto_rule_index || AUTO_REDIRECT_RULE_INDEX);
+				let t_idx = int(net.tun_auto_table_index || AUTO_REDIRECT_TABLE);
+				let rules_out = run_cmd('ip -4 rule show 2>/dev/null') || '';
+				let rts_out = trim(run_cmd('ip -4 route show table ' + t_idx + ' 2>/dev/null') || '');
+				last_auto_ok = singbox_nft_table_exists() &&
+					(match(rules_out, regexp('(^|\\n)' + r_idx + ':')) != null) &&
+					(rts_out != '');
+			} else {
+				last_auto_ok = true;
+			}
 			last_api_ok = probe_clash_api(config);
-			if (stable >= 3 && last_tun_ok && last_api_ok) {
+			if (stable >= 3 && last_tun_ok && last_auto_ok && last_api_ok) {
 				panel_log(op_name, 'health-check', 'ok', 'Проверка работоспособности пройдена (PID ' + pid + ', ' + (i + 1) + 'с)', '');
 				return { ok: true, pid: pid, elapsed_s: i + 1 };
 			}
@@ -1233,7 +1592,7 @@ function health_check(config, net, op) {
 	}
 	let logs = capture_singbox_crash_logs();
 	let err = last_pid > 0 ? 'health_check_timeout' : 'process_not_started';
-	let why = last_pid > 0 ? (' (tun_ok=' + last_tun_ok + ', api_ok=' + last_api_ok + ')') : '';
+	let why = last_pid > 0 ? (' (tun_ok=' + last_tun_ok + ', auto_ok=' + last_auto_ok + ', api_ok=' + last_api_ok + ')') : '';
 	panel_log(op_name, 'health-check', 'error', (last_pid > 0 ? 'Таймаут проверки готовности sing-box (30с)' : 'Процесс sing-box не запустился') + why, logs);
 	return { ok: false, error: err, detail: logs, elapsed_s: 30 };
 }
@@ -1259,6 +1618,8 @@ function apply_runtime_net(net, actions, op) {
 }
 
 function start_runtime(config, net, actions, op, report) {
+	if (net && net.mode == 'tun_auto')
+		write_tun_auto_owned(net);
 	let rc = run_init_unlocked('start');
 	if (rc != 0) {
 		let detail = 'rc=' + rc;
@@ -1280,18 +1641,21 @@ function start_runtime(config, net, actions, op, report) {
 function rollback_last_good(actions, op, current_net) {
 	let config = read_json_file(LAST_GOOD_DIR + '/config.json');
 	let net = read_json_file(LAST_GOOD_DIR + '/net.json');
-	let current_iface = (current_net && current_net.mode == 'tun') ? (current_net.tun_iface || 'singtun0') : '';
+	let current_iface = (current_net && (current_net.mode == 'tun' || current_net.mode == 'tun_auto')) ? (current_net.tun_iface || 'singtun0') : '';
 	let result = { ok: false, error: 'last_good_missing' };
 	try {
 		if (type(config) == 'object' && type(net) == 'object') {
 			panel_log(op, 'rollback', 'warn', 'Откат к последней рабочей конфигурации (last_good)...', '');
 			if (!stop_service_and_wait(current_iface, actions, op)) {
 				result.error = 'service_stop_failed';
-			} else if (!swap_dir(LAST_GOOD_DIR, RUN_DIR)) {
-				result.error = 'last_good_copy_failed';
 			} else {
-				current_iface = net.mode == 'tun' ? (net.tun_iface || 'singtun0') : '';
-				result = start_runtime(config, net, actions, op, null);
+				teardown_tun_auto(current_net, actions);
+				if (!swap_dir(LAST_GOOD_DIR, RUN_DIR)) {
+					result.error = 'last_good_copy_failed';
+				} else {
+					current_iface = (net.mode == 'tun' || net.mode == 'tun_auto') ? (net.tun_iface || 'singtun0') : '';
+					result = start_runtime(config, net, actions, op, null);
+				}
 			}
 		}
 	} catch (e) {
@@ -1422,6 +1786,8 @@ function do_preview_impl(on_progress) {
 		dns_conf: built.dns_conf,
 		profile: built.profile,
 		net: built.net,
+		tun_auto_caps: built.tun_auto_caps,
+		tun_auto_compat: summarize_tun_auto_compat(built.tun_auto_compat),
 		rulesets: built.rulesets
 	};
 }
@@ -1481,11 +1847,13 @@ function do_apply_impl(on_progress, op_name, opts) {
 			panel_log(op, 'backup', 'error', 'Не удалось сохранить рабочую конфигурацию в last_good', '');
 			return failed('last_good_backup_failed');
 		}
-		let prev_iface = (prev_net && prev_net.mode == 'tun') ? (prev_net.tun_iface || 'singtun0') : '';
+		let prev_iface = (prev_net && (prev_net.mode == 'tun' || prev_net.mode == 'tun_auto')) ? (prev_net.tun_iface || 'singtun0') : '';
 		if (!stop_service_and_wait(prev_iface, actions, op)) {
 			panel_log(op, 'service-stop', 'error', 'Не удалось остановить предыдущий экземпляр sing-box', prev_iface);
 			return failed('service_stop_failed', prev_iface);
 		}
+		// Clean up any leftover auto_redirect resources if switching mode or recovering from crash.
+		teardown_tun_auto(prev_net, actions);
 		activation_started = true;
 		if (!swap_dir(STAGE_DIR, RUN_DIR)) {
 			panel_log(op, 'swap', 'error', 'Не удалось активировать конфигурацию в ' + RUN_DIR, '');
@@ -4244,6 +4612,10 @@ function cmd_apply_net(args) {
 			emit({ ok: false, error: 'net_metadata_missing', actions: actions });
 			return;
 		}
+		if (net.mode == 'tun_auto')
+			write_tun_auto_owned(net);
+		else if (read_tun_auto_owned() != null)
+			teardown_tun_auto(null, actions);
 		let rt_res = apply_ip_routing(net, actions, 'apply-net');
 		if (!rt_res.ok) {
 			if (!no_lock) release_lock();
@@ -4751,25 +5123,34 @@ function compute_direct_clients_for_nft(cfg, ctx, no_direct_map) {
 	return { v4: v4, v6: v6 };
 }
 
-function apply_fast_nft_sched_sets(cfg, ctx, plan, v6) {
+function apply_fast_nft_sched_sets(cfg, ctx, plan, v6, net) {
 	let nft_bin = find_bin(['/usr/sbin/nft', '/sbin/nft', '/usr/bin/nft']);
 	if (!nft_bin)
 		return { ok: false, error: 'nft_missing' };
+	let is_auto = (type(net) == 'object' && net.mode == 'tun_auto');
+	if (is_auto && net.tun_auto_has_sched_sets != true)
+		return { ok: false, error: 'tun_auto_no_sched_sets' };
 	let sched_block = plan.sched_block || { v4: [], v6: [] };
-	let direct_cl = compute_direct_clients_for_nft(cfg, ctx, plan.no_direct_clients || {});
 	let script = 'flush set inet ' + NFT_TABLE + ' sched_block_clients4\n';
 	if (length(sched_block.v4 || []) > 0)
 		script += 'add element inet ' + NFT_TABLE + ' sched_block_clients4 { ' + join(', ', sched_block.v4) + ' }\n';
-	script += 'flush set inet ' + NFT_TABLE + ' direct_clients4\n';
-	if (length(direct_cl.v4) > 0)
-		script += 'add element inet ' + NFT_TABLE + ' direct_clients4 { ' + join(', ', direct_cl.v4) + ' }\n';
-	if (v6) {
+	if (!is_auto) {
+		let direct_cl = compute_direct_clients_for_nft(cfg, ctx, plan.no_direct_clients || {});
+		script += 'flush set inet ' + NFT_TABLE + ' direct_clients4\n';
+		if (length(direct_cl.v4) > 0)
+			script += 'add element inet ' + NFT_TABLE + ' direct_clients4 { ' + join(', ', direct_cl.v4) + ' }\n';
+		if (v6) {
+			script += 'flush set inet ' + NFT_TABLE + ' sched_block_clients6\n';
+			if (length(sched_block.v6 || []) > 0)
+				script += 'add element inet ' + NFT_TABLE + ' sched_block_clients6 { ' + join(', ', sched_block.v6) + ' }\n';
+			script += 'flush set inet ' + NFT_TABLE + ' direct_clients6\n';
+			if (length(direct_cl.v6) > 0)
+				script += 'add element inet ' + NFT_TABLE + ' direct_clients6 { ' + join(', ', direct_cl.v6) + ' }\n';
+		}
+	} else if (v6) {
 		script += 'flush set inet ' + NFT_TABLE + ' sched_block_clients6\n';
 		if (length(sched_block.v6 || []) > 0)
 			script += 'add element inet ' + NFT_TABLE + ' sched_block_clients6 { ' + join(', ', sched_block.v6) + ' }\n';
-		script += 'flush set inet ' + NFT_TABLE + ' direct_clients6\n';
-		if (length(direct_cl.v6) > 0)
-			script += 'add element inet ' + NFT_TABLE + ' direct_clients6 { ' + join(', ', direct_cl.v6) + ' }\n';
 	}
 	ensure_dir(RUN_DIR);
 	let tmp = RUN_DIR + '/.sched_nft_' + self_pid() + '_' + time() + '.nft';
@@ -4863,7 +5244,7 @@ function cmd_sync_schedules(args) {
 			if (cur_sig == plan.active_sig) {
 				fast_unchanged = true;
 			} else if (split_sched_sig(cur_sig).sb == plan.sb_sig) {
-				nres = apply_fast_nft_sched_sets(cfg, ctx, plan, v6);
+				nres = apply_fast_nft_sched_sets(cfg, ctx, plan, v6, net);
 				if (nres.ok) {
 					if (has_en)
 						write_if_changed(SCHED_SIG_FILE, plan.active_sig + '\n');
@@ -4955,8 +5336,101 @@ function diag_scope_label(eff) {
 	if (eff == 'selective_realip_nftset') return 'Fast Path · Real-IP nftset';
 	if (eff == 'selective_realip_ru_bypass') return 'Fast Path · RU GeoIP Bypass';
 	if (eff == 'all_fallback') return 'Full TPROXY (Fallback)';
-	if (eff == 'all') return 'Full TPROXY';
+	if (eff == 'all') return 'Full Intercept';
 	return eff || 'unknown';
+}
+
+function diag_read_tun_auto_live(net, cfg, ip_rules4, ip_rules6, tun_if, tbl_idx, rule_idx, fb_idx) {
+	let tbl_exists = singbox_nft_table_exists();
+	let owned = read_tun_auto_owned();
+	let fw4_file_exists = fs.access(FW4_AUTO_REDIRECT_FILE, 'r') == true;
+	let fw4_file_preview = '';
+	if (fw4_file_exists) {
+		try { fw4_file_preview = fs.readfile(FW4_AUTO_REDIRECT_FILE) || ''; } catch (e) { fw4_file_preview = ''; }
+		if (length(fw4_file_preview) > 2000)
+			fw4_file_preview = substr(fw4_file_preview, 0, 2000) + '\n...';
+	}
+	let chains = [];
+	let sets = {};
+	let counters = {};
+	let dump = '';
+	if (tbl_exists) {
+		let tj_raw = run_cmd('nft -j list table inet ' + SINGBOX_NFT_TABLE + ' 2>/dev/null') || '';
+		let tj = null;
+		try { tj = json(tj_raw); } catch (e) { tj = null; }
+		if (type(tj) == 'object' && type(tj.nftables) == 'array') {
+			for (let i = 0; i < length(tj.nftables); i++) {
+				let it = tj.nftables[i];
+				if (type(it) != 'object') continue;
+				if (it.chain && it.chain.name)
+					push(chains, it.chain.name);
+				if (it.set && it.set.name)
+					sets[it.set.name] = (type(it.set.elem) == 'array') ? length(it.set.elem) : 0;
+				if (it.counter && it.counter.name)
+					counters[it.counter.name] = { packets: int(it.counter.packets || 0), bytes: int(it.counter.bytes || 0) };
+			}
+		}
+		dump = run_cmd('nft -t list table inet ' + SINGBOX_NFT_TABLE + ' 2>/dev/null') || '';
+		if (dump == '')
+			dump = run_cmd('nft list table inet ' + SINGBOX_NFT_TABLE + ' 2>/dev/null') || '';
+		if (length(dump) > 12000)
+			dump = substr(dump, 0, 12000) + '\n... (обрезано до 12 КБ)';
+	}
+
+	let r_lines = split((ip_rules4 || '') + '\n' + (ip_rules6 || ''), '\n');
+	let matched_rules = [];
+	let pref1_rules = [];
+	for (let i = 0; i < length(r_lines); i++) {
+		let l = trim(r_lines[i]);
+		if (l == '') continue;
+		let pm = match(l, /^([0-9]+):/);
+		if (!pm) continue;
+		let pref = int(pm[1]);
+		if (pref == 1 && (match(l, /^1:[ \t]+from all lookup ([0-9]+)[ \t]*$/) != null || index(l, '127.0.0.1') >= 0 || index(l, '::1') >= 0 || index(l, 'iif ') >= 0))
+			push(pref1_rules, l);
+		else if ((rule_idx > 0 && pref >= rule_idx && pref <= rule_idx + 2) || (fb_idx > 0 && pref == fb_idx))
+			push(matched_rules, l);
+	}
+	let rt4 = trim(run_cmd('ip -4 route show table ' + tbl_idx + ' 2>/dev/null') || '');
+	let rt6 = trim(run_cmd('ip -6 route show table ' + tbl_idx + ' 2>/dev/null') || '');
+
+	let sys_dir = '/sys/class/net/' + tun_if;
+	let tun_exists = fs.access(sys_dir, 'r') == true;
+	let tun_state = tun_exists ? trim(read_trimmed(sys_dir + '/operstate') || 'unknown') : 'missing';
+	let tun_mtu = tun_exists ? int(read_trimmed(sys_dir + '/mtu') || 0) : 0;
+	let rx_bytes = tun_exists ? int(read_trimmed(sys_dir + '/statistics/rx_bytes') || 0) : 0;
+	let tx_bytes = tun_exists ? int(read_trimmed(sys_dir + '/statistics/tx_bytes') || 0) : 0;
+	let rx_pkts = tun_exists ? int(read_trimmed(sys_dir + '/statistics/rx_packets') || 0) : 0;
+	let tx_pkts = tun_exists ? int(read_trimmed(sys_dir + '/statistics/tx_packets') || 0) : 0;
+
+	return {
+		singbox_table_exists: tbl_exists,
+		singbox_table_name: SINGBOX_NFT_TABLE,
+		owned_marker_exists: owned != null,
+		owned_marker: owned,
+		fw4_file_path: FW4_AUTO_REDIRECT_FILE,
+		fw4_file_exists: fw4_file_exists,
+		fw4_file_preview: fw4_file_preview,
+		chains: chains,
+		sets: sets,
+		counters: counters,
+		table_index: tbl_idx,
+		rule_index: rule_idx,
+		fallback_rule_index: fb_idx,
+		matched_rules: matched_rules,
+		pref1_rules: pref1_rules,
+		routes_v4: rt4,
+		routes_v6: rt6,
+		tun_iface: tun_if,
+		tun_exists: tun_exists,
+		tun_operstate: tun_state,
+		tun_mtu: tun_mtu,
+		rx_bytes: rx_bytes,
+		tx_bytes: tx_bytes,
+		rx_packets: rx_pkts,
+		tx_packets: tx_pkts,
+		dump: dump
+	};
 }
 
 function diag_read_nft_live() {
@@ -5214,7 +5688,15 @@ function do_diagnostics_impl(opts) {
 	let sdiag = diag_scope.scope_diag;
 
 	// Detect unapplied UCI changes vs running net.json
-	let cfg_mode = low ? 'tproxy' : (g.intercept_mode || 'tproxy');
+	let raw_cfg_mode = g.intercept_mode || 'tproxy';
+	if (raw_cfg_mode != 'tproxy' && raw_cfg_mode != 'tun' && raw_cfg_mode != 'tun_auto')
+		raw_cfg_mode = 'tproxy';
+	let cfg_mode = (low && raw_cfg_mode != 'tun_auto') ? 'tproxy' : raw_cfg_mode;
+	let tun_auto_caps = detect_tun_auto_capabilities(eng, cfg, net);
+	let tun_auto_compat = null;
+	if (raw_cfg_mode == 'tun_auto' || (type(net) == 'object' && net.mode == 'tun_auto')) {
+		try { tun_auto_compat = quick_tun_auto_status_compat(cfg, eng, net, tun_auto_caps, sel); } catch (e) { tun_auto_compat = null; }
+	}
 	let cfg_scope = g.intercept_scope || 'selective';
 	let cfg_dns_mode = g.dns_mode || 'fakeip';
 	let cfg_skip_dm = (g.skip_dnsmasq == '1');
@@ -5389,47 +5871,79 @@ function do_diagnostics_impl(opts) {
 
 	// 2. Nftables & Fast-Path counters
 	let nft_live = diag_read_nft_live();
-	let nft_status = !running ? 'info' : (nft_live.exists ? ((active_eff_scope == 'all_fallback') ? 'warn' : 'ok') : 'error');
-	let fp_txt = (nft_live.fastpath_share_pct != null) ? ('Fast Path ' + nft_live.fastpath_share_pct + '%') : 'нет трафика';
-	let nft_summary = !nft_live.exists
-		? (running ? 'Таблица inet truba_proxy отсутствует!' : 'Таблица inet truba_proxy не загружена (прокси остановлен)')
-		: ('inet truba_proxy активна · ' + uc(active_mode) + ' · ' + diag_scope_label(active_eff_scope) + ' · ' + fp_txt);
-	let nft_details = [
-		{ k: 'Таблица nftables', v: nft_live.exists ? 'table inet truba_proxy активна' : 'Отсутствует' },
-		{ k: 'Активный режим', v: uc(active_mode) + ' · ' + diag_scope_label(active_eff_scope) + ' (' + active_eff_scope + ')' },
-		{ k: 'Доля Fast Path (ядро)', v: nft_live.fastpath_share_pct != null ? (nft_live.fastpath_share_pct + '% байт мимо sing-box') : 'Ожидание трафика' },
-		{ k: 'Сет @proxy_dyn4 / 6 (Real-IP)', v: '' + (nft_live.sets.proxy_dyn4 || 0) + ' / ' + (nft_live.sets.proxy_dyn6 || 0) + ' IP' },
-		{ k: 'Сет @proxy_cidrs4 / 6', v: '' + (nft_live.sets.proxy_cidrs4 || 0) + ' / ' + (nft_live.sets.proxy_cidrs6 || 0) + ' подсетей' },
-		{ k: 'Сет @bypass_ru4', v: '' + (nft_live.sets.bypass_ru4 || 0) + ' префиксов' },
-		{ k: 'Клиенты full / direct / sched_block', v: '' + (nft_live.sets.full_proxy_clients4 || 0) + ' / ' + (nft_live.sets.direct_clients4 || 0) + ' / ' + (nft_live.sets.sched_block_clients4 || 0) }
-	];
+	let is_tun_auto_active = (active_mode == 'tun_auto');
+	let is_tun_auto_cfg = (raw_cfg_mode == 'tun_auto');
+	let ip_rules4 = run_cmd('ip rule show 2>/dev/null') || '';
+	let ip_rules6 = ctx.ipv6_available ? (run_cmd('ip -6 rule show 2>/dev/null') || '') : '';
+	let ta_tbl_idx = int((net && net.mode == 'tun_auto' && net.tun_auto_table_index) ? net.tun_auto_table_index : tun_auto_caps.iproute2.table_index);
+	let ta_rule_idx = int((net && net.mode == 'tun_auto' && net.tun_auto_rule_index) ? net.tun_auto_rule_index : tun_auto_caps.iproute2.rule_index);
+	let ta_fb_idx = int((net && net.mode == 'tun_auto' && net.tun_auto_fallback_rule_index) ? net.tun_auto_fallback_rule_index : tun_auto_caps.iproute2.fallback_rule_index);
+	let tun_if = (net && net.tun_iface) ? net.tun_iface : (g.tun_iface || 'singtun0');
+	let tun_auto_state = (is_tun_auto_active || is_tun_auto_cfg || singbox_nft_table_exists())
+		? diag_read_tun_auto_live(net, cfg, ip_rules4, ip_rules6, tun_if, ta_tbl_idx, ta_rule_idx, ta_fb_idx)
+		: null;
+
+	let nft_status = 'ok';
+	let nft_summary = '';
+	let nft_details = [];
+	if (is_tun_auto_active) {
+		let sb_ok = (tun_auto_state && tun_auto_state.singbox_table_exists);
+		nft_status = !running ? 'info' : ((nft_live.exists && sb_ok) ? 'ok' : 'error');
+		nft_summary = (sb_ok ? ('inet ' + SINGBOX_NFT_TABLE + ' активна (sing-box)') : ('inet ' + SINGBOX_NFT_TABLE + ' отсутствует!')) +
+			' · inet truba_proxy ' + (nft_live.exists ? '(DNS/DoH/Sched)' : 'отсутствует');
+		nft_details = [
+			{ k: 'Таблица sing-box (авто)', v: sb_ok ? ('table inet ' + SINGBOX_NFT_TABLE + ' (' + length(tun_auto_state.chains) + ' цепочек, ' + length(keys(tun_auto_state.sets)) + ' сетов)') : 'Отсутствует' },
+			{ k: 'Таблица truba_proxy (минимальная)', v: nft_live.exists ? 'Активна (только DNS Hijack / DoH / Sched)' : 'Отсутствует' },
+			{ k: 'Хук fw4 Auto Redirect', v: (tun_auto_state && tun_auto_state.fw4_file_exists) ? (FW4_AUTO_REDIRECT_FILE + ' ✓') : 'Отсутствует (sing-box не создал файл)' },
+			{ k: 'Активный режим', v: 'TUN_AUTO · ' + diag_scope_label(active_eff_scope) + ' (' + active_eff_scope + ')' },
+			{ k: 'Метки (bits 0..7)', v: 'in=' + ((net && net.tun_auto_input_mark) || tun_auto_caps.marks.input_mark) + ' · out=' + ((net && net.tun_auto_output_mark) || tun_auto_caps.marks.output_mark) + (((net && net.tun_auto_reset_mark) || (tun_auto_caps.sb_1_13 ? tun_auto_caps.marks.reset_mark : '')) != '' ? (' · reset=' + ((net && net.tun_auto_reset_mark) || tun_auto_caps.marks.reset_mark)) : '') },
+			{ k: 'Окно Fast-Path счётчиков', v: 'В TUN Auto Redirect прямой трафик идёт мимо inet truba_proxy и sing-box; правила перенаправления находятся в table inet ' + SINGBOX_NFT_TABLE }
+		];
+	} else {
+		nft_status = !running ? 'info' : (nft_live.exists ? ((active_eff_scope == 'all_fallback') ? 'warn' : 'ok') : 'error');
+		let fp_txt = (nft_live.fastpath_share_pct != null) ? ('Fast Path ' + nft_live.fastpath_share_pct + '%') : 'нет трафика';
+		nft_summary = !nft_live.exists
+			? (running ? 'Таблица inet truba_proxy отсутствует!' : 'Таблица inet truba_proxy не загружена (прокси остановлен)')
+			: ('inet truba_proxy активна · ' + uc(active_mode) + ' · ' + diag_scope_label(active_eff_scope) + ' · ' + fp_txt);
+		nft_details = [
+			{ k: 'Таблица nftables', v: nft_live.exists ? 'table inet truba_proxy активна' : 'Отсутствует' },
+			{ k: 'Активный режим', v: uc(active_mode) + ' · ' + diag_scope_label(active_eff_scope) + ' (' + active_eff_scope + ')' },
+			{ k: 'Доля Fast Path (ядро)', v: nft_live.fastpath_share_pct != null ? (nft_live.fastpath_share_pct + '% байт мимо sing-box') : 'Ожидание трафика' },
+			{ k: 'Сет @proxy_dyn4 / 6 (Real-IP)', v: '' + (nft_live.sets.proxy_dyn4 || 0) + ' / ' + (nft_live.sets.proxy_dyn6 || 0) + ' IP' },
+			{ k: 'Сет @proxy_cidrs4 / 6', v: '' + (nft_live.sets.proxy_cidrs4 || 0) + ' / ' + (nft_live.sets.proxy_cidrs6 || 0) + ' подсетей' },
+			{ k: 'Сет @bypass_ru4', v: '' + (nft_live.sets.bypass_ru4 || 0) + ' префиксов' },
+			{ k: 'Клиенты full / direct / sched_block', v: '' + (nft_live.sets.full_proxy_clients4 || 0) + ' / ' + (nft_live.sets.direct_clients4 || 0) + ' / ' + (nft_live.sets.sched_block_clients4 || 0) }
+		];
+	}
 	push(checks, {
 		id: 'nftables',
 		group: 'dataplane',
-		title: 'Nftables и Fast-Path счётчики',
+		title: is_tun_auto_active ? 'Nftables (sing-box + truba_proxy)' : 'Nftables и Fast-Path счётчики',
 		status: nft_status,
 		summary: nft_summary,
 		details: nft_details,
 		counters: nft_live.counters,
 		sets: nft_live.sets,
-		fastpath_share_pct: nft_live.fastpath_share_pct,
-		fastpath_bytes: nft_live.fastpath_bytes || 0,
-		proxy_bytes: nft_live.proxy_bytes || 0
+		fastpath_share_pct: is_tun_auto_active ? null : nft_live.fastpath_share_pct,
+		fastpath_bytes: is_tun_auto_active ? 0 : (nft_live.fastpath_bytes || 0),
+		proxy_bytes: is_tun_auto_active ? 0 : (nft_live.proxy_bytes || 0)
 	});
 
 	// 3. Policy Routing, fwmark & transport socket/TUN
-	let rt_table = (active_mode == 'tun') ? TUN_TABLE : TPROXY_TABLE;
-	let rt_mark = (active_mode == 'tun') ? '0x2' : '0x1';
-	let ip_rules4 = run_cmd('ip rule show 2>/dev/null') || '';
-	let ip_rules6 = ctx.ipv6_available ? (run_cmd('ip -6 rule show 2>/dev/null') || '') : '';
+	let rt_table = is_tun_auto_active ? ta_tbl_idx : ((active_mode == 'tun') ? TUN_TABLE : TPROXY_TABLE);
+	let rt_mark = is_tun_auto_active ? ((net && net.tun_auto_input_mark) || tun_auto_caps.marks.input_mark) : ((active_mode == 'tun') ? '0x2' : '0x1');
 	let ip_route_tbl = run_cmd('ip route show table ' + rt_table + ' 2>/dev/null') || '';
-	let has_fw_rule = match(ip_rules4, regexp('fwmark ' + rt_mark + '/0xff.*lookup ' + rt_table)) != null ||
-		(index(ip_rules4, 'lookup ' + rt_table) >= 0 && index(ip_rules4, '/0xff') >= 0);
+	let has_fw_rule = false;
 	let has_tbl_route = trim(ip_route_tbl) != '';
+	if (is_tun_auto_active) {
+		has_fw_rule = (tun_auto_state != null && length(tun_auto_state.matched_rules) > 0);
+	} else {
+		has_fw_rule = match(ip_rules4, regexp('fwmark ' + rt_mark + '/0xff.*lookup ' + rt_table)) != null ||
+			(index(ip_rules4, 'lookup ' + rt_table) >= 0 && index(ip_rules4, '/0xff') >= 0);
+	}
 	let tproxy_port = int((net && net.tproxy_port) ? net.tproxy_port : (g.tproxy_port || 10805));
 	let tproxy_listen = (active_mode == 'tproxy') ? diag_is_port_listening('tcp', tproxy_port) : null;
-	let tun_if = (net && net.tun_iface) ? net.tun_iface : (g.tun_iface || 'singtun0');
-	let tun_up = (active_mode == 'tun') ? fs.access('/sys/class/net/' + tun_if, 'r') : null;
+	let tun_up = (active_mode == 'tun' || is_tun_auto_active) ? fs.access('/sys/class/net/' + tun_if, 'r') : null;
 	let ext_marks = [];
 	let rl_lines = split(ip_rules4, '\n');
 	for (let i = 0; i < length(rl_lines); i++) {
@@ -5437,17 +5951,27 @@ function do_diagnostics_impl(opts) {
 		if (mm && index(mm[1], '/0xff') < 0)
 			push(ext_marks, mm[1]);
 	}
-	let rt_status = !running ? 'info' : ((has_fw_rule && has_tbl_route && (active_mode == 'tun' ? tun_up : tproxy_listen)) ? 'ok' : 'error');
+	let rt_status = !running ? 'info' : ((has_fw_rule && has_tbl_route && ((active_mode == 'tun' || is_tun_auto_active) ? tun_up : tproxy_listen)) ? 'ok' : 'error');
 	push(checks, {
 		id: 'routing_rules',
 		group: 'dataplane',
-		title: 'Policy Routing, fwmark и сокет перехвата',
+		title: is_tun_auto_active ? 'TUN Auto Redirect: ip rule, таблица и интерфейс' : 'Policy Routing, fwmark и сокет перехвата',
 		status: rt_status,
 		summary: !running
 			? 'Не активно (прокси остановлен)'
-			: ((has_fw_rule && has_tbl_route ? ('ip rule ' + rt_mark + '/0xff → table ' + rt_table + ' OK') : ('Отсутствуют ip rule/route для table ' + rt_table)) +
-				(active_mode == 'tproxy' ? (' · TPROXY :' + tproxy_port + (tproxy_listen ? ' слушает' : ' НЕ слушает')) : (' · TUN ' + tun_if + (tun_up ? ' UP' : ' отсутствует')))),
-		details: [
+			: (is_tun_auto_active
+				? ((has_fw_rule && has_tbl_route ? ('ip rule #' + ta_rule_idx + ' → table ' + rt_table + ' OK') : ('Отсутствуют ip rule/route для table ' + rt_table)) +
+					' · TUN ' + tun_if + (tun_up ? (' UP' + (tun_auto_state && tun_auto_state.tun_mtu ? (' · MTU ' + tun_auto_state.tun_mtu) : '')) : ' отсутствует'))
+				: ((has_fw_rule && has_tbl_route ? ('ip rule ' + rt_mark + '/0xff → table ' + rt_table + ' OK') : ('Отсутствуют ip rule/route для table ' + rt_table)) +
+					(active_mode == 'tproxy' ? (' · TPROXY :' + tproxy_port + (tproxy_listen ? ' слушает' : ' НЕ слушает')) : (' · TUN ' + tun_if + (tun_up ? ' UP' : ' отсутствует'))))),
+		details: is_tun_auto_active ? [
+			{ k: 'Policy rules (sing-box)', v: has_fw_rule ? join(' ; ', tun_auto_state.matched_rules) : ('Нет правил для индекса ' + ta_rule_idx) },
+			{ k: 'Loopback redirect (pref 1)', v: (tun_auto_state && length(tun_auto_state.pref1_rules) > 0) ? join(' ; ', tun_auto_state.pref1_rules) : 'Нет активных pref 1 правил' },
+			{ k: 'Таблица маршрутизации ' + rt_table, v: has_tbl_route ? replace(trim(ip_route_tbl), /\n/g, ' ; ') : 'Пусто' },
+			{ k: 'Интерфейс TUN (' + tun_if + ')', v: tun_up ? ((tun_auto_state ? tun_auto_state.tun_operstate : 'UP') + (tun_auto_state && tun_auto_state.tun_mtu ? (' · MTU ' + tun_auto_state.tun_mtu) : '') + (tun_auto_state ? (' · RX ' + tun_auto_state.rx_packets + ' / TX ' + tun_auto_state.tx_packets + ' pkt') : '')) : 'Интерфейс не найден' },
+			{ k: 'Маркер владения (cleanup)', v: (tun_auto_state && tun_auto_state.owned_marker_exists) ? (TUN_AUTO_OWNED_PATH + ' ✓') : 'Отсутствует' },
+			{ k: 'Изоляция fwmark', v: 'Биты 0..7 (маска 0x000000ff), in=' + rt_mark + ', out=' + ((net && net.tun_auto_output_mark) || tun_auto_caps.marks.output_mark) + (length(ext_marks) ? (' · внешние метки: ' + join(', ', ext_marks)) : ' · коллизий с QoS (0x0fff0000) нет') }
+		] : [
 			{ k: 'Policy rule IPv4', v: has_fw_rule ? ('Активно (fwmark ' + rt_mark + '/0xff → table ' + rt_table + ')') : 'Отсутствует' },
 			{ k: 'Таблица маршрутизации ' + rt_table, v: has_tbl_route ? replace(trim(ip_route_tbl), /\n/g, ' ; ') : 'Пусто' },
 			{ k: active_mode == 'tproxy' ? ('Сокет TPROXY (:' + tproxy_port + ')') : ('Интерфейс TUN (' + tun_if + ')'), v: active_mode == 'tproxy' ? (tproxy_listen ? 'TCP LISTEN активен' : 'Порт не прослушивается') : (tun_up ? 'Интерфейс поднят' : 'Интерфейс не найден') },
@@ -5689,6 +6213,44 @@ function do_diagnostics_impl(opts) {
 			{ k: 'Firewall Flow Offloading', v: offload.note + ' (bypass fw4: ' + (offload.fw4_bypass_active ? ('активен, ' + offload.fw4_bypass_count + ' правил') : 'нет') + ', offload conns: ' + offload.offload_conns + ', HW: ' + offload.hw_offload_conns + ')' }
 		]
 	});
+
+	// 9. TUN Auto Redirect compatibility & capability check (when configured or active)
+	if (is_tun_auto_cfg || is_tun_auto_active) {
+		let fmt_ta_item = function(it) {
+			if (type(it) == 'string') return it;
+			if (type(it) != 'object') return '' + (it || '');
+			let t = trim('' + (it.title || ''));
+			let d = trim('' + (it.detail || it.message || ''));
+			return (t != '' && d != '') ? (t + ': ' + d) : (t != '' ? t : (d != '' ? d : (it.code || '')));
+		};
+		let ta_block = (tun_auto_compat && type(tun_auto_compat.blocking) == 'array') ? tun_auto_compat.blocking : [];
+		let ta_warn = (tun_auto_compat && type(tun_auto_compat.warnings) == 'array') ? tun_auto_compat.warnings : [];
+		let ta_reasons = (tun_auto_caps && type(tun_auto_caps.reasons) == 'array') ? tun_auto_caps.reasons : [];
+		let ta_reasons_txt = [];
+		for (let i = 0; i < length(ta_reasons); i++)
+			push(ta_reasons_txt, fmt_ta_item(ta_reasons[i]));
+		let ta_kver = (type(tun_auto_caps.kernel) == 'object') ? (tun_auto_caps.kernel.raw || '?') : (tun_auto_caps.kernel || '?');
+		let ta_status = (length(ta_block) > 0 || !tun_auto_caps.available) ? 'error' : (length(ta_warn) > 0 ? 'warn' : 'ok');
+		let ta_det = [
+			{ k: 'Доступность в системе', v: tun_auto_caps.available ? 'Доступен' : ('Недоступен: ' + join('; ', ta_reasons_txt)) },
+			{ k: 'Ядро Linux / nftables', v: 'Linux ' + ta_kver + ' · /dev/net/tun ' + (tun_auto_caps.has_tun_dev ? '✓' : '✕') + ' · inet nat ' + (tun_auto_caps.has_nft_nat ? '✓' : '✕') + ' · nfqueue ' + (tun_auto_caps.has_nfqueue ? '✓' : 'нет') },
+			{ k: 'Поддержка sing-box', v: 'v' + (eng.version || '?') + ' · loopback(1.12+):' + (tun_auto_caps.sb_loopback ? '✓' : '✕') + ' · reset_mark(1.13+):' + (tun_auto_caps.sb_reset_mark ? '✓' : '✕') + ' · dns_mode(1.14+):' + (tun_auto_caps.sb_dns_mode ? '✓' : '✕') },
+			{ k: 'iproute2 table / rule', v: 'table ' + ta_tbl_idx + ' · rule ' + ta_rule_idx + (ta_fb_idx > 0 ? (' · fallback ' + ta_fb_idx) : '') }
+		];
+		for (let i = 0; i < length(ta_block); i++)
+			push(ta_det, { k: 'Блокер: ' + (ta_block[i].code || 'compat'), v: fmt_ta_item(ta_block[i]) });
+		for (let i = 0; i < length(ta_warn); i++)
+			push(ta_det, { k: 'Предупреждение: ' + (ta_warn[i].code || 'warn'), v: fmt_ta_item(ta_warn[i]) });
+		push(checks, {
+			id: 'tun_auto_compat',
+			group: 'dataplane',
+			title: 'TUN Auto Redirect: возможности и совместимость',
+			status: ta_status,
+			summary: (tun_auto_caps.available ? 'Система поддерживает Auto Redirect' : 'Недостаточно возможностей системы') +
+				' · блокеров: ' + length(ta_block) + ', предупреждений: ' + length(ta_warn),
+			details: ta_det
+		});
+	}
 
 	// Build actionable tailored solutions
 	let solutions = [];
@@ -5978,9 +6540,14 @@ function do_diagnostics_impl(opts) {
 		},
 		solutions: solutions,
 		checks: checks,
+		tun_auto_capabilities: tun_auto_caps,
+		tun_auto_compat: tun_auto_compat,
+		mode_availability: tun_auto_caps.mode_availability,
+		tun_auto_state: tun_auto_state,
 		raw_dump: {
 			net_json: safe_net,
 			nft_ruleset: nft_live.dump,
+			singbox_nft_ruleset: (tun_auto_state ? tun_auto_state.dump : ''),
 			dnsmasq_conf: dropin_preview,
 			dnsmasq_conf_path: dropin_path,
 			ip_rules: trim(ip_rules4 + (ip_rules6 != '' ? ('\n--- IPv6 ---\n' + ip_rules6) : '')),
@@ -5988,6 +6555,22 @@ function do_diagnostics_impl(opts) {
 			warnings: diag_scope.warnings || []
 		}
 	};
+}
+
+function cmd_tun_auto_compat() {
+	let cfg = get_raw_config();
+	let eng = detect_engine();
+	let net = read_json_file(RUN_DIR + '/net.json');
+	let caps = detect_tun_auto_capabilities(eng, cfg, net);
+	let compat = null;
+	try { compat = quick_tun_auto_status_compat(cfg, eng, net, caps); } catch (e) { compat = { ok: false, error: '' + e }; }
+	emit({
+		ok: true,
+		engine: eng,
+		capabilities: caps,
+		compat: compat,
+		mode_availability: caps.mode_availability
+	});
 }
 
 function cmd_diagnostics(args) {
@@ -7311,6 +7894,8 @@ else if (sub == 'schedule-status')
 	cmd_schedule_status();
 else if (sub == 'diagnostics')
 	cmd_diagnostics(rest);
+else if (sub == 'tun-auto-compat')
+	cmd_tun_auto_compat();
 else if (sub == 'update-all')
 	cmd_update_all(rest);
 else if (sub == 'gen-warp')
