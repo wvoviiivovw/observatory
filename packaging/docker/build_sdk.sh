@@ -37,24 +37,34 @@ bootstrap_openwrt_sdk() {
 		local download_file="${DOWNLOAD_FILE:-sdk-.*.Linux-x86_64.tar.[xz|zst]}"
 		local download_path="${version_path}/targets/${target}"
 
-		if ! wget -nv --tries=3 --timeout=20 --read-timeout=30 "${file_host}/${download_path}/sha256sums" -O sha256sums \
-			|| ! wget -nv --tries=3 --timeout=20 --read-timeout=30 "${file_host}/${download_path}/sha256sums.asc" -O sha256sums.asc; then
-			if [ "${fallback_host}" != "${file_host}" ]; then
-				echo "WARN: ${file_host} unreachable, falling back to ${fallback_host}..." >&2
-				file_host="${fallback_host}"
-				wget -nv --tries=4 --timeout=30 --read-timeout=45 "${file_host}/${download_path}/sha256sums" -O sha256sums
-				wget -nv --tries=4 --timeout=30 --read-timeout=45 "${file_host}/${download_path}/sha256sums.asc" -O sha256sums.asc
-			else
-				exit 1
-			fi
-		fi
-
 		if ls .observatory_keys/*.asc >/dev/null 2>&1; then
 			gpg --import .observatory_keys/*.asc
 		elif ls keys/*.asc >/dev/null 2>&1; then
 			gpg --import keys/*.asc
 		fi
-		gpg --with-fingerprint --verify sha256sums.asc sha256sums
+
+		# During snapshot publication, a CDN may serve files from two builds.
+		# Always fetch the pair together and keep the host that verified it.
+		local attempt manifest_url query=""
+		for attempt in 1 2 3; do
+			case "${attempt}" in
+				1) file_host="${primary_host}" ;;
+				2) file_host="${fallback_host}" ;;
+				3) file_host="${primary_host}"; query="?retry=$(date +%s)" ;;
+			esac
+			manifest_url="${file_host}/${download_path}/sha256sums"
+			if wget -nv --no-cache --tries=3 --timeout=20 --read-timeout=30 "${manifest_url}${query}" -O sha256sums \
+				&& wget -nv --no-cache --tries=3 --timeout=20 --read-timeout=30 "${manifest_url}.asc${query}" -O sha256sums.asc \
+				&& gpg --with-fingerprint --verify sha256sums.asc sha256sums; then
+				break
+			fi
+			if [ "${attempt}" -eq 3 ]; then
+				echo "ERROR: Could not verify signed SDK checksums for ${download_path}" >&2
+				return 1
+			fi
+			echo "WARN: Could not verify ${manifest_url}, retrying both files..." >&2
+			sleep 3
+		done
 
 		local file_name
 		file_name="$(grep "${download_file}" sha256sums | head -n 1 | cut -d "*" -f 2 || true)"
