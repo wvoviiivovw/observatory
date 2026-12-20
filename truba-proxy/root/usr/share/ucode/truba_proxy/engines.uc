@@ -1,8 +1,11 @@
 'use strict';
 
+export const BETA_ENGINE = 'sing-box-beta';
+
 const ENGINE_ALLOWLIST = [
 	'sing-box',
 	'sing-box-tiny',
+	BETA_ENGINE,
 	'sing-box-extended',
 	'sing-box-extended-lite',
 	'sing-box-extended-lite-upx',
@@ -23,6 +26,13 @@ const ENGINE_REPO_VARIANTS = {
 // extended-lite and lx intentionally reuse the established binary paths so
 // service startup, package detection and external integrations stay compatible.
 const ENGINE_RAW_VARIANTS = {
+	[BETA_ENGINE]: {
+		family: 'upstream-beta',
+		repo: 'SagerNet/sing-box',
+		prefix: 'sing-box-',
+		bin: '/usr/bin/sing-box-beta',
+		upx: false
+	},
 	'sing-box-extended-lite': {
 		family: 'extended-lite',
 		repo: 'MANCrimSon/sing-box-extended-lite',
@@ -91,11 +101,13 @@ function raw_arch_key(variant, arch) {
 		key = 'mipsle-softfloat';
 	else if (in_list(MIPS_KEYS, arch))
 		key = 'mips-softfloat';
-	else if (spec.family == 'lx' && arch == 'i386_pentium4')
+	else if ((spec.family == 'lx' || variant == BETA_ENGINE) && arch == 'i386_pentium4')
 		key = '386';
-	else if (spec.family == 'lx' && (arch == 'riscv64_generic' || arch == 'riscv64_riscv64'))
+	else if ((spec.family == 'lx' || variant == BETA_ENGINE) && (arch == 'riscv64_generic' || arch == 'riscv64_riscv64'))
 		key = 'riscv64';
 
+	if (variant == BETA_ENGINE && key == 'mips-softfloat')
+		return null;
 	if (spec.family == 'lx' && spec.upx && key != 'arm64' && key != 'mipsle-softfloat')
 		return null;
 	return key;
@@ -105,6 +117,8 @@ function raw_asset_suffix(variant, key) {
 	let spec = exists(ENGINE_RAW_VARIANTS, variant) ? ENGINE_RAW_VARIANTS[variant] : null;
 	if (!spec || !key)
 		return null;
+	if (variant == BETA_ENGINE)
+		return '-linux-' + key + '-musl.tar.gz';
 	if (spec.family == 'extended-lite')
 		return '-linux-' + key + (spec.upx ? '-compressed' : '') + '.tar.gz';
 	return '-linux-' + key + (spec.upx ? '.upx' : '') + '.tar.gz';
@@ -175,6 +189,13 @@ function select_release_asset(releases, prefix, suffix) {
 	return { ok: false, error: 'asset_not_found', detail: 'Файл ' + prefix + '*' + suffix + ' не найден в последних релизах' };
 }
 
+function beta_tag(ver) {
+	if (type(ver) != 'string')
+		return null;
+	let m = match(ver, /^v?([0-9]+)\.([0-9]+)\.([0-9]+)-beta\.([0-9]+)$/);
+	return m && (int(m[1]) > 1 || (int(m[1]) == 1 && int(m[2]) >= 15)) ? m : null;
+}
+
 function select_openwrt_asset(releases, prefix, arch, ext) {
 	if (type(releases) != 'array')
 		return { ok: false, error: 'github_bad_json', detail: 'Некорректный ответ GitHub API' };
@@ -207,6 +228,20 @@ function select_openwrt_asset(releases, prefix, arch, ext) {
 }
 
 const ENGINE_CATALOG = [
+	{
+		id: BETA_ENGINE,
+		name: 'sing-box (Beta)',
+		family: 'upstream-beta',
+		tier: 'stock',
+		source_kind: 'github_raw',
+		source_label: 'GitHub · SagerNet/sing-box',
+		repo: 'SagerNet/sing-box',
+		flash_mb: '~75–85 МБ',
+		ram_note: 'Стандарт',
+		protocols: ['Нативный sing-tun', 'multi_queue', 'WireGuard'],
+		summary: 'Последняя официальная бета с нативным стеком TUN',
+		recommended_for: 'Предварительный выпуск'
+	},
 	{
 		id: 'sing-box-extended',
 		name: 'sing-box-extended (Full)',
@@ -401,9 +436,37 @@ function compare_engine_versions(cur_ver, latest_tag) {
 		return a.patch > b.patch ? 1 : -1;
 	if (a.pre != b.pre)
 		return a.pre ? -1 : 1;
+	let a_beta = beta_tag(cur_ver);
+	let b_beta = beta_tag(latest_tag);
+	if (a_beta && b_beta)
+		return int(a_beta[4]) == int(b_beta[4]) ? 0 : (int(a_beta[4]) > int(b_beta[4]) ? 1 : -1);
 	if (a.rev != b.rev)
 		return a.rev > b.rev ? 1 : -1;
 	return 0;
 }
 
-export { ENGINE_ALLOWLIST, ENGINE_REPO_VARIANTS, ENGINE_RAW_VARIANTS, ENGINE_CATALOG, normalize_engine_version, compare_engine_versions, raw_arch_key, raw_asset_suffix, select_release_asset, select_openwrt_asset };
+function select_beta_asset(releases, key) {
+	if (type(releases) != 'array' || !key)
+		return { ok: false, error: 'github_bad_json', detail: 'Некорректный ответ GitHub API' };
+	let best = null;
+	for (let rel in releases) {
+		if (type(rel) != 'object' || rel.draft == true || rel.prerelease != true ||
+			!beta_tag(rel.tag_name) || type(rel.assets) != 'array')
+			continue;
+		let name = 'sing-box-' + replace(rel.tag_name, /^v/, '') + raw_asset_suffix(BETA_ENGINE, key);
+		let url = 'https://github.com/SagerNet/sing-box/releases/download/' + rel.tag_name + '/' + name;
+		for (let asset in rel.assets) {
+			if (type(asset) != 'object' || asset.name != name || asset.browser_download_url != url)
+				continue;
+			if (!best || compare_engine_versions(rel.tag_name, best.tag) > 0)
+				best = asset_record(rel, asset);
+		}
+	}
+	if (!best)
+		return { ok: false, error: 'asset_not_found', detail: 'Бета-архив для ' + key + ' не найден' };
+	if (!match(best.digest, /^sha256:[a-f0-9]{64}$/i))
+		return { ok: false, error: 'checksum_missing', detail: 'GitHub не опубликовал SHA256 для ' + best.name };
+	return best;
+}
+
+export { ENGINE_ALLOWLIST, ENGINE_REPO_VARIANTS, ENGINE_RAW_VARIANTS, ENGINE_CATALOG, normalize_engine_version, compare_engine_versions, raw_arch_key, raw_asset_suffix, select_beta_asset, select_release_asset, select_openwrt_asset };

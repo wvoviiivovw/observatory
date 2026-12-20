@@ -1645,8 +1645,8 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 	function matchEngineFilter(item, filterKey) {
 		if (!item) return false;
 		if (filterKey === 'recommended') return item.tier === 'full';
-		if (filterKey === 'extended') return item.source_kind !== 'openwrt_feed';
-		if (filterKey === 'stock_light') return item.source_kind === 'openwrt_feed' || item.tier === 'compact';
+		if (filterKey === 'extended') return item.source_kind !== 'openwrt_feed' && item.id !== 'sing-box-beta';
+		if (filterKey === 'stock_light') return item.source_kind === 'openwrt_feed' || item.tier === 'compact' || item.id === 'sing-box-beta';
 		return true;
 	}
 
@@ -1696,7 +1696,8 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 			var isInstalled = hasEngineInfo && engInfo.found && engVariant === item.id;
 			var isSelected = String(draft.engine || 'auto') === item.id;
 			var upd = uItems[item.id] || null;
-			var archSupported = !(upd && upd.arch_supported === false);
+			var isBeta = item.id === 'sing-box-beta';
+			var archSupported = !(upd && upd.arch_supported === false) && !(isBeta && st.engine_beta_supported === false);
 			var hasUpdate = !!(isInstalled && upd && upd.update_available === true);
 			var curVer = isInstalled ? (engVersionLabel || (updates && updates.installed_version) || '') : '';
 			if (isInstalled && item.source_kind === 'openwrt_feed' && engInfo.release) curVer = engInfo.release;
@@ -1721,6 +1722,9 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 			if (!archSupported) {
 				statusPillCls = 'block';
 				statusPillText = 'Несовм. арх.';
+			} else if (isBeta && !isInstalled) {
+				statusPillCls = 'warn';
+				statusPillText = 'Бета';
 			} else if (hasUpdate && isInstalled) {
 				statusPillCls = 'warn';
 				statusPillText = 'Обновление';
@@ -1736,7 +1740,7 @@ function buildProxyCoreSettingsPanel(ctx, helpers) {
 			}
 
 			var isThisInstalling = installing && installTarget === item.id;
-			var selectBtn = E('button', {
+			var selectBtn = isBeta ? null : E('button', {
 				'type': 'button',
 				'class': 'xui-btn sm ' + (isSelected ? 'active' : 'ghost'),
 				'disabled': (isSelected || installing || !archSupported) ? 'disabled' : null,

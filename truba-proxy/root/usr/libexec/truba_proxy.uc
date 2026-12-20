@@ -5,7 +5,7 @@ import * as fs from 'fs';
 import * as uci from 'uci';
 import { find_bin, run_cmd, run_cmd_status, run_cmd_capture, sh_quote, read_trimmed, write_if_changed, ensure_dir, free_kb_for_dir, stage_file_to_ram, persist_file_from_ram, read_memtotal_kb, is_low_ram_effective, resolve_effective_gomemlimit, is_valid_ip, is_valid_ipv4, is_valid_ipv6, is_valid_cidr, is_valid_ifname, normalize_ports_spec, normalize_domain_token, normalize_domains_list, now_ms, expand_mirror_urls, http_error_code, http_fetch_detailed, panel_log, read_panel_logs, clear_panel_logs, write_active_op, clear_active_op, read_active_op, read_engine_logs, get_router_clock, eval_schedule_rule } from 'truba_proxy.common';
 import { parse_proxy_uri, parse_subscription_payload } from 'truba_proxy.uri_parser';
-import { ENGINE_ALLOWLIST, ENGINE_REPO_VARIANTS, ENGINE_RAW_VARIANTS, ENGINE_CATALOG, normalize_engine_version, compare_engine_versions, raw_arch_key, raw_asset_suffix, select_release_asset, select_openwrt_asset } from 'truba_proxy.engines';
+import { BETA_ENGINE, ENGINE_ALLOWLIST, ENGINE_REPO_VARIANTS, ENGINE_RAW_VARIANTS, ENGINE_CATALOG, normalize_engine_version, compare_engine_versions, raw_arch_key, raw_asset_suffix, select_beta_asset, select_release_asset, select_openwrt_asset } from 'truba_proxy.engines';
 import { get_raw_config, save_outbound, merge_geo_assets, reset_default_geofiles, resolve_persist_geo_dir, resolve_persist_rs_dir, resolve_persist_subs_dir, as_list, sub_meta_path, sub_nodes_path, SUBS_DIR, RAM_GEO_DIR, GEO_PATH_PREFIXES } from 'truba_proxy.config';
 import { gather_ctx, prepare_rulesets, stage_persistent_assets, load_catalog, list_to_ruleset, http_get, is_srs, is_real_srs, write_ruleset_meta, mark_real_ruleset, resolve_ru_direct_ruleset, parse_geo_token, resolve_geo_file_path, detect_ipv6_available, inspect_dnsmasq, detect_dnsmasq_nftset, collect_neighbors, expand_clients, compute_schedule_plan, diagnose_scope, detect_tun_auto_capabilities, check_tun_auto_compatibility, summarize_tun_auto_compat, build_outbounds, analyze_selective_scope, populate_local_rs_map, compile_source_json, build as compile_build, RUN_DIR, RS_DIR, OBSERVATORY_D, TPROXY_MARK, TUN_MARK, SINGBOX_MARK, AUTO_REDIRECT_INPUT_MARK, AUTO_REDIRECT_OUTPUT_MARK, AUTO_REDIRECT_RESET_MARK, TPROXY_TABLE, TUN_TABLE, AUTO_REDIRECT_TABLE, AUTO_REDIRECT_RULE_INDEX, AUTO_REDIRECT_FALLBACK_RULE_INDEX, SINGBOX_NFT_TABLE, FW4_AUTO_REDIRECT_FILE, TUN_AUTO_RS_TAG } from 'truba_proxy.compiler';
 
@@ -105,7 +105,14 @@ function read_cfg() {
 	return cfg;
 }
 
-function find_singbox() {
+function find_singbox(stable_only) {
+	if (!stable_only) {
+		let c = uci.cursor();
+		let selected = c.get('truba_proxy', 'settings', 'engine') || c.get('truba_proxy', 'global', 'engine');
+		let beta = ENGINE_RAW_VARIANTS[BETA_ENGINE].bin;
+		if (selected == BETA_ENGINE && fs.access(beta, 'x'))
+			return beta;
+	}
 	return find_bin(SINGBOX_BINS);
 }
 
@@ -212,9 +219,9 @@ function installed_feed_release(pkg, version) {
 	return (release == version || index(release, version + '-') == 0) ? release : null;
 }
 
-function detect_engine() {
+function detect_engine(stable_only) {
 	let r = { found: false, path: null, version: null, version_family: null, engine_variant: null, release: null, tags: [], features: {} };
-	let bin = find_singbox();
+	let bin = find_singbox(stable_only);
 	if (!bin)
 		return r;
 	r.found = true;
@@ -256,6 +263,8 @@ function detect_engine() {
 	if (raw_meta) {
 		r.engine_variant = raw_meta.variant;
 		r.release = raw_meta.release || null;
+	} else if (bin == ENGINE_RAW_VARIANTS[BETA_ENGINE].bin) {
+		r.engine_variant = BETA_ENGINE;
 	} else if (is_ext) {
 		r.engine_variant = is_lite ? 'sing-box-extended-lite' : 'sing-box-extended';
 	} else if (is_lx) {
@@ -783,6 +792,7 @@ function cmd_status() {
 	let full = get_raw_config();
 	let g = full.global || read_cfg();
 	let eng = detect_engine();
+	let arch = detect_openwrt_arch();
 	let pid = managed_pid();
 	let net = read_json_file(RUN_DIR + '/net.json');
 	let dm_info = inspect_dnsmasq();
@@ -866,7 +876,8 @@ function cmd_status() {
 		schedules_active_count: sched_active_cnt,
 		schedule_cron_active: sched_cron_act,
 		engine: eng,
-		arch: detect_openwrt_arch(),
+		arch: arch,
+		engine_beta_supported: raw_arch_key(BETA_ENGINE, arch) != null,
 		pkg_mgr: detect_pkg_mgr(),
 		flash_free_kb: free_kb_for_dir('/etc'),
 		engine_catalog: ENGINE_CATALOG,
@@ -1865,7 +1876,7 @@ function do_apply_impl(on_progress, op_name, opts) {
 	};
 	let actions = [];
 	panel_log(op, 'start', 'info', op == 'restart' ? 'Запуск перезапуска прокси...' : (op == 'reload' ? 'Запуск перезагрузки конфигурации...' : (op == 'schedule' ? 'Применение расписания доступа прокси...' : 'Запуск применения конфигурации...')), '');
-	if (!acquire_lock(10000)) {
+	if (!o.lock_held && !acquire_lock(10000)) {
 		panel_log(op, 'lock', 'error', 'Не удалось получить блокировку (другая операция выполняется)', '');
 		return { ok: false, error: 'lock busy', actions: actions };
 	}
@@ -1893,6 +1904,11 @@ function do_apply_impl(on_progress, op_name, opts) {
 		}
 		if (!built.ok)
 			return { ok: false, error: 'compile_failed', errors: built.errors, warnings: built.warnings, actions: actions };
+		if (type(o.check_built) == 'function') {
+			let incompatibility = o.check_built(built);
+			if (incompatibility)
+				return { ok: false, error: 'engine_incompatible', errors: [incompatibility], actions: actions };
+		}
 		let val = do_validate(STAGE_DIR, report, op);
 		if (!val.ok)
 			return { ok: false, error: 'validation_failed', errors: val.errors, checks: val.checks, warnings: built.warnings, actions: actions };
@@ -1947,10 +1963,18 @@ function do_apply_impl(on_progress, op_name, opts) {
 	}
 	if (!result.ok && activation_started) {
 		report('Откат к последней рабочей конфигурации...', 98, 'rollback');
+		if (type(o.restore_engine) == 'function') {
+			try {
+				o.restore_engine();
+			} catch (e) {
+				push(actions, 'engine rollback: ' + e);
+			}
+		}
 		result.rolled_back = rollback_last_good(actions, op, built.net);
 	}
 	clear_active_op();
-	release_lock();
+	if (!o.lock_held)
+		release_lock();
 	return result;
 }
 
@@ -7042,12 +7066,12 @@ function fetch_github_latest_redirect_tag(repo) {
 	return '';
 }
 
-function github_releases(repo) {
+function github_releases(repo, api_only) {
 	if (type(repo) != 'string' || !match(repo, /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/))
 		return { ok: false, error: 'github_bad_repo', detail: 'Некорректное имя репозитория GitHub' };
 
 	let pid = self_pid();
-	let api_url = 'https://api.github.com/repos/' + repo + '/releases?per_page=10';
+	let api_url = 'https://api.github.com/repos/' + repo + '/releases?per_page=' + (api_only ? '20' : '10');
 	let api_tmp = '/tmp/truba_gh_rel_' + pid + '.json';
 	let api_note = '';
 	let api_res = http_fetch_single_url(api_url, api_tmp, 8, ['Accept: application/vnd.github+json'], 0);
@@ -7067,6 +7091,8 @@ function github_releases(repo) {
 		try { fs.unlink(api_tmp); } catch (e) {}
 		api_note = api_res.detail || ('exit ' + api_res.rc);
 	}
+	if (api_only)
+		return { ok: false, error: 'github_api_failed', detail: 'GitHub API недоступен для проверки официальной беты' };
 
 	panel_log('install-engine', 'github-fallback', 'info', 'GitHub API недоступен или ограничен, переходим на HTML-страницу релизов ' + repo, api_note);
 
@@ -7129,9 +7155,11 @@ function find_github_openwrt_asset(repo, prefix, arch, ext) {
 
 function find_github_raw_asset(variant, key) {
 	let spec = ENGINE_RAW_VARIANTS[variant];
-	let gr = github_releases(spec.repo);
+	let gr = github_releases(spec.repo, variant == BETA_ENGINE);
 	if (!gr.ok)
 		return gr;
+	if (variant == BETA_ENGINE)
+		return select_beta_asset(gr.releases, key);
 	return select_release_asset(gr.releases, spec.prefix, raw_asset_suffix(variant, key));
 }
 
@@ -7286,6 +7314,11 @@ function install_raw_engine(variant, archive, release_tag, package_name) {
 	let vout = run_cmd(sh_quote(staging) + ' version 2>&1') || '';
 	if (index(lc(vout), 'sing-box') < 0)
 		return fail('binary_check_failed', 'Новый бинарь не запускается: ' + trim(vout));
+	if (variant == BETA_ENGINE) {
+		let version = match(vout, /sing-box version[ \t]+([^\r\n \t]+)/);
+		if (!version || 'v' + version[1] != release_tag)
+			return fail('binary_check_failed', 'Версия бинарника не совпадает с релизом ' + release_tag);
+	}
 	if (!fs.rename(staging, spec.bin))
 		return fail('rename_failed', 'Не удалось атомарно заменить ' + spec.bin);
 
@@ -7311,6 +7344,85 @@ function install_raw_engine(variant, archive, release_tag, package_name) {
 
 function cmd_engine_install_status() {
 	emit(read_engine_install_status());
+}
+
+function install_beta_engine(archive, asset, set_step) {
+	if (!acquire_lock(10000))
+		return { ok: false, error: 'lock busy' };
+	let bin = ENGINE_RAW_VARIANTS[BETA_ENGINE].bin;
+	let backup = bin + '.previous.' + self_pid();
+	let had_binary = fs.access(bin, 'x') == true;
+	let previous_meta = read_json_file(ENGINE_RAW_META_PATH);
+	let cfg = get_raw_config();
+	let c = uci.cursor();
+	let section = c.get('truba_proxy', 'settings') != null ? 'settings' : 'global';
+	let selected = c.get('truba_proxy', section, 'engine');
+	let installed = false;
+	let binary_restored = false;
+	let restored = false;
+	let restore = function() {
+		if (!installed || restored) return;
+		if (!binary_restored) {
+			binary_restored = had_binary ? fs.rename(backup, bin) : fs.unlink(bin);
+			if (!binary_restored)
+				die('Не удалось восстановить файл бета-ядра');
+		}
+		if (selected != null)
+			c.set('truba_proxy', section, 'engine', selected);
+		else
+			c.delete('truba_proxy', section, 'engine');
+		if (!c.commit('truba_proxy'))
+			die('Не удалось восстановить выбор ядра');
+		if (type(previous_meta) == 'object')
+			write_engine_json(ENGINE_RAW_META_PATH, previous_meta);
+		else
+			fs.unlink(ENGINE_RAW_META_PATH);
+		try { fs.unlink(ENGINE_VERSION_CACHE_PATH); } catch (e) {}
+		restored = true;
+	};
+	let install = function() {
+		if (had_binary && system(['ln', bin, backup]) != 0)
+			return { ok: false, error: 'backup_failed', detail: 'Не удалось сохранить установленную бету для отката' };
+		set_step('Проверка и распаковка ' + asset.name + '…', { release: asset.tag, package: asset.name });
+		let raw = install_raw_engine(BETA_ENGINE, archive, asset.tag, asset.name);
+		if (!raw.ok) return raw;
+		installed = true;
+		if (!c.set('truba_proxy', section, 'engine', BETA_ENGINE) || !c.commit('truba_proxy'))
+			return { ok: false, error: 'uci_commit_failed', detail: 'Не удалось сохранить выбор бета-ядра' };
+		let engine = detect_engine();
+		if (engine.engine_variant != BETA_ENGINE || 'v' + engine.version != asset.tag)
+			return { ok: false, error: 'binary_check_failed', detail: 'Observatory не обнаружил установленную бету' };
+		let should_run = cfg.global.mode == 'managed' && cfg.global.enabled == '1';
+		if (should_run) {
+			set_step('Проверка и запуск прокси на ' + asset.tag + '…', { release: asset.tag, package: asset.name });
+			let apply = do_apply_impl(null, 'apply', {
+				lock_held: true,
+				restore_engine: restore,
+				check_built: function(built) {
+					for (let warning in built.warnings)
+						if (index(warning, 'without dnsmasq (skip_dnsmasq=1) requires sing-box-lx') >= 0)
+							return 'Для нескольких DNS-серверов включите интеграцию с dnsmasq или оставьте sing-box-lx';
+				}
+			});
+			if (!apply.ok)
+				return { ok: false, error: apply.error || 'apply_failed', detail: (apply.errors && apply.errors[0]) || apply.detail || 'Не удалось запустить прокси', rolled_back: apply.rolled_back };
+		}
+		return { ok: true, engine: engine, restarted: should_run };
+	};
+	let result;
+	try {
+		result = install();
+	} catch (e) {
+		result = { ok: false, error: 'install_failed', detail: '' + e };
+	}
+	if (!result.ok) {
+		try { restore(); } catch (e) { result.detail = (result.detail || '') + ' · Ошибка отката: ' + e; }
+	}
+	if (result.ok || !installed || restored)
+		try { fs.unlink(backup); } catch (e) {}
+	try { fs.unlink(ENGINE_UPDATES_CACHE_PATH); } catch (e) {}
+	release_lock();
+	return result;
 }
 
 function cmd_install_engine(variant) {
@@ -7396,7 +7508,8 @@ function cmd_install_engine(variant) {
 	}
 
 	let ext = (mgr == 'apk') ? 'apk' : 'ipk';
-	let pkg_file = raw_spec ? '/tmp/truba_engine_install.tar.gz' : ('/tmp/truba_engine_install.' + ext);
+	let pkg_file = variant == BETA_ENGINE ? ('/tmp/truba_engine_beta_' + pid + '.tar.gz')
+		: (raw_spec ? '/tmp/truba_engine_install.tar.gz' : ('/tmp/truba_engine_install.' + ext));
 	let pkg_name = variant;
 	let release_tag = '';
 	try { fs.unlink(pkg_file); } catch (e) {}
@@ -7466,6 +7579,20 @@ function cmd_install_engine(variant) {
 		}
 	}
 
+	if (variant == BETA_ENGINE) {
+		let result = install_beta_engine(pkg_file, found, set_step);
+		try { fs.unlink(pkg_file); } catch (e) {}
+		let done = {
+			...result, target: variant, release: release_tag, package: pkg_name, finished_at: time(),
+			state: result.ok ? 'done' : 'error',
+			step: result.ok ? ('Установлен sing-box ' + release_tag) : 'Установка беты завершилась ошибкой'
+		};
+		panel_log('install-engine', done.state, result.ok ? 'ok' : 'error', done.step, result.detail || '');
+		write_engine_install_status(done);
+		emit(done);
+		return;
+	}
+
 	let previous_bin = find_singbox();
 	let previous_raw_meta = read_json_file(ENGINE_RAW_META_PATH);
 	let have_backup = false;
@@ -7518,7 +7645,7 @@ function cmd_install_engine(variant) {
 	let target_bin = raw_spec ? raw_spec.bin
 		: (variant == 'sing-box-extended') ? '/usr/bin/sing-box-extended'
 		: '/usr/bin/sing-box';
-	if (type(previous_raw_meta) == 'object' && previous_raw_meta.path && previous_raw_meta.path != target_bin) {
+	if (type(previous_raw_meta) == 'object' && previous_raw_meta.path && previous_raw_meta.path != target_bin && previous_raw_meta.variant != BETA_ENGINE) {
 		try { fs.unlink(previous_raw_meta.path); } catch (e) {}
 	}
 	try { fs.unlink(ENGINE_RAW_META_PATH); } catch (e) {}
@@ -7568,7 +7695,7 @@ function cmd_install_engine(variant) {
 
 	try { fs.unlink(ENGINE_VERSION_CACHE_PATH); } catch (e) {}
 	try { fs.unlink(ENGINE_UPDATES_CACHE_PATH); } catch (e) {}
-	let det = detect_engine();
+	let det = detect_engine(true);
 	let expected_variant = keep_pkg == 'podkop-engine' ? 'podkop-engine-slim' : (keep_pkg || variant);
 	if (install_ok && (det.engine_variant != expected_variant || !det.version)) {
 		install_ok = false;
@@ -7602,6 +7729,8 @@ function cmd_install_engine(variant) {
 		det = detect_engine();
 	}
 	if (!install_ok || !det.found) {
+		if (previous_bin == ENGINE_RAW_VARIANTS[BETA_ENGINE].bin)
+			det = detect_engine();
 		if (was_running && det.found && fs.access(INIT_SCRIPT, 'x'))
 			system([INIT_SCRIPT, 'start']);
 		let tail = substr(trim(install_out), -320);
@@ -7774,7 +7903,7 @@ function do_check_engine_updates(target_engine, force, on_progress) {
 		if (type(on_progress) == 'function')
 			on_progress('Запрос релизов ' + repo + '...', 10 + int((i * 60) / (length(unique_repos) || 1)), 'github');
 		// A redirect alone does not confirm that a compatible download exists.
-		repo_cache[repo] = github_releases(repo);
+		repo_cache[repo] = github_releases(repo, repo == ENGINE_RAW_VARIANTS[BETA_ENGINE].repo);
 	}
 
 	let cur_ver = eng.release || eng.version;
@@ -7810,7 +7939,7 @@ function do_check_engine_updates(target_engine, force, on_progress) {
 				if (rk) {
 					let spec = ENGINE_RAW_VARIANTS[cat.id];
 					let suffix = raw_asset_suffix(cat.id, rk);
-					let sel = select_release_asset(gr.releases, spec.prefix, suffix);
+					let sel = cat.id == BETA_ENGINE ? select_beta_asset(gr.releases, rk) : select_release_asset(gr.releases, spec.prefix, suffix);
 					if (sel.ok) {
 						latest_tag = sel.tag;
 						matched_rel = find_release_by_tag(gr.releases, sel.tag);
@@ -7818,7 +7947,7 @@ function do_check_engine_updates(target_engine, force, on_progress) {
 						item_err = sel.error || 'asset_not_found';
 					}
 				}
-				if (!matched_rel)
+				if (!matched_rel && cat.id != BETA_ENGINE)
 					matched_rel = pick_primary_release(gr.releases);
 				if (matched_rel) {
 					if (!latest_tag)
@@ -7859,7 +7988,7 @@ function do_check_engine_updates(target_engine, force, on_progress) {
 		}
 
 		let nv = latest_tag ? normalize_engine_version(latest_tag) : null;
-		let latest_version = nv ? nv.clean : latest_tag;
+		let latest_version = nv && cat.id != BETA_ENGINE ? nv.clean : latest_tag;
 		let is_cur = (eng.found && cat.id == eng.engine_variant);
 		let cmp = (is_cur && cur_ver && latest_tag) ? compare_engine_versions(cur_ver, latest_tag) : null;
 		let update_available = is_cur && arch_supported && !item_err && cmp == -1;

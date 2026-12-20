@@ -185,6 +185,10 @@ ucode /usr/libexec/truba_proxy.uc core-profile realip
 | NFQUEUE и pre-match | **Диагностика → TUN Auto Redirect** показывает установленные правила очереди, наличие слушателя, принадлежность процессу sing-box и два счётчика потерь. **Расширенные параметры TUN Auto Redirect → Номер очереди NFQUEUE** (`tun_auto_nfqueue`) позволяет задать свой номер с 1.13. Ноль оставляет номер по умолчанию. Проверка перед запуском отклоняет очередь, занятую посторонним слушателем. [TUN](https://sing-box.sagernet.org/en/docs/configuration/inbound/tun/#auto_redirect_nfqueue), [счётчики ядра](https://github.com/torvalds/linux/blob/master/net/netfilter/nfnetlink_queue.c) |
 | Нативный стек и `multi_queue` в 1.15 | Выберите **Нативный sing-tun** в настройке стека Manual или Auto. Начиная с 1.15.0-alpha.3 это опускает поле `stack` в JSON. **Несколько очередей TUN** (`tun_multi_queue`) включается отдельно. Проверка запуска подтверждает флаг `IFF_MULTI_QUEUE` в ядре, диагностика показывает число RX-очередей. Автонастройка не переводит уже работающий старый стек на экспериментальный. [TUN](https://sing-box.sagernet.org/en/docs/configuration/inbound/tun/#multi_queue), [версия 1.15.0-alpha.3](https://github.com/SagerNet/sing-box/releases/tag/v1.15.0-alpha.3) |
 
+### Установка официальной беты из LuCI
+
+В **Proxy → Параметры ядра** карточка **sing-box (Beta)** выбирает последнюю опубликованную бету SagerNet с архивом musl для архитектуры роутера. При установке Observatory сверяет SHA256 из GitHub API, сохраняет стабильный бинарник и при ошибке восстанавливает прежний выбор ядра. Для активации стека после установки выберите **Нативный sing-tun** в настройках TUN. [Выпуски sing-box](https://github.com/SagerNet/sing-box/releases)
+
 ### Сравнение режимов на роутере
 
 Запустите один и тот же сценарий с выбранными настройками TUN, затем повторите его, меняя по одному параметру. Для сравнения одиночной и многопоточной нагрузки используйте `--parallel 1` и, например, `--parallel 4`. Iperf задаёт `--udp-bw` **на поток**, поэтому для одинаковой суммарной UDP-нагрузки выберите, например, 80M для одного потока и 20M для четырёх.

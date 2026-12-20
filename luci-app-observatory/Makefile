@@ -14,7 +14,7 @@ LUCI_MINIFY_CSS:=0
 
 PKG_NAME:=luci-app-observatory
 PKG_VERSION:=2.0.0
-PKG_RELEASE:=3
+PKG_RELEASE:=4
 PKG_LICENSE:=Apache-2.0
 
 define Package/luci-app-observatory/conffiles

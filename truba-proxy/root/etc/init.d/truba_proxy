@@ -10,6 +10,12 @@ NFT_FILE="/tmp/truba_proxy/truba_proxy.nft"
 ORCH_UC="/usr/libexec/truba_proxy.uc"
 
 find_singbox_bin() {
+	local engine
+	engine="$(uci -q get truba_proxy.settings.engine || uci -q get truba_proxy.global.engine)"
+	if [ "$engine" = "sing-box-beta" ] && [ -x /usr/bin/sing-box-beta ]; then
+		echo /usr/bin/sing-box-beta
+		return 0
+	fi
 	for b in /usr/bin/sing-box-extended /usr/bin/podkop-engine /usr/bin/sing-box /usr/sbin/sing-box /opt/bin/sing-box /opt/sing-box/sing-box; do
 		if [ -x "$b" ]; then
 			echo "$b"

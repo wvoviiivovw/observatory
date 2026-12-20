@@ -873,6 +873,35 @@ test('Engine install shows package errors and refreshes the active release on re
 	assert.doesNotMatch(await page.locator('.sm-px-set-summary-grid').innerText(), /Обновление →|1\.14\.7/);
 });
 
+test('Official beta card requests the beta channel and displays the resolved version', async t => {
+	const page = await simulator(t, 'dashboard');
+	await page.evaluate(async () => {
+		const api = await loadLuciModule('observatory.truba_api');
+		const initial = await api.getStatus();
+		const id = 'sing-box-beta';
+		const catalog = [{ id, name: 'sing-box (Beta)', family: 'upstream-beta', tier: 'stock',
+			source_kind: 'github_raw', repo: 'SagerNet/sing-box' }];
+		const st = { ...initial, engine_catalog: catalog, engine_beta_supported: true, engine_updates: null };
+		api.getStatus = async () => st;
+		api.getLastStatus = () => st;
+		api.installEngine = async target => {
+			window.requestedEngine = target;
+			return { ok: true, state: 'running', target };
+		};
+		api.getEngineInstallStatus = async () => {
+			st.engine = { ...st.engine, found: true, engine_variant: id, version: '1.15.0-beta.10' };
+			return { ok: true, state: 'done', target: id, engine: st.engine };
+		};
+	});
+	await page.getByRole('tab', { name: 'Proxy', exact: true }).click();
+	await page.getByRole('tab', { name: 'Параметры ядра', exact: true }).click();
+	const beta = page.locator('[data-engine-id="sing-box-beta"]');
+	await beta.getByText('Бета', { exact: true }).waitFor();
+	await beta.getByRole('button', { name: 'Установить', exact: true }).click();
+	await beta.getByText(/1\.15\.0-beta\.10/).waitFor();
+	assert.equal(await page.evaluate(() => window.requestedEngine), 'sing-box-beta');
+});
+
 test('Routing badges keep different hues across themes', async t => {
 	for (const theme of ['bootstrap-light', 'argon-dark']) {
 		const page = await simulator(t, 'proxy', false, { theme, viewport: { width: 1280, height: 900 } });
